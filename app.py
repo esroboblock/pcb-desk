@@ -61,13 +61,14 @@ CREATE TABLE IF NOT EXISTS quote_item(
     UNIQUE(quote_id, product_id)
 );
 """)
-db.executemany("INSERT OR IGNORE INTO product(code,name) VALUES(?,?)", [
-    ("PCB-001", "제어 보드 PCB"),
-    ("SEN-001", "산업용 온도 센서 모듈"),
-    ("PWR-024", "24V 전원 공급 장치"),
-    ("CBL-015", "로봇용 케이블 하네스 1.5m"),
-    ("CAS-001", "알루미늄 케이스"),
-])
+if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+    db.executemany("INSERT OR IGNORE INTO product(code,name) VALUES(?,?)", [
+        ("PCB-001", "제어 보드 PCB"),
+        ("SEN-001", "산업용 온도 센서 모듈"),
+        ("PWR-024", "24V 전원 공급 장치"),
+        ("CBL-015", "로봇용 케이블 하네스 1.5m"),
+        ("CAS-001", "알루미늄 케이스"),
+    ])
 samples = [
     (1,"김지훈","한빛전자","제어 보드 PCB 조립 견적 요청","제어 보드 시제품 제작을 준비하고 있습니다.\n\n•  4층 PCB 100 × 80 mm\n•  SMT 조립 포함 200세트\n•  납품처 경기 성남시\n\n수량별 단가와 가장 빠른 납기일을 회신 부탁드립니다.","10:42"),
     (2,"이수민","세림테크","산업용 센서 모듈 단가 문의","온도 센서 모듈 500개와 1,000개 기준으로 견적을 부탁드립니다. 샘플 구매 가능 여부도 알려주세요.","09:28"),
@@ -100,6 +101,47 @@ if db.execute("PRAGMA user_version").fetchone()[0] == 0:
                    [(qid, "PCB-001", 120), (qid, "PWR-024", 30)])
     db.execute("PRAGMA user_version=1")
 db.commit()
+
+# 기존 공용 제품을 고객사별로 나누고 원본 견적서와 요청의 연결을 유지한다.
+if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+    db.execute("PRAGMA foreign_keys=OFF")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE owned_product(
+            id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customer(id),
+            code TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL,
+            UNIQUE(customer_id,code))""")
+        sample_owners = {"PCB-001": "한빛전자", "PWR-024": "다온시스템", "CAS-001": "유진산업",
+                         "SEN-001": "세림테크", "CBL-015": "모아로보틱스"}
+        clients = dict(db.execute("SELECT name,id FROM customer"))
+        old_products = db.execute("SELECT id,code,name FROM product ORDER BY id").fetchall()
+        next_id = max(row[0] for row in old_products) + 1
+        for pid, code, name in old_products:
+            owners = [row[0] for row in db.execute("""
+                SELECT q.customer_id FROM quote_item i JOIN quote q ON q.id=i.quote_id WHERE i.product_id=?
+                UNION SELECT q.customer_id FROM estimate_item i JOIN estimate e ON e.id=i.estimate_id
+                JOIN quote q ON q.id=e.quote_id WHERE i.product_id=? ORDER BY 1
+            """, (pid, pid))]
+            sample = clients.get(sample_owners.get(code))
+            if sample and sample not in owners:
+                owners.append(sample)
+            if not owners:
+                raise RuntimeError(f"제품 {code}의 기존 고객사를 확인할 수 없습니다.")
+            for index, owner in enumerate(owners):
+                target = pid if not index else next_id
+                db.execute("INSERT INTO owned_product VALUES(?,?,?,?)", (target, owner, code, name))
+                if index:
+                    next_id += 1
+                    db.execute("""UPDATE quote_item SET product_id=? WHERE product_id=? AND quote_id IN
+                                  (SELECT id FROM quote WHERE customer_id=?)""", (target, pid, owner))
+                    db.execute("""UPDATE estimate_item SET product_id=? WHERE product_id=? AND estimate_id IN
+                                  (SELECT e.id FROM estimate e JOIN quote q ON q.id=e.quote_id
+                                   WHERE q.customer_id=?)""", (target, pid, owner))
+        db.execute("DROP TABLE product")
+        db.execute("ALTER TABLE owned_product RENAME TO product")
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("제품 고객사 이전 중 참조 오류가 발생했습니다.")
+        db.execute("PRAGMA user_version=2")
 db.close()
 
 
@@ -123,6 +165,9 @@ def update_item(db, data):
                           (qty, data["item"], qid)).rowcount:
             raise ValueError
         return
+    owner = db.execute("SELECT customer_id FROM quote WHERE id=?", (qid,)).fetchone()
+    if not owner:
+        raise ValueError
     if action == "create":
         code, name = data["code"], data["name"]
         if not isinstance(code, str) or not isinstance(name, str):
@@ -130,8 +175,11 @@ def update_item(db, data):
         code, name = code.strip(), name.strip()
         if not (1 <= len(code) <= 32 and 1 <= len(name) <= 100):
             raise ValueError
-        pid = db.execute("INSERT INTO product(code,name) VALUES(?,?)", (code, name)).lastrowid
+        pid = db.execute("INSERT INTO product(customer_id,code,name) VALUES(?,?,?)",
+                         (owner[0], code, name)).lastrowid
     if type(pid) is not int or action not in ("add", "create"):
+        raise ValueError
+    if not db.execute("SELECT 1 FROM product WHERE id=? AND customer_id=?", (pid, owner[0])).fetchone():
         raise ValueError
     db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,?,?)", (qid, pid, qty))
 
@@ -203,7 +251,7 @@ class App(BaseHTTPRequestHandler):
         if self.path == "/products":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
                 db.row_factory = sqlite3.Row
-                products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code")))
+                products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code,customer_id")))
                 items = list(map(dict, db.execute("SELECT * FROM quote_item ORDER BY id")))
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
                 estimates = list(map(dict, db.execute("SELECT * FROM estimate ORDER BY id DESC")))

@@ -67,9 +67,10 @@ function quantityInput(label,value=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
     aria-label="${label}" placeholder="수량" value="${value??''}">`
 }
-function productPanel(qid){
+function productPanel(request){
+  const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
-  const choices=products.filter(p=>!items.some(i=>i.product_id===p.id))
+  const choices=products.filter(p=>p.customer_id===request.customer_id && !items.some(i=>i.product_id===p.id))
   return `<div id="products"><b>견적요청 아이템　<span>${items.length}</span></b>
     <div class="itemTable"><table><thead><tr><th>제품 코드</th><th>제품명</th><th>요청 수량</th><th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
@@ -82,7 +83,7 @@ function productPanel(qid){
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
-    <details><summary>＋ 새 제품 등록</summary><form id="create">
+    <details><summary>＋ ${safe(request.customer)} 제품 등록</summary><form id="create">
       <input name="code" placeholder="제품 코드" aria-label="제품 코드" maxlength="32" required>
       <input name="name" placeholder="제품명" aria-label="제품명" maxlength="100" required>
       ${quantityInput('새 제품 수량')}<button>등록 후 추가</button></form></details>
@@ -96,7 +97,7 @@ function bindProducts(quote){
     buttons.forEach(b=>b.disabled=true)
     try{
       const result=await fetch('/quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
-      if(result.status===409)return alert('이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
+      if(result.status===409)return alert('이 고객사에 이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
       if(!result.ok)return alert('제품 정보를 확인해 주세요.')
       await load()
       for(const [id,value] of drafts){
@@ -136,14 +137,17 @@ function quoteTable(list){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>아이템</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>`
 }
+function ownerLink(p){
+  return customerLink(p.customer_id,customers.find(c=>c.id===p.customer_id).name)
+}
 function productTable(items,list){
   const related=p=>list.filter(r=>quoteItems.some(l=>l.product_id===p.id && l.quote_id===r.qid))
   return `<table class="catalog">
-        <tr><th>제품 코드</th><th>제품명</th><th>연결 견적요청</th></tr>
+        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>연결 견적요청</th></tr>
         ${items.map(p=>`<tr>
           <td><a href="#products/${p.id}">${safe(p.code)}</a></td>
           <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
-          <td>${related(p).length}건</td>
+          <td>${ownerLink(p)}</td><td>${related(p).length}건</td>
         </tr>`).join('')}
       </table>`
 }
@@ -159,7 +163,7 @@ function renderCatalog(id,list){
   app.innerHTML=`<h1>제품 상세</h1>
     <section class="detail">
       <a href="#products">← 제품 목록</a>
-      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div>
+      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><b>고객사　${ownerLink(p)}</b>
     </section>
     <h3>연결된 견적요청 <span>${requests.length}</span></h3>
     <section>${requests.length?quoteTable(requests):
@@ -172,7 +176,7 @@ function renderCustomers(id,list){
   function relations(c){
     const mails=rows.filter(r=>r.sender_company_id===c.id || r.customer_id===c.id)
     const requests=list.filter(r=>r.customer_id===c.id)
-    const items=products.filter(p=>requests.some(r=>connected(r.qid).includes(p)))
+    const items=products.filter(p=>p.customer_id===c.id)
     return {mails,requests,items}
   }
   if(!id){
@@ -199,7 +203,7 @@ function renderCustomers(id,list){
     <section class="detail"><a href="#customers">← 고객사 목록</a><h2>${safe(c.name)}</h2></section>
     ${group('연결된 메일',mails,mailTable)}
     ${group('연결된 견적요청',requests,quoteTable(requests))}
-    ${group('연결된 제품',items,productTable(items,requests))}`
+    ${group('보유 제품',items,productTable(items,requests))}`
 }
 const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
 const won=n=>n.toLocaleString('ko-KR')+'원'
@@ -309,7 +313,7 @@ function render(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m.qid)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
     bindProducts(m.qid)
     const issue=document.querySelector("#issue")
     if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
