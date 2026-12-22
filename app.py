@@ -92,7 +92,8 @@ samples = [
     (4,"정유진","모아로보틱스","로봇용 케이블 하네스 제작 문의","길이 1.5m 케이블 하네스 300개 제작 비용과 소요 기간을 알려주세요.","어제"),
     (5,"최민준","유진산업","알루미늄 케이스 가공 견적","알루미늄 케이스 50개 기준으로 흑색 아노다이징 비용을 포함해 견적 부탁드립니다.","어제")
 ]
-for mid, sender, company, title, body, time in samples:
+initial_setup = db.execute("PRAGMA user_version").fetchone()[0] == 0
+for mid, sender, company, title, body, time in (samples if initial_setup else []):
     db.execute("INSERT OR IGNORE INTO customer(name) VALUES(?)", (company,))
     db.execute("INSERT OR IGNORE INTO mail VALUES(?,?,(SELECT id FROM customer WHERE name=?),?,?,?)",
                (mid, sender, company, title, body, time))
@@ -281,6 +282,25 @@ with db:
         migrate_items(db)
     if db.execute("PRAGMA user_version").fetchone()[0] < 4:
         product_requests(db)
+# 삭제된 문서 번호와 기존 상세 링크를 새 레코드에 재사용하지 않는다.
+if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+    db.execute("PRAGMA foreign_keys=OFF")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for table in ("quote", "estimate", "sales_order", "product", "kit"):
+            ddl = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
+            indexes = db.execute("""SELECT sql FROM sqlite_master
+                                    WHERE type='index' AND tbl_name=? AND sql IS NOT NULL""", (table,)).fetchall()
+            columns = ddl[ddl.index("("):].replace("id INTEGER PRIMARY KEY,", "id INTEGER PRIMARY KEY AUTOINCREMENT,", 1)
+            db.execute(f"CREATE TABLE numbered {columns}")
+            db.execute(f"INSERT INTO numbered SELECT * FROM {table}")
+            db.execute(f"DROP TABLE {table}")
+            db.execute(f"ALTER TABLE numbered RENAME TO {table}")
+            for sql, in indexes:
+                db.execute(sql)
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("번호 이전 후 연결된 데이터를 확인할 수 없습니다.")
+        db.execute("PRAGMA user_version=5")
 db.close()
 
 
@@ -460,8 +480,91 @@ def register_order(db, data):
     return oid
 
 
+# 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
+RECORDS = {
+    "mail": ("mail", None, [
+        ("quotes", "SELECT id FROM quote WHERE mid=?")]),
+    "customers": ("customer", None, [
+        ("mail", "SELECT id FROM mail WHERE sender_company_id=?"),
+        ("quotes", "SELECT id FROM quote WHERE customer_id=?"),
+        ("products", "SELECT id FROM product WHERE customer_id=?"),
+        ("kits", "SELECT id FROM kit WHERE customer_id=?")]),
+    "products": ("product", None, [
+        ("kits", "SELECT kit_id FROM kit_product WHERE product_id=?"),
+        ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=?"),
+        ("estimates", """SELECT DISTINCT i.estimate_id FROM estimate_item i, json_each(i.parts) p
+                         WHERE json_extract(p.value,'$.product')=?""")]),
+    "kits": ("kit", ("kit_product", "kit_id"), [
+        ("estimates", "SELECT estimate_id FROM estimate_item WHERE kit_id=?"),
+        ("orders", "SELECT order_id FROM sales_order_item WHERE kit_id=?")]),
+    "quotes": ("quote", ("quote_item", "quote_id"), [
+        ("estimates", "SELECT id FROM estimate WHERE quote_id=?")]),
+    "estimates": ("estimate", ("estimate_item", "estimate_id"), [
+        ("orders", "SELECT id FROM sales_order WHERE estimate_id=?")]),
+    "orders": ("sales_order", ("sales_order_item", "order_id"), []),
+}
+
+
+def deletion_info(db, kind, rid):
+    table, child, checks = RECORDS[kind]
+    if not db.execute(f"SELECT 1 FROM {table} WHERE id=?", (rid,)).fetchone():
+        return None
+    links = [{"kind": target, "id": row[0]} for target, sql in checks
+             for row in db.execute(sql, (rid,))]
+    count = 0
+    if child:
+        child_table, key = child
+        count = db.execute(f"SELECT count(*) FROM {child_table} WHERE {key}=?", (rid,)).fetchone()[0]
+    return {"links": links, "count": count}
+
+
+def delete_record(db, kind, rid, count):
+    db.execute("BEGIN IMMEDIATE")
+    info = deletion_info(db, kind, rid)
+    if info is None:
+        return 404, {}
+    if info["links"] or info["count"] != count:
+        return 409, info
+    table, child, _ = RECORDS[kind]
+    if child:
+        child_table, key = child
+        db.execute(f"DELETE FROM {child_table} WHERE {key}=?", (rid,))
+    db.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
+    return 200, {}
+
+
 class App(BaseHTTPRequestHandler):
     timeout = 15
+
+    def record_action(self, remove):
+        try:
+            _, route, kind, raw_id = self.path.split("/")
+            if route != "records" or kind not in RECORDS:
+                return self.send_error(404)
+            rid = int(raw_id)
+            with closing(sqlite3.connect(root / "quotes.db")) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
+                if remove:
+                    count = int(self.headers["X-Item-Count"])
+                    code, info = delete_record(db, kind, rid, count)
+                else:
+                    db.execute("BEGIN")
+                    info = deletion_info(db, kind, rid)
+                    code = 200 if info else 404
+        except (TypeError, ValueError, OverflowError):
+            return self.send_error(400)
+        except sqlite3.IntegrityError:
+            return self.send_error(409)
+        body = json.dumps(info).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_DELETE(self):
+        self.record_action(True)
 
     def do_POST(self):
         if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size"):
@@ -500,6 +603,8 @@ class App(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path.startswith("/records/"):
+            return self.record_action(False)
         if self.path == "/products":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
                 db.row_factory = sqlite3.Row

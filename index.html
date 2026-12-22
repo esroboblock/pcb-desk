@@ -75,9 +75,18 @@ button:disabled{background:#8897b3;cursor:default}
 #pricing tbody button{padding:8px 10px;background:#f2f5fa;color:#8a3337}
 #coverage{margin:0 0 22px;padding:16px;border:1px solid #dfe6ef;border-radius:12px}
 em.short{background:#fff0e7;color:#ab3a0c}
+.detailActions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.detailActions button{width:auto;padding:9px 14px;font-size:14px;background:#eef2f7;color:#364863}
+.detailActions .deleteRecord{margin-left:auto;background:#fff;color:#aa2935;border:1px solid #edc6ca}
+.detailActions .deleteRecord:hover{background:#fff1f1}
+.detailActions .confirmDelete{background:#b52333;color:white}
+#deleteDialog{border:0;border-radius:16px;padding:26px;width:min(440px,92%);color:inherit;line-height:1.6;overflow-wrap:anywhere}
+#deleteDialog::backdrop{background:#14203969}
+.dependencies{display:grid;gap:6px;max-height:35vh;overflow:auto;margin-bottom:20px}
+.dependencies a{padding:10px;background:#f3f6fc;border-radius:8px}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
-<div id="app"></div>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
+<div id="app"></div><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <script>
 let kits=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
@@ -630,7 +639,87 @@ function renderEstimates(id){
     finally{controls.forEach(c=>c.disabled=false)}
   }
 }
+const recordNames={mail:'메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주'}
+function recordTitle(kind,id){
+  const find=list=>list.find(r=>r.id===id)
+  switch(kind){
+    case 'mail': return find(rows)?.title||'메일 '+id
+    case 'customers': return find(customers)?.name||'고객사 '+id
+    case 'products': {
+      const p=find(products)
+      return p?p.code+' · '+p.name:'제품 '+id
+    }
+    case 'kits': return kitNo({id})
+    case 'quotes': return number({qid:id})
+    case 'estimates': return estimateNo({id})
+    case 'orders': return orderNo({id})
+  }
+}
 function render(){
+  const modal=document.querySelector('#deleteDialog')
+  if(modal.open)modal.close()
+  renderPage()
+  let [kind,key,mode]=location.hash.slice(1).split('/')
+  if(!kind)kind='mail'
+  const id=kind==='mail'?(rows.find(m=>m.id===Number(key))||rows[0])?.id:Number(key)
+  const section=app.querySelector('section.detail')
+  if(!section||!id||mode||!recordNames[kind])return
+  const bar=document.createElement('div')
+  bar.className='detailActions'
+  const first=section.firstElementChild
+  section.prepend(bar)
+  if(kind!=='mail'&&first?.matches('a'))bar.append(first)
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='deleteRecord'
+  button.textContent=recordNames[kind]+' 삭제'
+  bar.append(button)
+  button.onclick=async()=>{
+    const url='/records/'+kind+'/'+id
+    const title=recordTitle(kind,id)
+    button.disabled=true
+    try{
+      const check=await fetch(url)
+      if(!check.ok)throw Error()
+      const info=await check.json()
+      if(!button.isConnected)return
+      const blocked=info.links.length>0
+      const message=blocked?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':
+        (info.count?`소속 ${kind==='kits'?'구성 제품 연결':'아이템'} ${info.count}건도 함께 삭제됩니다. `:'')+
+        ({quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 키트는 유지됩니다. ',orders:'원본 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
+        '삭제 후에는 되돌릴 수 없습니다.'
+      modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${blocked?' 불가':' 확인'}</h2>
+        <p><b>${safe(title)}</b></p><p>${message}</p>
+        <div class="dependencies">${info.links.map(r=>`<a href="#${r.kind}/${r.id}">${recordNames[r.kind]} · ${safe(recordTitle(r.kind,r.id))} ↗</a>`).join('')}</div>
+        <div class="detailActions"><button type="button" autofocus>${blocked?'닫기':'취소'}</button>
+        ${blocked?'':'<button type="button" class="confirmDelete">삭제하기</button>'}</div>`
+      modal.querySelector('button').onclick=()=>modal.close()
+      modal.showModal()
+      if(blocked)return
+      const confirmButton=modal.querySelector('.confirmDelete')
+      confirmButton.onclick=async()=>{
+        confirmButton.disabled=true
+        let deleted=false
+        try{
+          const result=await fetch(url,{method:'DELETE',headers:{'X-Item-Count':String(info.count)}})
+          modal.close()
+          if(!result.ok){
+            alert('연결 상태나 항목이 바뀌어 삭제하지 않았습니다. 새로고침 후 다시 확인해 주세요.')
+            return
+          }
+          deleted=true
+          if(button.isConnected)history.replaceState(null,'','#'+kind)
+          await load()
+        }catch{
+          modal.close()
+          alert(deleted?'삭제했습니다. 새로고침해 목록을 확인해 주세요.':'삭제 결과를 확인하려면 새로고침해 주세요.')
+        }
+      }
+    }catch{alert('삭제 가능 여부를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.')}
+    finally{button.disabled=false}
+  }
+}
+function renderPage(){
   const [page,id,mode]=location.hash.slice(1).split('/')
   const inbox=!['quotes','products','customers','estimates','orders','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
@@ -653,6 +742,10 @@ function render(){
     return
   }
   const m=inbox?rows.find(r=>r.id==id)||rows[0]:list.find(r=>r.qid==id)
+  if(!m&&inbox){
+    app.innerHTML='<h1>받은 메일 <span>0</span></h1><section class="empty">받은 메일이 없습니다.</section>'
+    return
+  }
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
