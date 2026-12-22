@@ -27,8 +27,13 @@ td,th{padding:20px;border-bottom:1px solid #edf0f5}th{color:#64738a;font-size:13
 .product{border-bottom:1px solid #edf0f5;padding-bottom:10px;overflow-wrap:anywhere}
 .product button{margin-left:auto;background:white;color:#526585;font-size:13px;padding:6px;width:auto}
 summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
+.linked{display:grid;gap:9px;background:#f4f7fc;padding:16px;border-radius:12px}
+.linked a{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.catalog td:nth-child(-n+2),.detail h2{white-space:normal;overflow-wrap:anywhere}
+.catalog td:first-child{width:25%}
+@media(max-width:520px){nav{justify-content:space-between;gap:4px}nav span{display:none}nav a{white-space:nowrap}td,th{padding:12px}.catalog td:first-child{width:30%}}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><small>데모 워크스페이스</small></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="catalogNav" href="#products">제품</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
 let rows=[],products=[],links=[]
@@ -45,7 +50,7 @@ function productPanel(qid){
   const choices=products.filter(p=>!items.includes(p))
   const label=p=>`${safe(p.code)} · ${safe(p.name)}`
   return `<div id="products"><b>연결 제품　<span>${items.length}</span></b>
-    ${items.map(p=>`<div class="product">${label(p)}<button data-remove="${p.id}">연결 해제</button></div>`).join('')}
+    ${items.map(p=>`<div class="product"><a href="#products/${p.id}">${label(p)}</a><button data-remove="${p.id}">연결 해제</button></div>`).join('')}
     ${choices.length?`<form id="link"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${label(p)}</option>`).join('')}</select><button>제품 연결</button></form>`:''}
     <details><summary>＋ 새 제품 등록</summary><form id="create">
@@ -86,16 +91,47 @@ async function load(){
   links=catalog.links
   render()
 }
+function quoteTable(list){
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>연결 제품</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${r.customer}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>`
+}
+function renderCatalog(id,list){
+  const related=p=>list.filter(r=>links.some(l=>l.product_id===p.id && l.quote_id===r.qid))
+  if(!id){
+    app.innerHTML=`<h1>제품 목록 <span>${products.length}</span></h1>
+      <section><table class="catalog">
+        <tr><th>제품 코드</th><th>제품명</th><th>연결 견적요청</th></tr>
+        ${products.map(p=>`<tr>
+          <td><a href="#products/${p.id}">${safe(p.code)}</a></td>
+          <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
+          <td>${related(p).length}건</td>
+        </tr>`).join('')}
+      </table></section>`
+    return
+  }
+  const p=products.find(p=>p.id===Number(id))
+  if(!p){location.hash='products';return}
+  const requests=related(p)
+  app.innerHTML=`<h1>제품 상세</h1>
+    <section class="detail">
+      <a href="#products">← 제품 목록</a>
+      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div>
+    </section>
+    <h3>연결된 견적요청 <span>${requests.length}</span></h3>
+    <section>${requests.length?quoteTable(requests):
+      '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
+}
 function render(){
   const [page,id]=location.hash.slice(1).split('/')
-  const inbox=page!=='quotes'
+  const inbox=page!=='quotes' && page!=='products'
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   mail.className=inbox?'on':''
-  quotes.className=inbox?'':'on'
+  quotes.className=page==='quotes'?'on':''
+  catalogNav.className=page==='products'?'on':''
+  if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){
-    app.innerHTML=`<h1>견적요청 목록</h1><section><table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>연결 제품</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${r.customer}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>
+    app.innerHTML=`<h1>견적요청 목록</h1><section>${quoteTable(list)}
     ${list.length?'':'<center>아직 등록된 견적요청이 없습니다.<p><a href="#mail/1">메일에서 등록하기 →</a></p></center>'}</section>`
     return
   }
@@ -109,10 +145,15 @@ function render(){
   }
   app.innerHTML=`<h1>받은 메일 <span>${rows.length}</span></h1><main><section>
   ${rows.map(r=>`<a class="item ${r===m?'active':''}" href="#mail/${r.id}"><time>${r.time}</time><b>${r.sender}</b> ${r.qid?'<em>등록 완료</em>':''}<div>${r.title}</div><small>${greeting(r)}</small></a>`).join('')}
-  </section><section class="detail">${letter}<footer>
-  ${m.qid?`<b>${m.customer}</b><a href="#quotes/${m.qid}">견적요청 ${number(m)} 보기 →</a>`:
-  `<label for="customer">고객사</label><select id="customer" required><option value="">고객사 선택</option>${rows.map(r=>'<option>'+r.company+'</option>').join('')}</select><button>＋ 견적요청 등록</button>`}
-  </footer></section></main>`
+  </section><section class="detail">${m.qid?`<div class="linked">
+    <b>연결된 견적요청　<em>접수</em></b>
+    <a href="#quotes/${m.qid}">${number(m)} · ${m.title} <b>→</b></a>
+    <small>${m.customer}　·　${m.created.slice(0,16)} 등록　·　제품 ${connected(m.qid).length}개</small>
+  </div>`:''}
+  ${letter}
+  ${m.qid?'':
+  `<footer><label for="customer">고객사</label><select id="customer" required><option value="">고객사 선택</option>${rows.map(r=>'<option>'+r.company+'</option>').join('')}</select><button>＋ 견적요청 등록</button></footer>`}
+  </section></main>`
   if(!m.qid)document.querySelector('button').onclick=async()=>{
     const select=document.querySelector('select')
     if(!select.reportValidity())return
