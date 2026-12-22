@@ -34,42 +34,71 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 @media(max-width:520px){nav{justify-content:space-between;gap:4px}nav span{display:none}nav a{white-space:nowrap}td,th{padding:12px}.catalog td:first-child{width:30%}}
 @media(max-width:640px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}}
 .empty{padding:18px;color:#63718a}
+#products{min-width:0}
+.itemTable{overflow:auto;margin-top:14px}
+.itemTable th{background:#f4f7fc}
+.itemTable td,.itemTable th{padding:10px}
+#products input[type=number]{flex:0 0 108px;width:108px;padding:9px}
+#products .itemTable form{margin:0;flex-wrap:nowrap}
+.itemTable button{padding:9px 12px;width:auto}
+.itemTable .remove{background:white;color:#b03b40}
+#products [role=status]:not(:empty){margin-top:12px;color:#067556}
+#products select{min-width:150px}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
-let rows=[],products=[],links=[],customers=[]
+let rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
   return el.innerHTML
 }
 function connected(qid){
-  return products.filter(p=>links.some(l=>l.quote_id===qid&&l.product_id===p.id))
+  return products.filter(p=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===p.id))
+}
+function quantityInput(label,value=''){
+  return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
+    aria-label="${label}" placeholder="수량" value="${value??''}">`
 }
 function productPanel(qid){
-  const items=connected(qid)
-  const choices=products.filter(p=>!items.includes(p))
-  const label=p=>`${safe(p.code)} · ${safe(p.name)}`
-  return `<div id="products"><b>연결 제품　<span>${items.length}</span></b>
-    ${items.map(p=>`<div class="product"><a href="#products/${p.id}">${label(p)}</a><button data-remove="${p.id}">연결 해제</button></div>`).join('')}
-    ${choices.length?`<form id="link"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
-    ${choices.map(p=>`<option value="${p.id}">${label(p)}</option>`).join('')}</select><button>제품 연결</button></form>`:''}
+  const items=quoteItems.filter(i=>i.quote_id===qid)
+  const choices=products.filter(p=>!items.some(i=>i.product_id===p.id))
+  return `<div id="products"><b>견적요청 아이템　<span>${items.length}</span></b>
+    <div class="itemTable"><table><thead><tr><th>제품 코드</th><th>제품명</th><th>요청 수량</th><th>관리</th></tr></thead>
+    <tbody>${items.map((i,index)=>{
+      const p=products.find(p=>p.id===i.product_id)
+      return `<tr><td><a href="#products/${p.id}">${safe(p.code)}</a></td>
+        <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
+        <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity)}<button>저장</button></form></td>
+        <td><button class="remove" data-remove="${i.id}">삭제</button></td></tr>`
+    }).join('')||'<tr><td colspan="4">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+    ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
+    ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
+    ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
     <details><summary>＋ 새 제품 등록</summary><form id="create">
       <input name="code" placeholder="제품 코드" aria-label="제품 코드" maxlength="32" required>
       <input name="name" placeholder="제품명" aria-label="제품명" maxlength="100" required>
-      <button>등록 후 연결</button></form></details></div>`
+      ${quantityInput('새 제품 수량')}<button>등록 후 추가</button></form></details>
+    <small role="status"></small></div>`
 }
 function bindProducts(quote){
   const panel=document.querySelector('#products')
   async function save(data){
+    const drafts=[...panel.querySelectorAll('form[data-item]')].map(form=>[Number(form.dataset.item),form.elements.quantity.value])
     const buttons=panel.querySelectorAll('button')
     buttons.forEach(b=>b.disabled=true)
     try{
-      const result=await fetch('/quote-products',{method:'POST',body:JSON.stringify({quote,...data})})
+      const result=await fetch('/quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
       if(result.status===409)return alert('이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
       if(!result.ok)return alert('제품 정보를 확인해 주세요.')
       await load()
+      for(const [id,value] of drafts){
+        const input=document.querySelector(`form[data-item="${id}"] input`)
+        if(input && id!==data.item)input.value=value
+      }
+      const status=document.querySelector('#products [role="status"]')
+      if(status)status.textContent=data.action==="remove"?"아이템을 삭제했습니다.":"선택한 아이템을 저장했습니다."
     }catch{
       alert('서버 연결을 확인하고 새로고침해 주세요.')
     }finally{buttons.forEach(b=>b.disabled=false)}
@@ -78,10 +107,12 @@ function bindProducts(quote){
     e.preventDefault()
     const data=Object.fromEntries(new FormData(e.target))
     if(data.product)data.product=Number(data.product)
-    save({action:e.target.id,...data})
+    data.quantity=Number(data.quantity)
+    const item=Number(e.target.dataset.item)
+    save({action:item?'edit':e.target.id,item,...data})
   }
   panel.onclick=e=>{
-    if(e.target.dataset.remove)save({action:'unlink',product:Number(e.target.dataset.remove)})
+    if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)})
   }
 }
 const number=r=>'Q-'+String(r.qid).padStart(4,'0')
@@ -90,16 +121,16 @@ async function load(){
   const [mails,catalog]=await Promise.all(['/data','/products'].map(async url=>(await fetch(url)).json()))
   rows=mails
   products=catalog.products
-  links=catalog.links
+  quoteItems=catalog.items
   customers=catalog.customers
   render()
 }
 function quoteTable(list){
-  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>연결 제품</th><th>등록 일시</th><th>상태</th></tr>
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>아이템</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>`
 }
 function productTable(items,list){
-  const related=p=>list.filter(r=>links.some(l=>l.product_id===p.id && l.quote_id===r.qid))
+  const related=p=>list.filter(r=>quoteItems.some(l=>l.product_id===p.id && l.quote_id===r.qid))
   return `<table class="catalog">
         <tr><th>제품 코드</th><th>제품명</th><th>연결 견적요청</th></tr>
         ${items.map(p=>`<tr>

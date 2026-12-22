@@ -39,10 +39,12 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS product(
     id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS quote_product(
+CREATE TABLE IF NOT EXISTS quote_item(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quantity INTEGER CHECK(quantity IS NULL OR (typeof(quantity)='integer' AND quantity>0)),
     quote_id INTEGER NOT NULL REFERENCES quote(id),
     product_id INTEGER NOT NULL REFERENCES product(id),
-    PRIMARY KEY(quote_id, product_id)
+    UNIQUE(quote_id, product_id)
 );
 """)
 db.executemany("INSERT OR IGNORE INTO product(code,name) VALUES(?,?)", [
@@ -63,16 +65,51 @@ for mid, sender, company, title, body, time in samples:
     db.execute("INSERT OR IGNORE INTO customer(name) VALUES(?)", (company,))
     db.execute("INSERT OR IGNORE INTO mail VALUES(?,?,(SELECT id FROM customer WHERE name=?),?,?,?)",
                (mid, sender, company, title, body, time))
+if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quote_product'").fetchone():
+    # 기존 연결 중 원문에서 단일 수량이 확실한 데모 항목만 채운다.
+    db.execute("""
+        INSERT INTO quote_item(quote_id,product_id,quantity)
+        SELECT l.quote_id,l.product_id,
+               CASE WHEN q.mid=5 AND p.code='CAS-001' AND m.body LIKE '%케이스 50개%' THEN 50 END
+        FROM quote_product l JOIN quote q ON q.id=l.quote_id
+        JOIN mail m ON m.id=q.mid JOIN product p ON p.id=l.product_id
+    """)
+    db.execute("DROP TABLE quote_product")
+
+if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+    company = db.execute("SELECT id FROM customer WHERE name='한빛전자'").fetchone()[0]
+    mid = db.execute("INSERT INTO mail(sender,sender_company_id,title,body,time) VALUES(?,?,?,?,?)",
+                     ("김지훈", company, "제어 보드와 전원 공급 장치 견적 요청",
+                      "아래 두 제품의 견적과 납기일을 함께 부탁드립니다.\n\n• 제어 보드 PCB 120개\n• 24V 전원 공급 장치 30개", "11:15")).lastrowid
+    qid = db.execute("INSERT INTO quote(mid,customer_id) VALUES(?,?)", (mid, company)).lastrowid
+    db.executemany("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,(SELECT id FROM product WHERE code=?),?)",
+                   [(qid, "PCB-001", 120), (qid, "PWR-024", 30)])
+    db.execute("PRAGMA user_version=1")
 db.commit()
 db.close()
 
 
-def update_product(db, data):
+def update_item(db, data):
     qid = data["quote"]
     pid = data.get("product")
     if type(qid) is not int:
         raise ValueError
-    if data["action"] == "create":
+    action = data["action"]
+    if action in ("remove", "edit") and type(data["item"]) is not int:
+        raise ValueError
+    if action == "remove":
+        if not db.execute("DELETE FROM quote_item WHERE id=? AND quote_id=?", (data["item"], qid)).rowcount:
+            raise ValueError
+        return
+    qty = data["quantity"]
+    if type(qty) is not int or not 1 <= qty <= 9007199254740991:
+        raise ValueError
+    if action == "edit":
+        if not db.execute("UPDATE quote_item SET quantity=? WHERE id=? AND quote_id=?",
+                          (qty, data["item"], qid)).rowcount:
+            raise ValueError
+        return
+    if action == "create":
         code, name = data["code"], data["name"]
         if not isinstance(code, str) or not isinstance(name, str):
             raise ValueError
@@ -80,28 +117,23 @@ def update_product(db, data):
         if not (1 <= len(code) <= 32 and 1 <= len(name) <= 100):
             raise ValueError
         pid = db.execute("INSERT INTO product(code,name) VALUES(?,?)", (code, name)).lastrowid
-    if type(pid) is not int:
+    if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
-    if data["action"] == "unlink":
-        db.execute("DELETE FROM quote_product WHERE quote_id=? AND product_id=?", (qid, pid))
-    elif data["action"] in ("link", "create"):
-        db.execute("INSERT OR IGNORE INTO quote_product VALUES(?,?)", (qid, pid))
-    else:
-        raise ValueError
+    db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,?,?)", (qid, pid, qty))
 
 
 class App(BaseHTTPRequestHandler):
     timeout = 15
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-products"):
+        if self.path not in ("/quotes", "/quote-items"):
             return self.send_error(404)
         try:
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with closing(sqlite3.connect(root / "quotes.db")) as db, db:
                 db.execute("PRAGMA foreign_keys=ON")
-                if self.path == "/quote-products":
-                    update_product(db, data)
+                if self.path == "/quote-items":
+                    update_item(db, data)
                 else:
                     db.execute("INSERT INTO quote(mid,customer_id) VALUES(?,(SELECT id FROM customer WHERE name=?)) ON CONFLICT(mid) DO NOTHING",
                            (data["id"], data["customer"]))
@@ -117,9 +149,9 @@ class App(BaseHTTPRequestHandler):
             with closing(sqlite3.connect(root / "quotes.db")) as db:
                 db.row_factory = sqlite3.Row
                 products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code")))
-                links = list(map(dict, db.execute("SELECT * FROM quote_product")))
+                items = list(map(dict, db.execute("SELECT * FROM quote_item ORDER BY id")))
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
-                body = json.dumps({"products": products, "links": links, "customers": customers}).encode()
+                body = json.dumps({"products": products, "items": items, "customers": customers}).encode()
             mime = "application/json"
         elif self.path == "/data":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
