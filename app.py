@@ -1,11 +1,12 @@
+from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 root = Path(__file__).resolve().parent
 db = sqlite3.connect(root / "quotes.db")
-db.row_factory = sqlite3.Row
+
 db.executescript("""
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY, sender TEXT, company TEXT UNIQUE, title TEXT, body TEXT, time TEXT);
@@ -19,15 +20,19 @@ db.executemany("INSERT OR IGNORE INTO mail VALUES(?,?,?,?,?,?)", [
     (5,"최민준","유진산업","알루미늄 케이스 가공 견적","알루미늄 케이스 50개 기준으로 흑색 아노다이징 비용을 포함해 견적 부탁드립니다.","어제")
 ])
 db.commit()
+db.close()
 
 
 class App(BaseHTTPRequestHandler):
+    timeout = 15
+
     def do_POST(self):
         if self.path != "/quotes":
             return self.send_error(404)
         try:
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            with db:
+            with closing(sqlite3.connect(root / "quotes.db")) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
                 db.execute("INSERT INTO quote(mid,customer) VALUES(?,?) ON CONFLICT(mid) DO NOTHING",
                            (data["id"], data["customer"]))
         except (KeyError, ValueError, TypeError, sqlite3.Error, OverflowError):
@@ -37,8 +42,10 @@ class App(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/data":
-            rows = db.execute("SELECT mail.*,quote.id AS qid,customer,created FROM mail LEFT JOIN quote ON mid=mail.id ORDER BY mail.id")
-            body = json.dumps(list(map(dict, rows))).encode()
+            with closing(sqlite3.connect(root / "quotes.db")) as db:
+                db.row_factory = sqlite3.Row
+                rows = db.execute("SELECT mail.*,quote.id AS qid,customer,created FROM mail LEFT JOIN quote ON mid=mail.id ORDER BY mail.id")
+                body = json.dumps(list(map(dict, rows))).encode()
             mime = "application/json"
         elif self.path == "/":
             body = (root / "index.html").read_bytes()
@@ -47,11 +54,11 @@ class App(BaseHTTPRequestHandler):
             return self.send_error(404)
         self.send_response(200)
         self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", 8765), App).serve_forever()
-
+    ThreadingHTTPServer(("127.0.0.1", 8765), App).serve_forever()
