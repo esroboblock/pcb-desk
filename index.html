@@ -44,11 +44,17 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 .itemTable .remove{background:white;color:#b03b40}
 #products [role=status]:not(:empty){margin-top:12px;color:#067556}
 #products select{min-width:150px}
+#pricing{min-width:0}
+#pricing input{font:inherit;width:140px;padding:10px;border:1px solid #bbc9db;border-radius:8px;text-align:right}
+#pricing td:nth-child(n+3),#pricing th:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+#pricing .sum{text-align:right;font-size:20px;color:#2357cb;font-weight:bold;padding:22px 10px}
+@media(max-width:950px){nav small{display:none}nav{gap:14px}nav strong{margin:0}}
+@media(max-width:640px){nav{gap:0;font-size:12px}}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
-let rows=[],products=[],quoteItems=[],customers=[]
+let estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -123,6 +129,7 @@ async function load(){
   products=catalog.products
   quoteItems=catalog.items
   customers=catalog.customers
+  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id)}))
   render()
 }
 function quoteTable(list){
@@ -194,15 +201,103 @@ function renderCustomers(id,list){
     ${group('연결된 견적요청',requests,quoteTable(requests))}
     ${group('연결된 제품',items,productTable(items,requests))}`
 }
+const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
+const won=n=>n.toLocaleString('ko-KR')+'원'
+const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
+function estimateLinks(qid){
+  const docs=estimates.filter(e=>e.quote_id===qid)
+  const items=quoteItems.filter(i=>i.quote_id===qid)
+  const ready=items.length && items.every(i=>i.quantity)
+  return `<footer><b>견적서 <span>${docs.length}</span></b>
+    ${docs.map(e=>`<a href="#estimates/${e.id}">${estimateNo(e)} →</a>`).join('')}
+    ${ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
+  </footer>`
+}
+async function issueEstimate(qid,button){
+  if([...document.querySelectorAll('#products input,#products select')].some(el=>el.value!==(el.defaultValue??''))){
+    return alert('아이템 변경사항을 먼저 저장하거나 입력을 취소해 주세요.')
+  }
+  button.disabled=true
+  try{
+    const result=await fetch('/estimates',{method:'POST',body:JSON.stringify({quote:qid})})
+    if(!result.ok)return alert('저장된 제품과 수량을 확인해 주세요.')
+    await load()
+    location.hash=new URL(result.headers.get('Location'),location.href).hash
+  }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
+  finally{button.disabled=false}
+}
+function renderEstimates(id){
+  if(!id){
+    app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><section>
+      <table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>품목 수</th><th>합계</th><th>작성 일시</th></tr>
+      ${estimates.map(e=>{
+        const m=rows.find(r=>r.qid===e.quote_id)
+        const total=e.lines.some(i=>i.price===null)?'단가 입력 중':won(e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+        return `<tr><td><a href="#estimates/${e.id}">${estimateNo(e)}</a></td>
+          <td>${customerLink(m.customer_id,m.customer)}</td><td><a href="#quotes/${m.qid}">${number(m)}</a></td>
+          <td>${e.lines.length}개</td><td>${total}</td><td>${e.created.slice(0,16)}</td></tr>`
+      }).join('')}</table>
+      ${estimates.length?'':'<center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center>'}</section>`
+    return
+  }
+  const e=estimates.find(e=>e.id===Number(id))
+  if(!e){location.hash='estimates';return}
+  const m=rows.find(r=>r.qid===e.quote_id)
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
+    <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
+    <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
+    <form id="pricing"><div class="itemTable"><table>
+      <tr><th>제품 코드</th><th>제품명</th><th>수량</th><th>단가 (원)</th><th>금액</th></tr>
+      ${e.lines.map((i,index)=>`<tr><td><a href="#products/${i.product_id}">${safe(i.code)}</a></td>
+        <td>${safe(i.name)}</td><td>${i.quantity.toLocaleString('ko-KR')}</td>
+        <td><input name="${i.id}" aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="단가 입력" value="${i.price??''}"></td>
+        <td class="amount"></td></tr>`).join('')}</table></div>
+      <div class="sum" aria-live="polite"></div>
+      <footer><small role="status"></small><button>견적서 저장</button></footer>
+    </form></section>`
+  const form=document.querySelector('#pricing')
+  const status=form.querySelector('small')
+  const inputs=[...form.querySelectorAll('input')]
+  function calculate(){
+    let total=0n,missing=0
+    inputs.forEach((input,index)=>{
+      const price=input.value
+      const valid=/^[0-9]+$/.test(price)&&Number.isSafeInteger(Number(price))
+      input.setCustomValidity(price&&!valid?'0 이상의 정수 단가를 입력해 주세요.':'')
+      const value=valid?amount(e.lines[index],price):0n
+      input.closest('tr').querySelector('.amount').textContent=valid?won(value):'—'
+      total+=value
+      if(!valid)missing++
+    })
+    form.querySelector('.sum').textContent=(missing?`단가 미입력 ${missing}건　입력분 소계　`:'합계　')+won(total)
+  }
+  calculate()
+  form.oninput=()=>{calculate();status.textContent='저장되지 않은 변경사항이 있습니다.'}
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const prices=Object.fromEntries(inputs.map(i=>[i.name,i.value===''?null:Number(i.value)]))
+    const controls=[...form.elements]
+    controls.forEach(c=>c.disabled=true)
+    try{
+      const result=await fetch('/prices',{method:'POST',body:JSON.stringify({estimate:e.id,prices})})
+      if(!result.ok)throw Error()
+      e.lines.forEach(i=>i.price=prices[i.id])
+      status.textContent='저장했습니다.'
+    }catch{status.textContent='저장하지 못했습니다. 다시 시도해 주세요.'}
+    finally{controls.forEach(c=>c.disabled=false)}
+  }
+}
 function render(){
   const [page,id]=location.hash.slice(1).split('/')
-  const inbox=!['quotes','products','customers'].includes(page)
+  const inbox=!['quotes','products','customers','estimates'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   mail.className=inbox?'on':''
   quotes.className=page==='quotes'?'on':''
   catalogNav.className=page==='products'?'on':''
   customerNav.className=page==='customers'?'on':''
+  estimateNav.className=page==='estimates'?'on':''
+  if(page==='estimates')return renderEstimates(id)
   if(page==='customers')return renderCustomers(id,list)
   if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){
@@ -214,8 +309,10 @@ function render(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m.qid)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
     bindProducts(m.qid)
+    const issue=document.querySelector("#issue")
+    if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
     return
   }
   app.innerHTML=`<h1>받은 메일 <span>${rows.length}</span></h1><main><section>

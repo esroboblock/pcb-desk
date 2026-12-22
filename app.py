@@ -39,6 +39,20 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS product(
     id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS estimate(
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL REFERENCES quote(id),
+    created TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS estimate_item(
+    id INTEGER PRIMARY KEY,
+    estimate_id INTEGER NOT NULL REFERENCES estimate(id),
+    product_id INTEGER NOT NULL REFERENCES product(id),
+    code TEXT NOT NULL, name TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity>0),
+    price INTEGER CHECK(price BETWEEN 0 AND 9007199254740991),
+    UNIQUE(estimate_id, product_id)
+);
 CREATE TABLE IF NOT EXISTS quote_item(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     quantity INTEGER CHECK(quantity IS NULL OR (typeof(quantity)='integer' AND quantity>0)),
@@ -122,17 +136,54 @@ def update_item(db, data):
     db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,?,?)", (qid, pid, qty))
 
 
+def create_estimate(db, data):
+    qid = data["quote"]
+    if type(qid) is not int:
+        raise ValueError
+    eid = db.execute("INSERT INTO estimate(quote_id) VALUES(?)", (qid,)).lastrowid
+    copied = db.execute("""
+        INSERT INTO estimate_item(estimate_id,product_id,code,name,quantity)
+        SELECT ?,p.id,p.code,p.name,i.quantity
+        FROM quote_item i JOIN product p ON p.id=i.product_id
+        WHERE i.quote_id=? ORDER BY i.id
+    """, (eid, qid))
+    if not copied.rowcount:
+        raise ValueError
+    return eid
+
+
+def save_prices(db, data):
+    eid, prices = data["estimate"], data["prices"]
+    if type(eid) is not int or not isinstance(prices, dict):
+        raise ValueError
+    expected = {str(row[0]) for row in db.execute(
+        "SELECT id FROM estimate_item WHERE estimate_id=?", (eid,))}
+    if not expected or expected != prices.keys():
+        raise ValueError
+    for item, price in prices.items():
+        if price is not None and (type(price) is not int or not 0 <= price <= 9007199254740991):
+            raise ValueError
+        db.execute("UPDATE estimate_item SET price=? WHERE id=? AND estimate_id=?", (price, item, eid))
+
+
 class App(BaseHTTPRequestHandler):
     timeout = 15
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-items"):
+        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices"):
             return self.send_error(404)
         try:
+            created = None
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with closing(sqlite3.connect(root / "quotes.db")) as db, db:
                 db.execute("PRAGMA foreign_keys=ON")
-                if self.path == "/quote-items":
+                if not isinstance(data, dict):
+                    raise ValueError
+                if self.path == "/estimates":
+                    created = create_estimate(db, data)
+                elif self.path == "/prices":
+                    save_prices(db, data)
+                elif self.path == "/quote-items":
                     update_item(db, data)
                 else:
                     db.execute("INSERT INTO quote(mid,customer_id) VALUES(?,(SELECT id FROM customer WHERE name=?)) ON CONFLICT(mid) DO NOTHING",
@@ -141,7 +192,11 @@ class App(BaseHTTPRequestHandler):
             return self.send_error(409 if "product.code" in str(error) else 400)
         except (KeyError, ValueError, TypeError, sqlite3.Error, OverflowError):
             return self.send_error(400)
-        self.send_response(204)
+        if created is not None:
+            self.send_response(201)
+            self.send_header("Location", f"/#estimates/{created}")
+        else:
+            self.send_response(204)
         self.end_headers()
 
     def do_GET(self):
@@ -151,7 +206,10 @@ class App(BaseHTTPRequestHandler):
                 products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code")))
                 items = list(map(dict, db.execute("SELECT * FROM quote_item ORDER BY id")))
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
-                body = json.dumps({"products": products, "items": items, "customers": customers}).encode()
+                estimates = list(map(dict, db.execute("SELECT * FROM estimate ORDER BY id DESC")))
+                lines = list(map(dict, db.execute("SELECT * FROM estimate_item ORDER BY id")))
+                body = json.dumps({"products": products, "items": items, "customers": customers,
+                                   "estimates": estimates, "lines": lines}).encode()
             mime = "application/json"
         elif self.path == "/data":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
