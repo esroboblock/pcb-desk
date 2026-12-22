@@ -1,0 +1,57 @@
+import json
+import sqlite3
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+root = Path(__file__).resolve().parent
+db = sqlite3.connect(root / "quotes.db")
+db.row_factory = sqlite3.Row
+db.executescript("""
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY, sender TEXT, company TEXT UNIQUE, title TEXT, body TEXT, time TEXT);
+CREATE TABLE IF NOT EXISTS quote(id INTEGER PRIMARY KEY, mid INTEGER UNIQUE NOT NULL REFERENCES mail, customer TEXT NOT NULL REFERENCES mail(company), created TEXT DEFAULT (datetime('now','localtime')));
+""")
+db.executemany("INSERT OR IGNORE INTO mail VALUES(?,?,?,?,?,?)", [
+    (1,"김지훈","한빛전자","제어 보드 PCB 조립 견적 요청","제어 보드 시제품 제작을 준비하고 있습니다.\n\n•  4층 PCB 100 × 80 mm\n•  SMT 조립 포함 200세트\n•  납품처 경기 성남시\n\n수량별 단가와 가장 빠른 납기일을 회신 부탁드립니다.","10:42"),
+    (2,"이수민","세림테크","산업용 센서 모듈 단가 문의","온도 센서 모듈 500개와 1,000개 기준으로 견적을 부탁드립니다. 샘플 구매 가능 여부도 알려주세요.","09:28"),
+    (3,"박현우","다온시스템","전원 공급 장치 추가 발주 건","지난번 공급받은 24V 전원 장치 80대의 추가 구매 견적을 요청드립니다.","어제"),
+    (4,"정유진","모아로보틱스","로봇용 케이블 하네스 제작 문의","길이 1.5m 케이블 하네스 300개 제작 비용과 소요 기간을 알려주세요.","어제"),
+    (5,"최민준","유진산업","알루미늄 케이스 가공 견적","알루미늄 케이스 50개 기준으로 흑색 아노다이징 비용을 포함해 견적 부탁드립니다.","어제")
+])
+db.commit()
+
+
+class App(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/quotes":
+            return self.send_error(404)
+        try:
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with db:
+                db.execute("INSERT INTO quote(mid,customer) VALUES(?,?) ON CONFLICT(mid) DO NOTHING",
+                           (data["id"], data["customer"]))
+        except (KeyError, ValueError, TypeError, sqlite3.Error, OverflowError):
+            return self.send_error(400)
+        self.send_response(204)
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path == "/data":
+            rows = db.execute("SELECT mail.*,quote.id AS qid,customer,created FROM mail LEFT JOIN quote ON mid=mail.id ORDER BY mail.id")
+            body = json.dumps(list(map(dict, rows))).encode()
+            mime = "application/json"
+        elif self.path == "/":
+            body = (root / "index.html").read_bytes()
+            mime = "text/html"
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    HTTPServer(("127.0.0.1", 8765), App).serve_forever()
+

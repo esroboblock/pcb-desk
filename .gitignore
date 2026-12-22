@@ -1,0 +1,5 @@
+runtime/
+runtime.zip
+*.db
+*.log
+__pycache__/
