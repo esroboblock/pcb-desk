@@ -366,6 +366,27 @@ with db:
                           SELECT ?,id,?,?,? FROM customer WHERE name=?""",
                        (sender,title,body.strip(),time,company))
         db.execute("PRAGMA user_version=8")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 9:
+        db.execute("""INSERT INTO mail(sender,sender_company_id,title,body,time)
+                      SELECT '정유진',id,?,?, '15:20' FROM customer WHERE name='모아로보틱스'""",
+                   ("[혼합 키트] 로봇 제어 보드와 통신 보드 2종 동시 배열 요청",
+                    """로봇 한 대에 제어 보드 2개와 통신 보드 1개가 들어갑니다.
+두 제품을 한 키트에 함께 배열해 100키트 기준으로 견적 부탁드립니다.
+
+• MR-CTRL01 · 로봇 제어 보드
+FR-4 · 4층 · 두께 1.6 mm
+제품 크기 60 × 40 mm · 요청 수량 200개
+
+• MR-COM01 · 통신 보드
+FR-4 · 4층 · 두께 1.6 mm
+제품 크기 60 × 40 mm · 요청 수량 100개
+
+희망 배열은 가로 3개 × 세로 1개입니다.
+왼쪽부터 [제어 보드] [제어 보드] [통신 보드] 순서로 배치해 주세요.
+간격과 외곽 여백을 제외한 키트 크기는 180 × 40 mm입니다.
+
+혼합 키트당 단가와 100키트 전체 금액, 납기일을 알려 주세요."""))
+        db.execute("PRAGMA user_version=9")
 db.close()
 
 

@@ -42,6 +42,8 @@ def test_products():
             assert db.execute(grid, ("ROT",)).fetchall() == [(1,4,3,12,112,97.5)]
             assert db.execute(grid, ("EMPTY",)).fetchall() == [(1,3,2,6,None,None)]
             assert db.execute("SELECT count(*) FROM mail WHERE body LIKE '%제품 크기%배열%요청 수량%'").fetchone() == (6,)
+            mixed = db.execute("SELECT body FROM mail WHERE title LIKE '[혼합 키트]%'").fetchall()
+            assert len(mixed) == 1 and "MR-CTRL01" in mixed[0][0] and "MR-COM01" in mixed[0][0]
             for cols, rows in [(0,2), (1.5,1), (2,-1), (True,2), (2**52,2)]:
                 try:
                     with db:
