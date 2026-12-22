@@ -75,10 +75,11 @@ button:disabled{background:#8897b3;cursor:default}
 #pricing input[type=number]{width:100px}
 #pricing tbody button{padding:8px 10px;background:#f2f5fa;color:#8a3337}
 #coverage{margin:0 0 22px;padding:16px;border:1px solid #dfe6ef;border-radius:12px}
-.mixedKit{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:12px;font-size:14px}
-.mixedKit .bundle{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border:1px solid #cbdcf9;border-radius:8px;background:#fff}
-.mixedKit .bundle span{overflow-wrap:anywhere}
-.mixedKit .bundle b{color:#40577c}
+#coverage .kitCell{vertical-align:middle;background:#f4f7fc;border-right:1px solid #dfe6ef;text-align:center}
+#coverage .kitCell small{display:block;margin-top:4px}
+#coverage .kitCell div+div{margin-top:8px}
+#coverage td.product{text-align:left}
+#coverage td.numeric{text-align:right;font-variant-numeric:tabular-nums}
 em.short{background:#fff0e7;color:#ab3a0c}
 .detailActions{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .detailActions button{width:auto;padding:9px 14px;font-size:14px;background:#eef2f7;color:#364863}
@@ -693,29 +694,37 @@ function renderEstimates(id){
       }
     })
     form.querySelector('.sum').textContent=(missing?'입력분 소계　':'합계　')+won(total)
-    const checks=requested.map(r=>{
-      const p=getProduct(r.product_id)
-      const n=supplied.get(p.id)||0n
-      const diff=n-BigInt(r.quantity)
-      const result=diff<0n?`${-diff}개 부족`:diff===0n?'충족':`충족 · ${diff}개 초과`
-      return `<tr><td><a href="#products/${p.id}">${safe(p.code)} · ${safe(p.name)}</a></td>
-        <td>${r.quantity}개</td><td>${n}개</td><td><em class="${diff<0n?'short':''}">${result}</em></td></tr>`
+    // 공급 키트 조합이 같은 요청 제품만 묶어 제품별 합계를 한 번씩 표시한다.
+    const groups=new Map()
+    for(const r of requested){
+      const sources=lines.filter(line=>line.parts.some(part=>part.product===r.product_id))
+      const key=sources.length?sources.map(line=>line.kit_id).join(','):'missing-'+r.product_id
+      if(!groups.has(key))groups.set(key,{sources,items:[]})
+      groups.get(key).items.push(r)
+    }
+    let shortages=0
+    const checks=Array.from(groups.values(),({sources,items})=>{
+      const kits=sources.map(line=>`<div><a href="#kits/${line.kit_id}">${safe(line.code)}</a>
+        <small>${line.quantity?line.quantity.toLocaleString('ko-KR')+'키트':'—'}</small></div>`).join('')||'미배정'
+      return `<tbody>${items.map((r,index)=>{
+        const p=getProduct(r.product_id)
+        const n=supplied.get(p.id)||0n
+        const diff=n-BigInt(r.quantity)
+        if(diff<0n)shortages++
+        const result=diff<0n?`${-diff}개 부족`:diff===0n?'충족':`충족 · ${diff}개 초과`
+        const counts=sources.map(line=>{
+          const part=line.parts.find(part=>part.product===p.id)
+          return (sources.length>1?safe(line.code)+' · ':'')+part.quantity+'개'
+        }).join('<br>')||'—'
+        return `<tr>${index===0?`<th scope="rowgroup" class="kitCell" rowspan="${items.length}">${kits}</th>`:''}
+          <td class="product"><a href="#products/${p.id}">${safe(p.code)}${p.name===p.code?'':' · '+safe(p.name)}</a></td>
+          <td class="numeric">${counts}</td><td>${r.quantity}개</td><td>${n}개</td>
+          <td><em class="${diff<0n?'short':''}">${result}</em></td></tr>`
+      }).join('')}</tbody>`
     })
-    const short=requested.filter(r=>(supplied.get(r.product_id)||0n)<BigInt(r.quantity))
-    const summary=!checks.length?'요청 제품 없음':short.length?`${short.length}종 부족`:'전체 충족'
-    const mixed=lines.filter(line=>line.parts.length>1).map(line=>{
-      const parts=line.parts.map(part=>
-        `<span>${safe(getProduct(part.product).code)} ${part.quantity}개</span>`
-      ).join('<b>+</b>')
-      return `<div class="mixedKit">
-        <a href="#kits/${line.kit_id}">${safe(line.code)} 혼합 키트</a>
-        <div class="bundle"><b>1키트 구성</b>${parts}</div>
-        <b>× ${line.quantity?line.quantity.toLocaleString('ko-KR'):'—'}키트</b>
-      </div>`
-    }).join('')
-    form.querySelector('#coverage').innerHTML=`<b>제품별 요청 수량 확인　<em class="${short.length?'short':''}">${summary}</em></b>
-      ${mixed}
-      <div class="itemTable"><table><tr><th>요청 제품</th><th>요청 수량</th><th>키트 구성 합계</th><th>결과</th></tr>
+    const summary=!checks.length?'요청 제품 없음':shortages?`${shortages}종 부족`:'전체 충족'
+    form.querySelector('#coverage').innerHTML=`<b>제품별 요청 수량 확인　<em class="${shortages?'short':''}">${summary}</em></b>
+      <div class="itemTable"><table><thead><tr><th>키트 · 수량</th><th>요청 제품</th><th>키트당 수량</th><th>요청 수량</th><th>키트 구성 합계</th><th>결과</th></tr></thead>
       ${checks.join('')}</table></div>`
     updateOrder?.()
   }
