@@ -166,16 +166,35 @@ with db:
         db.execute("""ALTER TABLE product ADD COLUMN height REAL
                       CHECK((width IS NULL AND height IS NULL) OR
                             (width IS NOT NULL AND height IS NOT NULL AND height>0 AND width>=height))""")
+    old_kit = {r[1] for r in db.execute("PRAGMA table_info(kit)")}
+    migrate = old_kit and "customer_id" not in old_kit
+    if migrate:
+        db.execute("ALTER TABLE kit RENAME TO old_kit")
+        db.execute("ALTER TABLE kit_product RENAME TO old_kit_product")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS product_owner ON product(id,customer_id)")
     db.execute("""CREATE TABLE IF NOT EXISTS kit(
+        customer_id INTEGER NOT NULL REFERENCES customer(id),
         id INTEGER PRIMARY KEY, name TEXT NOT NULL,
         cols INTEGER NOT NULL CHECK(cols>0), rows INTEGER NOT NULL CHECK(rows>0),
         width REAL NOT NULL, height REAL NOT NULL CHECK(width>=height AND height>0),
-        CHECK(cols*rows>=2))""")
+        UNIQUE(id,customer_id), CHECK(cols*rows>=2))""")
     db.execute("""CREATE TABLE IF NOT EXISTS kit_product(
-        kit_id INTEGER NOT NULL REFERENCES kit(id) ON DELETE CASCADE,
+        customer_id INTEGER NOT NULL, kit_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
         quantity INTEGER NOT NULL CHECK(quantity>0),
-        product_id INTEGER NOT NULL REFERENCES product(id),
+        FOREIGN KEY(kit_id,customer_id) REFERENCES kit(id,customer_id) ON DELETE CASCADE,
+        FOREIGN KEY(product_id,customer_id) REFERENCES product(id,customer_id),
         PRIMARY KEY(kit_id,product_id))""")
+    if migrate:
+        db.execute("""INSERT INTO kit(id,name,cols,rows,width,height,customer_id)
+                      SELECT k.id,k.name,k.cols,k.rows,k.width,k.height,
+                             (SELECT p.customer_id FROM old_kit_product i JOIN product p ON p.id=i.product_id
+                              WHERE i.kit_id=k.id ORDER BY i.rowid LIMIT 1)
+                      FROM old_kit k""")
+        db.execute("""INSERT INTO kit_product(kit_id,product_id,quantity,customer_id)
+                      SELECT i.kit_id,i.product_id,i.quantity,k.customer_id
+                      FROM old_kit_product i JOIN kit k ON k.id=i.kit_id ORDER BY i.rowid""")
+        db.execute("DROP TABLE old_kit_product")
+        db.execute("DROP TABLE old_kit")
 db.close()
 
 
@@ -212,17 +231,20 @@ def save_kit(db, data):
         raise ValueError
     if w < h:
         cols, rows, w, h = rows, cols, h, w
-    values = (name.strip(), cols, rows, w, h)
+    owner = db.execute("SELECT customer_id FROM product WHERE id=?", (items[0]["product"],)).fetchone()
+    if not owner:
+        raise ValueError
+    values = (name.strip(), cols, rows, w, h, owner[0])
     kid = data.get("id")
     if kid is None:
-        kid = db.execute("INSERT INTO kit(name,cols,rows,width,height) VALUES(?,?,?,?,?)", values).lastrowid
+        kid = db.execute("INSERT INTO kit(name,cols,rows,width,height,customer_id) VALUES(?,?,?,?,?,?)", values).lastrowid
     else:
         if type(kid) is not int or not db.execute(
-                "UPDATE kit SET name=?,cols=?,rows=?,width=?,height=? WHERE id=?", (*values,kid)).rowcount:
+                "UPDATE kit SET name=?,cols=?,rows=?,width=?,height=? WHERE customer_id=? AND id=?", (*values,kid)).rowcount:
             raise ValueError
         db.execute("DELETE FROM kit_product WHERE kit_id=?", (kid,))
-    db.executemany("INSERT INTO kit_product(kit_id,product_id,quantity) VALUES(?,?,?)",
-                   ((kid, i["product"], i["quantity"]) for i in items))
+    db.executemany("INSERT INTO kit_product(kit_id,product_id,quantity,customer_id) VALUES(?,?,?,?)",
+                   ((kid, i["product"], i["quantity"], owner[0]) for i in items))
     return kid
 
 
