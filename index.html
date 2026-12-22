@@ -20,15 +20,70 @@ button{background:#265ddb;color:white;font-weight:bold;border:none;padding:14px 
 em{background:#dcf8ee;color:#067556;font-size:12px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
 td,th{padding:20px;border-bottom:1px solid #edf0f5}th{color:#64738a;font-size:13px}center{padding:75px}
 @media(max-width:780px){main{display:block}.item{padding:12px}main section:first-child{max-height:210px;margin-bottom:14px}nav small{display:none}nav{gap:12px;font-size:13px}strong{font-size:17px;margin:0}.detail{padding:18px}button{width:100%}}
+#products{border:1px solid #dce4f1;padding:18px;border-radius:12px}
+#products form,.product{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+#products input,#products select{flex:1;min-width:0;width:100%;padding:11px;border:1px solid #ced8e6;border-radius:8px;font:inherit}
+#products input{flex-basis:150px}
+.product{border-bottom:1px solid #edf0f5;padding-bottom:10px;overflow-wrap:anywhere}
+.product button{margin-left:auto;background:white;color:#526585;font-size:13px;padding:6px;width:auto}
+summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
-let rows=[]
+let rows=[],products=[],links=[]
+function safe(value){
+  const el=document.createElement('div')
+  el.textContent=value
+  return el.innerHTML
+}
+function connected(qid){
+  return products.filter(p=>links.some(l=>l.quote_id===qid&&l.product_id===p.id))
+}
+function productPanel(qid){
+  const items=connected(qid)
+  const choices=products.filter(p=>!items.includes(p))
+  const label=p=>`${safe(p.code)} · ${safe(p.name)}`
+  return `<div id="products"><b>연결 제품　<span>${items.length}</span></b>
+    ${items.map(p=>`<div class="product">${label(p)}<button data-remove="${p.id}">연결 해제</button></div>`).join('')}
+    ${choices.length?`<form id="link"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
+    ${choices.map(p=>`<option value="${p.id}">${label(p)}</option>`).join('')}</select><button>제품 연결</button></form>`:''}
+    <details><summary>＋ 새 제품 등록</summary><form id="create">
+      <input name="code" placeholder="제품 코드" aria-label="제품 코드" maxlength="32" required>
+      <input name="name" placeholder="제품명" aria-label="제품명" maxlength="100" required>
+      <button>등록 후 연결</button></form></details></div>`
+}
+function bindProducts(quote){
+  const panel=document.querySelector('#products')
+  async function save(data){
+    const buttons=panel.querySelectorAll('button')
+    buttons.forEach(b=>b.disabled=true)
+    try{
+      const result=await fetch('/quote-products',{method:'POST',body:JSON.stringify({quote,...data})})
+      if(result.status===409)return alert('이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
+      if(!result.ok)return alert('제품 정보를 확인해 주세요.')
+      await load()
+    }catch{
+      alert('서버 연결을 확인하고 새로고침해 주세요.')
+    }finally{buttons.forEach(b=>b.disabled=false)}
+  }
+  panel.onsubmit=e=>{
+    e.preventDefault()
+    const data=Object.fromEntries(new FormData(e.target))
+    if(data.product)data.product=Number(data.product)
+    save({action:e.target.id,...data})
+  }
+  panel.onclick=e=>{
+    if(e.target.dataset.remove)save({action:'unlink',product:Number(e.target.dataset.remove)})
+  }
+}
 const number=r=>'Q-'+String(r.qid).padStart(4,'0')
 const greeting=r=>'안녕하세요. '+r.company+' '+r.sender+'입니다.'
 async function load(){
-  rows=await (await fetch('/data')).json()
+  const [mails,catalog]=await Promise.all(['/data','/products'].map(async url=>(await fetch(url)).json()))
+  rows=mails
+  products=catalog.products
+  links=catalog.links
   render()
 }
 function render(){
@@ -39,8 +94,8 @@ function render(){
   mail.className=inbox?'on':''
   quotes.className=inbox?'':'on'
   if(!inbox&&!id){
-    app.innerHTML=`<h1>견적요청 목록</h1><section><table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${r.customer}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>
+    app.innerHTML=`<h1>견적요청 목록</h1><section><table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>연결 제품</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${r.customer}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>
     ${list.length?'':'<center>아직 등록된 견적요청이 없습니다.<p><a href="#mail/1">메일에서 등록하기 →</a></p></center>'}</section>`
     return
   }
@@ -48,7 +103,8 @@ function render(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${m.company}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${m.customer}</b>등록　${m.created}</footer>${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${m.customer}</b>등록　${m.created}</footer>${productPanel(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    bindProducts(m.qid)
     return
   }
   app.innerHTML=`<h1>받은 메일 <span>${rows.length}</span></h1><main><section>

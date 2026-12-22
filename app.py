@@ -11,7 +11,22 @@ db.executescript("""
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY, sender TEXT, company TEXT UNIQUE, title TEXT, body TEXT, time TEXT);
 CREATE TABLE IF NOT EXISTS quote(id INTEGER PRIMARY KEY, mid INTEGER UNIQUE NOT NULL REFERENCES mail, customer TEXT NOT NULL REFERENCES mail(company), created TEXT DEFAULT (datetime('now','localtime')));
+CREATE TABLE IF NOT EXISTS product(
+    id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quote_product(
+    quote_id INTEGER NOT NULL REFERENCES quote(id),
+    product_id INTEGER NOT NULL REFERENCES product(id),
+    PRIMARY KEY(quote_id, product_id)
+);
 """)
+db.executemany("INSERT OR IGNORE INTO product(code,name) VALUES(?,?)", [
+    ("PCB-001", "제어 보드 PCB"),
+    ("SEN-001", "산업용 온도 센서 모듈"),
+    ("PWR-024", "24V 전원 공급 장치"),
+    ("CBL-015", "로봇용 케이블 하네스 1.5m"),
+    ("CAS-001", "알루미늄 케이스"),
+])
 db.executemany("INSERT OR IGNORE INTO mail VALUES(?,?,?,?,?,?)", [
     (1,"김지훈","한빛전자","제어 보드 PCB 조립 견적 요청","제어 보드 시제품 제작을 준비하고 있습니다.\n\n•  4층 PCB 100 × 80 mm\n•  SMT 조립 포함 200세트\n•  납품처 경기 성남시\n\n수량별 단가와 가장 빠른 납기일을 회신 부탁드립니다.","10:42"),
     (2,"이수민","세림테크","산업용 센서 모듈 단가 문의","온도 센서 모듈 500개와 1,000개 기준으로 견적을 부탁드립니다. 샘플 구매 가능 여부도 알려주세요.","09:28"),
@@ -23,25 +38,60 @@ db.commit()
 db.close()
 
 
+def update_product(db, data):
+    qid = data["quote"]
+    pid = data.get("product")
+    if type(qid) is not int:
+        raise ValueError
+    if data["action"] == "create":
+        code, name = data["code"], data["name"]
+        if not isinstance(code, str) or not isinstance(name, str):
+            raise ValueError
+        code, name = code.strip(), name.strip()
+        if not (1 <= len(code) <= 32 and 1 <= len(name) <= 100):
+            raise ValueError
+        pid = db.execute("INSERT INTO product(code,name) VALUES(?,?)", (code, name)).lastrowid
+    if type(pid) is not int:
+        raise ValueError
+    if data["action"] == "unlink":
+        db.execute("DELETE FROM quote_product WHERE quote_id=? AND product_id=?", (qid, pid))
+    elif data["action"] in ("link", "create"):
+        db.execute("INSERT OR IGNORE INTO quote_product VALUES(?,?)", (qid, pid))
+    else:
+        raise ValueError
+
+
 class App(BaseHTTPRequestHandler):
     timeout = 15
 
     def do_POST(self):
-        if self.path != "/quotes":
+        if self.path not in ("/quotes", "/quote-products"):
             return self.send_error(404)
         try:
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with closing(sqlite3.connect(root / "quotes.db")) as db, db:
                 db.execute("PRAGMA foreign_keys=ON")
-                db.execute("INSERT INTO quote(mid,customer) VALUES(?,?) ON CONFLICT(mid) DO NOTHING",
+                if self.path == "/quote-products":
+                    update_product(db, data)
+                else:
+                    db.execute("INSERT INTO quote(mid,customer) VALUES(?,?) ON CONFLICT(mid) DO NOTHING",
                            (data["id"], data["customer"]))
+        except sqlite3.IntegrityError as error:
+            return self.send_error(409 if "product.code" in str(error) else 400)
         except (KeyError, ValueError, TypeError, sqlite3.Error, OverflowError):
             return self.send_error(400)
         self.send_response(204)
         self.end_headers()
 
     def do_GET(self):
-        if self.path == "/data":
+        if self.path == "/products":
+            with closing(sqlite3.connect(root / "quotes.db")) as db:
+                db.row_factory = sqlite3.Row
+                products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code")))
+                links = list(map(dict, db.execute("SELECT * FROM quote_product")))
+                body = json.dumps({"products": products, "links": links}).encode()
+            mime = "application/json"
+        elif self.path == "/data":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
                 db.row_factory = sqlite3.Row
                 rows = db.execute("SELECT mail.*,quote.id AS qid,customer,created FROM mail LEFT JOIN quote ON mid=mail.id ORDER BY mail.id")
