@@ -84,9 +84,24 @@ em.short{background:#fff0e7;color:#ab3a0c}
 #deleteDialog::backdrop{background:#14203969}
 .dependencies{display:grid;gap:6px;max-height:35vh;overflow:auto;margin-bottom:20px}
 .dependencies a{padding:10px;background:#f3f6fc;border-radius:8px}
+#productDialog{width:min(560px,94%);padding:26px;border:none;border-radius:16px;color:inherit}
+#productDialog::backdrop{background:#14203969}
+#productDialog label,.specFields label{display:grid;gap:7px;font-size:14px;min-width:0}
+#productDialog select{width:100%}
+#productDialog .fields label{min-width:135px}
+.specFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
+#productDialog [role=status]{color:#aa2935}
+#productDialog [role=status]:empty{display:none}
+.productTitle,.productActions{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.productTitle button,.productActions button{width:auto;white-space:nowrap}
+.productActions [type=button]{color:#364863;background:#eef2f7}
+#products .newProduct{margin:14px 0 0;background:#edf4ff;color:#2255be}
+.catalog td,.catalog th{padding:16px 12px}
+.catalog td:first-child{width:14%}
+.catalog td:nth-child(4){white-space:normal;overflow-wrap:anywhere;max-width:145px}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
-<div id="app"></div><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
+<div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <script>
 let kits=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
@@ -100,6 +115,76 @@ function connected(qid){
 function quantityInput(label,value=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
     aria-label="${label}" placeholder="수량" value="${value??''}">`
+}
+function specFields(){
+  return `<div class="specFields">
+    <label>재질<input name="material" maxlength="100" placeholder="예시 FR-4"></label>
+    <label>층수<input name="layers" type="number" min="1" step="1" placeholder="예시 4"></label>
+    <label>두께 (mm)<input name="thickness" type="number" min="0" step="any" placeholder="예시 1.6"></label>
+    <label>가로 (mm)<input name="width" type="number" min="0" step="any"></label>
+    <label>세로 (mm)<input name="height" type="number" min="0" step="any"></label>
+  </div><small>크기는 가로와 세로를 함께 입력하세요. 긴 변을 가로로 저장합니다.</small>`
+}
+function readSpecs(form){
+  const data=Object.fromEntries(new FormData(form))
+  for(const key of ['width','height','thickness','layers','quantity','customer_id']){
+    if(key in data)data[key]=data[key]===''?null:Number(data[key])
+  }
+  if((data.width===null)!==(data.height===null))throw Error('가로와 세로를 모두 입력해 주세요.')
+  if(['width','height','thickness'].some(k=>data[k]!==null&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
+  if(data.code!==undefined&&(!data.code.trim()||!data.name.trim()))throw Error('제품 코드와 제품명을 입력해 주세요.')
+  return data
+}
+async function submitProduct(form,url,extra){
+  const notice=form.querySelector('[role=status]')
+  const button=form.querySelector('[type=submit]')
+  let data
+  try{data=readSpecs(form)}catch(error){notice.textContent=error.message;return}
+  button.disabled=true
+  try{
+    const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...extra})})
+    if(!result.ok){
+      notice.textContent=result.status===409?'이 고객사에 이미 등록된 제품 코드입니다.':'제품 정보를 확인해 주세요.'
+      return
+    }
+    const target=result.headers.get('Location')
+    const drafts=[...document.querySelectorAll('#products form[data-item]')].map(f=>[f.dataset.item,f.elements.quantity.value])
+    await load()
+    if(target)location.hash=new URL(target,location.href).hash
+    else{
+      for(const [id,value] of drafts){
+        const input=document.querySelector(`form[data-item="${id}"] input`)
+        if(input)input.value=value
+      }
+      const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
+      if(message)message.textContent=extra.quote?'제품을 등록하고 요청에 추가했습니다.':'제품 사양을 저장했습니다.'
+    }
+  }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
+  finally{button.disabled=false}
+}
+function openProductDialog(customerId,quote){
+  const dialog=document.querySelector('#productDialog')
+  dialog.innerHTML=`<form class="measure">
+    <h2 id="productHeading">제품 등록</h2>
+    <label>고객사 (필수)<select name="customer_id" required ${customerId?'disabled':''}>
+      <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customerId?'selected':''}>${safe(c.name)}</option>`).join('')}
+    </select></label>
+    <div class="fields">
+      <label>제품 코드 (필수)<input name="code" maxlength="32" required></label>
+      <label>제품명 (필수)<input name="name" maxlength="100" required></label>
+    </div>
+    ${specFields()}
+    ${quote?'<label>요청 수량 (개)<input name="quantity" type="number" min="1" required></label>':''}
+    <div role="status"></div>
+    <div class="productActions"><button type="button">취소</button>
+      <button type="submit">${quote?'등록 후 요청에 추가':'등록'}</button></div></form>`
+  const form=dialog.querySelector('form')
+  form.querySelector('[type=button]').onclick=()=>dialog.close()
+  form.onsubmit=event=>{
+    event.preventDefault()
+    submitProduct(form,quote?'/quote-items':'/products',quote?{action:'create',quote}:customerId?{customer_id:customerId}:{})
+  }
+  dialog.showModal()
 }
 function productPanel(request){
   const qid=request.qid
@@ -117,10 +202,7 @@ function productPanel(request){
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
-    <details><summary>＋ ${safe(request.customer)} 제품 등록</summary><form id="create">
-      <input name="code" placeholder="제품 코드" aria-label="제품 코드" maxlength="32" required>
-      <input name="name" placeholder="제품명" aria-label="제품명" maxlength="100" required>
-      ${quantityInput('새 제품 수량')}<button>등록 후 추가</button></form></details>
+    <button type="button" class="newProduct">＋ 제품 등록</button>
     <small role="status"></small></div>`
 }
 function bindProducts(quote){
@@ -183,11 +265,11 @@ function ownerLink(p){
 function productTable(items,list){
   const related=p=>list.filter(r=>usesProduct(r.qid,p.id))
   return `<table class="catalog">
-        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>제품 크기</th><th>연결 견적요청</th></tr>
+        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>재질</th><th>층수</th><th>두께</th><th>제품 크기</th><th>연결 견적요청</th></tr>
         ${items.map(p=>`<tr>
           <td><a href="#products/${p.id}">${safe(p.code)}</a></td>
           <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
-          <td>${ownerLink(p)}</td><td>${sizeText(p)}</td><td>${related(p).length}건</td>
+          <td>${ownerLink(p)}</td><td>${safe(p.material||"—")}</td><td>${p.layers?p.layers+"층":"—"}</td><td>${p.thickness?p.thickness+" mm":"—"}</td><td>${sizeText(p)}</td><td>${related(p).length}건</td>
         </tr>`).join('')}
       </table>`
 }
@@ -346,8 +428,9 @@ function renderKits(id,mode){
 }
 function renderCatalog(id,list){
   if(!id){
-    app.innerHTML=`<h1>제품 목록 <span>${products.length}</span></h1>
+    app.innerHTML=`<div class="productTitle"><h1>제품 목록 <span>${products.length}</span></h1><button class="newProduct">＋ 제품 등록</button></div>
       <section>${productTable(products,list)}</section>`
+    app.querySelector(".newProduct").onclick=()=>openProductDialog()
     return
   }
   const p=products.find(p=>p.id===Number(id))
@@ -358,16 +441,18 @@ function renderCatalog(id,list){
     <section class="detail">
       <a href="#products">← 제품 목록</a>
       <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b><a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a></footer>
-      <form id="productSize" class="measure"><div class="fields">${sizeFields(p)}<button type="submit">제품 크기 저장</button></div>
-      <small>긴 변을 가로로 저장합니다. <b id="sizeStatus"></b></small></form>
+      <form id="productSpecs" class="measure"><b>제품 사양</b>${specFields()}
+        <div class="productActions"><small role="status"></small><button type="submit">사양 저장</button></div></form>
     </section>
     ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
     <h3>연결된 견적요청 <span>${requests.length}</span></h3>
     <section>${requests.length?quoteTable(requests):
       '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
-  document.querySelector('#productSize').onsubmit=event=>{
+  const specs=app.querySelector('#productSpecs')
+  for(const field of specs.querySelectorAll('input'))field.value=p[field.name]??''
+  specs.onsubmit=event=>{
     event.preventDefault()
-    saveDimensions(event.target,'/product-size',{product:p.id})
+    submitProduct(specs,'/product-specs',{product:p.id})
   }
 }
 function customerLink(id,name){
@@ -404,8 +489,10 @@ function renderCustomers(id,list){
     <section class="detail"><a href="#customers">← 고객사 목록</a><h2>${safe(c.name)}</h2></section>
     ${group('연결된 메일',mails,mailTable)}
     ${group('연결된 견적요청',requests,quoteTable(requests))}
-    ${group('보유 제품',items,productTable(items,requests))}
+    <div class="productTitle"><h3>보유 제품 <span>${items.length}</span></h3><button class="newProduct">＋ 제품 등록</button></div>
+    <section>${items.length?productTable(items,requests):'<div class="empty">등록된 제품이 없습니다.</div>'}</section>
     <h3>보유 키트</h3>${kits.some(k=>k.customer_id===c.id)?kitTable(kits.filter(k=>k.customer_id===c.id)):'<section class="empty">등록된 키트가 없습니다.</section>'}`
+  app.querySelector('.newProduct').onclick=()=>openProductDialog(c.id)
 }
 const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
 const won=n=>n.toLocaleString('ko-KR')+'원'
@@ -656,6 +743,7 @@ function recordTitle(kind,id){
   }
 }
 function render(){
+  document.querySelector('#productDialog').close()
   const modal=document.querySelector('#deleteDialog')
   if(modal.open)modal.close()
   renderPage()
@@ -751,6 +839,7 @@ function renderPage(){
   if(!inbox){
     app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
     bindProducts(m.qid)
+    app.querySelector(".newProduct").onclick=()=>openProductDialog(m.customer_id,m.qid)
     const issue=document.querySelector("#issue")
     if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
     return

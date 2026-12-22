@@ -301,6 +301,13 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 5:
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("번호 이전 후 연결된 데이터를 확인할 수 없습니다.")
         db.execute("PRAGMA user_version=5")
+if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ALTER TABLE product ADD COLUMN material TEXT")
+        db.execute("ALTER TABLE product ADD COLUMN layers INTEGER CHECK(typeof(layers)='null' OR (typeof(layers)='integer' AND layers>0))")
+        db.execute("ALTER TABLE product ADD COLUMN thickness REAL CHECK(thickness>0)")
+        db.execute("PRAGMA user_version=6")
 db.close()
 
 
@@ -309,6 +316,40 @@ def dimensions(data):
     if any(type(v) not in (float, int) or not 0 < v < float("inf") for v in (w, h)):
         raise ValueError
     return w, h
+
+
+def product_specs(data):
+    material = data.get("material", "")
+    layers, thickness = data.get("layers"), data.get("thickness")
+    if not isinstance(material, str) or len(material.strip()) > 100:
+        raise ValueError
+    if layers is not None and (type(layers) is not int or not 1 <= layers <= 9007199254740991):
+        raise ValueError
+    if thickness is not None and (type(thickness) not in (float, int) or not 0 < thickness < float("inf")):
+        raise ValueError
+    w, h = data.get("width"), data.get("height")
+    if w is not None or h is not None:
+        w, h = dimensions(data)
+        w, h = max(w,h), min(w,h)
+    return material.strip() or None, layers, thickness, w, h
+
+
+def create_product(db, data, owner):
+    code, name = data["code"], data["name"]
+    if type(owner) is not int or not isinstance(code, str) or not isinstance(name, str):
+        raise ValueError
+    if not (1 <= len(code.strip()) <= 32 and 1 <= len(name.strip()) <= 100):
+        raise ValueError
+    return db.execute("""INSERT INTO product(customer_id,code,name,material,layers,thickness,width,height)
+                         VALUES(?,?,?,?,?,?,?,?)""",
+                      (owner,code.strip(),name.strip(),*product_specs(data))).lastrowid
+
+
+def update_specs(db, data):
+    if type(data["product"]) is not int or not db.execute(
+            "UPDATE product SET material=?,layers=?,thickness=?,width=?,height=? WHERE id=?",
+            (*product_specs(data),data["product"])).rowcount:
+        raise ValueError
 
 
 def save_size(db, data):
@@ -378,14 +419,7 @@ def update_item(db, data):
     if not owner:
         raise ValueError
     if action == "create":
-        code, name = data["code"], data["name"]
-        if not isinstance(code, str) or not isinstance(name, str):
-            raise ValueError
-        code, name = code.strip(), name.strip()
-        if not (1 <= len(code) <= 32 and 1 <= len(name) <= 100):
-            raise ValueError
-        pid = db.execute("INSERT INTO product(customer_id,code,name) VALUES(?,?,?)",
-                         (owner[0], code, name)).lastrowid
+        pid = create_product(db, data, owner[0])
     if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=? AND customer_id=?", (pid, owner[0])).fetchone():
@@ -567,7 +601,7 @@ class App(BaseHTTPRequestHandler):
         self.record_action(True)
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size"):
+        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -576,7 +610,11 @@ class App(BaseHTTPRequestHandler):
                 db.execute("PRAGMA foreign_keys=ON")
                 if not isinstance(data, dict):
                     raise ValueError
-                if self.path == "/kits":
+                if self.path == "/products":
+                    created = create_product(db, data, data["customer_id"])
+                elif self.path == "/product-specs":
+                    update_specs(db, data)
+                elif self.path == "/kits":
                     created = save_kit(db, data)
                 elif self.path == "/product-size":
                     save_size(db, data)
