@@ -47,14 +47,18 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 #pricing{min-width:0}
 #pricing input{font:inherit;width:140px;padding:10px;border:1px solid #bbc9db;border-radius:8px;text-align:right}
 #pricing td:nth-child(n+3),#pricing th:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
-#pricing .sum{text-align:right;font-size:20px;color:#2357cb;font-weight:bold;padding:22px 10px}
+.sum{text-align:right;font-size:20px;color:#2357cb;font-weight:bold;padding:22px 10px}
 @media(max-width:950px){nav small{display:none}nav{gap:14px}nav strong{margin:0}}
 @media(max-width:640px){nav{gap:0;font-size:12px}}
+#due{padding:10px;border:1px solid #bbc9db;border-radius:8px;font:inherit}
+.orderLines :is(td,th):nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+button:disabled{background:#8897b3;cursor:default}
+@media(max-width:1050px){nav small{display:none}}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
-let estimates=[],rows=[],products=[],quoteItems=[],customers=[]
+let orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -131,6 +135,11 @@ async function load(){
   quoteItems=catalog.items
   customers=catalog.customers
   estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id)}))
+  orders=catalog.orders.map(o=>{
+    const estimate=estimates.find(e=>e.id===o.estimate_id)
+    return {...o,estimate,request:rows.find(r=>r.qid===estimate.quote_id),
+      lines:catalog.order_items.filter(i=>i.order_id===o.id)}
+  })
   render()
 }
 function quoteTable(list){
@@ -230,6 +239,76 @@ async function issueEstimate(qid,button){
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
   finally{button.disabled=false}
 }
+const orderNo=o=>'SO-'+String(o.id).padStart(4,'0')
+const orderTotal=o=>won(o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+function orderPanel(e){
+  const order=orders.find(o=>o.estimate_id===e.id)
+  if(order)return `<footer><b>수주 등록 완료</b>납기　${order.due_date}
+    <a href="#orders/${order.id}">${orderNo(order)} 수주 보기 →</a></footer>`
+  return `<form id="registerOrder"><footer>
+    <label for="due"><b>납기</b></label><input type="date" id="due" required max="9999-12-31">
+    <small role="status"></small><button>수주 등록</button>
+  </footer></form>`
+}
+function bindOrder(e,inputs){
+  const form=document.querySelector('#registerOrder')
+  if(!form)return
+  const status=form.querySelector('small')
+  const button=form.querySelector('button')
+  function checkPrices(){
+    const dirty=inputs.some((input,index)=>input.value!==String(e.lines[index].price??''))
+    status.textContent=dirty?'변경된 단가를 먼저 저장해 주세요.':
+      e.lines.some(i=>i.price===null)?'모든 단가를 입력하고 저장해 주세요.':''
+    button.disabled=!!status.textContent
+  }
+  checkPrices()
+  document.querySelector('#pricing').addEventListener('input',checkPrices)
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    button.disabled=true
+    const prices=Object.fromEntries(e.lines.map(i=>[i.id,i.price]))
+    const due_date=form.querySelector('input').value
+    try{
+      const result=await fetch('/orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices})})
+      if(result.status===409){await load();return}
+      if(!result.ok)throw Error()
+      await load()
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+    }catch{
+      status.textContent='새로고침 후 수주 등록 여부와 견적서 단가를 확인해 주세요.'
+      button.disabled=false
+    }
+  }
+  return checkPrices
+}
+function renderOrders(id){
+  if(!id){
+    app.innerHTML=`<h1>수주 목록 <span>${orders.length}</span></h1><section>
+      <table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목 수</th><th>수주 금액</th><th>등록일</th></tr>
+      ${orders.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
+        <td>${customerLink(o.request.customer_id,o.request.customer)}</td>
+        <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a></td>
+        <td><b>${o.due_date}</b></td><td>${o.lines.length}개</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table>
+      ${orders.length?'':'<center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center>'}</section>`
+    return
+  }
+  const o=orders.find(o=>o.id===Number(id))
+  if(!o){location.hash='orders';return}
+  const m=o.request
+  app.innerHTML=`<h1>수주 상세</h1><section class="detail">
+    <a href="#orders">← 수주 목록</a>
+    <h2>${orderNo(o)}　${customerLink(m.customer_id,m.customer)}</h2>
+    <footer><b>납기　${o.due_date}</b>
+      <a href="#estimates/${o.estimate_id}">견적서 ${estimateNo(o.estimate)} ↗</a>
+      <a href="#quotes/${m.qid}">견적요청 ${number(m)} ↗</a><small>등록　${o.created}</small></footer>
+    <div class="itemTable"><table class="orderLines">
+      <tr><th>제품 코드</th><th>제품명</th><th>수량</th><th>단가</th><th>금액</th></tr>
+      ${o.lines.map(i=>`<tr><td><a href="#products/${i.product_id}">${safe(i.code)}</a></td>
+        <td>${safe(i.name)}</td><td>${i.quantity.toLocaleString('ko-KR')}</td>
+        <td>${won(i.price)}</td><td>${won(amount(i,i.price))}</td></tr>`).join('')}
+    </table></div>
+    <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
+}
 function renderEstimates(id){
   if(!id){
     app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><section>
@@ -258,10 +337,11 @@ function renderEstimates(id){
         <td class="amount"></td></tr>`).join('')}</table></div>
       <div class="sum" aria-live="polite"></div>
       <footer><small role="status"></small><button>견적서 저장</button></footer>
-    </form></section>`
+    </form>${orderPanel(e)}</section>`
   const form=document.querySelector('#pricing')
   const status=form.querySelector('small')
   const inputs=[...form.querySelectorAll('input')]
+  const refreshOrder=bindOrder(e,inputs)
   function calculate(){
     let total=0n,missing=0
     inputs.forEach((input,index)=>{
@@ -286,6 +366,7 @@ function renderEstimates(id){
       const result=await fetch('/prices',{method:'POST',body:JSON.stringify({estimate:e.id,prices})})
       if(!result.ok)throw Error()
       e.lines.forEach(i=>i.price=prices[i.id])
+      refreshOrder?.()
       status.textContent='저장했습니다.'
     }catch{status.textContent='저장하지 못했습니다. 다시 시도해 주세요.'}
     finally{controls.forEach(c=>c.disabled=false)}
@@ -293,7 +374,7 @@ function renderEstimates(id){
 }
 function render(){
   const [page,id]=location.hash.slice(1).split('/')
-  const inbox=!['quotes','products','customers','estimates'].includes(page)
+  const inbox=!['quotes','products','customers','estimates','orders'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   mail.className=inbox?'on':''
@@ -301,6 +382,8 @@ function render(){
   catalogNav.className=page==='products'?'on':''
   customerNav.className=page==='customers'?'on':''
   estimateNav.className=page==='estimates'?'on':''
+  orderNav.className=page==='orders'?'on':''
+  if(page==='orders')return renderOrders(id)
   if(page==='estimates')return renderEstimates(id)
   if(page==='customers')return renderCustomers(id,list)
   if(page==='products')return renderCatalog(id,list)

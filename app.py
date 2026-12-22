@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import date
 import json
 import sqlite3
 from pathlib import Path
@@ -52,6 +53,21 @@ CREATE TABLE IF NOT EXISTS estimate_item(
     quantity INTEGER NOT NULL CHECK(quantity>0),
     price INTEGER CHECK(price BETWEEN 0 AND 9007199254740991),
     UNIQUE(estimate_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS sales_order(
+    id INTEGER PRIMARY KEY,
+    estimate_id INTEGER UNIQUE NOT NULL REFERENCES estimate(id),
+    due_date TEXT NOT NULL,
+    created TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS sales_order_item(
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES sales_order(id),
+    product_id INTEGER NOT NULL REFERENCES product(id),
+    code TEXT NOT NULL, name TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity>0),
+    price INTEGER NOT NULL CHECK(price>=0),
+    UNIQUE(order_id,product_id)
 );
 CREATE TABLE IF NOT EXISTS quote_item(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,11 +230,30 @@ def save_prices(db, data):
         db.execute("UPDATE estimate_item SET price=? WHERE id=? AND estimate_id=?", (price, item, eid))
 
 
+def register_order(db, data):
+    eid, due = data["estimate"], data["due_date"]
+    if type(eid) is not int or date.fromisoformat(due).isoformat() != due:
+        raise ValueError
+    oid = db.execute("INSERT INTO sales_order(estimate_id,due_date) VALUES(?,?)",
+                     (eid, due)).lastrowid
+    # 화면을 연 뒤 다른 탭에서 단가가 바뀐 경우 재확인한다.
+    prices = {str(i): price for i, price in db.execute(
+        "SELECT id,price FROM estimate_item WHERE estimate_id=?", (eid,))}
+    if not prices or None in prices.values() or prices != data["prices"]:
+        raise ValueError
+    db.execute("""
+        INSERT INTO sales_order_item(order_id,product_id,code,name,quantity,price)
+        SELECT ?,product_id,code,name,quantity,price FROM estimate_item
+        WHERE estimate_id=? ORDER BY id
+    """, (oid, eid))
+    return oid
+
+
 class App(BaseHTTPRequestHandler):
     timeout = 15
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices"):
+        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders"):
             return self.send_error(404)
         try:
             created = None
@@ -227,7 +262,9 @@ class App(BaseHTTPRequestHandler):
                 db.execute("PRAGMA foreign_keys=ON")
                 if not isinstance(data, dict):
                     raise ValueError
-                if self.path == "/estimates":
+                if self.path == "/orders":
+                    created = register_order(db, data)
+                elif self.path == "/estimates":
                     created = create_estimate(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
@@ -237,12 +274,12 @@ class App(BaseHTTPRequestHandler):
                     db.execute("INSERT INTO quote(mid,customer_id) VALUES(?,(SELECT id FROM customer WHERE name=?)) ON CONFLICT(mid) DO NOTHING",
                            (data["id"], data["customer"]))
         except sqlite3.IntegrityError as error:
-            return self.send_error(409 if "product.code" in str(error) else 400)
+            return self.send_error(409 if "product.code" in str(error) or "sales_order.estimate_id" in str(error) else 400)
         except (KeyError, ValueError, TypeError, sqlite3.Error, OverflowError):
             return self.send_error(400)
         if created is not None:
             self.send_response(201)
-            self.send_header("Location", f"/#estimates/{created}")
+            self.send_header("Location", f"/#{self.path[1:]}/{created}")
         else:
             self.send_response(204)
         self.end_headers()
@@ -256,7 +293,9 @@ class App(BaseHTTPRequestHandler):
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
                 estimates = list(map(dict, db.execute("SELECT * FROM estimate ORDER BY id DESC")))
                 lines = list(map(dict, db.execute("SELECT * FROM estimate_item ORDER BY id")))
-                body = json.dumps({"products": products, "items": items, "customers": customers,
+                orders = list(map(dict, db.execute("SELECT * FROM sales_order ORDER BY id DESC")))
+                order_items = list(map(dict, db.execute("SELECT * FROM sales_order_item ORDER BY id")))
+                body = json.dumps({"orders": orders, "order_items": order_items, "products": products, "items": items, "customers": customers,
                                    "estimates": estimates, "lines": lines}).encode()
             mime = "application/json"
         elif self.path == "/data":
