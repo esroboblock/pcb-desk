@@ -158,6 +158,61 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 2:
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("제품 고객사 이전 중 참조 오류가 발생했습니다.")
         db.execute("PRAGMA user_version=2")
+def single_kit(db, pid):
+    kit = db.execute("""
+        INSERT INTO kit(customer_id,name,cols,rows,width,height)
+        SELECT customer_id,name,1,1,width,height FROM product WHERE id=?
+    """, (pid,)).lastrowid
+    db.execute("""INSERT INTO kit_product(customer_id,kit_id,product_id,quantity)
+                  SELECT customer_id,?,id,1 FROM product WHERE id=?""", (kit, pid))
+    return kit
+
+
+def kit_snapshot(db, kid):
+    name, cols, rows = db.execute("SELECT name,cols,rows FROM kit WHERE id=?", (kid,)).fetchone()
+    parts = db.execute("""SELECT p.name,p.code,i.quantity FROM kit_product i
+                          JOIN product p ON p.id=i.product_id WHERE i.kit_id=? ORDER BY i.rowid""",
+                       (kid,)).fetchall()
+    if not name:
+        name = parts[0][0] + (f" 외 {len(parts)-1}종" if len(parts)>1 else "")
+    composition = ", ".join(f"{code} × {qty}" for _, code, qty in parts)
+    return f"K-{kid:04}", name, f"{cols}×{rows} · {composition}"
+
+
+def migrate_items(db):
+    # 기존 제품 한 개를 1×1 키트 한 개로 치환해 과거 수량·단가를 보존한다.
+    mapping = {pid: single_kit(db, pid) for pid, in db.execute("SELECT id FROM product ORDER BY id").fetchall()}
+    for table, parent, fk in (("quote_item", "quote", "quote_id"),
+                              ("estimate_item", "estimate", "estimate_id"),
+                              ("sales_order_item", "sales_order", "order_id")):
+        db.execute(f"ALTER TABLE {table} RENAME TO previous_item")
+        fields = ""
+        if table != "quote_item":
+            required = "NOT NULL" if table == "sales_order_item" else ""
+            fields = f"code TEXT NOT NULL, name TEXT NOT NULL, composition TEXT NOT NULL, price INTEGER {required} CHECK(price>=0),"
+        db.execute(f"""CREATE TABLE {table}(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            {fk} INTEGER NOT NULL REFERENCES {parent}(id),
+            kit_id INTEGER NOT NULL REFERENCES kit(id),
+            quantity INTEGER NOT NULL CHECK(typeof(quantity)='integer' AND quantity>0),
+            {fields} UNIQUE({fk},kit_id))""")
+        for pid, kid in mapping.items():
+            if table == "quote_item":
+                db.execute("""INSERT INTO quote_item(id,quote_id,kit_id,quantity)
+                              SELECT id,quote_id,?,quantity FROM previous_item WHERE product_id=?""", (kid,pid))
+            else:
+                code, _, composition = kit_snapshot(db, kid)
+                db.execute(f"""INSERT INTO {table}(id,{fk},kit_id,quantity,code,name,composition,price)
+                               SELECT id,{fk},?,quantity,?,name,?,price FROM previous_item WHERE product_id=?""",
+                           (kid,code,composition,pid))
+        if db.execute(f"SELECT count(*) FROM {table}").fetchone() != db.execute("SELECT count(*) FROM previous_item").fetchone():
+            raise RuntimeError("키트 이전 중 아이템 수가 일치하지 않습니다.")
+        db.execute("DROP TABLE previous_item")
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise RuntimeError("키트 이전 중 참조 오류가 발생했습니다.")
+    db.execute("PRAGMA user_version=3")
+
+
 db.execute("PRAGMA foreign_keys=ON")
 with db:
     db.execute("BEGIN IMMEDIATE")
@@ -167,7 +222,8 @@ with db:
                       CHECK((width IS NULL AND height IS NULL) OR
                             (width IS NOT NULL AND height IS NOT NULL AND height>0 AND width>=height))""")
     old_kit = {r[1] for r in db.execute("PRAGMA table_info(kit)")}
-    migrate = old_kit and "customer_id" not in old_kit
+    upgrade = db.execute("PRAGMA user_version").fetchone()[0] < 3
+    migrate = old_kit and upgrade
     if migrate:
         db.execute("ALTER TABLE kit RENAME TO old_kit")
         db.execute("ALTER TABLE kit_product RENAME TO old_kit_product")
@@ -176,8 +232,10 @@ with db:
         customer_id INTEGER NOT NULL REFERENCES customer(id),
         id INTEGER PRIMARY KEY, name TEXT NOT NULL,
         cols INTEGER NOT NULL CHECK(cols>0), rows INTEGER NOT NULL CHECK(rows>0),
-        width REAL NOT NULL, height REAL NOT NULL CHECK(width>=height AND height>0),
-        UNIQUE(id,customer_id), CHECK(cols*rows>=2))""")
+        width REAL, height REAL,
+        CHECK((width IS NULL AND height IS NULL AND cols=1 AND rows=1) OR
+              (width IS NOT NULL AND height IS NOT NULL AND width>=height AND height>0)),
+        UNIQUE(id,customer_id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS kit_product(
         customer_id INTEGER NOT NULL, kit_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
         quantity INTEGER NOT NULL CHECK(quantity>0),
@@ -195,6 +253,8 @@ with db:
                       FROM old_kit_product i JOIN kit k ON k.id=i.kit_id ORDER BY i.rowid""")
         db.execute("DROP TABLE old_kit_product")
         db.execute("DROP TABLE old_kit")
+    if upgrade:
+        migrate_items(db)
 db.close()
 
 
@@ -216,7 +276,7 @@ def save_size(db, data):
 def save_kit(db, data):
     w, h = dimensions(data)
     cols, rows = data["cols"], data["rows"]
-    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 2 <= cols*rows <= 9007199254740991:
+    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 1 <= cols*rows <= 9007199254740991:
         raise ValueError
     items = data["items"]
     if not isinstance(items, list) or not items:
@@ -250,7 +310,7 @@ def save_kit(db, data):
 
 def update_item(db, data):
     qid = data["quote"]
-    pid = data.get("product")
+    kid = data.get("kit")
     if type(qid) is not int:
         raise ValueError
     action = data["action"]
@@ -280,11 +340,12 @@ def update_item(db, data):
             raise ValueError
         pid = db.execute("INSERT INTO product(customer_id,code,name) VALUES(?,?,?)",
                          (owner[0], code, name)).lastrowid
-    if type(pid) is not int or action not in ("add", "create"):
+        kid = single_kit(db, pid)
+    if type(kid) is not int or action not in ("add", "create"):
         raise ValueError
-    if not db.execute("SELECT 1 FROM product WHERE id=? AND customer_id=?", (pid, owner[0])).fetchone():
+    if not db.execute("SELECT 1 FROM kit WHERE id=? AND customer_id=?", (kid, owner[0])).fetchone():
         raise ValueError
-    db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,?,?)", (qid, pid, qty))
+    db.execute("INSERT INTO quote_item(quote_id,kit_id,quantity) VALUES(?,?,?)", (qid, kid, qty))
 
 
 def create_estimate(db, data):
@@ -292,14 +353,12 @@ def create_estimate(db, data):
     if type(qid) is not int:
         raise ValueError
     eid = db.execute("INSERT INTO estimate(quote_id) VALUES(?)", (qid,)).lastrowid
-    copied = db.execute("""
-        INSERT INTO estimate_item(estimate_id,product_id,code,name,quantity)
-        SELECT ?,p.id,p.code,p.name,i.quantity
-        FROM quote_item i JOIN product p ON p.id=i.product_id
-        WHERE i.quote_id=? ORDER BY i.id
-    """, (eid, qid))
-    if not copied.rowcount:
+    items = db.execute("SELECT kit_id,quantity FROM quote_item WHERE quote_id=? ORDER BY id", (qid,)).fetchall()
+    if not items:
         raise ValueError
+    for kid, qty in items:
+        db.execute("""INSERT INTO estimate_item(estimate_id,kit_id,quantity,code,name,composition)
+                      VALUES(?,?,?,?,?,?)""", (eid,kid,qty,*kit_snapshot(db,kid)))
     return eid
 
 
@@ -329,8 +388,8 @@ def register_order(db, data):
     if not prices or None in prices.values() or prices != data["prices"]:
         raise ValueError
     db.execute("""
-        INSERT INTO sales_order_item(order_id,product_id,code,name,quantity,price)
-        SELECT ?,product_id,code,name,quantity,price FROM estimate_item
+        INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
+        SELECT ?,kit_id,code,name,composition,quantity,price FROM estimate_item
         WHERE estimate_id=? ORDER BY id
     """, (oid, eid))
     return oid
