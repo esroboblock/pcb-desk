@@ -54,11 +54,21 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 .orderLines :is(td,th):nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
 button:disabled{background:#8897b3;cursor:default}
 @media(max-width:1050px){nav small{display:none}}
+.measure{display:grid;gap:18px;min-width:0}
+.fields{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.fields label{display:grid;gap:8px;flex:1;min-width:120px}
+.measure input{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%;min-width:0}
+.measure footer input{flex:1;min-width:150px}
+.measure select{max-width:100%;min-width:0}
+#composition .fields{margin-top:12px;align-items:center}
+#composition input{width:95px}
+#composition button{background:#edf2fa;color:#324361}
+@media(max-width:820px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}nav span{display:none}}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
 <script>
-let orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
+let kits=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -132,6 +142,7 @@ async function load(){
   const [mails,catalog]=await Promise.all(['/data','/products'].map(async url=>(await fetch(url)).json()))
   rows=mails
   products=catalog.products
+  kits=catalog.kits
   quoteItems=catalog.items
   customers=catalog.customers
   estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id)}))
@@ -152,13 +163,117 @@ function ownerLink(p){
 function productTable(items,list){
   const related=p=>list.filter(r=>quoteItems.some(l=>l.product_id===p.id && l.quote_id===r.qid))
   return `<table class="catalog">
-        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>연결 견적요청</th></tr>
+        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>제품 크기</th><th>연결 견적요청</th></tr>
         ${items.map(p=>`<tr>
           <td><a href="#products/${p.id}">${safe(p.code)}</a></td>
           <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
-          <td>${ownerLink(p)}</td><td>${related(p).length}건</td>
+          <td>${ownerLink(p)}</td><td>${sizeText(p)}</td><td>${related(p).length}건</td>
         </tr>`).join('')}
       </table>`
+}
+const sizeText=p=>p.width?`${p.width} × ${p.height} mm`:'미입력'
+const getProduct=id=>products.find(p=>p.id===Number(id))
+const productLabel=p=>safe(customers.find(c=>c.id===p.customer_id).name+' · '+p.code+' · '+p.name)
+const kitNo=k=>'K-'+String(k.id).padStart(4,'0')
+const kitName=k=>safe(k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':''))
+function sizeFields(p){
+  return `<label>가로 (mm)<input type="number" name="width" min="0" step="any" required value="${p.width??''}"></label>
+    <label>세로 (mm)<input type="number" name="height" min="0" step="any" required value="${p.height??''}"></label>`
+}
+function kitTable(list){
+  return `<section><table><tr><th>키트 번호</th><th>키트명</th><th>가로 × 세로</th><th>크기</th></tr>
+    ${list.map(k=>`<tr><td><a href="#kits/${k.id}">${kitNo(k)}</a></td>
+      <td><a href="#kits/${k.id}">${kitName(k)}</a></td><td>${k.cols} × ${k.rows}개</td><td>${sizeText(k)}</td></tr>`).join('')}</table></section>`
+}
+async function saveDimensions(form,url,extra){
+  const fields=Object.fromEntries(new FormData(form))
+  const width=Number(fields.width),height=Number(fields.height)
+  if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
+  const button=form.querySelector('[type=submit]')
+  button.disabled=true
+  try{
+    const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height})})
+    if(!res.ok)return alert('입력한 크기와 수량을 확인해 주세요.')
+    const target=res.headers.get('Location')
+    await load()
+    if(target)location.hash=new URL(target,location.href).hash
+    else document.querySelector('#sizeStatus').textContent='저장했습니다.'
+  }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
+  finally{button.disabled=false}
+}
+function renderKits(id,mode){
+  if(!id){
+    app.innerHTML=`<h1>키트 목록 <span>${kits.length}</span></h1>
+      <footer>제품 상세에서 키트 만들기를 시작하세요.<a href="#products">제품 선택 →</a></footer>
+      ${kits.length?kitTable(kits):'<section class="empty">등록된 키트가 없습니다.</section>'}`
+    return
+  }
+  const k=kits.find(k=>k.id===Number(id))
+  const first=getProduct(id==='new'?mode:k?.items[0].product)
+  if(!first){location.hash='kits';return}
+  if(k&&mode!=='edit'){
+    app.innerHTML=`<h1>키트 상세</h1><section class="detail">
+      <a href="#kits">← 키트 목록</a><h2>${kitNo(k)}　${kitName(k)}</h2>
+      <footer><b>가로 ${k.cols}개 × 세로 ${k.rows}개</b>크기　${sizeText(k)}<a href="#kits/${k.id}/edit">수정</a></footer>
+      <table><tr><th>구성 제품</th><th>제품 크기</th><th>수량</th></tr>
+      ${k.items.map(i=>`<tr><td><a href="#products/${i.product}">${productLabel(getProduct(i.product))}</a></td>
+        <td>${sizeText(getProduct(i.product))}</td><td>${i.quantity}개</td></tr>`).join('')}</table></section>`
+    return
+  }
+  const extra=k?k.items.slice(1).map(i=>({...i})):[]
+  app.innerHTML=`<h1>키트 ${k?'수정':'만들기'}</h1><section class="detail">
+    <a href="${k?'#kits/'+k.id:'#products/'+first.id}">← 돌아가기</a>
+    <h2>${productLabel(first)}</h2>
+    <form class="measure" id="kitForm">
+      <div class="fields">
+        <label>가로 개수<input type="number" name="cols" min="1" required value="${k?.cols??2}"></label>
+        <label>세로 개수<input type="number" name="rows" min="1" required value="${k?.rows??1}"></label>
+        ${sizeFields(k||{})}
+      </div>
+      <small>키트 크기를 직접 입력하세요. 세로가 더 길면 저장할 때 가로와 세로의 크기와 개수를 함께 맞바꿉니다.</small>
+      <div id="composition"></div>
+      <div class="fields"><select aria-label="추가 제품"></select><button type="button">제품 추가</button></div>
+      <footer><input aria-label="키트명" name="name" maxlength="100" placeholder="키트명 (선택)"><button type="submit">키트 저장</button></footer>
+    </form></section>`
+  const form=document.querySelector('#kitForm')
+  const input=n=>form.elements.namedItem(n)
+  input('name').value=k?.name||''
+  const select=form.querySelector('select')
+  const add=form.querySelector('button[type=button]')
+  const area=form.querySelector('#composition')
+  const counts=()=>({cols:Number(input('cols').value),rows:Number(input('rows').value)})
+  function remaining(){
+    const {cols,rows}=counts()
+    const left=cols*rows-extra.reduce((s,i)=>s+i.quantity,0)
+    area.querySelector('b').textContent=cols*rows<2?'최소 2개가 필요합니다.':left>0?first.code+' × '+left+'개':'첫 제품 수량을 1개 이상 남겨 주세요.'
+    form.querySelector('[type=submit]').disabled=left<1||cols*rows<2
+    return left
+  }
+  function paint(){
+    const choices=products.filter(p=>p!==first&&!extra.some(i=>i.product===p.id))
+    select.innerHTML='<option value="">다른 제품 선택 (혼합 키트)</option>'+choices.map(p=>`<option value="${p.id}">${productLabel(p)}</option>`).join('')
+    add.disabled=!choices.length
+    area.innerHTML='<b></b>'+extra.map((i,n)=>`<div class="fields">${productLabel(getProduct(i.product))}
+      <input aria-label="추가 제품 ${n+1} 수량" type="number" min="1" required value="${i.quantity}" data-index="${n}">
+      <button type="button" data-index="${n}">제외</button></div>`).join('')
+    remaining()
+  }
+  add.onclick=()=>{
+    if(!select.value)return select.focus()
+    extra.push({product:Number(select.value),quantity:1})
+    paint()
+  }
+  area.onclick=e=>{if(e.target.tagName==='BUTTON'){extra.splice(Number(e.target.dataset.index),1);paint()}}
+  form.oninput=e=>{
+    if(e.target.dataset.index!==undefined)extra[Number(e.target.dataset.index)].quantity=Number(e.target.value)
+    remaining()
+  }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    const items=[{product:first.id,quantity:remaining()},...extra]
+    saveDimensions(form,'/kits',{id:k?.id,name:input('name').value,...counts(),items})
+  }
+  paint()
 }
 function renderCatalog(id,list){
   if(!id){
@@ -168,15 +283,23 @@ function renderCatalog(id,list){
   }
   const p=products.find(p=>p.id===Number(id))
   if(!p){location.hash='products';return}
+  const relatedKits=kits.filter(k=>k.items.some(i=>i.product===p.id))
   const requests=list.filter(r=>connected(r.qid).includes(p))
   app.innerHTML=`<h1>제품 상세</h1>
     <section class="detail">
       <a href="#products">← 제품 목록</a>
-      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><b>고객사　${ownerLink(p)}</b>
+      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b><a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a></footer>
+      <form id="productSize" class="measure"><div class="fields">${sizeFields(p)}<button type="submit">제품 크기 저장</button></div>
+      <small>긴 변을 가로로 저장합니다. <b id="sizeStatus"></b></small></form>
     </section>
+    ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
     <h3>연결된 견적요청 <span>${requests.length}</span></h3>
     <section>${requests.length?quoteTable(requests):
       '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
+  document.querySelector('#productSize').onsubmit=event=>{
+    event.preventDefault()
+    saveDimensions(event.target,'/product-size',{product:p.id})
+  }
 }
 function customerLink(id,name){
   return `<a href="#customers/${id}">${safe(name)}</a>`
@@ -373,8 +496,8 @@ function renderEstimates(id){
   }
 }
 function render(){
-  const [page,id]=location.hash.slice(1).split('/')
-  const inbox=!['quotes','products','customers','estimates','orders'].includes(page)
+  const [page,id,mode]=location.hash.slice(1).split('/')
+  const inbox=!['quotes','products','customers','estimates','orders','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   mail.className=inbox?'on':''
@@ -383,6 +506,8 @@ function render(){
   customerNav.className=page==='customers'?'on':''
   estimateNav.className=page==='estimates'?'on':''
   orderNav.className=page==='orders'?'on':''
+  kitNav.className=page==='kits'?'on':''
+  if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
   if(page==='estimates')return renderEstimates(id)
   if(page==='customers')return renderCustomers(id,list)

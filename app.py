@@ -158,7 +158,72 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 2:
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("제품 고객사 이전 중 참조 오류가 발생했습니다.")
         db.execute("PRAGMA user_version=2")
+db.execute("PRAGMA foreign_keys=ON")
+with db:
+    db.execute("BEGIN IMMEDIATE")
+    if "width" not in {r[1] for r in db.execute("PRAGMA table_info(product)")}:
+        db.execute("ALTER TABLE product ADD COLUMN width REAL CHECK(width>0)")
+        db.execute("""ALTER TABLE product ADD COLUMN height REAL
+                      CHECK((width IS NULL AND height IS NULL) OR
+                            (width IS NOT NULL AND height IS NOT NULL AND height>0 AND width>=height))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS kit(
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+        cols INTEGER NOT NULL CHECK(cols>0), rows INTEGER NOT NULL CHECK(rows>0),
+        width REAL NOT NULL, height REAL NOT NULL CHECK(width>=height AND height>0),
+        CHECK(cols*rows>=2))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS kit_product(
+        kit_id INTEGER NOT NULL REFERENCES kit(id) ON DELETE CASCADE,
+        quantity INTEGER NOT NULL CHECK(quantity>0),
+        product_id INTEGER NOT NULL REFERENCES product(id),
+        PRIMARY KEY(kit_id,product_id))""")
 db.close()
+
+
+def dimensions(data):
+    w, h = data["width"], data["height"]
+    if any(type(v) not in (float, int) or not 0 < v < float("inf") for v in (w, h)):
+        raise ValueError
+    return w, h
+
+
+def save_size(db, data):
+    w, h = dimensions(data)
+    if type(data["product"]) is not int or not db.execute(
+            "UPDATE product SET width=?,height=? WHERE id=?",
+            (max(w,h), min(w,h), data["product"])).rowcount:
+        raise ValueError
+
+
+def save_kit(db, data):
+    w, h = dimensions(data)
+    cols, rows = data["cols"], data["rows"]
+    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 2 <= cols*rows <= 9007199254740991:
+        raise ValueError
+    items = data["items"]
+    if not isinstance(items, list) or not items:
+        raise ValueError
+    if any(not isinstance(i, dict) or type(i["product"]) is not int or
+           type(i["quantity"]) is not int or i["quantity"] <= 0 for i in items):
+        raise ValueError
+    if sum(i["quantity"] for i in items) != cols*rows:
+        raise ValueError
+    name = data.get("name", "")
+    if not isinstance(name, str) or len(name.strip()) > 100:
+        raise ValueError
+    if w < h:
+        cols, rows, w, h = rows, cols, h, w
+    values = (name.strip(), cols, rows, w, h)
+    kid = data.get("id")
+    if kid is None:
+        kid = db.execute("INSERT INTO kit(name,cols,rows,width,height) VALUES(?,?,?,?,?)", values).lastrowid
+    else:
+        if type(kid) is not int or not db.execute(
+                "UPDATE kit SET name=?,cols=?,rows=?,width=?,height=? WHERE id=?", (*values,kid)).rowcount:
+            raise ValueError
+        db.execute("DELETE FROM kit_product WHERE kit_id=?", (kid,))
+    db.executemany("INSERT INTO kit_product(kit_id,product_id,quantity) VALUES(?,?,?)",
+                   ((kid, i["product"], i["quantity"]) for i in items))
+    return kid
 
 
 def update_item(db, data):
@@ -253,7 +318,7 @@ class App(BaseHTTPRequestHandler):
     timeout = 15
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders"):
+        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size"):
             return self.send_error(404)
         try:
             created = None
@@ -262,7 +327,11 @@ class App(BaseHTTPRequestHandler):
                 db.execute("PRAGMA foreign_keys=ON")
                 if not isinstance(data, dict):
                     raise ValueError
-                if self.path == "/orders":
+                if self.path == "/kits":
+                    created = save_kit(db, data)
+                elif self.path == "/product-size":
+                    save_size(db, data)
+                elif self.path == "/orders":
                     created = register_order(db, data)
                 elif self.path == "/estimates":
                     created = create_estimate(db, data)
@@ -288,6 +357,7 @@ class App(BaseHTTPRequestHandler):
         if self.path == "/products":
             with closing(sqlite3.connect(root / "quotes.db")) as db:
                 db.row_factory = sqlite3.Row
+                db.execute("BEGIN")
                 products = list(map(dict, db.execute("SELECT * FROM product ORDER BY code,customer_id")))
                 items = list(map(dict, db.execute("SELECT * FROM quote_item ORDER BY id")))
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
@@ -295,7 +365,10 @@ class App(BaseHTTPRequestHandler):
                 lines = list(map(dict, db.execute("SELECT * FROM estimate_item ORDER BY id")))
                 orders = list(map(dict, db.execute("SELECT * FROM sales_order ORDER BY id DESC")))
                 order_items = list(map(dict, db.execute("SELECT * FROM sales_order_item ORDER BY id")))
-                body = json.dumps({"orders": orders, "order_items": order_items, "products": products, "items": items, "customers": customers,
+                kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
+                for kid, pid, qty in db.execute("SELECT kit_id,product_id,quantity FROM kit_product ORDER BY rowid"):
+                    kits[kid]["items"].append({"product": pid, "quantity": qty})
+                body = json.dumps({"kits": list(kits.values()), "orders": orders, "order_items": order_items, "products": products, "items": items, "customers": customers,
                                    "estimates": estimates, "lines": lines}).encode()
             mime = "application/json"
         elif self.path == "/data":
