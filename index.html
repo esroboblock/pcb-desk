@@ -127,11 +127,12 @@ function specFields(){
 }
 function readSpecs(form){
   const data=Object.fromEntries(new FormData(form))
-  for(const key of ['width','height','thickness','layers','quantity','customer_id']){
+  for(const key of ['width','height','thickness','layers','quantity','customer_id','cols','rows']){
     if(key in data)data[key]=data[key]===''?null:Number(data[key])
   }
   if((data.width===null)!==(data.height===null))throw Error('가로와 세로를 모두 입력해 주세요.')
   if(['width','height','thickness'].some(k=>data[k]!==null&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
+  if('cols' in data&&!Number.isSafeInteger(data.cols*data.rows))throw Error('키트 구성 수량을 확인해 주세요.')
   if(data.code!==undefined&&(!data.code.trim()||!data.name.trim()))throw Error('제품 코드와 제품명을 입력해 주세요.')
   return data
 }
@@ -157,7 +158,7 @@ async function submitProduct(form,url,extra){
         if(input)input.value=value
       }
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
-      if(message)message.textContent=extra.quote?'제품을 등록하고 요청에 추가했습니다.':'제품 사양을 저장했습니다.'
+      if(message)message.textContent=extra.quote?'제품과 키트를 등록하고 제품을 요청에 추가했습니다.':'제품 사양을 저장했습니다.'
     }
   }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
   finally{button.disabled=false}
@@ -174,11 +175,26 @@ function openProductDialog(customerId,quote){
       <label>제품명 (필수)<input name="name" maxlength="100" required></label>
     </div>
     ${specFields()}
+    <b>키트 배열</b>
+    <div class="fields">
+      <label>가로 개수<input type="number" name="cols" min="1" value="1" required></label>
+      <label>세로 개수<input type="number" name="rows" min="1" value="1" required></label>
+    </div>
+    <small id="kitPreview"></small>
     ${quote?'<label>요청 수량 (개)<input name="quantity" type="number" min="1" required></label>':''}
     <div role="status"></div>
     <div class="productActions"><button type="button">취소</button>
       <button type="submit">${quote?'등록 후 요청에 추가':'등록'}</button></div></form>`
   const form=dialog.querySelector('form')
+  function previewKit(){
+    const {cols,rows}=form.elements
+    const count=cols.valueAsNumber*rows.valueAsNumber
+    form.querySelector('#kitPreview').textContent=cols.validity.valid&&rows.validity.valid&&Number.isSafeInteger(count)
+      ?`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 하나를 함께 등록합니다. 키트 크기는 나중에 입력하세요.`
+      :'가로와 세로 개수를 1 이상의 정수로 입력하세요.'
+  }
+  form.oninput=previewKit
+  previewKit()
   form.querySelector('[type=button]').onclick=()=>dialog.close()
   form.onsubmit=event=>{
     event.preventDefault()

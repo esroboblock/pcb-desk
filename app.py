@@ -308,6 +308,28 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 6:
         db.execute("ALTER TABLE product ADD COLUMN layers INTEGER CHECK(typeof(layers)='null' OR (typeof(layers)='integer' AND layers>0))")
         db.execute("ALTER TABLE product ADD COLUMN thickness REAL CHECK(thickness>0)")
         db.execute("PRAGMA user_version=6")
+if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+    # 배열 크기와 관계없이 실측 전에는 키트 치수를 비워 둔다.
+    db.execute("PRAGMA foreign_keys=OFF")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("SELECT seq FROM sqlite_sequence WHERE name='kit'").fetchone()
+        db.execute("""CREATE TABLE kit_new(
+            customer_id INTEGER NOT NULL REFERENCES customer(id),
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            cols INTEGER NOT NULL CHECK(cols>0), rows INTEGER NOT NULL CHECK(rows>0),
+            width REAL, height REAL,
+            CHECK((width IS NULL AND height IS NULL) OR
+                  (width IS NOT NULL AND height IS NOT NULL AND width>=height AND height>0)),
+            UNIQUE(id,customer_id))""")
+        db.execute("INSERT INTO kit_new SELECT customer_id,id,name,cols,rows,width,height FROM kit")
+        db.execute("DROP TABLE kit")
+        db.execute("ALTER TABLE kit_new RENAME TO kit")
+        if previous:
+            db.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='kit'", previous)
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("키트 이전 후 연결된 데이터를 확인할 수 없습니다.")
+        db.execute("PRAGMA user_version=7")
 db.close()
 
 
@@ -340,9 +362,16 @@ def create_product(db, data, owner):
         raise ValueError
     if not (1 <= len(code.strip()) <= 32 and 1 <= len(name.strip()) <= 100):
         raise ValueError
-    return db.execute("""INSERT INTO product(customer_id,code,name,material,layers,thickness,width,height)
+    cols, rows = (data["cols"], data["rows"]) if "cols" in data or "rows" in data else (1, 1)
+    validate_grid(cols, rows)
+    pid = db.execute("""INSERT INTO product(customer_id,code,name,material,layers,thickness,width,height)
                          VALUES(?,?,?,?,?,?,?,?)""",
                       (owner,code.strip(),name.strip(),*product_specs(data))).lastrowid
+    kid = db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES(?,?,?,?)",
+                     (owner, name.strip(), cols, rows)).lastrowid
+    db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES(?,?,?,?)",
+               (owner, kid, pid, cols * rows))
+    return pid
 
 
 def update_specs(db, data):
@@ -360,11 +389,15 @@ def save_size(db, data):
         raise ValueError
 
 
+def validate_grid(cols, rows):
+    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 1 <= cols*rows <= 9007199254740991:
+        raise ValueError
+
+
 def save_kit(db, data):
     w, h = dimensions(data)
     cols, rows = data["cols"], data["rows"]
-    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 1 <= cols*rows <= 9007199254740991:
-        raise ValueError
+    validate_grid(cols, rows)
     items = data["items"]
     if not isinstance(items, list) or not items:
         raise ValueError
