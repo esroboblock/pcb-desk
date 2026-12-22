@@ -9,6 +9,7 @@ header,section{background:white;border:1px solid #dee5ef}nav,#app{width:min(1160
 nav,footer{display:flex;align-items:center;gap:16px}nav{height:68px;gap:32px}strong{font:800 23px Arial;color:#2357cb;margin-right:25px}
 nav small{margin-left:auto}a{color:#255acb;text-decoration:none;font-weight:bold}nav a{color:#63718a;padding:22px 0}.on{border-bottom:3px solid;color:#2357cb}
 h1{font-size:26px;margin:28px 0 20px}span,em{background:#e9f1ff;color:#2357cb;border-radius:20px;font:bold 14px Arial;padding:4px 9px;vertical-align:middle}
+@media(min-width:781px){main section:first-child{max-height:calc(100vh - 170px)}main{align-items:start}}
 main{display:grid;grid-template-columns:34% 1fr;gap:20px}section{border-radius:16px;overflow:auto}
 .item{display:block;padding:19px 22px;border-bottom:1px solid #edf0f5;color:inherit;font-weight:400}.item div{margin:7px 0}.item:hover,tr:hover{background:#f6f9ff}
 .active{background:#edf4ff;box-shadow:inset 4px 0 #306af3}time,small{display:block;color:#697990;font-size:13px}time{float:right}
@@ -187,11 +188,19 @@ function openProductDialog(customerId,quote){
       <button type="submit">${quote?'등록 후 요청에 추가':'등록'}</button></div></form>`
   const form=dialog.querySelector('form')
   function previewKit(){
-    const {cols,rows}=form.elements
+    const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
-    form.querySelector('#kitPreview').textContent=cols.validity.valid&&rows.validity.valid&&Number.isSafeInteger(count)
-      ?`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 하나를 함께 등록합니다. 키트 크기는 나중에 입력하세요.`
-      :'가로와 세로 개수를 1 이상의 정수로 입력하세요.'
+    const preview=form.querySelector('#kitPreview')
+    if(!cols.validity.valid||!rows.validity.valid||!Number.isSafeInteger(count)){
+      preview.textContent='가로와 세로 개수를 1 이상의 정수로 입력하세요.'
+      return
+    }
+    const x=width.valueAsNumber,y=height.valueAsNumber
+    const w=Math.max(x,y)*cols.valueAsNumber,h=Math.min(x,y)*rows.valueAsNumber
+    const label=`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 1개 · `
+    preview.textContent=label+(w>0&&h>0&&Number.isFinite(w+h)
+      ?`${Number(Math.max(w,h).toPrecision(15))} × ${Number(Math.min(w,h).toPrecision(15))} mm`+(w<h?' (긴 변을 가로로 배열도 회전)':'')
+      :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
   }
   form.oninput=previewKit
   previewKit()
@@ -311,10 +320,11 @@ function kitDiagram(k){
   const dense=cw<3||ch<3||k.cols*k.rows>2000
   if(!dense)k.items.forEach((item,n)=>{
     const p=getProduct(item.product)
-    const fit=p.width?Math.min(1,cw/(p.width*scale),ch/(p.height*scale)):1
+    const [width,height]=cw<ch?[p.height,p.width]:[p.width,p.height]
+    const fit=width?Math.min(1,cw/(width*scale),ch/(height*scale)):1
     if(fit<0.999999)scaled=true
-    const pw=p.width?p.width*scale*fit:cw*.9
-    const ph=p.height?p.height*scale*fit:ch*.9
+    const pw=width?width*scale*fit:cw*.9
+    const ph=height?height*scale*fit:ch*.9
     for(let j=0;j<item.quantity;j++,pos++){
       const x=(pos%k.cols+.5)*cw,y=(Math.floor(pos/k.cols)+.5)*ch
       content+=`<rect x="${x-pw/2}" y="${y-ph/2}" width="${pw}" height="${ph}"

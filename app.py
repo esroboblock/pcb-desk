@@ -1,5 +1,6 @@
 from contextlib import closing
 from datetime import date
+from decimal import Decimal
 import json
 import sqlite3
 from pathlib import Path
@@ -330,6 +331,41 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 7:
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("키트 이전 후 연결된 데이터를 확인할 수 없습니다.")
         db.execute("PRAGMA user_version=7")
+# 기존 메일은 보존하고 제품 사양이 포함된 데모 메일을 한 번만 추가한다.
+with db:
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 8:
+        inquiries = [
+            ("최민준", "유진산업", "LED 조명 기판 600개 제작 문의", "11:32",
+             "방열용 기판입니다. 제작 기간도 함께 알려 주세요.",
+             [("YJ-LED12 · LED 조명 기판", "알루미늄 PCB · 1층 · 두께 1.5 mm", "120 × 20 mm", "1 × 6", "600개")]),
+            ("정유진", "모아로보틱스", "로봇 관절용 엔코더 보드 시제품 견적", "11:48",
+             "조립 전 동작 검증용 소량 주문입니다. 빠른 출고가 가능한지 궁금합니다.",
+             [("MR-ENC02 · 엔코더 보드", "FR-4 · 4층 · 두께 0.8 mm", "32.5 × 28 mm", "3 × 4", "50개")]),
+            ("박현우", "다온시스템", "산업용 게이트웨이 메인 보드 단가 요청", "13:05",
+             "개별 기판으로 납품해 주세요. 초도 물량 기준으로 부탁드립니다.",
+             [("DS-GW10 · 게이트웨이 메인 보드", "FR-4 · 8층 · 두께 1.6 mm", "160 × 105 mm", "1 × 1", "35개")]),
+            ("이수민", "세림테크", "압력 센서와 신호 변환 보드 2종 견적", "13:27",
+             "두 품목은 별도 배열로 제작하고 견적서는 한 장으로 부탁드립니다.",
+             [("SR-PS01 · 압력 센서 보드", "FR-4 · 4층 · 두께 1.0 mm", "45 × 25 mm", "4 × 3", "360개"),
+              ("SR-AD03 · 신호 변환 보드", "FR-4 · 2층 · 두께 1.6 mm", "65 × 40 mm", "2 × 2", "120개")]),
+            ("정유진", "모아로보틱스", "그리퍼용 연성 회로 기판 제작 문의", "14:10",
+             "아래 배열 기준으로 견적 부탁드립니다. 수량은 낱개 기준입니다.",
+             [("MR-FPC07 · 그리퍼 연결 기판", "폴리이미드 · 2층 · 두께 0.2 mm", "85.2 × 12.5 mm", "2 × 8", "320개")]),
+            ("김지훈", "한빛전자", "모터 제어 보드 120개와 전원 보드 45개 견적 요청", "14:35",
+             "아래 두 품목의 견적과 납기를 부탁드립니다. 배열 단위로 수량을 올려도 됩니다.",
+             [("HB-MC04 · 모터 제어 보드", "FR-4 · 4층 · 두께 1.6 mm", "100 × 80 mm", "3 × 2", "120개"),
+              ("HB-PW02 · 전원 보드", "FR-4 · 2층 · 두께 2.0 mm", "70 × 50 mm", "2 × 2", "45개")]),
+        ]
+        for sender, company, title, time, message, products in inquiries:
+            body = message + "\n\n"
+            for product, specs, size, grid, quantity in products:
+                body += (f"• {product}\n{specs}\n제품 크기 {size} · 배열 {grid} (가로 × 세로)\n"
+                         f"요청 수량 {quantity}\n\n")
+            db.execute("""INSERT INTO mail(sender,sender_company_id,title,body,time)
+                          SELECT ?,id,?,?,? FROM customer WHERE name=?""",
+                       (sender,title,body.strip(),time,company))
+        db.execute("PRAGMA user_version=8")
 db.close()
 
 
@@ -364,11 +400,19 @@ def create_product(db, data, owner):
         raise ValueError
     cols, rows = (data["cols"], data["rows"]) if "cols" in data or "rows" in data else (1, 1)
     validate_grid(cols, rows)
+    specs = product_specs(data)
+    w, h = specs[-2:]
+    if w is not None:
+        w, h = float(Decimal(str(w)) * cols), float(Decimal(str(h)) * rows)
+        if max(w, h) == float("inf"):
+            raise ValueError
+        if w < h:
+            cols, rows, w, h = rows, cols, h, w
     pid = db.execute("""INSERT INTO product(customer_id,code,name,material,layers,thickness,width,height)
                          VALUES(?,?,?,?,?,?,?,?)""",
-                      (owner,code.strip(),name.strip(),*product_specs(data))).lastrowid
-    kid = db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES(?,?,?,?)",
-                     (owner, name.strip(), cols, rows)).lastrowid
+                      (owner,code.strip(),name.strip(),*specs)).lastrowid
+    kid = db.execute("INSERT INTO kit(customer_id,name,cols,rows,width,height) VALUES(?,?,?,?,?,?)",
+                     (owner, name.strip(), cols, rows, w, h)).lastrowid
     db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES(?,?,?,?)",
                (owner, kid, pid, cols * rows))
     return pid
@@ -702,7 +746,7 @@ class App(BaseHTTPRequestHandler):
                     SELECT m.*,s.name AS company,q.id AS qid,q.customer_id,c.name AS customer,q.created
                     FROM mail m JOIN customer s ON s.id=m.sender_company_id
                     LEFT JOIN quote q ON q.mid=m.id
-                    LEFT JOIN customer c ON c.id=q.customer_id ORDER BY m.id
+                    LEFT JOIN customer c ON c.id=q.customer_id ORDER BY m.id DESC
                 """)
                 body = json.dumps(list(map(dict, rows))).encode()
             mime = "application/json"

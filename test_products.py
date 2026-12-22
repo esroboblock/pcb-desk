@@ -34,8 +34,14 @@ def test_products():
                       FROM kit k JOIN kit_product i ON k.id=i.kit_id
                       JOIN product p ON p.id=i.product_id WHERE p.code=? ORDER BY k.customer_id"""
             assert db.execute(grid, ("TEST-01",)).fetchall() == [
-                (1,1,1,1,None,None), (2,1,1,1,None,None)]
-            assert db.execute(grid, ("TEST-02",)).fetchall() == [(1,3,2,6,None,None)]
+                (1,1,1,1,100,80), (2,1,1,1,100,80)]
+            assert db.execute(grid, ("TEST-02",)).fetchall() == [(1,3,2,6,300,160)]
+            with db:
+                api["create_product"](db, dict(data, code="ROT", width=32.5, height=28, cols=3, rows=4), 1)
+                api["create_product"](db, dict(code="EMPTY", name="미정", cols=3, rows=2), 1)
+            assert db.execute(grid, ("ROT",)).fetchall() == [(1,4,3,12,112,97.5)]
+            assert db.execute(grid, ("EMPTY",)).fetchall() == [(1,3,2,6,None,None)]
+            assert db.execute("SELECT count(*) FROM mail WHERE body LIKE '%제품 크기%배열%요청 수량%'").fetchone() == (6,)
             for cols, rows in [(0,2), (1.5,1), (2,-1), (True,2), (2**52,2)]:
                 try:
                     with db:
