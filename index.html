@@ -69,6 +69,12 @@ button:disabled{background:#8897b3;cursor:default}
 .drawing b{display:inline-block;margin:4px 12px;font-size:14px}
 .drawing small{margin-top:6px}
 .fields[hidden]{display:none}
+#pricing .fields{margin-top:14px}
+#pricing select{min-width:0;max-width:100%}
+#pricing input[type=number]{width:100px}
+#pricing tbody button{padding:8px 10px;background:#f2f5fa;color:#8a3337}
+#coverage{margin:0 0 22px;padding:16px;border:1px solid #dfe6ef;border-radius:12px}
+em.short{background:#fff0e7;color:#ab3a0c}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail/1">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div>
@@ -80,36 +86,35 @@ function safe(value){
   return el.innerHTML
 }
 function connected(qid){
-  return kits.filter(k=>quoteItems.some(l=>l.quote_id===qid&&l.kit_id===k.id))
+  return products.filter(p=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===p.id))
 }
 function quantityInput(label,value=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
     aria-label="${label}" placeholder="수량" value="${value??''}">`
 }
-function kitItemPanel(request){
+function productPanel(request){
   const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
-  const choices=kits.filter(k=>k.customer_id===request.customer_id && !items.some(i=>i.kit_id===k.id))
-  return `<div id="products"><b>요청 키트　<span>${items.length}</span></b>
-    <div class="itemTable"><table><thead><tr><th>키트 번호</th><th>키트명 · 구성</th><th>요청 수량 (키트)</th><th>관리</th></tr></thead>
+  const choices=products.filter(p=>p.customer_id===request.customer_id && !items.some(i=>i.product_id===p.id))
+  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
+    <div class="itemTable"><table><thead><tr><th>제품 코드</th><th>제품명</th><th>요청 수량 (개)</th><th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
-      const k=kits.find(k=>k.id===i.kit_id)
-      return `<tr><td><a href="#kits/${k.id}">${kitNo(k)}</a></td>
-        <td><a href="#kits/${k.id}">${kitName(k)}</a><small>${kitSummary(k)}</small></td>
+      const p=products.find(p=>p.id===i.product_id)
+      return `<tr><td><a href="#products/${p.id}">${safe(p.code)}</a></td>
+        <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
         <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity)}<button>저장</button></form></td>
         <td><button class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="4">키트를 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
-    ${choices.length?`<form id="add"><select aria-label="키트 선택" name="kit" required><option value="">키트 선택</option>
-    ${choices.map(k=>`<option value="${k.id}">${kitNo(k)} · ${kitName(k)} · ${k.cols}×${k.rows}</option>`).join('')}</select>
-    ${quantityInput('추가할 키트 수량')}<button>키트 추가</button></form>`:''}
-    <p><a href="#customers/${request.customer_id}">고객사 제품에서 키트 만들기 →</a></p>
-    <details><summary>＋ ${safe(request.customer)} 신규 제품과 1×1 키트 등록</summary><form id="create">
+    }).join('')||'<tr><td colspan="4">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+    ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
+    ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
+    ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
+    <details><summary>＋ ${safe(request.customer)} 제품 등록</summary><form id="create">
       <input name="code" placeholder="제품 코드" aria-label="제품 코드" maxlength="32" required>
       <input name="name" placeholder="제품명" aria-label="제품명" maxlength="100" required>
-      ${quantityInput('새 키트 수량')}<button>등록 후 추가</button></form></details>
+      ${quantityInput('새 제품 수량')}<button>등록 후 추가</button></form></details>
     <small role="status"></small></div>`
 }
-function bindKitItems(quote){
+function bindProducts(quote){
   const panel=document.querySelector('#products')
   async function save(data){
     const drafts=[...panel.querySelectorAll('form[data-item]')].map(form=>[Number(form.dataset.item),form.elements.quantity.value])
@@ -117,8 +122,8 @@ function bindKitItems(quote){
     buttons.forEach(b=>b.disabled=true)
     try{
       const result=await fetch('/quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
-      if(result.status===409)return alert('이미 등록된 제품 코드입니다. 기존 제품의 키트를 선택해 주세요.')
-      if(!result.ok)return alert('키트와 수량을 확인해 주세요.')
+      if(result.status===409)return alert('이 고객사에 이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
+      if(!result.ok)return alert('제품 정보를 확인해 주세요.')
       await load()
       for(const [id,value] of drafts){
         const input=document.querySelector(`form[data-item="${id}"] input`)
@@ -133,7 +138,7 @@ function bindKitItems(quote){
   panel.onsubmit=e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(e.target))
-    if(data.kit)data.kit=Number(data.kit)
+    if(data.product)data.product=Number(data.product)
     data.quantity=Number(data.quantity)
     const item=Number(e.target.dataset.item)
     save({action:item?'edit':e.target.id,item,...data})
@@ -160,7 +165,7 @@ async function load(){
   render()
 }
 function quoteTable(list){
-  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>아이템</th><th>등록 일시</th><th>상태</th></tr>
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>`
 }
 function ownerLink(p){
@@ -177,7 +182,7 @@ function productTable(items,list){
         </tr>`).join('')}
       </table>`
 }
-const usesProduct=(qid,pid)=>connected(qid).some(k=>k.items.some(i=>i.product===pid))
+const usesProduct=(qid,pid)=>connected(qid).some(p=>p.id===pid)
 const kitSummary=k=>`${k.cols}×${k.rows} · ${k.items.map(i=>safe(getProduct(i.product).code)+' × '+i.quantity).join(', ')}`
 const sizeText=p=>p.width?`${p.width} × ${p.height} mm`:'미입력'
 const getProduct=id=>products.find(p=>p.id===Number(id))
@@ -262,7 +267,7 @@ function renderKits(id,mode){
   const first=getProduct(id==='new'?mode:k?.items[0].product)
   if(!first){location.hash='kits';return}
   if(k&&mode!=='edit'){
-    const related=rows.filter(r=>r.qid&&connected(r.qid).includes(k))
+    const related=rows.filter(r=>r.qid&&estimates.some(e=>e.quote_id===r.qid&&e.lines.some(i=>i.kit_id===k.id)))
     app.innerHTML=`<h1>키트 상세</h1><section class="detail">
       <a href="#kits">← 키트 목록</a><h2>${kitNo(k)}　${kitName(k)}</h2>
       <footer><b>고객사　${ownerLink(k)}</b><b>가로 ${k.cols}개 × 세로 ${k.rows}개</b>크기　${sizeText(k)}<a href="#kits/${k.id}/edit">수정</a></footer>
@@ -270,7 +275,7 @@ function renderKits(id,mode){
       <table><tr><th>구성 제품</th><th>제품 크기</th><th>수량</th></tr>
       ${k.items.map(i=>`<tr><td><a href="#products/${i.product}">${productLabel(getProduct(i.product))}</a></td>
         <td>${sizeText(getProduct(i.product))}</td><td>${i.quantity}개</td></tr>`).join('')}</table></section>
-    <h3>연결된 견적요청 <span>${related.length}</span></h3>
+    <h3>견적서로 연결된 견적요청 <span>${related.length}</span></h3>
     <section>${related.length?quoteTable(related):'<div class="empty">연결된 견적요청이 없습니다.</div>'}</section>`
     return
   }
@@ -402,7 +407,7 @@ function estimateLinks(qid){
   const ready=items.length && items.every(i=>i.quantity)
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<a href="#estimates/${e.id}">${estimateNo(e)} →</a>`).join('')}
-    ${ready?'<button id="issue">견적서 생성</button>':'<small>키트와 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
+    ${ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
   </footer>`
 }
 async function issueEstimate(qid,button){
@@ -412,7 +417,7 @@ async function issueEstimate(qid,button){
   button.disabled=true
   try{
     const result=await fetch('/estimates',{method:'POST',body:JSON.stringify({quote:qid})})
-    if(!result.ok)return alert('저장된 키트와 수량을 확인해 주세요.')
+    if(!result.ok)return alert('저장된 제품과 수량을 확인해 주세요.')
     await load()
     location.hash=new URL(result.headers.get('Location'),location.href).hash
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
@@ -429,32 +434,45 @@ function orderPanel(e){
     <small role="status"></small><button>수주 등록</button>
   </footer></form>`
 }
-function bindOrder(e,inputs){
+function bindOrder(e,isDirty){
   const form=document.querySelector('#registerOrder')
   if(!form)return
   const status=form.querySelector('small')
   const button=form.querySelector('button')
   function checkPrices(){
-    const dirty=inputs.some((input,index)=>input.value!==String(e.lines[index].price??''))
-    status.textContent=dirty?'변경된 단가를 먼저 저장해 주세요.':
+    const dirty=isDirty()
+    status.textContent=dirty?'변경된 견적서를 먼저 저장해 주세요.':
       e.lines.some(i=>i.price===null)?'모든 단가를 입력하고 저장해 주세요.':''
     button.disabled=!!status.textContent
   }
   checkPrices()
-  document.querySelector('#pricing').addEventListener('input',checkPrices)
+
   form.onsubmit=async event=>{
     event.preventDefault()
     button.disabled=true
     const prices=Object.fromEntries(e.lines.map(i=>[i.id,i.price]))
+    const quantities=Object.fromEntries(e.lines.map(i=>[i.id,i.quantity]))
+    const shortages={}
+    for(const r of quoteItems.filter(r=>r.quote_id===e.quote_id)){
+      let need=BigInt(r.quantity)
+      for(const line of e.lines)for(const p of line.parts){
+        if(p.product===r.product_id)need-=BigInt(p.quantity)*BigInt(line.quantity)
+      }
+      if(need>0n)shortages[r.product_id]=Number(need)
+    }
+    if(Object.keys(shortages).length&&!confirm('요청 수량보다 부족한 제품이 있습니다. 이 수량으로 수주를 등록할까요?')){
+      button.disabled=false
+      return
+    }
     const due_date=form.querySelector('input').value
     try{
-      const result=await fetch('/orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices})})
+      const result=await fetch('/orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices,quantities,shortages})})
       if(result.status===409){await load();return}
       if(!result.ok)throw Error()
       await load()
       location.hash=new URL(result.headers.get('Location'),location.href).hash
     }catch{
-      status.textContent='새로고침 후 수주 등록 여부와 견적서 단가를 확인해 주세요.'
+      status.textContent='새로고침 후 수주 등록 여부와 수량, 단가를 확인해 주세요.'
       button.disabled=false
     }
   }
@@ -508,46 +526,107 @@ function renderEstimates(id){
   app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
     <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
     <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
-    <form id="pricing"><div class="itemTable"><table>
-      <tr><th>키트 번호</th><th>키트명 · 구성</th><th>키트 수량</th><th>키트당 단가 (원)</th><th>금액</th></tr>
-      ${e.lines.map((i,index)=>`<tr><td><a href="#kits/${i.kit_id}">${safe(i.code)}</a></td>
-        <td>${safe(i.name)}<small>${safe(i.composition)}</small></td><td>${i.quantity.toLocaleString('ko-KR')}</td>
-        <td><input name="${i.id}" aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="단가 입력" value="${i.price??''}"></td>
-        <td class="amount"></td></tr>`).join('')}</table></div>
+    <form id="pricing">
+      <div class="itemTable"><table>
+        <thead><tr><th>키트 · 구성</th><th>키트 수량</th><th>키트당 단가 (원)</th><th>금액</th><th>관리</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div class="fields"><select aria-label="추가 키트"></select><button type="button" id="addKit">키트 추가</button></div>
       <div class="sum" aria-live="polite"></div>
-      <footer><small role="status"></small><button>견적서 저장</button></footer>
+      <div id="coverage" aria-live="polite"></div>
+      <footer><small role="status"></small><button type="submit">견적서 저장</button></footer>
     </form>${orderPanel(e)}</section>`
   const form=document.querySelector('#pricing')
-  const status=form.querySelector('small')
-  const inputs=[...form.querySelectorAll('input')]
-  const refreshOrder=bindOrder(e,inputs)
+  const status=form.querySelector('[role=status]')
+  const body=form.querySelector('tbody')
+  const select=form.querySelector('select')
+  const add=form.querySelector('#addKit')
+  const lines=e.lines.map(i=>({...i}))
+  const requested=quoteItems.filter(i=>i.quote_id===e.quote_id)
+  let dirty=false
+  const updateOrder=bindOrder(e,()=>dirty)
   function calculate(){
     let total=0n,missing=0
-    inputs.forEach((input,index)=>{
-      const price=input.value
-      const valid=/^[0-9]+$/.test(price)&&Number.isSafeInteger(Number(price))
-      input.setCustomValidity(price&&!valid?'0 이상의 정수 단가를 입력해 주세요.':'')
-      const value=valid?amount(e.lines[index],price):0n
-      input.closest('tr').querySelector('.amount').textContent=valid?won(value):'—'
+    const supplied=new Map()
+    lines.forEach((line,index)=>{
+      const row=body.rows[index]
+      const [qty,price]=row.querySelectorAll('input')
+      const validQty=Number.isSafeInteger(Number(qty.value))&&Number(qty.value)>0
+      line.quantity=validQty?Number(qty.value):0
+      const validPrice=/^[0-9]+$/.test(price.value)&&Number.isSafeInteger(Number(price.value))
+      price.setCustomValidity(price.value&&!validPrice?'0 이상의 정수 단가를 입력해 주세요.':'')
+      line.price=validPrice?Number(price.value):null
+      const valid=validQty&&validPrice
+      const value=valid?amount(line,line.price):0n
+      row.querySelector('.amount').textContent=valid?won(value):'—'
       total+=value
       if(!valid)missing++
+      for(const part of line.parts){
+        const pid=part.product
+        supplied.set(pid,(supplied.get(pid)||0n)+BigInt(line.quantity)*BigInt(part.quantity))
+      }
     })
-    form.querySelector('.sum').textContent=(missing?`단가 미입력 ${missing}건　입력분 소계　`:'합계　')+won(total)
+    form.querySelector('.sum').textContent=(missing?'입력분 소계　':'합계　')+won(total)
+    const checks=requested.map(r=>{
+      const p=getProduct(r.product_id)
+      const n=supplied.get(p.id)||0n
+      const diff=n-BigInt(r.quantity)
+      const result=diff<0n?`${-diff}개 부족`:diff===0n?'충족':`충족 · ${diff}개 초과`
+      return `<tr><td><a href="#products/${p.id}">${safe(p.code)} · ${safe(p.name)}</a></td>
+        <td>${r.quantity}개</td><td>${n}개</td><td><em class="${diff<0n?'short':''}">${result}</em></td></tr>`
+    })
+    const short=requested.filter(r=>(supplied.get(r.product_id)||0n)<BigInt(r.quantity))
+    const summary=!checks.length?'요청 제품 없음':short.length?`${short.length}종 부족`:'전체 충족'
+    form.querySelector('#coverage').innerHTML=`<b>제품별 요청 수량 확인　<em class="${short.length?'short':''}">${summary}</em></b>
+      <div class="itemTable"><table><tr><th>요청 제품</th><th>요청 수량</th><th>키트 구성 합계</th><th>결과</th></tr>
+      ${checks.join('')}</table></div>`
+    updateOrder?.()
   }
-  calculate()
-  form.oninput=()=>{calculate();status.textContent='저장되지 않은 변경사항이 있습니다.'}
+  function changed(){
+    dirty=true
+    status.textContent='저장되지 않은 변경사항이 있습니다.'
+    calculate()
+  }
+  function draw(){
+    body.innerHTML=lines.map((i,index)=>`<tr>
+      <td><a href="#kits/${i.kit_id}">${safe(i.code)} · ${safe(i.name)}</a><small>${safe(i.composition)}</small></td>
+      <td><input aria-label="${index+1}행 키트 수량" type="number" min="1" max="9007199254740991" required value="${i.quantity||''}"></td>
+      <td><input aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="단가 입력" value="${i.price??''}"></td>
+      <td class="amount"></td><td><button type="button" data-index="${index}">제외</button></td></tr>`).join('')
+    const choices=kits.filter(k=>k.customer_id===m.customer_id&&!lines.some(i=>i.kit_id===k.id))
+    select.innerHTML=choices.map(k=>`<option value="${k.id}">${kitNo(k)} · ${kitName(k)} · ${kitSummary(k)}</option>`).join('')
+    add.parentElement.hidden=!choices.length
+    form.querySelector('[type=submit]').disabled=!lines.length
+    calculate()
+  }
+  body.oninput=changed
+  body.onclick=ev=>{
+    if(ev.target.dataset.index===undefined)return
+    lines.splice(Number(ev.target.dataset.index),1)
+    draw()
+    changed()
+  }
+  add.onclick=()=>{
+    const k=kits.find(k=>k.id===Number(select.value))
+    if(!k)return
+    const original=e.lines.find(i=>i.kit_id===k.id)
+    lines.push(original?{...original}:{kit_id:k.id,code:kitNo(k),name:k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':''),
+      quantity:1,price:null,parts:k.items,composition:k.cols+'×'+k.rows+' · '+k.items.map(i=>getProduct(i.product).code+' × '+i.quantity).join(', ')})
+    draw()
+    changed()
+  }
+  draw()
   form.onsubmit=async event=>{
     event.preventDefault()
-    const prices=Object.fromEntries(inputs.map(i=>[i.name,i.value===''?null:Number(i.value)]))
     const controls=[...form.elements]
     controls.forEach(c=>c.disabled=true)
     try{
-      const result=await fetch('/prices',{method:'POST',body:JSON.stringify({estimate:e.id,prices})})
+      const result=await fetch('/prices',{method:'POST',body:JSON.stringify({estimate:e.id,lines})})
       if(!result.ok)throw Error()
-      e.lines.forEach(i=>i.price=prices[i.id])
-      refreshOrder?.()
-      status.textContent='저장했습니다.'
-    }catch{status.textContent='저장하지 못했습니다. 다시 시도해 주세요.'}
+      await load()
+      const notice=document.querySelector('#pricing [role=status]')
+      if(notice)notice.textContent='저장했습니다.'
+    }catch{status.textContent='저장하지 못했습니다. 키트 구성과 수량을 확인해 주세요.'}
     finally{controls.forEach(c=>c.disabled=false)}
   }
 }
@@ -577,8 +656,8 @@ function render(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${kitItemPanel(m)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
-    bindKitItems(m.qid)
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    bindProducts(m.qid)
     const issue=document.querySelector("#issue")
     if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
     return
@@ -588,7 +667,7 @@ function render(){
   </section><section class="detail">${m.qid?`<div class="linked">
     <b>연결된 견적요청　<em>접수</em></b>
     <a href="#quotes/${m.qid}">${number(m)} · ${m.title} <b>→</b></a>
-    <small>${m.customer}　·　${m.created.slice(0,16)} 등록　·　키트 ${connected(m.qid).length}종</small>
+    <small>${m.customer}　·　${m.created.slice(0,16)} 등록　·　제품 ${connected(m.qid).length}종</small>
   </div>`:''}
   ${letter}
   ${m.qid?'':

@@ -158,6 +158,30 @@ if db.execute("PRAGMA user_version").fetchone()[0] < 2:
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("제품 고객사 이전 중 참조 오류가 발생했습니다.")
         db.execute("PRAGMA user_version=2")
+def parts(db, kid):
+    return [{"product": p, "quantity": qty} for p, qty in db.execute(
+        "SELECT product_id,quantity FROM kit_product WHERE kit_id=? ORDER BY rowid", (kid,))]
+
+
+def product_requests(db):
+    db.execute("ALTER TABLE quote_item RENAME TO kit_request")
+    db.execute("""CREATE TABLE quote_item(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_id INTEGER NOT NULL REFERENCES quote(id),
+        product_id INTEGER NOT NULL REFERENCES product(id),
+        quantity INTEGER NOT NULL CHECK(typeof(quantity)='integer' AND quantity>0),
+        UNIQUE(quote_id,product_id))""")
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity)
+                  SELECT q.quote_id,p.product_id,SUM(q.quantity*p.quantity)
+                  FROM kit_request q JOIN kit_product p ON p.kit_id=q.kit_id
+                  GROUP BY q.quote_id,p.product_id""")
+    db.execute("DROP TABLE kit_request")
+    db.execute("ALTER TABLE estimate_item ADD COLUMN parts TEXT NOT NULL DEFAULT '[]'")
+    for iid, kid in db.execute("SELECT id,kit_id FROM estimate_item").fetchall():
+        db.execute("UPDATE estimate_item SET parts=? WHERE id=?", (json.dumps(parts(db,kid)),iid))
+    db.execute("PRAGMA user_version=4")
+
+
 def single_kit(db, pid):
     kit = db.execute("""
         INSERT INTO kit(customer_id,name,cols,rows,width,height)
@@ -255,6 +279,8 @@ with db:
         db.execute("DROP TABLE old_kit")
     if upgrade:
         migrate_items(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] < 4:
+        product_requests(db)
 db.close()
 
 
@@ -310,7 +336,7 @@ def save_kit(db, data):
 
 def update_item(db, data):
     qid = data["quote"]
-    kid = data.get("kit")
+    pid = data.get("product")
     if type(qid) is not int:
         raise ValueError
     action = data["action"]
@@ -340,12 +366,17 @@ def update_item(db, data):
             raise ValueError
         pid = db.execute("INSERT INTO product(customer_id,code,name) VALUES(?,?,?)",
                          (owner[0], code, name)).lastrowid
-        kid = single_kit(db, pid)
-    if type(kid) is not int or action not in ("add", "create"):
+    if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
-    if not db.execute("SELECT 1 FROM kit WHERE id=? AND customer_id=?", (kid, owner[0])).fetchone():
+    if not db.execute("SELECT 1 FROM product WHERE id=? AND customer_id=?", (pid, owner[0])).fetchone():
         raise ValueError
-    db.execute("INSERT INTO quote_item(quote_id,kit_id,quantity) VALUES(?,?,?)", (qid, kid, qty))
+    db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(?,?,?)", (qid, pid, qty))
+
+
+def insert_line(db, eid, kid, qty, price=None):
+    db.execute("""INSERT INTO estimate_item(estimate_id,kit_id,quantity,price,code,name,composition,parts)
+                  VALUES(?,?,?,?,?,?,?,?)""",
+               (eid,kid,qty,price,*kit_snapshot(db,kid),json.dumps(parts(db,kid))))
 
 
 def create_estimate(db, data):
@@ -353,27 +384,57 @@ def create_estimate(db, data):
     if type(qid) is not int:
         raise ValueError
     eid = db.execute("INSERT INTO estimate(quote_id) VALUES(?)", (qid,)).lastrowid
-    items = db.execute("SELECT kit_id,quantity FROM quote_item WHERE quote_id=? ORDER BY id", (qid,)).fetchall()
+    items = db.execute("SELECT product_id,quantity FROM quote_item WHERE quote_id=? ORDER BY id", (qid,)).fetchall()
     if not items:
         raise ValueError
-    for kid, qty in items:
-        db.execute("""INSERT INTO estimate_item(estimate_id,kit_id,quantity,code,name,composition)
-                      VALUES(?,?,?,?,?,?)""", (eid,kid,qty,*kit_snapshot(db,kid)))
+    for pid, qty in items:
+        found = db.execute("""SELECT k.id FROM kit k JOIN kit_product p ON p.kit_id=k.id
+                              WHERE p.product_id=? AND k.cols=1 AND k.rows=1 ORDER BY k.id LIMIT 1""",
+                           (pid,)).fetchone()
+        insert_line(db, eid, found[0] if found else single_kit(db,pid), qty)
     return eid
 
 
 def save_prices(db, data):
-    eid, prices = data["estimate"], data["prices"]
-    if type(eid) is not int or not isinstance(prices, dict):
+    eid, lines = data["estimate"], data["lines"]
+    if type(eid) is not int or not isinstance(lines,list) or not lines:
         raise ValueError
-    expected = {str(row[0]) for row in db.execute(
-        "SELECT id FROM estimate_item WHERE estimate_id=?", (eid,))}
-    if not expected or expected != prices.keys():
+    db.execute("BEGIN IMMEDIATE")
+    owner = db.execute("""SELECT q.customer_id FROM estimate e JOIN quote q ON q.id=e.quote_id
+                          WHERE e.id=?""", (eid,)).fetchone()
+    if not owner:
         raise ValueError
-    for item, price in prices.items():
+    existing = {kid: iid for iid,kid in db.execute(
+        "SELECT id,kit_id FROM estimate_item WHERE estimate_id=?", (eid,))}
+    used = set()
+    for line in lines:
+        kid, qty, price = line["kit_id"], line["quantity"], line["price"]
+        if type(kid) is not int or kid in used or type(qty) is not int or not 1 <= qty <= 9007199254740991:
+            raise ValueError
         if price is not None and (type(price) is not int or not 0 <= price <= 9007199254740991):
             raise ValueError
-        db.execute("UPDATE estimate_item SET price=? WHERE id=? AND estimate_id=?", (price, item, eid))
+        used.add(kid)
+        if kid in existing:
+            db.execute("UPDATE estimate_item SET quantity=?,price=? WHERE id=?", (qty,price,existing[kid]))
+        else:
+            if not db.execute("SELECT 1 FROM kit WHERE id=? AND customer_id=?", (kid,owner[0])).fetchone():
+                raise ValueError
+            if line["parts"] != parts(db,kid):
+                raise ValueError
+            insert_line(db,eid,kid,qty,price)
+    for kid in existing.keys()-used:
+        db.execute("DELETE FROM estimate_item WHERE id=?", (existing[kid],))
+
+
+def shortages(db, eid):
+    needed = dict(db.execute("""SELECT i.product_id,i.quantity FROM quote_item i
+                                JOIN estimate e ON i.quote_id=e.quote_id WHERE e.id=?""", (eid,)))
+    for qty, raw in db.execute("SELECT quantity,parts FROM estimate_item WHERE estimate_id=?", (eid,)):
+        for part in json.loads(raw):
+            pid = part["product"]
+            if pid in needed:
+                needed[pid] -= qty*part["quantity"]
+    return {str(pid): n for pid,n in needed.items() if n>0}
 
 
 def register_order(db, data):
@@ -382,7 +443,11 @@ def register_order(db, data):
         raise ValueError
     oid = db.execute("INSERT INTO sales_order(estimate_id,due_date) VALUES(?,?)",
                      (eid, due)).lastrowid
-    # 화면을 연 뒤 다른 탭에서 단가가 바뀐 경우 재확인한다.
+    # 수량이나 부족분이 달라지면 최신 내용을 다시 확인한다.
+    quantities = {str(i): n for i,n in db.execute(
+        "SELECT id,quantity FROM estimate_item WHERE estimate_id=?", (eid,))}
+    if quantities != data["quantities"] or shortages(db,eid) != data.get("shortages",{}):
+        raise ValueError
     prices = {str(i): price for i, price in db.execute(
         "SELECT id,price FROM estimate_item WHERE estimate_id=?", (eid,))}
     if not prices or None in prices.values() or prices != data["prices"]:
@@ -444,6 +509,8 @@ class App(BaseHTTPRequestHandler):
                 customers = list(map(dict, db.execute("SELECT * FROM customer ORDER BY name")))
                 estimates = list(map(dict, db.execute("SELECT * FROM estimate ORDER BY id DESC")))
                 lines = list(map(dict, db.execute("SELECT * FROM estimate_item ORDER BY id")))
+                for line in lines:
+                    line["parts"] = json.loads(line["parts"])
                 orders = list(map(dict, db.execute("SELECT * FROM sales_order ORDER BY id DESC")))
                 order_items = list(map(dict, db.execute("SELECT * FROM sales_order_item ORDER BY id")))
                 kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
