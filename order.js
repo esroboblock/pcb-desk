@@ -198,7 +198,6 @@ function renderOrder(o){
     create:name=>openProductDialog({order:screen,name}),
     keep(data,line){
       const spec=toSpec(data)
-      if(spec.array_none&&spec.kit_width&&!spec.width)throw Error('ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.')
       if(!line)return push({type:data.type,spec})
       Object.assign(line,{type:data.type,spec})
       draw()

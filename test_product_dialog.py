@@ -66,6 +66,30 @@ def test_edit_item(page, db, quote):
     dialog.get_by_text("취소", exact=True).click()
 
 
+def test_quote_single_kit_requires_pcs_in_dialog(page, db):
+    sent = []
+    page.on("request", lambda request: sent.append(request) if request.url.endswith("/quote-items") else None)
+    page.locator("#products .newProduct").click()
+    dialog = page.locator("#productDialog")
+    dialog.locator("[name=name]").fill("단품")
+    dialog.locator("[name=array_none]").check()
+    dialog.locator("[name=kit_width]").fill("60")
+    dialog.locator("[name=kit_height]").fill("45")
+    submit = dialog.locator("[type=submit]")
+    submit.click()
+    expect(dialog.locator("[role=status]")).to_contain_text("PCS 크기")
+    expect(dialog.locator("[name=kit_width]")).to_have_value("60")
+    expect(dialog.locator("[name=kit_height]")).to_have_value("45")
+    assert not sent
+    dialog.locator("[name=width]").fill("50")
+    dialog.locator("[name=height]").fill("40")
+    submit.click()
+    expect(dialog).to_be_hidden()
+    assert len(sent) == 1
+    assert db.execute("""SELECT width,height,kit_width,kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
+                         WHERE p.name='단품'""").fetchone() == (50, 40, 60, 45)
+
+
 def test_copy_combo(page):
     dialog = page.locator("#productDialog")
     width = dialog.locator("[name=kit_width]")

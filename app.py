@@ -20,7 +20,7 @@ import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from database import check_database, connect
-from sheet import Invalid
+from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
 
@@ -331,11 +331,15 @@ def update_item(db, data):
     array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
     kit = kit_size(data)
     if action == "update":
-        item = db.execute("SELECT product_id FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).fetchone()
+        item = db.execute("SELECT product_id,combo_id,kit_width FROM quote_item WHERE id=%s AND quote_id=%s",
+                          (data["item"], qid)).fetchone()
         if not item:
             raise Conflict(ITEM_GONE)
-        update_specs(db, dict(data, product=item[0]))
-        db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
+        pid, combo, old_kit_width = item
+        if combo is None:
+            check_single_size({**data, "kit_width": data.get("kit_width", old_kit_width)})
+        update_specs(db, dict(data, product=pid))
+        db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), pid))
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
@@ -349,10 +353,14 @@ def update_item(db, data):
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
+        check_single_size(data)
         pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data))
-    if type(pid) is not int or action not in ("add", "create"):
-        raise ValueError
-    if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
+    elif action == "add" and type(pid) is int:
+        product = db.execute("SELECT name,width FROM product WHERE id=%s AND customer_id=%s FOR SHARE", (pid, owner)).fetchone()
+        if not product:
+            raise ValueError
+        check_single_size({**data, "name": product[0], "width": product[1]})
+    else:
         raise ValueError
     # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
     db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
@@ -592,16 +600,8 @@ def product_row(db, eid, pid):
     return sheet.product_rows([product])[0]
 
 
-def check_single_size(spec):
-    # KIT SIZE만 있는 단품 견적서는 그 값을 PCS로 읽으므로 두 크기를 구별할 수 있어야 한다.
-    if spec["array_none"] and spec["kit_width"] and not spec["width"]:
-        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
-
-
 def order_rows(models):
     """수주 모델을 사양과 수량이 든 견적서의 줄로 바꾼다. 단가는 비워 둔다."""
-    for model in models:
-        check_single_size(model["spec"])
     return sheet.product_rows([{**model["spec"], "id": model["product_id"], "type": model["type"], "combo": None,
                                 "quantity": model["quantity"], "order_model": model["id"]} for model in models])
 
@@ -1317,6 +1317,8 @@ class App(BaseHTTPRequestHandler):
             try:
                 with connect() as db:
                     row = product_row(db, int(found[1]), int(found[2]))
+            except Invalid as error:
+                return self.fail(400, str(error))
             except LookupError:
                 return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
             body = json.dumps(row).encode()

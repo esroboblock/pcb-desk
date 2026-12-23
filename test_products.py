@@ -151,6 +151,43 @@ def test_request_product(db, quote):
     assert row(5)[-3:] == (False, 1, 1)
 
 
+@pytest.mark.parametrize("action", ["create", "update", "add"])
+def test_quote_single_kit_requires_pcs(db, quote, action):
+    data = {"quote": quote, "action": action, "name": "단품", "array_none": True, "kit_width": 60, "kit_height": 45}
+    if action == "update":
+        data["item"] = 1
+        db.execute("UPDATE product SET width=50,height=40 WHERE id=1")
+        data.update(width=None, height=None)
+    elif action == "add":
+        db.execute("DELETE FROM quote_item WHERE product_id=1")
+        # 제품 찾기는 요청에 딸려 온 PCS가 아니라 저장된 제품 크기를 확인한다.
+        data.update(product=1, width=50, height=40)
+
+    def saved():
+        return [db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall() for table in ("product", "quote_item")]
+
+    before = saved()
+    with pytest.raises(app.Invalid, match="PCS 크기"):
+        app.update_item(db, data)
+    assert saved() == before
+    if action == "add":
+        db.execute("UPDATE product SET width=50,height=40 WHERE id=1")
+    else:
+        data.update(width=50, height=40)
+    app.update_item(db, data)
+    assert db.execute("""SELECT width,height,kit_width,kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
+                         WHERE i.array_none""").fetchall() == [(50, 40, 60, 45)]
+
+
+def test_quote_single_uses_retained_kit_unless_cleared(db, quote):
+    db.execute("UPDATE quote_item SET kit_width=60,kit_height=45 WHERE id=1")
+    change = {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True}
+    with pytest.raises(app.Invalid, match="PCS 크기"):
+        app.update_item(db, change)
+    app.update_item(db, {**change, "kit_width": None, "kit_height": None})
+    assert db.execute("SELECT array_none,kit_width,kit_height FROM quote_item WHERE id=1").fetchone() == (True, None, None)
+
+
 def test_add_with_the_last_values(db, quote):
     """화면이 보여 준 지난 요청의 ARRAY와 KIT 크기를 그대로 저장하고, 새로 적은 값과 똑같이 검사한다."""
     def add(**data):

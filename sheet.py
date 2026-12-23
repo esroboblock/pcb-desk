@@ -244,6 +244,12 @@ def sides(top, bottom):
     return f"{top}/{bottom}" if top and bottom and top != bottom else top or bottom or ""
 
 
+def check_single_size(spec):
+    # 단품의 KIT SIZE만 채우면 발주로 불러올 때 그 값을 PCS 크기로 읽는다.
+    if spec.get("array_none") and spec.get("kit_width") and not spec.get("width"):
+        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
+
+
 def product_rows(items):
     """견적요청 품목이나 수주 모델의 사양을 견적서의 줄로 바꾼다. 조합한 품목은 이어져 있어야 한다.
 
@@ -254,9 +260,11 @@ def product_rows(items):
         array = "무" if item["array_none"] else size(item["array_cols"], item["array_rows"])
         pcs_size, kit_size = size(item["width"], item["height"]), size(item["kit_width"], item["kit_height"])
         single = item["array_none"] and not item["combo"]
-        # 단품에 PCS 크기만 있으면 KIT SIZE에 적고, 두 크기가 있으면 각각 유지한다.
-        if single and not kit_size:
-            pcs_size, kit_size = "", pcs_size
+        if single:
+            # 예전 자료나 제품 크기가 바뀐 요청도 변환 직전에 확인한다.
+            check_single_size(item)
+            if not kit_size:
+                pcs_size, kit_size = "", pcs_size
         cells = {
             "model": item["name"], "type": item["type"], "material": item["material"], "layers": plain_number(item["layers"]),
             "thickness": "" if item["thickness"] is None else str(float(item["thickness"])),
