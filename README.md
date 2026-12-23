@@ -250,13 +250,35 @@ alembic upgrade head
 
 ## 웹 실행
 
-가상 환경과 `DATABASE_URL`이 설정된 셸에서 다음 명령을 실행하고 [로컬 웹](http://127.0.0.1:8765/)에 접속합니다.
+독립 실행과 외부 WSGI 서버는 모두 `app.py`의 Flask 팩터리 `create_app(base_path="/")`를 호출합니다. 모듈을 불러올 때는 포트를 열거나 DB에 연결하지 않습니다. 팩터리가 `DATABASE_URL`로 스키마를 읽기 전용으로 확인한 뒤 연결을 닫고, 업무 요청마다 새 연결을 엽니다. 마이그레이션과 샘플 입력은 별도 단계입니다. 워커를 시작하거나 다시 띄워도 메일 수집이나 발송을 실행하지 않습니다.
+
+두 실행 방식 모두 [메일 연동](#메일-연동)의 `MAIL_MODE`, `MAIL_DEMO`, `MAIL_SOURCE`, `MAIL_ACCOUNT`, `MAIL_FROM`을 앱 생성 시 읽습니다. 설정을 바꾸면 모든 워커를 다시 시작하세요. 하위 경로에는 Compose 데모 DB를 사용할 수 없습니다.
+
+### 독립 실행
+
+가상 환경과 `DATABASE_URL`이 설정된 셸에서 다음 중 한 명령을 실행합니다. 로컬 개발과 데모용 Werkzeug 서버를 사용하며 디버거와 자동 재시작은 꺼져 있습니다. 기본 주소는 [로컬 웹](http://127.0.0.1:8765/)입니다.
 
 ```sh
 python app.py
+# 또는 하위 경로
+python app.py --host 127.0.0.1 --port 8766 --base-path /next/
 ```
 
-웹은 시작할 때 DB 연결과 스키마를 확인합니다. 초기화가 필요하다는 메시지가 나오면 같은 DB에 `alembic upgrade head`를 실행한 뒤 웹을 다시 시작합니다. 웹 시작과 재시작만으로는 스키마나 업무 데이터가 변경되지 않습니다. 문서 등록 일시는 PostgreSQL 세션 시간대로 표시합니다.
+초기화가 필요하다는 메시지가 나오면 같은 DB에 `alembic upgrade head`를 실행한 뒤 웹을 다시 시작합니다. 웹 시작과 재시작만으로는 스키마나 업무 데이터가 변경되지 않습니다. 문서 등록 일시는 PostgreSQL 세션 시간대로 표시합니다.
+
+### 외부 WSGI 서버로 실행
+
+여러 프로세스로 요청을 처리하려면 Gunicorn을 별도로 설치합니다. 독립 실행과 Compose에는 필요하지 않습니다.
+
+```sh
+python -m pip install gunicorn
+# 루트
+gunicorn --workers 2 --bind 127.0.0.1:8765 'app:create_app()'
+# 또는 하위 경로
+gunicorn --workers 2 --bind 127.0.0.1:8766 'app:create_app(base_path="/next/")'
+```
+
+기준 경로는 팩터리 인자로 한 번만 지정합니다. 위 하위 경로 예시에서는 `http://127.0.0.1:8766/next/`를 엽니다. 프록시는 접두사를 제거하지 않고 전달합니다.
 
 ## 상위 프로젝트의 하위 경로에서 실행하기
 
@@ -323,6 +345,8 @@ createdb pcb_desk_test
 export TEST_DATABASE_URL='postgresql:///pcb_desk_test'
 python -m pytest -q
 ```
+
+Gunicorn을 설치했다면 `python -m pytest -q check_gunicorn.py`로 실제 워커 두 개에서 같은 견적서의 동시 저장, 실패 시 롤백과 워커 교체 후 데이터 보존을 검사할 수 있습니다.
 
 제품·키트·삭제 흐름만 확인하려면 `python -m pytest -q test_products.py test_kit_flow.py test_deletion.py`를 사용합니다. 전체 검사에는 빈 DB 초기화, 웹 기동, 동시 저장과 발주 등록, 오류 발생 시 롤백 검사가 포함됩니다.
 

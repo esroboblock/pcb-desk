@@ -36,4 +36,6 @@ def test_mounted_routes(web, quote):
 def test_mounted_server_rejects_demo(db):
     db.execute("CREATE TABLE demo_state (seeded boolean)")
     with pytest.raises(SystemExit, match="데모"):
-        app.create_server(port=0, base_path="/next")
+        app.main(["--port", "0", "--base-path", "/next"])
+    with pytest.raises(app.StartupError, match="데모"):
+        app.create_app(base_path="/next")

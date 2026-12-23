@@ -40,7 +40,9 @@ def test_unprepared_database(empty_database):
     import app
 
     with pytest.raises(SystemExit, match="alembic upgrade head"):
-        app.create_server(port=0)
+        app.main(["--port", "0"])
+    with pytest.raises(app.StartupError, match="alembic upgrade head"):
+        app.create_app()
 
 
 def test_empty_migrations_and_restarts(db, migrate):
@@ -69,8 +71,7 @@ def test_empty_migrations_and_restarts(db, migrate):
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     db.execute("INSERT INTO customer(name) VALUES ('보존')")
     for _ in range(2):
-        with app.create_server(port=0):
-            pass
+        app.create_app()
     assert db.execute("SELECT * FROM customer").fetchall() == [(1, "보존")]
     assert db.execute("SELECT * FROM mail").fetchall() == []
 
@@ -132,7 +133,9 @@ def test_incomplete_schema(db):
 
     db.execute("DROP TABLE sales_order_item")
     with pytest.raises(SystemExit, match="sales_order_item"):
-        app.create_server(port=0)
+        app.main(["--port", "0"])
+    with pytest.raises(app.StartupError, match="sales_order_item"):
+        app.create_app()
 
 
 def test_missing_connection(monkeypatch):
@@ -140,4 +143,6 @@ def test_missing_connection(monkeypatch):
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(SystemExit, match="DATABASE_URL"):
-        app.create_server(port=0)
+        app.main(["--port", "0"])
+    with pytest.raises(app.StartupError, match="DATABASE_URL"):
+        app.create_app()
