@@ -1464,8 +1464,11 @@ class App(BaseHTTPRequestHandler):
             body = json.dumps(places).encode()
             mime = "application/json"
         elif self.path.startswith("/spec-qr/"):
-            with connect() as db:
-                body = process.qr(db, unquote(self.path.removeprefix("/spec-qr/")))
+            try:
+                with connect() as db:
+                    body = process.qr(db, unquote(self.path.removeprefix("/spec-qr/")))
+            except psycopg.DataError:  # 번호에 NUL이 든 주소
+                body = None
             if body is None:
                 return self.send_error(404)
             mime = "image/svg+xml"

@@ -120,7 +120,7 @@ def test_qr(db, sheets, web):
     assert 'viewBox="0 0 29 29"' in image and "href" not in image
     with urlopen(web + "/spec-qr/" + sheets[1]) as response:
         assert response.read().decode() != image
-    for wrong in ("W-0", "", "1"):
+    for wrong in ("W-0", "", "1", "%00"):
         assert send(web + "/spec-qr/" + wrong)[0] == 404
 
 
