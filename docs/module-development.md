@@ -1,7 +1,8 @@
 # 업무 모듈 개발 지침
 
 [기준선](foundation-baseline.md)과 [실행 검증](foundation-validation.md)을 함께 참고한다.
-이번 단계에서는 업무 구현을 이전하지 않았다. 다음 고객사 이전을 표준 사례로 삼는다.
+고객사 분리의 실제 구조·공개 함수·전수 조사·임시 연결·후속 절차는
+[고객사 구현 사례](customers-module.md), 실행 근거는 [검증 기록](customers-validation.md)을 참고한다.
 
 ## 구조와 명명
 
@@ -10,6 +11,8 @@ app.py                        # 공개 factory/CLI, 미이전 업무와 조립 �
 backend/__init__.py           # Flask 앱 조립, blueprint 등록, 공통 HTTP 처리
 backend/common/responses.py   # HTTP 응답
 backend/common/serialization.py # JSON 날짜 변환
+backend/customers/service.py  # 실제 고객사 조회·샘플 생성·삭제
+frontend/customers/view.js    # 실제 고객사 화면·데이터·공개 표시/선택 함수
 frontend/app.js               # 앱 초기화 및 classic script 연결
 frontend/common/api.js        # 통신과 오류 메시지
 frontend/common/navigation.js # 화면 전환과 미저장 보호
@@ -37,7 +40,8 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 ## 서버 책임과 의존
 
 - `backend/<업무>/routes.py`: blueprint, HTTP 입력/출력, 사용자 문맥과 상태 코드.
-  app.py의 조립 지점에서 blueprint를 명시적으로 등록한다. 등록된 모든 업무
+  app.py의 조립 지점에서 blueprint를 명시적으로 등록한다. 고객사처럼 전용 경로가
+  없으면 routes.py/빈 blueprint를 만들지 않고 통합 진입점이 서비스를 호출한다. 등록된 모든 업무
   blueprint(중첩 포함)는 앱 수준의 사용자 식별, 이력 저장 실패 응답 및 200 응답의
   no-store 정책을 공유한다. 업무마다 이 정책을 복사하지 않는다.
   외부 사용자 제공자는 공개 app.create_app이 검증하고 앱 조립 단계에 전달한다.
@@ -105,9 +109,9 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | 마커 | 현재 파일 |
 |---|---|
 | common | test_database, test_identity, test_permissions, test_history; test_foundation의 이력 트랜잭션 검사 |
-| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail |
+| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions |
-| browser | test_product_dialog, test_foundation_browser |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
@@ -137,8 +141,9 @@ browser_mail.py는 pytest 수집 검사가 아닌 CLI 검사다. README의 별�
 
 ## 점진 이전과 고객사 인계
 
-#65에서는 customers의 서버·화면·검사를 함께 옮기고 고객사 목록/선택/연락처/
-납품처의 공개 인터페이스를 문서화한다. backend.create_application의 blueprints 목록은
+#65에서 customers의 서버·화면·검사를 함께 옮겼다. 고객사 목록·선택·표시·기존
+샘플 생성·삭제의 공개 인터페이스를 구현했다. 연락처/납품처 관리는 기존 구현이 없어
+추가하지 않았다. 고객사 사례의 파일 수를 후속 업무에 강제하지 않는다. backend.create_application의 blueprints 목록은
 app.py에서 조립한다. 업무 모듈은 common을 사용할 수 있다.
 common은 개별 업무 모듈을 import하지 않는다. 기존 app 함수의
 외부 사용처가 남으면 같은 import 경로에 재수출한다. API의 요청/응답·상태 코드와

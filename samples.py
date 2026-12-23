@@ -3,6 +3,7 @@
 import os
 
 import app
+from backend.customers.service import create_customer, find_or_create_customer as find_customer
 from database import connect
 
 MAIL = [
@@ -214,11 +215,6 @@ def insert_orders(db):
         return True
 
 
-def find_customer(db, name):
-    found = db.execute("SELECT id FROM customer WHERE name=%s", (name,)).fetchone()
-    return (found or db.execute("INSERT INTO customer(name) VALUES (%s) RETURNING id", (name,)).fetchone())[0]
-
-
 def register(db, owner, models):
     """반복 모델은 전에 등록한 제품이 있어야 하므로 먼저 등록한다. 신규 모델의 자리는 비워 둔다."""
     return [app.insert_product(db, owner, model["spec"]["name"], app.product_specs(model["spec"]), None)
@@ -251,9 +247,7 @@ def fill_prices(db, estimate, models):
 def insert(db):
     owners = {}
     for sender, company, title, body, time in MAIL:
-        owners[company] = db.execute(
-            "INSERT INTO customer(name) VALUES (%s) RETURNING id", (company,)
-        ).fetchone()[0]
+        owners[company] = create_customer(db, company)
         add_mail(db, owners[company], sender, title, body, time)
 
     owner = owners["한빛전자"]

@@ -114,7 +114,7 @@ function renderOrder(o){
   const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:rows.find(r=>r.id===Number(query.get('mail')))
   const first=o?null:estimates.find(e=>e.id===Number(query.get('estimate')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
-  let owner=o?o.customer_id:customers.find(c=>c.id===(first?.customer_id||Number(query.get('customer'))||from?.customer_id))?.id
+  let owner=o?o.customer_id:customers.get(first?.customer_id||Number(query.get('customer'))||from?.customer_id)?.id
   let lines=(o?.models||[]).map(m=>({...m}))
   let notices=[]
   const mails=new Map(from?[[from.id,'']]:[])
@@ -233,7 +233,7 @@ function renderOrder(o){
     form.querySelector('.findItem').focus()
   }
   function drawOwner(){
-    const c=customers.find(c=>c.id===owner)
+    const c=customers.get(owner)
     if(c){
       host.innerHTML=`<div><b>고객사　${safe(c.name)}</b><button type="button" class="quiet">바꾸기</button></div>`
       host.querySelector('button').onclick=()=>{
@@ -249,7 +249,7 @@ function renderOrder(o){
     }
     host.innerHTML='<label>고객사 (필수)<input type="search" autocomplete="off" placeholder="고객사 이름을 적고 골라 주세요."></label><div class="found" hidden></div>'
     const input=host.querySelector('input'),found=host.querySelector('.found')
-    const hits=()=>input.value.trim()?customers.filter(c=>hasWords(input.value,[c.name])):[]
+    const hits=()=>input.value.trim()?customers.search(input.value):[]
     input.oninput=()=>{
       const list=hits()
       found.hidden=!input.value.trim()
