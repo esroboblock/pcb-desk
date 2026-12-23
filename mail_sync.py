@@ -48,7 +48,7 @@ def register(db, *, source, account, folder, uid, sender, sender_address, recipi
     with db.transaction():
         return _store(db, (source, account, folder, uid), sent,
                       (sender, sender_address, recipients, cc, title, body),
-                      list(files), sent_at, received_at, original_id, in_reply_to, refs)
+                      [(name, content) for name, content in files], sent_at, received_at, original_id, in_reply_to, refs)
 
 
 def _store(db, identity, sent, envelope, files, sent_at, received_at, original_id,

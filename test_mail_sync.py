@@ -65,6 +65,16 @@ def test_register(db, quote):
     assert len(box.messages()) == 5
 
 
+def test_register_attachment_pairs(db):
+    files = [list(pair) for pair in LETTER["files"]]
+    mid = register(db, **dict(LETTER, files=files))
+    assert register(db, **dict(LETTER, files=files)) == mid
+    assert register(db, **LETTER) == mid
+    files[1][1] = b"changed"
+    with pytest.raises(RetryConflict):
+        register(db, **dict(LETTER, files=files))
+
+
 def test_rollback(db):
     db.execute("ALTER TABLE mail_file ADD CHECK(content <> 'b'::bytea)")
     with pytest.raises(psycopg.errors.CheckViolation):
