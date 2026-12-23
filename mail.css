@@ -51,3 +51,6 @@ section.viewer .shown iframe{height:85vh}
 section.viewer .shown img{max-width:none}
 .dispatch p{display:grid;gap:6px;justify-items:start;padding:16px;background:white;border-left:4px solid #255acb;overflow-wrap:anywhere}
 .dispatch button{width:auto;padding:8px 12px}
+.dispatch>button{margin-left:16px}
+.dispatch>div{max-height:32vh;overflow:auto}
+.draft select,.detail select{width:100%}

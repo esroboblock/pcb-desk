@@ -19,7 +19,7 @@ def populate(db, *, reset=False):
         if reset:
             db.execute("""
                 TRUNCATE sales_order_item, order_model, order_mail, sales_order, order_counter, estimate_revision, estimate_mail,
-                         estimate_item, estimate, quote_item, quote_combo, quote, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
+                         estimate_item, estimate, quote_item, quote_combo, quote, dispatch_key, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
                          kit_product, kit, product, mail, customer RESTART IDENTITY
             """)
         elif state[0]:

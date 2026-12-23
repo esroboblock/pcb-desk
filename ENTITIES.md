@@ -6,7 +6,11 @@
 erDiagram
     customer |o--o{ mail : "알려진 발신 회사"
     mail ||--o| external_mail : "외부 식별자"
-    external_mail |o--o| mail_dispatch : "접수 확인"
+    external_mail |o--o| mail_dispatch : "발신 원본 연결"
+    mail_dispatch ||--o{ dispatch_key : "시도별 Message-ID"
+    quote |o--o{ mail_dispatch : "관련 견적요청"
+    estimate |o--o{ mail_dispatch : "관련 견적서"
+    sales_order |o--o{ mail_dispatch : "관련 수주"
     mail |o--o{ mail_dispatch : "답장 대상"
     mail ||--o{ mailbox_entry : "메일함별 배달"
     mail ||--o{ mail_file : "첨부"
@@ -48,8 +52,9 @@ erDiagram
 |---|---|---|
 | 고객사 | `customer` | 회사명은 전체에서 고유하다. |
 | 메일 | `mail` | 발신자 이름과 주소, 선택적 소속, 수신자·참조, 제목·본문, 송수신 시각, 출처와 메시지 ID, 답장 대상 원문 ID, 선택적 구분을 보관한다. |
-| 외부 원문 | `external_mail` | 기본 키는 `(source, account, folder, uid)`다. `mid`는 유일한 내부 메일 ID이며 원본 Message-ID, In-Reply-To, References와 방향을 따로 보존한다. |
-| 외부 발송 요청 | `mail_dispatch` | UUID `request_id`가 기본 키다. 출처·계정, 작성 내용과 Base64 첨부 스냅샷, 답장 원문, 시도 번호, 상태, 변경 시각, 결과, 성공한 외부 원문 ID를 보관한다. |
+| 외부 원문 | `external_mail` | 기본 키는 `(source, account, folder, uidvalidity, uid)`다. `mid`는 유일한 내부 메일 ID이며 원본 Message-ID, In-Reply-To, References와 방향을 따로 보존한다. |
+| 외부 발송 요청 | `mail_dispatch` | UUID `request_id`가 기본 키다. 요청자, 출처·계정, 작성 내용과 Base64 첨부, 답장 대상, 관련 업무(견적요청·견적서·수주 중 하나), 시도 번호, 상태, 변경 시각, 결과와 선택적인 발신 원본 ID·연결 방식을 보관한다. |
+| 발신 대조 키 | `dispatch_key` | 기본 키는 `(request_id, attempt)`다. 선점할 때 발급한 고유 `message_id`만 보관한다. |
 | 메일함 항목 | `mailbox_entry` | `(mailbox, mid)`가 기본 키다. 발신 여부와 읽음은 항목마다 독립적이다. |
 | 첨부 | `mail_file` | 원문 ID, 파일명과 원본 바이트를 저장한다. 동명 파일도 별도 ID를 가지며 크기는 바이트 길이로 계산한다. 미리 보기의 종류는 저장하지 않고 파일명과 내용에서 그때마다 정한다. |
 | 제품 | `product` | 고객사 한 곳에 속한다. 제품 코드는 등록할 때 `P-0012`처럼 제품 ID로 만들고 같은 고객사 안에서 영문 대소문자를 구분하지 않고 고유하다. 기본 사양, 세부 사양, 가로·세로 크기(mm), 특이사항은 선택 입력이다. |
@@ -78,9 +83,9 @@ erDiagram
 
 등록은 직원 수신 메일을 잠근 뒤 이미 등록했는지 확인한다. 등록한 메일은 `quote.mid`로 고정하고 거래 고객사는 별도로 선택한다. 답장 관계 `mail.reply_to`는 견적요청과 독립적이다. 메일 작업은 요청 상태나 견적서를 변경하지 않는다. 견적서의 발신 기록은 메일 발송과 연결하지 않는다.
 
-`0014_mail`은 `0013` 뒤에 두 테이블만 추가한다. 같은 `0013`에서 갈라진 수주의 `0014`, `0015`와는 `0016`에서 만난다. 기존 메일, 첨부, 견적요청과 견적서의 참조를 바꾸지 않는다. 외부 원문은 `mail.source='external'`과 외부 키 네 문자열의 JSON 배열인 `mail.message_id`로 동시 삽입을 제어한다. 원본 Message-ID는 `external_mail.original_id`에 넣으므로 없거나 중복되어도 된다. 수신함에서 삭제해도 원문과 키를 보관하고 재수집으로 삭제한 항목을 되살리지 않는다.
+`0014_mail`은 `0013` 뒤에 두 테이블만 추가한다. 같은 `0013`에서 갈라진 수주의 `0014`, `0015`와는 `0016`에서 만난다. 기존 메일, 첨부, 견적요청과 견적서의 참조를 바꾸지 않는다. 외부 원문은 `mail.source='external'`과 외부 키의 JSON 배열인 `mail.message_id`로 동시 삽입을 제어한다. 원본 Message-ID는 `external_mail.original_id`에 넣으므로 없거나 중복되어도 된다. 수신함에서 삭제해도 원문과 키를 보관하고 재수집으로 삭제한 항목을 되살리지 않는다.
 
-외부 요청은 `pending → processing → success / failed / unknown`으로 이동한다. 동일 UUID로 다른 요청을 저장할 수 없다. 선점할 때마다 시도 번호를 올린다. 확정 실패만 사용자가 대기로 되돌릴 수 있다. 작업자 세션 잠금이 사라진 처리 건은 미확인으로 분류하고 같은 시도의 확인 결과만 반영한다. 성공이면 `mail_dispatch.mid`가 `external_mail.mid` 하나를 참조한다. 접수와 수집이 같은 키를 사용하고 `collected`로 실제 헤더·시각의 최초 수집을 구분한다. 요청과 원문 목록은 한 스냅샷에서 읽는다. 수집·발송 예제와 복구 절차는 [메일 연동](README.md#메일-연동)에 있다.
+외부 요청은 `pending → processing → success / failed / unknown`으로 이동한다. 동일 UUID로 다른 요청을 저장할 수 없다. 선점할 때마다 시도 번호를 올린다. 확정 실패만 사용자가 대기로 되돌릴 수 있다. 작업자 세션 잠금이 사라진 처리 건은 미확인으로 분류하고 같은 시도의 확인 결과만 반영한다. `0017_sent`부터 SMTP 접수 결과와 `mail_dispatch.mid`는 독립적이다. 수집한 발신 원본 하나를 요청 하나에 연결한다. `link_method`는 기존 연결(legacy), 자동(auto), 수동(manual)을 구분한다. `collected=false`는 이전 판에서 접수 시 생성한 원본에만 남는다. 기존 네 문자열 키에는 세대가 있을 때만 다섯 번째 값으로 UIDVALIDITY를 덧붙인다. 요청과 원문 목록은 한 스냅샷에서 읽는다. 수집·발송 예제와 복구 절차는 [메일 연동](README.md#메일-연동)에 있다.
 
 나중에 온 메일은 견적요청이 아니라 견적서에 잇는다. 견적서에 메일을 잇거나 빼도 견적서 내용이 아니므로 `version`과 상태는 바뀌지 않는다. 새 견적으로 복사할 때는 견적요청의 메일만 잇고 더 이은 메일은 옮기지 않는다.
 

@@ -120,8 +120,8 @@ class PostgresMailbox:
             result = cur.execute("""
                 SELECT m.id,m.sender,m.sender_address,m.recipients,m.cc,m.title,m.body,m.time,
                        m.sent_at,m.received_at,m.source,m.message_id,p.mid AS reply_to,b.sent,
-                       x.source AS provider,x.account,x.folder,x.uid,x.original_id,x.in_reply_to,x.refs,
-                       d.request_id::text,d.result
+                       x.source AS provider,x.account,x.folder,x.uid,x.uidvalidity,x.original_id,x.in_reply_to,x.refs,
+                       d.request_id::text,d.result,d.state AS dispatch_state,d.quote_id,d.estimate_id,d.order_id
                 FROM mail m JOIN mailbox_entry b ON b.mid=m.id
                 LEFT JOIN external_mail x ON x.mid=m.id
                 LEFT JOIN mail_dispatch d ON d.mid=m.id
