@@ -33,7 +33,7 @@
 ### Task 2: 공통 기반
 
 **Files:** backend/__init__.py, backend/common/{__init__,responses,serialization}.py, frontend/app.js, frontend/common/{api,navigation}.js, frontend/common/common.css, app.py, index.html, mail.js, Dockerfile, .dockerignore, test_foundation.py
-**Interfaces:** backend.create_application(config, *, base_path, blueprints); 기존 app.py 응답 함수 재수출. api.js reason(response,fallback), requestJSON(url,options,fallback); navigation.js startNavigation({load,unsaved,shownHash}).
+**Interfaces:** backend.create_application(config, *, base_path, blueprints, user_provider=None); 기존 app.py 응답 함수 재수출. api.js reason(response,fallback), requestJSON(url,options,fallback); navigation.js startNavigation({load,unsaved,shownHash}).
 - [x] 새 정적 파일 제공·접근 제한과 반복 초기화/화면 전환을 확인하는 테스트를 작성하고 실패 확인.
 - [x] 기존 응답과 JSON 구현을 이동하고 앱 조립 factory를 연결. 업무/사용자/트랜잭션 로직 유지.
 - [x] 공통 CSS를 기존 cascade 위치에 두고 app.js로 초기 load 및 navigation 소유권 이전. classic 전역은 명시된 어댑터에서만 연결.
@@ -49,4 +49,11 @@
 - [x] 별도 리뷰어에게 전체 diff/설계/검증 근거의 독립 리뷰 요청. 지적을 수정하고 관련 회귀 재실행.
 - [x] 검증 결과와 미검증 범위를 기록하고 커밋·push·draft PR 생성.
 
-실행 완료: draft PR #72. 독립 리뷰 지적 없음, 핵심 22개 별도 재실행 통과. 전체/선택/실행 결과는 docs/foundation-validation.md에 기록했다.
+최초 실행 완료: draft PR #72. 초기 독립 리뷰는 핵심 22개를 별도 재실행했다. 전체/선택/실행 결과는 docs/foundation-validation.md에 기록했다.
+
+## 후속 리뷰 보완 계획
+
+- [x] 새/중첩 blueprint의 사용자 식별·권한·이력·캐시와 미등록 경로 회귀 검사 작성, 수정 전 실패 확인.
+- [x] 등록된 업무에 공통 앱 정책을 적용하고 기존 삭제 오류의 캐시 예외 유지.
+- [x] common 의존 방향 문구 수정 및 실제 임시 DB 이력/롤백 검사 추가.
+- [x] 전체/마커/별도 검사·Docker를 재검증하고 독립 리뷰 후 PR #72 갱신.

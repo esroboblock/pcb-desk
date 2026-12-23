@@ -22,7 +22,7 @@ import sheet
 import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
-from backend import EstimateId, create_application
+from backend import EstimateId, create_application, history_failure
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
 from database import check_database
@@ -1179,14 +1179,11 @@ def connect():
     return psycopg.connect(current_app.config["DATABASE_URL"])
 
 
-@web.errorhandler(history.WriteError)
-def history_failure(error):
-    return fail(500, "업무 이력을 저장하지 못했습니다.")
-
-
 @web.after_request
 def disable_cache(response):
-    if response.status_code == 200 or request.endpoint == "desk.record_action":
+    # Legacy deletion checks remain uncached even when they return an error.
+    # Successful responses on every business blueprint use the app-wide policy.
+    if request.endpoint == "desk.record_action":
         response.cache_control.no_store = True
     return response
 
@@ -1590,25 +1587,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
-    app = create_application(config, base_path=base_path, blueprints=[web])
-
-    @app.before_request
-    def identify_user():
-        if request.blueprint != web.name:
-            return
-        if standalone:
-            request.desk_user = identity.DEFAULT_USER
-            return
-        try:
-            user = user_provider()
-        except Exception:
-            return fail(503, "사용자 정보를 확인할 수 없습니다.")
-        if user is None:
-            return fail(401, "인증이 필요합니다.")
-        if (not isinstance(user, identity.Actor) or user.kind != "user"
-                or user.actor_id == identity.DEFAULT_USER.actor_id):
-            return fail(503, "사용자 정보를 확인할 수 없습니다.")
-        request.desk_user = user
+    app = create_application(config, base_path=base_path, blueprints=[web],
+                             user_provider=None if standalone else user_provider)
 
     return app
 

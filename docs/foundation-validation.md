@@ -10,13 +10,14 @@ Python 3.13, pytest 9.2.0, Playwright 1.66.1, Chromium 156으로 검증했다.
 
 | 검사 | 변경 전 | 변경 후 |
 |---|---:|---:|
-| 기본 수집 | 350 | 356 |
-| 기본 전체 실행 | 350 passed (123.68초) | 356 passed (124.31초) |
+| 기본 수집 | 350 | 380 |
+| 기본 전체 실행 | 350 passed (123.68초) | 380 passed (141.12초) |
 | 별도 수집 | 14 | 14 |
-| 별도 실행 | 14 passed (39.48초) | 14 passed (39.60초) |
+| 별도 실행 | 14 passed (39.48초) | 14 passed (38.68초) |
 
-기존 node ID의 누락 0, 중복 0. 추가 6개는 자산/응답/blueprint 등록 검사 4개와
-루트·하위 경로 브라우저 검사 2개다. 기본 수집 패턴과 기존 검사 본문은 유지했다.
+기존 node ID의 누락 0, 중복 0. 최초 6개(자산/응답/blueprint 등록 4개와
+루트·하위 경로 브라우저 2개)에 후속 리뷰의 공통 정책 회귀 24개를 더했다.
+추가된 검사는 총 30개다. 기본 수집 패턴과 기존 검사 본문은 유지했다.
 HTTP URL map도 대조했다. 삭제/변경 0개, `/frontend/<path:filename>` GET만 추가했다.
 실제 제공은 4개 파일의 명시적 허용 목록으로 제한한다.
 
@@ -52,12 +53,12 @@ python -m pytest -q test_foundation_browser.py
 
 | 명령 | 실제 결과 |
 |---|---|
-| `python -m pytest -q -m "common"` | 56 passed, 300 deselected in 15.48s |
-| `python -m pytest -q -m "module"` | 110 passed, 246 deselected in 22.59s |
-| `python -m pytest -q -m "integration"` | 63 passed, 293 deselected in 28.62s |
-| `python -m pytest -q -m "browser"` | 28 passed, 328 deselected in 40.19s |
-| `python -m pytest -q -m "contract"` | 120 passed, 236 deselected in 22.03s |
-| `python -m pytest -q -m "not browser"` | 328 passed, 28 deselected in 82.63s (0:01:22) |
+| `python -m pytest -q -m "common"` | 60 passed, 320 deselected in 17.74s |
+| `python -m pytest -q -m "module"` | 110 passed, 270 deselected in 25.09s |
+| `python -m pytest -q -m "integration"` | 63 passed, 317 deselected in 29.32s |
+| `python -m pytest -q -m "browser"` | 28 passed, 352 deselected in 44.88s |
+| `python -m pytest -q -m "contract"` | 144 passed, 236 deselected in 28.73s |
+| `python -m pytest -q -m "not browser"` | 352 passed, 28 deselected in 87.15s (0:01:27) |
 
 ## 브라우저·호환 실행
 
@@ -78,10 +79,10 @@ python -m pytest -q test_foundation_browser.py
 ## Docker
 
 ```sh
-docker build -t pcb-desk:issue64 .
-docker run --rm --network <테스트 네트워크> -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64 python -m alembic upgrade head
-docker run --network <테스트 네트워크> -p 127.0.0.1::8765 -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64 python app.py --host 0.0.0.0
-docker run --network <테스트 네트워크> -p 127.0.0.1::8765 -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64 python app.py --host 0.0.0.0 --base-path /next/
+docker build -t pcb-desk:issue64-review .
+docker run --rm --network <테스트 네트워크> -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64-review python -m alembic upgrade head
+docker run --network <테스트 네트워크> -p 127.0.0.1::8765 -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64-review python app.py --host 0.0.0.0
+docker run --network <테스트 네트워크> -p 127.0.0.1::8765 -e DATABASE_URL='<테스트 DB DSN>' pcb-desk:issue64-review python app.py --host 0.0.0.0 --base-path /next/
 ```
 
 빌드 exit 0, 실행 사용자 nobody. 각 컨테이너에 HTTP와 Playwright/Chromium으로
@@ -91,8 +92,10 @@ Python 파일과 상위 경로 접근 차단을 확인했다. 두 컨테이너 �
 
 ## 독립 리뷰와 후속 인계
 
-별도 리뷰어가 기준 커밋과 전체 working tree diff(신규 파일 포함), 설계·계획·검증
-문서를 독립 검토했다. P0/P1/P2/P3 지적 사항은 없었고 추가 수정 요청도 없었다.
+초기 별도 리뷰어가 기준 커밋과 전체 working tree diff(신규 파일 포함), 설계·계획·검증
+문서를 독립 검토했으나 신규 blueprint에 공통 정책이 빠진 문제는 발견하지 못했다.
+이후 후속 리뷰에서 P1 사용자 식별, P2 이력/캐시 정책과 검사 누락, P3 의존 방향
+문구를 지적했고 아래와 같이 보완했다.
 공개 factory, classic/module 순서·전역 연결, 오류 status, 정적 허용 목록, 하위 경로,
 Docker 포함 범위, 업무·권한·이력 코드 보존과 수집 목록을 확인했다.
 
@@ -104,6 +107,39 @@ Docker 포함 범위, 업무·권한·이력 코드 보존과 수집 목록을 �
 구현 중 발견한 수집 마커의 decorator 위치 오류와 브라우저 selector 오류는
 최종 리뷰 전에 수정하고 전체/관련 검사를 재실행했다. 후속 #65는 고객사 모듈의
 서버·화면·검사를 함께 이전하면서 등록 목록과 기존 응답/전역 어댑터를 사용한다.
+
+## 후속 리뷰 보완
+
+- P1: 사용자 식별을 backend 앱 조립 단계로 옮겼다. 실제 등록된 모든 업무 blueprint와
+  중첩 blueprint에서 요청당 한 번 사용자 snapshot을 만들며 독립/외부 제공자를 유지한다.
+  미등록 경로, 미지원 메서드와 접두사 redirect는 제공자를 호출하지 않는다.
+- P2: history.WriteError의 기존 500 JSON과 200 응답 no-store를 앱 수준에 등록했다.
+  기존 삭제 경로는 오류에도 no-store를 붙이는 특수 계약만 app.py에 남겼다.
+- P2 검사: 루트와 /next/에서 외부/독립 사용자, 후보, 중첩 blueprint, 401/503,
+  권한 허용/거부, 500 오류 본문, 캐시 정책, 미등록 경로의 404/400/501/308을 검사했다.
+  실제 임시 DB에서 사용자 이력과 업무/이력 동시 롤백도 확인했다.
+- P3: 업무 모듈은 common을 사용할 수 있고 common은 업무 모듈을 import하지 않는다고
+  개발 지침을 수정했다.
+
+신규 무DB 정책 검사는 수정 전 16 failed/4 passed에서 수정 후 20 passed로 바뀌었다.
+테스트 fixture의 중복 endpoint 이름과 DSN 암호 생략 문제는 검사 구성 오류로 수정했다.
+추가 DB 검사 4개를 포함한 test_foundation.py는 28 passed였다. 임시 DB 정책 검사는
+common과 contract에 모두 속하며 기본 전체 수집은 356에서 380으로 늘었다.
+
+수정 후 `python -m pytest -q`는 **380 passed (141.12초)**, 별도 14개는
+**14 passed (38.68초)**였다. 5개 마커 및 not browser도 위 표와 같이 모두 통과했다.
+Docker를 다시 빌드하고 양경로의 HTML/API/자산/캐시/화면 전환을 확인했다.
+browser_mail.py CLI도 /와 /next/에서 재실행하여 두 경로 모두 PASS/exit 0이었다.
+
+별도 리뷰어가 기준 `8892956` 대비 수정 diff와 사용자 리뷰 4개 항목을 재검토하여
+모두 해결되었고 추가 결함이 없음을 확인했다. 다음 명령을 독립 실행하여
+**92 passed (19.42초)**를 확인했다.
+
+```sh
+python -m pytest -q test_foundation.py test_identity.py test_permissions.py test_history.py test_wsgi.py test_base_path.py
+```
+
+기존 350개 및 명시 14개 node ID의 누락/중복은 다시 대조하여 모두 0이었다.
 
 ## 제한과 잔여 위험
 

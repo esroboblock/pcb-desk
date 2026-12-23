@@ -4,14 +4,27 @@ from http import HTTPStatus
 from flask import Flask, Response, abort, request
 from werkzeug.routing import IntegerConverter
 
-from .common.responses import empty_response
+import history
+import identity
+
+from .common.responses import empty_response, fail
 
 
 class EstimateId(IntegerConverter):
     regex = r"[0-9]{1,18}"
 
 
-def create_application(config, *, base_path, blueprints):
+def history_failure(error):
+    return fail(500, "업무 이력을 저장하지 못했습니다.")
+
+
+def disable_cache(response):
+    if request.blueprint is not None and response.status_code == 200:
+        response.cache_control.no_store = True
+    return response
+
+
+def create_application(config, *, base_path, blueprints, user_provider=None):
     """공통 HTTP 정책을 설치하고 동일 접두사 아래 blueprint를 등록한다."""
     prefix = base_path.rstrip("/")
     app = Flask("app", static_folder=None)
@@ -32,6 +45,29 @@ def create_application(config, *, base_path, blueprints):
     def check_method():
         if request.method not in ("GET", "POST", "DELETE"):
             abort(501)
+
+    @app.before_request
+    def identify_user():
+        # Only matched business routes participate; redirects and unknown paths keep
+        # their existing HTTP responses without invoking an external provider.
+        if request.blueprint not in app.blueprints:
+            return
+        if user_provider is None:
+            request.desk_user = identity.DEFAULT_USER
+            return
+        try:
+            user = user_provider()
+        except Exception:
+            return fail(503, "사용자 정보를 확인할 수 없습니다.")
+        if user is None:
+            return fail(401, "인증이 필요합니다.")
+        if (not isinstance(user, identity.Actor) or user.kind != "user"
+                or user.actor_id == identity.DEFAULT_USER.actor_id):
+            return fail(503, "사용자 정보를 확인할 수 없습니다.")
+        request.desk_user = user
+
+    app.register_error_handler(history.WriteError, history_failure)
+    app.after_request(disable_cache)
 
     @app.errorhandler(400)
     @app.errorhandler(404)

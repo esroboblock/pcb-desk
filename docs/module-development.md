@@ -37,7 +37,13 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 ## 서버 책임과 의존
 
 - `backend/<업무>/routes.py`: blueprint, HTTP 입력/출력, 사용자 문맥과 상태 코드.
-  app.py의 조립 지점에서 blueprint를 명시적으로 등록한다.
+  app.py의 조립 지점에서 blueprint를 명시적으로 등록한다. 등록된 모든 업무
+  blueprint(중첩 포함)는 앱 수준의 사용자 식별, 이력 저장 실패 응답 및 200 응답의
+  no-store 정책을 공유한다. 업무마다 이 정책을 복사하지 않는다.
+  외부 사용자 제공자는 공개 app.create_app이 검증하고 앱 조립 단계에 전달한다.
+  내부 create_application의 user_provider=None은 기존 독립 실행 사용자를 뜻한다. 미등록 경로와
+  접두사 리다이렉트는 사용자 제공자를 호출하지 않고 기존 HTTP 응답을 유지한다.
+  기존 삭제 경로는 오류 응답에도 no-store를 붙이는 별도 정책을 유지한다.
 - `service.py`: Flask를 import하지 않는 업무 검증과 SQL. 연결을 인자로 받아
   호출자가 소유한 트랜잭션을 사용한다. 권한과 이력이 빠지지 않도록 이전 시
   사용자/권한 문맥을 명시적으로 전달하고 기존 검사를 함께 이전한다.
@@ -98,7 +104,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 
 | 마커 | 현재 파일 |
 |---|---|
-| common | test_database, test_identity, test_permissions, test_history |
+| common | test_database, test_identity, test_permissions, test_history; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions |
 | browser | test_product_dialog, test_foundation_browser |
@@ -133,7 +139,8 @@ browser_mail.py는 pytest 수집 검사가 아닌 CLI 검사다. README의 별�
 
 #65에서는 customers의 서버·화면·검사를 함께 옮기고 고객사 목록/선택/연락처/
 납품처의 공개 인터페이스를 문서화한다. backend.create_application의 blueprints 목록은
-app.py에서 조립하고 각 업무가 common을 역참조하지 않게 한다. 기존 app 함수의
+app.py에서 조립한다. 업무 모듈은 common을 사용할 수 있다.
+common은 개별 업무 모듈을 import하지 않는다. 기존 app 함수의
 외부 사용처가 남으면 같은 import 경로에 재수출한다. API의 요청/응답·상태 코드와
 사용자/이력 문맥은 유지한다. 기존 검사는 삭제/약화하지 않고 node ID 변화를 기록한다.
 #71에서 잔여 inline/호환 wrapper/중복과 의존 방향을 다시 점검한다.
