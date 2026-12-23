@@ -1,0 +1,14 @@
+browser_sync.py::test_roundtrip[/]
+browser_sync.py::test_roundtrip[/next/]
+browser_sync.py::test_reply_after_switch[/]
+browser_sync.py::test_reply_after_switch[/next/]
+browser_sync.py::test_manual_link[/]
+browser_sync.py::test_manual_link[/next/]
+browser_sync.py::test_draft_snapshot_while_reading_files
+browser_sync.py::test_open_history_stays_visible_with_pending_request
+browser_permissions.py::test_documents[/]
+browser_permissions.py::test_documents[/next/]
+browser_permissions.py::test_order_only
+browser_permissions.py::test_external_reader
+browser_permissions.py::test_estimate_denial_keeps_mail_note
+check_gunicorn.py::test_worker_transactions

@@ -8,6 +8,9 @@ import pytest
 import app
 
 
+pytestmark = pytest.mark.contract
+
+
 @pytest.mark.parametrize("web", ["/next", "/tools/pcb/"], indirect=True)
 def test_mounted_routes(web, quote):
     web += "/"

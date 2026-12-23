@@ -9,6 +9,11 @@ from alembic.config import Config
 import app
 from test_transactions import post
 
+import pytest
+
+
+pytestmark = pytest.mark.module
+
 
 def test_memo(db, quote, web):
     def save(memo, before=""):

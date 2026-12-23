@@ -1,6 +1,11 @@
 import app
 from test_order import model, order_from
 
+import pytest
+
+
+pytestmark = pytest.mark.integration
+
 
 def test_deletion(db, quote, kit_estimate):
     def remove(kind, rid, count=0, expected=200):

@@ -14,6 +14,9 @@ from test_transactions import post, simultaneous
 from virtual_mail import MAX_BYTES, STAFF, PostgresMailbox
 
 
+pytestmark = pytest.mark.module
+
+
 def draft(to=STAFF, **changes):
     return dict({"name": "합성", "to": to, "title": "문의", "body": "원문", "key": str(uuid4()),
                  "files": [{"filename": "설계.bin", "data": "AAE="},

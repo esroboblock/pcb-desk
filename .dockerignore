@@ -22,3 +22,9 @@
 !mail.js
 !guest.html
 !mail.css
+
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+**/__pycache__

@@ -16,6 +16,9 @@ from mail_sync import claim, finish, register
 from test_transactions import post, simultaneous
 from test_virtual_mail import draft, read
 
+pytestmark = pytest.mark.contract
+
+
 CHANNEL = ("sample", "staff-1")
 CONFIG = json.dumps([*CHANNEL, "sales@example.test"])
 NOW = datetime.now(timezone.utc)
