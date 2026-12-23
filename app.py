@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from werkzeug.routing import IntegerConverter
 from werkzeug.serving import WSGIRequestHandler, run_simple
 
+import identity
 import preview
 import sheet
 import mail_sync
@@ -1429,7 +1430,15 @@ class StartupError(RuntimeError):
     """WSGI 서버에 워커 기동 실패를 알린다."""
 
 
-def create_app(base_path="/"):
+_UNSET = object()
+
+
+def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET):
+    standalone = user_provider is _UNSET and candidate_provider is _UNSET
+    if not standalone and not callable(user_provider):
+        raise StartupError("현재 사용자 제공 함수가 필요합니다.")
+    if candidate_provider is not _UNSET and not callable(candidate_provider):
+        raise StartupError("담당자 후보 제공 함수를 확인하세요.")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*", base_path):
         raise StartupError("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
     prefix = base_path.rstrip("/")
@@ -1461,6 +1470,7 @@ def create_app(base_path="/"):
         DELIVER=deliver,
         CHANNEL=channel,
         CHANNEL_ID=json.dumps([*channel, sender]) if channel else None,
+        CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
     app.url_map.converters["id18"] = EstimateId
@@ -1477,6 +1487,24 @@ def create_app(base_path="/"):
     def check_method():
         if request.method not in ("GET", "POST", "DELETE"):
             abort(501)
+
+    @app.before_request
+    def identify_user():
+        if request.blueprint != web.name:
+            return
+        if standalone:
+            request.desk_user = identity.DEFAULT_USER
+            return
+        try:
+            user = user_provider()
+        except Exception:
+            return fail(503, "사용자 정보를 확인할 수 없습니다.")
+        if user is None:
+            return fail(401, "인증이 필요합니다.")
+        if (not isinstance(user, identity.Actor) or user.kind != "user"
+                or user.actor_id == identity.DEFAULT_USER.actor_id):
+            return fail(503, "사용자 정보를 확인할 수 없습니다.")
+        request.desk_user = user
 
     @app.errorhandler(400)
     @app.errorhandler(404)

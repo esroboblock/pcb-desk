@@ -4,6 +4,7 @@
 !alembic.ini
 !database.py
 !app.py
+!identity.py
 !sheet.py
 !preview.py
 !demo.py

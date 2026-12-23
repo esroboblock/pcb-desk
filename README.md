@@ -280,6 +280,36 @@ gunicorn --workers 2 --bind 127.0.0.1:8766 'app:create_app(base_path="/next/")'
 
 기준 경로는 팩터리 인자로 한 번만 지정합니다. 위 하위 경로 예시에서는 `http://127.0.0.1:8766/next/`를 엽니다. 프록시는 접두사를 제거하지 않고 전달합니다.
 
+### 외부 사용자 식별
+
+위 명령과 Docker Compose처럼 두 제공 함수 인자를 모두 생략하면 독립 실행입니다. 로그인 없이 `standalone`(기본 사용자)이 여섯 영역의 전체 권한을 가집니다. WSGI 서버, 경로, 메일 모드는 사용자 정책을 선택하지 않습니다. 통합 실행에서는 반드시 `user_provider`를 지정하세요. 후보 함수만 지정하거나 어느 인자든 명시적으로 `None` 등 호출할 수 없는 값을 주면 앱 생성이 실패합니다.
+
+다음은 앞단 인증 미들웨어가 요청별 WSGI 환경에 인증 결과와 후보 조회 함수를 넣는 경우입니다. 외부 시스템이 계정 관리, 인증, 권한 배정과 후보 선정을 담당합니다. 브라우저가 보낸 헤더·폼·쿼리의 사용자명이나 권한을 신뢰하지 마세요.
+
+```python
+from flask import request
+from app import create_app
+from identity import Actor, Candidate
+
+def identify():
+    person = request.environ.get("example.principal")
+    if person is None:
+        return None
+    return Actor(person.id, person.name, person.permissions)
+
+def candidates(user):
+    lookup = request.environ["example.assignees"]
+    return [Candidate(p.id, p.name) for p in lookup(user.actor_id)]
+
+application = create_app("/next/", user_provider=identify, candidate_provider=candidates)
+```
+
+- Desk 화면·정적 파일·API 요청마다 인자 없는 동기 함수 `user_provider()`를 한 번 호출합니다. `None`은 미인증(401), 예외나 잘못된 반환값은 연동 오류(503)입니다. 모두 업무 처리 전에 거부하며 기본 사용자로 대체하지 않습니다. 접두사 리디렉션과 경로 밖 요청은 기존대로 처리합니다.
+- `Actor(actor_id, display_name, permissions)`의 ID는 외부에서 변경하거나 재사용하지 않는 문자열입니다. 표시 이름은 변경할 수 있습니다. 두 값 모두 비어 있거나 앞뒤 공백·제어 문자가 있으면 거부합니다. 외부 사용자와 후보는 독립 실행 전용 ID인 `standalone`과 자동 작업 전용인 `system:` 접두사를 쓸 수 없습니다.
+- 권한은 고객사 `customers`, 제품·KIT `products`, 견적요청 `quotes`, 견적서 `estimates`, 수주 `orders`, 메일 `mail`의 부분집합입니다. `set` 또는 `frozenset`을 전달하며 요청에서는 불변 집합으로 읽습니다. 빈 집합은 정상적인 조회 전용 사용자입니다. **현재는 신원만 확인합니다.** #57에서 `identity.current_user().permissions`로 변경 권한을 검사하기 전까지 인증된 사용자의 변경을 제한하지 않습니다. 기존 메일함 접근 규칙은 그대로 적용됩니다.
+- 요청 중 `identity.assignee_candidates()`를 호출할 때만 동기 함수 `candidate_provider(current_user())`가 실행됩니다. `Candidate(user_id, display_name)`의 리스트를 반환하세요. 후보가 없거나 제공 함수를 생략하면 `[]`입니다. 예외나 잘못된 반환은 `identity.CandidateError`로 전달되며 현재 사용자 식별에 영향을 주지 않습니다.
+- #58에서는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다. 현재는 이력을 저장하지 않습니다.
+
 ## 상위 프로젝트의 하위 경로에서 실행하기
 
 기존 메뉴를 바꾸지 않고 `/next/`로 직접 접속할 수 있습니다. 앱이 접두사를 처리합니다. 프록시는 `/next`와 `/next/` 이하의 요청을 **경로를 유지한 채** 전달하고 기존 루트 경로는 계속 상위 앱에 전달합니다. 예를 들어 Nginx에서는 다음처럼 `proxy_pass` 주소 끝에 슬래시를 붙이지 않습니다.
