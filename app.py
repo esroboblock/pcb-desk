@@ -1166,8 +1166,12 @@ def mailbox(view):
     return handle
 
 
-@web.get("/messages/<box>/<string(minlength=0):mid>/<string(minlength=0):fid>")
-@web.get("/messages/<box>/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
+# 빈 주소도 mailbox에서 가상 고객 사용 여부를 먼저 확인한 뒤 검증한다.
+MAILBOX_PATH = "/messages/<string(minlength=0):box>"
+
+
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
 @mailbox
 def mail_file(db, box, service, mid, fid, inline=False):
     file = service.attachment(int(mid), int(fid))
@@ -1185,19 +1189,19 @@ def mail_file(db, box, service, mid, fid, inline=False):
     return response
 
 
-@web.get("/messages/<box>")
+@web.get(MAILBOX_PATH)
 @mailbox
 def mail_list(db, box, service):
     return service.messages()
 
 
-@web.get("/messages/<box>/bodies")
+@web.get(MAILBOX_PATH + "/bodies")
 @mailbox
 def mail_bodies(db, box, service):
     return service.bodies()
 
 
-@web.post("/messages/<box>/<int:mid>")
+@web.post(MAILBOX_PATH + "/<int:mid>")
 @mailbox
 def mail_detail(db, box, service, mid):
     config = current_app.config
@@ -1236,7 +1240,7 @@ def read_json():
     return json.loads(request.get_data(cache=False))
 
 
-@web.post("/messages/<box>")
+@web.post(MAILBOX_PATH)
 @mailbox
 def mail_send(db, box, service):
     config = current_app.config
