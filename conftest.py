@@ -29,7 +29,7 @@ def empty_database(monkeypatch):
 @pytest.fixture
 def migrate():
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    return lambda: command.upgrade(config, "head")
+    return lambda revision="head": command.upgrade(config, revision)
 
 
 @pytest.fixture
@@ -41,17 +41,40 @@ def db(empty_database, migrate):
 
 @pytest.fixture
 def quote(db):
+    import app
+
     with db.transaction():
         db.execute("INSERT INTO customer(name) VALUES ('테스트 전자'), ('다른 고객')")
         db.execute("""INSERT INTO mail(sender, sender_company_id, title, body, time)
                       VALUES ('담당자', 1, '견적 요청', '제어 120개, 전원 30개', '10:30')""")
-        db.execute("INSERT INTO quote(mid, customer_id) VALUES (1, 1)")
+        app.create_quote(db, 1, 1)
         db.execute("""INSERT INTO product(customer_id, code, name) VALUES
                       (1, 'CTRL', '제어'), (2, 'OTHER', '타사 제품'), (1, 'PWR', '전원')""")
         db.execute("INSERT INTO quote_item(quote_id, product_id, quantity) VALUES (1, 1, 120), (1, 3, 30)")
         db.execute("INSERT INTO kit(customer_id, name, cols, rows) VALUES (2, '타사 키트', 1, 1)")
         db.execute("INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (2, 1, 2, 1)")
     return 1
+
+
+@pytest.fixture
+def kit_estimate(db, quote):
+    """0002 이전에 만든 키트 견적서. 지금은 새로 만들 수 없지만 계속 저장하고 수주할 수 있다."""
+    import app
+
+    with db.transaction():
+        eid = app.insert_estimate(db, quote, None)
+        items = db.execute("SELECT product_id, quantity FROM quote_item ORDER BY id").fetchall()
+        for pid, qty in items:
+            kid = db.execute(
+                """INSERT INTO kit(customer_id, name, cols, rows)
+                   SELECT customer_id, name, 1, 1 FROM product WHERE id=%s RETURNING id""",
+                (pid,),
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (1, %s, %s, 1)", (kid, pid)
+            )
+            app.insert_line(db, eid, kid, qty)
+    return eid
 
 
 @pytest.fixture

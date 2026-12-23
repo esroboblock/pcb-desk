@@ -3,9 +3,9 @@ import pytest
 import app
 
 
-def test_kit_flow(db, quote):
+def test_kit_flow(db, kit_estimate):
+    eid = kit_estimate
     with db.transaction():
-        eid = app.create_estimate(db, {"quote": quote})
         items = [{"product": 3, "quantity": 1}, {"product": 1, "quantity": 2}]
         mixed = app.save_kit(db, {"cols": 3, "rows": 1, "width": 320, "height": 100, "items": items})
     assert app.parts(db, mixed) == items

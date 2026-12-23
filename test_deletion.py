@@ -1,7 +1,7 @@
 import app
 
 
-def test_deletion(db, quote):
+def test_deletion(db, quote, kit_estimate):
     def remove(kind, rid, count=0, expected=200):
         status, info = app.delete_record(db, kind, rid, count)
         assert status == expected, (kind, rid, info)
@@ -9,8 +9,8 @@ def test_deletion(db, quote):
 
     assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}]
     assert remove("customers", 1, expected=409)
+    eid = kit_estimate
     with db.transaction():
-        eid = app.create_estimate(db, {"quote": quote})
         db.execute("UPDATE estimate_item SET price=15")
         lines = db.execute("SELECT id,quantity,kit_id FROM estimate_item").fetchall()
         kid = lines[0][2]
@@ -34,7 +34,7 @@ def test_deletion(db, quote):
     remove("quotes", quote, 2)
     for table in ("quote_item", "estimate_item", "sales_order_item"):
         assert not db.execute(f"SELECT * FROM {table}").fetchall()
-    new_id = db.execute("INSERT INTO quote(mid,customer_id) VALUES(1,1) RETURNING id").fetchone()[0]
+    new_id = app.create_quote(db, 1, 1)
     assert new_id > quote
     remove("quotes", new_id)
     for kind, table in (("kits", "kit"), ("products", "product"), ("mail", "mail"), ("customers", "customer")):
@@ -44,9 +44,9 @@ def test_deletion(db, quote):
     assert not db.execute("SELECT * FROM kit_product").fetchall()
 
 
-def test_snapshot_alone_blocks_deletion(db, quote):
+def test_snapshot_alone_blocks_deletion(db, quote, kit_estimate):
+    eid = kit_estimate
     with db.transaction():
-        eid = app.create_estimate(db, {"quote": quote})
         kid = db.execute("SELECT kit_id FROM estimate_item WHERE quantity=120").fetchone()[0]
         app.save_kit(
             db,

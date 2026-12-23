@@ -19,10 +19,12 @@ def test_mounted_routes(web, quote):
     with urlopen(web + "estimates", data=json.dumps({"quote": quote}).encode(), timeout=3) as response:
         assert response.headers["Location"] == urlsplit(web).path + "#estimates/1"
     with urlopen(web + "products", timeout=3) as response:
-        assert len(json.load(response)["lines"]) == 2
+        assert len(json.load(response)["estimates"][0]["sheet"]["rows"]) == 2
+    with urlopen(web + "sheet.js", timeout=3) as response:
+        assert response.headers["Content-Type"] == "text/javascript; charset=utf-8"
     url = web + "records/estimates/1"
     with urlopen(url, timeout=3) as response:
-        assert json.load(response) == {"links": [], "count": 2}
+        assert json.load(response) == {"links": [], "count": 2, "revisions": 0}
     with urlopen(Request(url, method="DELETE", headers={"X-Item-Count": "2"}), timeout=3) as response:
         assert response.status == 200
     for wrong in (web + "next/data", urljoin(web, "/data")):
