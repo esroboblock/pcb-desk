@@ -643,3 +643,27 @@ def test_order_note_keeps_its_version(page, db):
     expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
     expect(note).to_have_value("다른 화면")
     expect(page.locator(".mailNote").filter(has_text="메모 변경").locator("input")).to_have_value("적던 메모")
+
+
+def test_order_saved_right_after_mail_note(page, db):
+    """메일 메모를 적고 바로 모델을 저장해도 화면이 저장한 내용으로 바뀌어 이어서 저장할 수 있다."""
+    open_order(page, db)
+    quantity, save = page.locator("#orderForm [name=quantity]"), page.locator("#orderForm footer button")
+    notes, reads = hold_first(page, "**/order-mails"), hold_first(page, "**/products")
+    quantity.fill("20")
+    page.locator(".mailNote input").fill("발주서")
+    # 모델을 저장한 뒤 화면을 새로 읽는 동안 메일 메모의 저장이 끝난다.
+    with page.expect_request("**/products"):
+        save.click()
+    with page.expect_response("**/products"):
+        notes[0].continue_()
+    reads[0].continue_()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(page.locator(".mailNote input")).to_have_value("발주서")
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("발주서",)]
+    quantity.fill("30")
+    with page.expect_response("**/order-models") as response:
+        save.click()
+    assert response.value.status == 204
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    assert db.execute("SELECT quantity FROM order_model").fetchone() == (30,)
