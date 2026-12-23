@@ -1,5 +1,6 @@
 """데모 전용 로컬 배달."""
 from uuid import UUID
+from history import record
 
 from mail_store import (PostgresMailbox as StoredMailbox, RetryConflict, address, add_entry, check_reply,
                         decode_files, save_files, stored_files, MAX_BYTES as MAX_BYTES)
@@ -50,4 +51,5 @@ def deliver(db, box, draft, parent):
         for recipient in {sender, to, *cc}:
             target = "staff" if recipient == STAFF else recipient
             add_entry(db, target, mid, target == box)
+        record(db, "mail", mid, "virtual_reply" if parent else "virtual_send", related=parent)
         return mid

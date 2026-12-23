@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from werkzeug.routing import IntegerConverter
 from werkzeug.serving import WSGIRequestHandler, run_simple
 
+import history
 import identity
 import preview
 import sheet
@@ -126,7 +127,13 @@ def require_change(area):
         abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
 
 
-def insert_product(db, owner, name, specs, note, code=None):
+def record(db, kind, target, action, *, related=None):
+    # 같은 내부 함수를 사용하는 요청 밖의 샘플 입력은 사용자 업무가 아니다.
+    if has_request_context():
+        history.record(db, kind, target, action, related=related)
+
+
+def insert_product(db, owner, name, specs, note, code=None, *, copy=False):
     require_change("products")
     pid = db.execute("SELECT nextval(pg_get_serial_sequence('product','id'))").fetchone()[0]
     if code is None:
@@ -140,6 +147,7 @@ def insert_product(db, owner, name, specs, note, code=None):
     db.execute(f"""INSERT INTO product(id,customer_id,code,name,note,{",".join(PRODUCT_SPECS)})
                    OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s,%s{",%s" * len(PRODUCT_SPECS)})""",
                (pid, owner, code, name, note, *(specs[key] for key in PRODUCT_SPECS)))
+    record(db, "product", pid, "copy" if copy else "create")
     return pid
 
 
@@ -164,12 +172,16 @@ def create_product(db, data, owner, code=None):
     return pid
 
 
-def write_product_fields(db, pid, values):
+def write_product_fields(db, pid, values, action="edit"):
     """검사한 제품 필드만 정규화된 값 그대로 저장한다."""
     fields = [key for key in MODEL_FIELDS if key in values]
     assignments = ",".join(f"{key}=%s" for key in fields)
-    if not db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(values[key] for key in fields), pid)).rowcount:
+    row = db.execute(f"UPDATE product SET {assignments} WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*",
+                     (*(values[key] for key in fields), pid)).fetchone()
+    if not row:
         raise ValueError
+    if row[0]:
+        record(db, "product", pid, action)
 
 
 def update_specs(db, data):
@@ -183,8 +195,9 @@ def update_specs(db, data):
 def save_size(db, data):
     w, h = dimensions(data)
     pid = data["product"]
-    if type(pid) is not int or not db.execute("UPDATE product SET width=%s,height=%s WHERE id=%s", (w, h, pid)).rowcount:
+    if type(pid) is not int:
         raise ValueError
+    write_product_fields(db, pid, {"width": w, "height": h}, "resize")
 
 
 def validate_grid(cols, rows):
@@ -212,18 +225,26 @@ def save_kit(db, data):
         raise ValueError
     values = (name.strip(), cols, rows, w, h, owner[0])
     kid = data.get("id")
+    changed = True
     if kid is None:
         kid = db.execute("INSERT INTO kit(name,cols,rows,width,height,customer_id) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", values).fetchone()[0]
     else:
-        if type(kid) is not int or not db.execute(
-                "UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s WHERE customer_id=%s AND id=%s", (*values,kid)).rowcount:
+        if type(kid) is not int:
             raise ValueError
+        row = db.execute("""UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s
+                            WHERE customer_id=%s AND id=%s RETURNING old.* IS DISTINCT FROM new.*""",
+                         (*values, kid)).fetchone()
+        if not row:
+            raise ValueError
+        changed = row[0] or parts(db, kid) != [{"product": i["product"], "quantity": i["quantity"]} for i in items]
         db.execute("DELETE FROM kit_product WHERE kit_id=%s", (kid,))
     with db.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO kit_product(kit_id,product_id,quantity,customer_id,position)
             VALUES(%s,%s,%s,%s,%s)
         """, ((kid, i["product"], i["quantity"], owner[0], pos) for pos, i in enumerate(items)))
+    if changed:
+        record(db, "kit", kid, "save")
     return kid
 
 
@@ -244,8 +265,10 @@ def create_quote(db, mid, customer_id):
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
-    return db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
+    qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
                       (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
+    record(db, "quote", qid, "receive", related=mid)
+    return qid
 
 
 def lock_quote(db, qid):
@@ -269,10 +292,12 @@ def set_canceled(db, data):
     qid, canceled = data["quote"], data["canceled"]
     if type(canceled) is not bool:
         raise ValueError
-    lock_quote(db, qid)
+    _, before = lock_quote(db, qid)
     if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
         raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
-    db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+    if before != canceled:
+        db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+        record(db, "quote", qid, "cancel" if canceled else "resume")
 
 
 def read_memo(memo):
@@ -297,6 +322,8 @@ def save_memo(db, data):
         lock_open_quote(db, rid)
     if not db.execute(f"UPDATE {table} SET memo=%s WHERE id=%s AND memo=%s", (memo, rid, before)).rowcount:
         raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
+    if memo != before:
+        record(db, table, rid, "memo")
 
 
 def item_array(data):
@@ -342,6 +369,7 @@ def update_item(db, data):
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
             raise Conflict(ITEM_GONE)
+        record(db, "quote", qid, "item_remove", related=data["item"])
         # 하나만 남은 조합은 푼다.
         db.execute("""DELETE FROM quote_combo c WHERE quote_id=%s
                       AND (SELECT count(*) FROM quote_item WHERE combo_id=c.id)<2""", (qid,))
@@ -370,18 +398,21 @@ def update_item(db, data):
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
-        db.execute("""
+        changed, = db.execute("""
             UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
                 type=coalesce(%s,type)
-            WHERE id=%s
-        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"]))
+            WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*
+        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()
+        if changed:
+            record(db, "quote", qid, "item_edit", related=data["item"])
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
         check_single_size(data)
-        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data))
+        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data),
+                             copy=data.get("copy") is True)
     elif action == "add" and type(pid) is int:
         product = db.execute("SELECT name,width FROM product WHERE id=%s AND customer_id=%s FOR SHARE", (pid, owner)).fetchone()
         if not product:
@@ -390,9 +421,10 @@ def update_item(db, data):
     else:
         raise ValueError
     # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
-    db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
-               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규")))
+    item_id, = db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규"))).fetchone()
+    record(db, "quote", qid, "item_add", related=item_id)
 
 
 def save_combo(db, data):
@@ -416,17 +448,21 @@ def save_combo(db, data):
         cid = db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES(%s,%s,%s) RETURNING id",
                          (qid, *size)).fetchone()[0]
         db.execute("UPDATE quote_item SET combo_id=%s WHERE quote_id=%s AND id=ANY(%s)", (cid, qid, ids))
+        record(db, "quote", qid, "combo_create", related=cid)
         return
     cid = data["combo"]
     if type(cid) is not int or action not in ("size", "release"):
         raise ValueError
     if action == "size":
-        done = db.execute("UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s",
-                          (*kit_size(data), cid, qid)).rowcount
+        done = db.execute("""UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s
+                             RETURNING old.* IS DISTINCT FROM new.*""", (*kit_size(data), cid, qid)).fetchone()
+        if done and not done[0]:
+            return
     else:
         done = db.execute("DELETE FROM quote_combo WHERE id=%s AND quote_id=%s", (cid, qid)).rowcount
     if not done:
         raise Conflict("다른 화면에서 해제한 조합입니다. 새로고침해 확인해 주세요.")
+    record(db, "quote", qid, "combo_" + action, related=cid)
 
 
 def insert_line(db, eid, kid, qty, price=None):
@@ -435,12 +471,13 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert_estimate(db, qid, document, customer=None):
+def insert_estimate(db, qid, document, customer=None, *, copied_from=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
     eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
                      (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
     # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
+    record(db, "estimate", eid, "copy" if copied_from is not None else "create", related=copied_from)
     return eid
 
 
@@ -503,6 +540,7 @@ def change_status(db, data):
         db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES(%s,%s,%s)",
                    (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"])))
         db.execute("UPDATE estimate SET drafting=false,version=version+1 WHERE id=%s", (eid,))
+        record(db, "estimate", eid, action)
         return
     estimate = lock_estimate(db, eid, data["version"])
     status, revision = estimate["status"], estimate["revision"]
@@ -526,6 +564,7 @@ def change_status(db, data):
     # 취소와 재개는 내용을 바꾸지 않으므로 버전을 그대로 두어 접수와 작성중을 구분한다.
     if action in ("cancel", "resume"):
         db.execute("UPDATE estimate SET canceled=%s WHERE id=%s", (action == "cancel", eid))
+        record(db, "estimate", eid, action)
         return
     if action == "send":
         db.execute("UPDATE estimate_revision SET sent=CURRENT_TIMESTAMP WHERE estimate_id=%s AND revision=%s",
@@ -534,6 +573,7 @@ def change_status(db, data):
         db.execute("""UPDATE estimate SET sheet=r.sheet FROM estimate_revision r
                       WHERE id=%s AND r.estimate_id=id AND r.revision=%s""", (eid, revision))
     db.execute("UPDATE estimate SET drafting=%s,version=version+1 WHERE id=%s", (action == "revise", eid))
+    record(db, "estimate", eid, action)
 
 
 def copy_estimate(db, eid):
@@ -553,7 +593,7 @@ def copy_estimate(db, eid):
     # 복사한 견적서는 수주 모델과 잇지 않는다.
     for row in document["rows"]:
         row.pop("order_model", None)
-    return insert_estimate(db, found[0], document, found[1])
+    return insert_estimate(db, found[0], document, found[1], copied_from=eid)
 
 
 def lock_mail(db, mid, clause="FOR UPDATE"):
@@ -578,6 +618,7 @@ def link_mail(db, data):
         table, key, rid = "estimate_mail", "estimate_id", data["estimate"]
         if not lock_editable(db, rid)["sheet"]:
             raise ValueError
+    kind = "sales_order" if "order" in data else "estimate"
     # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
     if action != "link":
         version = data.get("version")
@@ -586,13 +627,16 @@ def link_mail(db, data):
         if action == "remove":
             if not db.execute(f"DELETE FROM {table} WHERE {key}=%s AND mid=%s AND xmin::text=%s", (rid, mid, version)).rowcount:
                 raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
+            record(db, kind, rid, "mail_remove", related=mid)
             return
         if "note" not in data:
             raise ValueError
-        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text",
+        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text,old.note IS DISTINCT FROM new.note",
                              (note.strip(), rid, mid, version)).fetchone()
         if not updated:
             raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
+        if updated[1]:
+            record(db, kind, rid, "mail_note", related=mid)
         return updated[0]
     # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
     lock_mail(db, mid, "FOR SHARE")
@@ -600,6 +644,7 @@ def link_mail(db, data):
                             ON CONFLICT({key},mid) DO NOTHING RETURNING xmin::text""", (rid, mid, note.strip())).fetchone()
     if not linked:
         raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
+    record(db, kind, rid, "mail_link", related=mid)
     return linked[0]
 
 
@@ -781,6 +826,8 @@ def save_sheet(db, data):
                            (list(products), draft["customer"])).fetchall()
         if len(found) != len(products):
             raise ValueError
+        if draft["sheet"] != document or draft["status"] == "접수":
+            record(db, "estimate", eid, "sheet")
 
 
 def save_prices(db, data):
@@ -793,7 +840,8 @@ def save_prices(db, data):
         if estimate["changed"] or estimate["sheet"] or estimate["status"] == "취소":
             raise Conflict
         db.execute("UPDATE estimate SET version=version+1 WHERE id=%s", (eid,))
-        save_lines(db, eid, estimate["customer"], lines)
+        if save_lines(db, eid, estimate["customer"], lines) or estimate["status"] == "접수":
+            record(db, "estimate", eid, "prices")
 
 
 def line_values(line):
@@ -806,7 +854,9 @@ def line_values(line):
 
 
 def save_lines(db, eid, customer_id, lines):
-    existing = dict(db.execute("SELECT kit_id,id FROM estimate_item WHERE estimate_id=%s", (eid,)))
+    existing = {kid: (line, qty, price) for kid, line, qty, price in db.execute(
+        "SELECT kit_id,id,quantity,price FROM estimate_item WHERE estimate_id=%s", (eid,))}
+    changed = False
     used = set()
     for line in lines:
         kid = line["kit_id"]
@@ -815,7 +865,10 @@ def save_lines(db, eid, customer_id, lines):
             raise ValueError
         used.add(kid)
         if kid in existing:
-            db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (qty,price,existing[kid]))
+            line_id, old_qty, old_price = existing[kid]
+            if (qty, price) != (old_qty, old_price):
+                db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (qty, price, line_id))
+                changed = True
         else:
             if not db.execute("SELECT 1 FROM kit WHERE id=%s AND customer_id=%s FOR SHARE",
                               (kid, customer_id)).fetchone():
@@ -823,8 +876,10 @@ def save_lines(db, eid, customer_id, lines):
             if line["parts"] != parts(db,kid):
                 raise ValueError
             insert_line(db,eid,kid,qty,price)
+            changed = True
     for kid in existing.keys()-used:
-        db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid],))
+        db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid][0],))
+    return changed or used != existing.keys()
 
 
 def lock_order(db, oid):
@@ -871,7 +926,7 @@ def read_model(raw):
         raise Invalid(f"‘{name}’ {error}") from None
     check_single_size(spec)
     return {"id": raw.get("id"), "product": pid, "type": kind, "spec": spec, "quantity": quantity, "due": due,
-            "initial": initial, "estimate": estimate, "revision": revision}
+            "initial": initial, "copy": raw.get("copy") is True, "estimate": estimate, "revision": revision}
 
 
 def model_edits(product, before, spec):
@@ -952,20 +1007,26 @@ def save_models(db, order, raws):
 
 def write_models(db, order, models, removed, edits):
     oid, owner = order["id"], order["customer_id"]
-    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (removed,))
+    for mid, in db.execute("DELETE FROM order_model WHERE id=ANY(%s) RETURNING id", (removed,)):
+        record(db, "sales_order", oid, "model_remove", related=mid)
     for pid, changes in edits.items():
         write_product_fields(db, pid, changes)
     for model in models:
         spec, pid = model["spec"], model["product"]
         if pid is None:
-            pid = insert_product(db, owner, spec["name"], spec, spec["note"])
+            pid = insert_product(db, owner, spec["name"], spec, spec["note"], copy=model["copy"])
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
         if model["id"] is None:
-            db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
-                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (*values, oid, model["estimate"], model["revision"]))
+            mid, = db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
+                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                              (*values, oid, model["estimate"], model["revision"])).fetchone()
+            record(db, "sales_order", oid, "model_add", related=mid)
         else:
-            db.execute("UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s WHERE id=%s",
-                       (*values, model["id"]))
+            changed, = db.execute("""UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s
+                                     WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
+                                  (*values, model["id"])).fetchone()
+            if changed:
+                record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():
         raise Invalid("모델을 하나 이상 추가해 주세요.")
     # 번호는 모델을 처음 올릴 때 붙는다.
@@ -990,6 +1051,7 @@ def create_order(db, data):
         raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
     prepared = prepare_models(db, customer, None, data["models"])
     oid = db.execute("INSERT INTO sales_order(customer_id,memo) VALUES(%s,%s) RETURNING id", (customer, memo)).fetchone()[0]
+    record(db, "sales_order", oid, "create")
     for link in mails:
         link_mail(db, {"order": oid, "action": "link", "mail": link["mail"], "note": link["note"]})
     write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared)
@@ -1015,6 +1077,7 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
+    record(db, "sales_order", found[0], "model_status", related=mid)
 
 
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
@@ -1095,6 +1158,7 @@ def delete_record(db, kind, rid, count):
                (source!='legacy' OR EXISTS(SELECT 1 FROM mail_dispatch WHERE parent=mail.id))""", (rid,)
         ).fetchone():
             db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff' AND mid=%s", (rid,))
+            record(db, table, rid, "delete")
             return 200, {}
         if child:
             child_table, key = child
@@ -1102,6 +1166,7 @@ def delete_record(db, kind, rid, count):
         if kind == "orders":
             db.execute("DELETE FROM sales_order_item WHERE order_id=%s", (rid,))
         db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
+        record(db, table, rid, "delete")
         return 200, {}
 
 

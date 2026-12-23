@@ -5,6 +5,7 @@
 !database.py
 !app.py
 !identity.py
+!history.py
 !sheet.py
 !preview.py
 !demo.py

@@ -2,7 +2,7 @@
 import json
 import logging
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid4
 
 import psycopg
@@ -10,6 +10,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from database import connect
+from history import record
+from identity import MAIL_COLLECTOR, MAIL_SENDER
 from mail_store import RetryConflict, add_entry, check_reply, decode_files, save_files, stored_files, validate_files
 
 
@@ -60,7 +62,7 @@ def register(db, *, source, account, folder, uid, sender, sender_address, recipi
         mid = _store(db, identity, uidvalidity, sent, (sender, sender_address, recipients, cc, title, body),
                      files, sent_at, received_at, original_id, in_reply_to, refs)
         if sent and original_id:
-            _reconcile(db, source, account, original_id)
+            _reconcile(db, source, account, original_id, MAIL_COLLECTOR)
         return mid
 
 
@@ -82,17 +84,18 @@ def _store(db, identity, uidvalidity, sent, envelope, files, sent_at, received_a
         """, (*identity, uidvalidity, mid, original_id, in_reply_to, refs, sent))
         save_files(db, mid, files)
         add_entry(db, "staff", mid, sent)
+        record(db, "mail", mid, "collect", actor=MAIL_COLLECTOR)
         return mid
 
-    record = db.execute("""
+    existing = db.execute("""
         SELECT m.id,x.collected,m.sent_at,m.received_at,x.original_id,x.in_reply_to,x.refs,
                m.sender,m.sender_address,m.recipients,m.cc,m.title,m.body,x.sent
         FROM mail m JOIN external_mail x ON x.mid=m.id
         WHERE m.source='external' AND m.message_id=%s
     """, (key,)).fetchone()
-    if not record:
+    if not existing:
         raise RetryConflict
-    mid, synced, *saved = record
+    mid, synced, *saved = existing
     if saved[5:] != [*envelope, sent] or stored_files(db, mid) != files:
         raise RetryConflict
     if synced:
@@ -105,6 +108,7 @@ def _store(db, identity, uidvalidity, sent, envelope, files, sent_at, received_a
             return _store(db, identity, uidvalidity, sent, envelope, files, sent_at, received_at,
                           original_id, in_reply_to, refs)
         db.execute("UPDATE mail SET sent_at=%s,received_at=%s WHERE id=%s", (sent_at, received_at, mid))
+        record(db, "mail", mid, "collect", actor=MAIL_COLLECTOR)
     return mid
 
 
@@ -139,6 +143,8 @@ def enqueue(db, box, draft, parent, *, source, account, sender_address):
             FROM mail_dispatch WHERE request_id=%s
         """, (key,)).fetchone() != (box, source, account, payload, parent, quote, estimate, order):
             raise RetryConflict
+        if inserted:
+            record(db, "mail_dispatch", key, "reply" if parent else "send", related=parent, attempt=0)
     return {"request_id": key}
 
 
@@ -157,12 +163,19 @@ _SENT_CANDIDATE = """EXISTS (
 )"""
 
 
+def _sender_updates(db, action, sql, params=()):
+    for key, attempt in db.execute(sql + " RETURNING request_id,attempt", params):
+        record(db, "mail_dispatch", key, action, attempt=attempt, actor=MAIL_SENDER)
+
+
 def recover(db):
     """작업자 세션이 사라진 처리 건만 미확인으로 돌린다."""
-    db.execute("""
-        UPDATE mail_dispatch SET state='unknown',updated=now()
-        WHERE state='processing' AND pg_try_advisory_xact_lock(hashtextextended(request_id::text,37))
-    """)
+    # claim과 조회의 기존 커밋 경계를 유지하고 자동 커밋 연결도 한 단위로 처리한다.
+    with db.transaction() if db.autocommit else nullcontext():
+        _sender_updates(db, "recover", """
+            UPDATE mail_dispatch SET state='unknown',updated=now()
+            WHERE state='processing' AND pg_try_advisory_xact_lock(hashtextextended(request_id::text,37))
+        """)
 
 
 @contextmanager
@@ -170,12 +183,12 @@ def claim(source, account):
     """대기 요청 하나를 선점하고 커밋한 뒤 반환한다. 세션 잠금만 유지한다."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         recover(db)
-        db.execute(f"""
+        _sender_updates(db, "blocked", f"""
             UPDATE mail_dispatch SET state='failed',updated=now(),result='원문과 발송 계정이 달라 차단했습니다.'
             WHERE source=%s AND account=%s AND state='pending' AND NOT {_MATCHING_PARENT}
         """, (source, account))
         # 재시도 신청 후 수집된 원본도 확인한다. 대조 실패로 연결이 없어도 보호한다.
-        db.execute(f"""
+        _sender_updates(db, "blocked", f"""
             UPDATE mail_dispatch SET state='failed',updated=now()
             WHERE source=%s AND account=%s AND state='pending' AND attempt>0 AND {_SENT_CANDIDATE}
         """, (source, account))
@@ -194,6 +207,7 @@ def claim(source, account):
             job["message_id"] = f"<{uuid4().hex}@{job['sender_address'].split('@')[-1]}>"
             db.execute("INSERT INTO dispatch_key(request_id,attempt,message_id) VALUES (%s,%s,%s)",
                        (job["request_id"], job["attempt"], job["message_id"]))
+            record(db, "mail_dispatch", job["request_id"], "claim", attempt=job["attempt"], actor=MAIL_SENDER)
             if job["parent"]:
                 job["reply"] = cur.execute("""
                     SELECT source,account,folder,uid,uidvalidity,original_id,in_reply_to,refs
@@ -206,7 +220,7 @@ def claim(source, account):
         finally:
             if job:
                 with db.transaction():
-                    db.execute("""
+                    _sender_updates(db, "recover", """
                         UPDATE mail_dispatch SET state='unknown',updated=now()
                         WHERE request_id=%s AND attempt=%s AND state='processing'
                     """, (job["request_id"], job["attempt"]))
@@ -220,24 +234,27 @@ def finish(request_id, attempt, state, *, result=""):
         row = db.execute("""
             UPDATE mail_dispatch SET state=%s,result=%s,updated=now()
             WHERE request_id=%s AND attempt=%s AND state IN ('processing','unknown')
-            RETURNING source,account
+            RETURNING source,account,request_id, (old.state,old.result) IS DISTINCT FROM (new.state,new.result)
         """, (state, result, request_id, attempt)).fetchone()
         if not row:
             raise RetryConflict
+        source, account, key_id, changed = row
+        if changed:
+            record(db, "mail_dispatch", key_id, state, attempt=attempt, actor=MAIL_SENDER)
         key = db.execute("SELECT message_id FROM dispatch_key WHERE request_id=%s AND attempt=%s",
                          (request_id, attempt)).fetchone()
         if key:
-            _reconcile(db, *row, key[0])
+            _reconcile(db, source, account, key[0], MAIL_SENDER)
 
 
-def _reconcile(db, source, account, message_id):
+def _reconcile(db, source, account, message_id, actor):
     """원본과 결과를 먼저 저장하고 대조만 별도 세이브포인트에서 재시도한다."""
     try:
         with db.transaction():
             # 같은 시도에 대한 수집·결과·수동 연결을 요청 행으로 직렬화한다.
             # READ COMMITTED에서 잠금을 얻은 뒤 별도 문장으로 후보를 다시 읽는다.
             row = db.execute("""
-                SELECT d.request_id,d.payload,d.parent,d.mid,d.state FROM mail_dispatch d
+                SELECT d.request_id,d.payload,d.parent,d.mid,d.state,d.attempt FROM mail_dispatch d
                 JOIN dispatch_key k USING(request_id,attempt)
                 WHERE k.message_id=%s AND d.source=%s AND d.account=%s
                   AND (d.mid IS NULL OR d.link_method='auto')
@@ -245,10 +262,11 @@ def _reconcile(db, source, account, message_id):
             """, (message_id, source, account)).fetchone()
             if not row:
                 return
-            key, payload, parent, linked, state = row
+            key, payload, parent, linked, state, attempt = row
             if state == "pending":
                 # 시도 키가 있는 대기는 실패 후 재시도를 신청한 이전 시도다.
                 db.execute("UPDATE mail_dispatch SET state='failed',updated=now() WHERE request_id=%s", (key,))
+                record(db, "mail_dispatch", key, "blocked", attempt=attempt, actor=actor)
             candidates = db.execute("""
                 SELECT mid,in_reply_to FROM external_mail
                 WHERE source=%s AND account=%s AND sent AND original_id=%s LIMIT 2
@@ -257,6 +275,7 @@ def _reconcile(db, source, account, message_id):
                 # 뒤늦게 같은 키가 발견되면 자동으로 부여한 관계만 거둔다.
                 db.execute("UPDATE mail_dispatch SET mid=NULL,link_method=NULL WHERE request_id=%s", (key,))
                 db.execute("UPDATE mail SET reply_to=NULL WHERE id=%s AND reply_to=%s", (linked, parent))
+                record(db, "mail_dispatch", key, "auto_unlink", related=linked, attempt=attempt, actor=actor)
             if linked or len(candidates) != 1:
                 return
             mid, reply_header = candidates[0]
@@ -269,6 +288,7 @@ def _reconcile(db, source, account, message_id):
             evidence = _lock_original(db, source, account, mid)
             if not _differences(db, mid, payload, evidence):
                 _link(db, key, parent, mid, "auto")
+                record(db, "mail_dispatch", key, "auto_link", related=mid, attempt=attempt, actor=actor)
     except (psycopg.Error, RetryConflict, PermissionError, KeyError, TypeError, ValueError, OverflowError):
         logging.getLogger(__name__).warning("발신 원본 대조를 완료하지 못했습니다. 재수집해 확인하세요.")
 
@@ -352,6 +372,7 @@ def link_original(db, box, source, account, sender, key, attempt, mid, *, compar
         if compare:
             return {"different": _differences(db, mid, payload, evidence)}
         _link(db, key, parent, mid, "manual")
+        record(db, "mail_dispatch", UUID(key), "manual_link", related=mid, attempt=attempt)
     return {"mid": mid}
 
 
@@ -371,6 +392,7 @@ def retry(db, source, account, sender, key, attempt):
             WHERE request_id=%s AND NOT {_SENT_CANDIDATE}
         """, (UUID(key),)).rowcount:
             raise RetryConflict
+        record(db, "mail_dispatch", UUID(key), "retry", attempt=attempt)
     return {"request_id": key}
 
 

@@ -151,6 +151,8 @@ def test_failed_retry(external, web, db):
         finish(key, 1, "success")
     assert read(url + "/overview")["requests"][0]["mid"] == mid
     assert post(url, retry) == 409
+    assert db.execute("""SELECT action,attempt FROM business_history WHERE target_id=%s ORDER BY id""", (key,)).fetchall() == [
+        ("send", 0), ("claim", 1), ("failed", 1), ("retry", 1), ("claim", 2), ("success", 2), ("auto_link", 2)]
 
 
 @pytest.mark.parametrize("crash", [False, True])
@@ -176,6 +178,8 @@ with claim('sample','staff-1') as job:
     assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 409
     finish(key, 1, "success")
     assert len(read(url)) == (0 if crash else 1)
+    assert db.execute("SELECT actor_id,attempt FROM business_history WHERE action='recover'").fetchall() == [
+        ("system:mail-sender", 1)]
 
 
 @pytest.fixture
@@ -215,7 +219,7 @@ def test_file_limits_and_downgrade(db):
     with pytest.raises(OverflowError):
         register(db, **dict(LETTER, files=[("x", bytes(10485761))]))
     mid = register(db, **LETTER)
-    with pytest.raises(DBAPIError, match="발송 이력"):
+    with pytest.raises(DBAPIError, match="업무 이력"):
         command.downgrade(Config("alembic.ini"), "0013")
     assert mid == register(db, **LETTER)
 
@@ -226,7 +230,11 @@ def test_upgrade_preserves_attachments(empty_database, migrate):
     migrate("0013")
     with psycopg.connect(empty_database, autocommit=True) as db:
         box = VirtualMailbox(db, "visitor@example.test")
-        mid = box.send(draft())
+        # 0013에는 업무 이력 테이블이 없으므로 당시 구조에 직접 입력한다.
+        mid, = db.execute("INSERT INTO mail(source,title) VALUES ('virtual','문의') RETURNING id").fetchone()
+        db.execute("INSERT INTO mailbox_entry(mailbox,mid,sent) VALUES ('staff',%s,false),('visitor@example.test',%s,true)",
+                   (mid, mid))
+        db.execute("INSERT INTO mail_file(mid,filename,content) VALUES (%s,'설계.bin',%s)", (mid, b"\0\1"))
         db.execute("INSERT INTO customer(name) VALUES ('합성')")
         qid = db.execute("INSERT INTO quote(number,mid,customer_id) VALUES ('Q2601020001',%s,1) RETURNING id", (mid,)).fetchone()[0]
         db.execute("INSERT INTO estimate(quote_id,number) VALUES (%s,'E-2601020001')", (qid,))
@@ -357,6 +365,9 @@ def test_racing_collection_and_result(external, web, db):
                           (key,)).fetchone() == (job["message_id"],)
         _, a, b, c = pool.map(worker, range(4))
     assert a == b == c
+    assert db.execute("SELECT action FROM business_history WHERE target_id=%s ORDER BY action", (key,)).fetchall() == [
+        ("auto_link",), ("claim",), ("reply",), ("success",)]
+    assert db.execute("SELECT count(*) FROM business_history WHERE action='collect'").fetchone() == (2,)
     assert db.execute("SELECT state,mid,quote_id FROM mail_dispatch").fetchall() == [("success", a, qid)]
     assert db.execute("SELECT id FROM mail WHERE reply_to=%s", (parent,)).fetchall() == [(a,)]
 
@@ -426,6 +437,10 @@ def test_collision_and_manual_confirmation(external, web, db):
     finish(key, 1, "success")
     assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("success", second)
     assert db.execute("SELECT id FROM mail WHERE reply_to=%s", (parent,)).fetchall() == [(second,)]
+    assert db.execute("""SELECT action,related_id,actor_id FROM business_history
+                         WHERE target_id=%s AND related_id IS NOT NULL ORDER BY id""", (key,)).fetchall() == [
+        ("reply", parent, "standalone"), ("auto_link", first, "system:mail-collector"),
+        ("auto_unlink", first, "system:mail-collector"), ("manual_link", second, "standalone")]
 
 
 def test_manual_permissions_and_race(external, web, db):
@@ -646,6 +661,8 @@ def test_sent_candidate_between_retry_and_claim(external, web, db):
         assert empty is None
     item, = read(url + "/overview")["requests"]
     assert (item["state"], item["attempt"], item["can_retry"]) == ("failed", 1, False)
+    assert db.execute("SELECT actor_id,attempt FROM business_history WHERE action='blocked'").fetchall() == [
+        ("system:mail-collector", 1)]
 
 
 def test_deleted_parent_prevents_manual_link(external, web, db):

@@ -133,7 +133,7 @@ function renderOrder(o){
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
   const waiting=()=>lines.filter(line=>line.status==='대기')
-  const toModel=({id,product_id,type,spec,quantity,due_date,initial,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,estimate:estimate_id,revision})
+  const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
   const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],waiting().map(toModel)])
   let saved=content()
   const dirty=()=>content()!==saved
@@ -198,9 +198,9 @@ function renderOrder(o){
   // 제품 창과 제품 찾기가 모델을 넣을 곳이다.
   const screen={place:'발주',order:o?.id,repeat:true,get customer_id(){return owner},used:()=>new Set(lines.map(line=>line.product_id)),
     create:name=>openProductDialog({order:screen,name}),
-    keep(data,line){
+    keep(data,line,copy){
       const spec=toSpec(can('products')?data:{...line.spec,...data})
-      if(!line)return push({type:data.type,spec})
+      if(!line)return push({type:data.type,spec,copy})
       Object.assign(line,{type:data.type,spec})
       draw()
     },

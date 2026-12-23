@@ -12,6 +12,7 @@ def demo_db(db):
 
 
 def test_seed_once_and_reset(demo_db):
+    import app
     import demo
 
     db = demo_db
@@ -23,12 +24,16 @@ def test_seed_once_and_reset(demo_db):
     assert db.execute("SELECT sum(quantity) FROM kit_product GROUP BY kit_id HAVING count(*)=2").fetchall() == [
         (3,)
     ]
+    assert not db.execute("SELECT 1 FROM business_history").fetchall()
+    assert app.create_app().test_client().post("/product-size", json=dict(product=1, width=1, height=2)).status_code == 204
     db.execute("DELETE FROM mail WHERE id=1")
     db.execute("UPDATE product SET layers=8")
     demo.populate(db)
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
+    assert db.execute("SELECT action FROM business_history").fetchall() == [("resize",)]
     demo.populate(db, reset=True)
+    assert not db.execute("SELECT 1 FROM business_history").fetchall()
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count,)
     assert db.execute("SELECT min(id) FROM mail").fetchone() == (1,)
 

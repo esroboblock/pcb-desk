@@ -74,6 +74,13 @@ def test_registered_actions(db, kit_estimate):
                 data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
             status = 201 if key in ("products", "kits", "estimates", "orders") else 204
             checked(db, area, "/" + key, data, status)
+    assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
+        (area, action) for area, names in [
+            ("products", "create edit resize save"),
+            ("quotes", "receive item_add combo_create memo cancel"),
+            ("estimates", "create sheet mail_link cancel prices"),
+            ("orders", "create model_add model_edit memo mail_link model_status"),
+        ] for action in names.split()]
     assert client("orders").post("/order-models", json=actions["orders"]["order-models"]).status_code == 409
     assert client("quotes").post("/quote-memo", json=actions["quotes"]["quote-memo"]).status_code == 409
     for path in ("/estimate-rows/1/1", "/estimate-rows/1/orders/1", "/estimate-models/1"):
@@ -97,6 +104,11 @@ def test_delete(db, quote):
             assert user.delete(path, headers=headers).status_code == 403
         assert snapshot(db) == before
         assert client(area).delete(path, headers=headers).status_code == 200
+        assert client(area).delete(path, headers=headers).status_code == 404
+        assert db.execute("""SELECT area,target_kind,target_id,actor_id FROM business_history
+                             WHERE action='delete' ORDER BY id DESC LIMIT 1""").fetchone() == (
+            area, app.RECORDS[kind][0], path.split("/")[-1], "tester")
+    assert db.execute("SELECT count(*) FROM business_history").fetchone() == (len(kinds),)
 
 
 def test_shared_targets(db, quote):
@@ -161,6 +173,9 @@ def test_virtual_mail(db, monkeypatch):
     assert reader.get(f"/messages/staff/{mid}/1/view").json["text"] == "abc"
     checked(db, "mail", "/messages/staff", draft("a@example.test", reply_to=mid), 200)
     assert reader.post(guest + "/" + str(mid), json={}).status_code == 200
+    assert client("mail").post(guest, json=payload).json == mid
+    assert db.execute("SELECT action,actor_id,related_id FROM business_history ORDER BY id").fetchall() == [
+        ("virtual_send", "tester", None), ("virtual_reply", "tester", mid)]
 
 
 def test_external_mail(db, external):
@@ -190,3 +205,6 @@ def test_read_recovers_abandoned_dispatch(db, external):
     db.execute("UPDATE mail_dispatch SET state='processing',attempt=1")
     assert client().get(path + "/overview").json["requests"][0]["state"] == "unknown"
     assert db.execute("SELECT state FROM mail_dispatch").fetchone() == ("unknown",)
+    assert client().get(path + "/progress").status_code == 200
+    assert db.execute("SELECT action,actor_id FROM business_history ORDER BY id").fetchall() == [
+        ("send", "tester"), ("recover", "system:mail-sender")]

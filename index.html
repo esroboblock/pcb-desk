@@ -514,7 +514,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     event.preventDefault()
     if(locked)return
     if(order){
-      try{order.keep(readSpecs(form),editing&&item)}catch(error){
+      try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
         form.querySelector('[role=status]').textContent=error.message
         return
       }
@@ -522,7 +522,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     }
     submitProduct(form,request?'./quote-items':'./products',
       editing?{action:'update',quote:request.qid,item:item.id}:
-      request?{action:'create',quote:request.qid}:
+      request?{action:'create',quote:request.qid,copy}:
       customer?{customer_id:customer}:{})
   }
   dialog.showModal()

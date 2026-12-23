@@ -174,7 +174,7 @@ if job:
 
 ### 기존 연동 전환과 보관
 
-1. 웹과 작업자·수집기를 정지하고 진행 중인 시도를 확인합니다. DB를 백업하고 `alembic upgrade head`로 `0016 → 0017_sent`를 적용합니다. 외부 메일이나 요청이 있는 DB의 다운그레이드는 거부합니다.
+1. 웹과 작업자·수집기를 정지하고 진행 중인 시도를 확인합니다. DB를 백업하고 `alembic upgrade head`로 `0016 → 0017_sent → 0018_history`를 적용합니다. 외부 메일이나 요청이 있는 DB의 다운그레이드는 거부합니다.
 2. 발송기는 `claim`의 새 키를 사용하고 기존 `finish` 호출에서 `folder`, `uid`와 반환 ID 의존을 제거하세요. 수집기는 실제 Message-ID를 `original_id`로 전달합니다. 기존 등록 키에 세대가 이미 포함됐다면 같은 표현을 유지하세요. 같은 항목을 새 형식으로 다시 등록하면 별개 UID로 취급합니다.
 3. 기존 접수 원본과 연결된 메일 ID, 첨부, 업무와 요청 결과는 유지합니다. 기존 `collected=false` 항목은 같은 키와 내용으로 최초 수집할 때 헤더·시각을 보충합니다. 지난 시도의 키·실패 사유·시각은 추정하지 않습니다. 키가 없는 기존 미확인 건은 근거를 확인해 같은 시도를 확정하고 필요하면 수동 연결하세요.
 4. 요청 자료(본문·Base64 첨부 포함)는 전송·명시적 재시도, 중복 제출 검사와 재대조를 위해 요청이 남아 있는 동안 유지합니다. 접수·연결 후에도 자동 삭제하지 않습니다. 시도 키에는 원문을 복사하지 않습니다. 참조한 업무를 기존 규칙에 따라 삭제하면 해당 바로가기만 없어집니다. 데모 초기화는 요청과 키도 함께 정리합니다.
@@ -308,7 +308,7 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 - `Actor(actor_id, display_name, permissions)`의 ID는 외부에서 변경하거나 재사용하지 않는 문자열입니다. 표시 이름은 변경할 수 있습니다. 두 값 모두 비어 있거나 앞뒤 공백·제어 문자가 있으면 거부합니다. 외부 사용자와 후보는 독립 실행 전용 ID인 `standalone`과 자동 작업 전용인 `system:` 접두사를 쓸 수 없습니다.
 - 권한은 고객사 `customers`, 제품·KIT `products`, 견적요청 `quotes`, 견적서 `estimates`, 수주 `orders`, 메일 `mail`의 부분집합입니다. `set` 또는 `frozenset`을 전달하며 요청에서는 불변 집합으로 읽습니다. 빈 집합은 정상적인 조회 전용 사용자입니다. 기존 메일함 접근 규칙은 그대로 적용됩니다.
 - 요청 중 `identity.assignee_candidates()`를 호출할 때만 동기 함수 `candidate_provider(current_user())`가 실행됩니다. `Candidate(user_id, display_name)`의 리스트를 반환하세요. 후보가 없거나 제공 함수를 생략하면 `[]`입니다. 예외나 잘못된 반환은 `identity.CandidateError`로 전달되며 현재 사용자 식별에 영향을 주지 않습니다.
-- #58에서는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다. 현재는 이력을 저장하지 않습니다.
+- 업무 이력에는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다.
 
 ### 업무 변경 권한
 
@@ -330,6 +330,51 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 - 다른 문서·제품에서 견적서로 복사하거나 메일을 문서에 연결할 때 참조 대상의 권한은 필요 없습니다. 메모와 메일 연결 주소에 다른 문서 종류를 섞으면 400입니다. 견적서의 발신 기록은 실제 메일을 보내지 않습니다.
 - 조회 전용 사용자도 목록·검색·상세, 첨부 다운로드·미리보기, GET 삭제 영향, `estimate-rows`와 `estimate-models` 자료를 열 수 있습니다. POST `messages/<box>/<mid>` 상세와 `messages/staff`의 `compare`도 조회입니다. 열람 시 읽음 표시와 처리 중 발송 요청의 자동 복구는 그대로 수행합니다. 직원과 가상 고객의 메일함 경계는 유지합니다.
 - 요청 밖 수집·발송 프로그램은 기존 `mail_sync.register`, `claim`, `finish`, `recover`를 그대로 사용합니다. 웹 사용자 권한은 이 작업에 필요하지 않습니다.
+
+## 업무 이력
+
+`business_history`에서 업무를 처리한 시각, 대상, 행위와 당시 주체를 확인합니다. [대상과 행위 목록](ENTITIES.md#공통-업무-이력)은 변경 권한표와 같은 영역을 사용합니다. 이력은 DB에서만 조회합니다. 웹에서는 요청을 시작할 때 확인한 사용자로 기록하며 메일함·발신 주소·양식에 적힌 이름은 처리 주체로 쓰지 않습니다. 요청 밖에서 독립적으로 가상 배달이나 사용자용 메일 함수를 직접 호출하면 기본 사용자를 사용합니다. 샘플 입력에서 호출하는 내부 업무 함수는 사용자 행위를 생성하지 않습니다.
+
+`0018_history`는 빈 이력 테이블을 추가합니다. 웹과 작업자를 멈추고 백업한 뒤 `alembic upgrade head`를 실행하세요. 기존 자료의 작성자를 추정하거나 과거 이력을 채우지 않습니다. 이력이 한 건이라도 있으면 다운그레이드를 중단합니다. 일반 실행에서는 이력을 갱신하거나 지우지 않습니다. Compose 데모의 명시적 reset만 샘플과 이력을 함께 초기화합니다. seed 재실행은 기존 이력을 유지합니다.
+
+다음은 합성 ID를 사용한 읽기 전용 예시입니다. 원본 메일이 먼저 수집될 수 있으므로 요청 UUID로 연결·해제 이력을 찾은 다음 해당 내부 메일 ID로 수집 이력도 찾습니다. 연결된 적 없는 후보는 요청의 원본으로 간주하지 않습니다.
+
+```sql
+-- 견적요청 한 건
+SELECT occurred_at, action, related_id, actor_id, display_name
+FROM business_history WHERE target_kind='quote' AND target_id='1'
+ORDER BY occurred_at, id;
+
+-- 한 사람이 수행한 업무
+SELECT occurred_at, area, target_kind, target_id, action, display_name
+FROM business_history WHERE actor_kind='user' AND actor_id='A'
+ORDER BY occurred_at, id;
+
+-- 삭제된 제품의 등록부터 삭제까지
+SELECT h.* FROM business_history h
+WHERE h.target_kind='product' AND h.target_id='4'
+  AND EXISTS (SELECT FROM business_history d WHERE d.target_kind=h.target_kind
+              AND d.target_id=h.target_id AND d.action='delete')
+ORDER BY h.occurred_at, h.id;
+
+-- 발송 요청, 시도별 상태, 연결된 원본 수집
+WITH dispatch AS (
+  SELECT * FROM business_history WHERE target_kind='mail_dispatch'
+    AND target_id='00000000-0000-4000-8000-000000000001'
+)
+SELECT * FROM dispatch
+UNION ALL
+SELECT * FROM business_history WHERE target_kind='mail' AND action='collect'
+  AND target_id IN (SELECT related_id::text FROM dispatch
+                    WHERE action IN ('auto_link','auto_unlink','manual_link'))
+ORDER BY occurred_at, id;
+
+-- 한국 시간 기준 하루 동안의 행위 건수
+SELECT area, count(*) FROM business_history
+WHERE occurred_at >= timestamptz '2026-12-23 00:00+09'
+  AND occurred_at <  timestamptz '2026-12-24 00:00+09'
+GROUP BY area ORDER BY area;
+```
 
 ## 상위 프로젝트의 하위 경로에서 실행하기
 
@@ -402,6 +447,8 @@ Gunicorn을 설치했다면 `python -m pytest -q check_gunicorn.py`로 실제 �
 제품·키트·삭제 흐름만 확인하려면 `python -m pytest -q test_products.py test_kit_flow.py test_deletion.py`를 사용합니다. 전체 검사에는 빈 DB 초기화, 웹 기동, 동시 저장과 발주 등록, 오류 발생 시 롤백 검사가 포함됩니다.
 
 사용자 식별과 변경 권한은 `python -m pytest -q test_identity.py test_permissions.py`로 검사합니다. 아래 Playwright와 Chromium을 준비한 뒤 `python -m pytest -q browser_permissions.py`로 두 사용자의 동일 문서 열람, 복합 저장, 권한 회수와 메일 화면을 확인합니다. 외부 메일과 워커 회귀 검사는 `python -m pytest -q check_gunicorn.py browser_sync.py`로 실행합니다.
+
+업무 이력은 격리 PostgreSQL 18에서 `python -m pytest -q test_history.py test_database.py test_demo.py test_permissions.py test_mail_sync.py`로 검증합니다. 빈 DB 및 직전 버전 전환, 두 사용자와 삭제 후 보존, 동시성, 메일 처리 순서와 주체를 확인합니다. 이력 INSERT에 CHECK 위반을 일으킨 뒤 별도 연결에서 커밋된 업무 자료와 이력을 비교합니다.
 
 ### 가상 메일 브라우저 검사
 
