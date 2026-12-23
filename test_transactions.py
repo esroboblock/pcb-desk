@@ -186,6 +186,8 @@ def test_quote_status(db, quote, web):
         {"action": "edit", "item": 1, "quantity": 5},
         {"action": "remove", "item": 1},
         {"action": "add", "product": 1, "quantity": 1},
+        {"action": "create", "name": "새 제품", "quantity": 1},
+        {"action": "update", "item": 1, "name": "바뀐 제품", "quantity": 1},
     ):
         assert post(web + "/quote-items", dict(data, quote=quote)) == 409
     assert db.execute("SELECT quantity FROM quote_item ORDER BY id").fetchall() == [(120,), (30,)]

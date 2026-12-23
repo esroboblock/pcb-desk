@@ -19,6 +19,18 @@ class Conflict(Exception):
     """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
 
 
+class Invalid(ValueError):
+    """입력값이 잘못된 이유를 화면에 그대로 보여 준다."""
+
+
+MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
+
+BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
+               "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "width", "height")
+DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
+PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
+
+
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
         "SELECT product_id,quantity FROM kit_product WHERE kit_id=%s ORDER BY position", (kid,))]
@@ -48,56 +60,94 @@ def kit_snapshot(db, kid):
 def dimensions(data):
     w, h = data["width"], data["height"]
     if any(type(v) not in (float, int) or not 0 < v < float("inf") for v in (w, h)):
-        raise ValueError
+        raise Invalid("가로와 세로 크기를 모두 0보다 크게 입력해 주세요.")
     return w, h
 
 
 def product_specs(data):
-    material = data.get("material", "")
-    layers, thickness = data.get("layers"), data.get("thickness")
-    if not isinstance(material, str) or len(material.strip()) > 100:
-        raise ValueError
-    if layers is not None and (type(layers) is not int or not 1 <= layers <= 9007199254740991):
-        raise ValueError
+    """PRODUCT_SPECS의 저장값을 만든다. 보내지 않은 값과 빈칸은 미입력(None)이다."""
+    specs = {key: data.get(key) for key in PRODUCT_SPECS}
+    numbers = ("layers", "thickness", "width", "height", "drill_holes", "min_drill")
+    for key in PRODUCT_SPECS:
+        value = specs[key]
+        if key in numbers or value is None:
+            continue
+        if not isinstance(value, str) or len(value.strip()) > 100:
+            raise Invalid("사양은 100자 이내로 입력해 주세요.")
+        specs[key] = value.strip() or None
+    layers, thickness = specs["layers"], specs["thickness"]
+    if layers is not None and (type(layers) is not int or not 1 <= layers <= MAX_INTEGER):
+        raise Invalid("층수는 1 이상의 정수로 입력해 주세요.")
     if thickness is not None and (type(thickness) not in (float, int) or not 0 < thickness < float("inf")):
-        raise ValueError
-    w, h = data.get("width"), data.get("height")
-    if w is not None or h is not None:
+        raise Invalid("두께는 0보다 크게 입력해 주세요.")
+    if specs["width"] is not None or specs["height"] is not None:
         w, h = dimensions(data)
-        w, h = max(w,h), min(w,h)
-    return material.strip() or None, layers, thickness, w, h
+        specs["width"], specs["height"] = max(w,h), min(w,h)
+    # 단위 oz는 화면과 견적서에서 붙인다. 내층이 없는 2층 이하는 내층 동박을 저장하지 않는다.
+    for key in ("cu_inner", "cu_outer"):
+        specs[key] = re.sub(r"\s*oz$", "", specs[key] or "", flags=re.IGNORECASE) or None
+    if layers is not None and layers <= 2:
+        specs["cu_inner"] = None
+    holes, drill = specs["drill_holes"], specs["min_drill"]
+    if holes is not None and (type(holes) is not int or not 0 <= holes <= MAX_INTEGER):
+        raise Invalid("드릴 타수는 0 이상의 정수로 입력해 주세요.")
+    if drill is not None and (type(drill) not in (float, int) or not 0 < drill < float("inf")
+                              or round(drill, 3) != drill):
+        raise Invalid("최소드릴은 0보다 큰 수를 소수 셋째 자리까지 입력해 주세요.")
+    return specs
 
 
-def create_product(db, data, owner):
-    code, name = data["code"], data["name"]
-    if type(owner) is not int or not isinstance(code, str) or not isinstance(name, str):
+def product_name(data):
+    name = data["name"]
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        raise Invalid("제품명을 100자 이내로 입력해 주세요.")
+    return name.strip()
+
+
+def insert_product(db, owner, name, specs, code=None):
+    pid = db.execute("SELECT nextval(pg_get_serial_sequence('product','id'))").fetchone()[0]
+    if code is None:
+        # 예전에 직접 적은 코드와 겹치면 뒤에 번호를 더 붙인다.
+        base = code = f"P-{pid:04}"
+        extra = 1
+        while db.execute('SELECT 1 FROM product WHERE customer_id=%s AND lower(code COLLATE "C")=lower(%s)',
+                         (owner, code)).fetchone():
+            extra += 1
+            code = f"{base}-{extra}"
+    db.execute(f"""INSERT INTO product(id,customer_id,code,name,{",".join(PRODUCT_SPECS)})
+                   OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s{",%s" * len(PRODUCT_SPECS)})""",
+               (pid, owner, code, name, *(specs[key] for key in PRODUCT_SPECS)))
+    return pid
+
+
+def create_product(db, data, owner, code=None):
+    """제품과 같은 이름의 키트를 함께 만든다. 코드는 요청 데이터로 받지 않는다."""
+    if type(owner) is not int:
         raise ValueError
-    if not (1 <= len(code.strip()) <= 32 and 1 <= len(name.strip()) <= 100):
-        raise ValueError
+    name = product_name(data)
     cols, rows = (data["cols"], data["rows"]) if "cols" in data or "rows" in data else (1, 1)
     validate_grid(cols, rows)
     specs = product_specs(data)
-    w, h = specs[-2:]
+    w, h = specs["width"], specs["height"]
     if w is not None:
         w, h = float(Decimal(str(w)) * cols), float(Decimal(str(h)) * rows)
         if max(w, h) == float("inf"):
             raise ValueError
         if w < h:
             cols, rows, w, h = rows, cols, h, w
-    pid = db.execute("""INSERT INTO product(customer_id,code,name,material,layers,thickness,width,height)
-                         VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                      (owner,code.strip(),name.strip(),*specs)).fetchone()[0]
+    pid = insert_product(db, owner, name, specs, code)
     kid = db.execute("INSERT INTO kit(customer_id,name,cols,rows,width,height) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",
-                     (owner, name.strip(), cols, rows, w, h)).fetchone()[0]
+                     (owner, name, cols, rows, w, h)).fetchone()[0]
     db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES(%s,%s,%s,%s)",
                (owner, kid, pid, cols * rows))
     return pid
 
 
 def update_specs(db, data):
+    specs = product_specs(data)
     if type(data["product"]) is not int or not db.execute(
-            "UPDATE product SET material=%s,layers=%s,thickness=%s,width=%s,height=%s WHERE id=%s",
-            (*product_specs(data),data["product"])).rowcount:
+            f"UPDATE product SET {','.join(key + '=%s' for key in PRODUCT_SPECS)} WHERE id=%s",
+            (*(specs[key] for key in PRODUCT_SPECS), data["product"])).rowcount:
         raise ValueError
 
 
@@ -110,8 +160,8 @@ def save_size(db, data):
 
 
 def validate_grid(cols, rows):
-    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 1 <= cols*rows <= 9007199254740991:
-        raise ValueError
+    if any(type(n) is not int or n < 1 for n in (cols, rows)) or not 1 <= cols*rows <= MAX_INTEGER:
+        raise Invalid("가로와 세로 개수를 1 이상의 정수로 입력해 주세요.")
 
 
 def save_kit(db, data):
@@ -193,32 +243,61 @@ def set_canceled(db, data):
     db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
 
 
+def item_array(data):
+    """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
+    none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
+    if type(none) is not bool:
+        raise ValueError
+    if none:
+        return True, None, None
+    if cols is None and rows is None:
+        return False, None, None
+    if cols is None or rows is None:
+        raise Invalid("ARRAY는 가로와 세로 개수를 모두 입력해 주세요.")
+    validate_grid(cols, rows)
+    return False, cols, rows
+
+
 def update_item(db, data):
     qid = data["quote"]
     pid = data.get("product")
     owner = lock_open_quote(db, qid)
     action = data["action"]
-    if action in ("remove", "edit") and type(data["item"]) is not int:
+    gone = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
+    if action in ("remove", "edit", "update") and type(data["item"]) is not int:
         raise ValueError
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
-            raise ValueError
+            raise Conflict(gone)
         return
     qty = data["quantity"]
-    if type(qty) is not int or not 1 <= qty <= 9007199254740991:
-        raise ValueError
+    if type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
+        raise Invalid("요청 수량은 1 이상의 정수로 입력해 주세요.")
     if action == "edit":
         if not db.execute("UPDATE quote_item SET quantity=%s WHERE id=%s AND quote_id=%s",
                           (qty, data["item"], qid)).rowcount:
-            raise ValueError
+            raise Conflict(gone)
+        return
+    # 요청에 바로 추가한 기존 제품은 ARRAY를 미입력으로 둔다.
+    array = (False, None, None) if action == "add" else item_array(data)
+    if action == "update":
+        item = db.execute("""UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s
+                             WHERE id=%s AND quote_id=%s RETURNING product_id""",
+                          (qty, *array, data["item"], qid)).fetchone()
+        if not item:
+            raise Conflict(gone)
+        update_specs(db, dict(data, product=item[0]))
+        db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
         return
     if action == "create":
-        pid = create_product(db, data, owner)
+        # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
+        pid = insert_product(db, owner, product_name(data), product_specs(data))
     if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
-    db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(%s,%s,%s)", (qid, pid, qty))
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows)
+                  VALUES(%s,%s,%s,%s,%s,%s)""", (qid, pid, qty, *array))
 
 
 def insert_line(db, eid, kid, qty, price=None):
@@ -265,9 +344,9 @@ def save_lines(db, eid, customer_id, lines):
     used = set()
     for line in lines:
         kid, qty, price = line["kit_id"], line["quantity"], line["price"]
-        if type(kid) is not int or kid in used or type(qty) is not int or not 1 <= qty <= 9007199254740991:
+        if type(kid) is not int or kid in used or type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
             raise ValueError
-        if price is not None and (type(price) is not int or not 0 <= price <= 9007199254740991):
+        if price is not None and (type(price) is not int or not 0 <= price <= MAX_INTEGER):
             raise ValueError
         used.add(kid)
         if kid in existing:
@@ -479,9 +558,10 @@ class App(BaseHTTPRequestHandler):
         except Conflict as error:
             return self.fail(409, str(error))
         except psycopg.errors.UniqueViolation:
-            message = {"/quote-items": "이미 요청에 있거나 등록된 제품입니다.",
-                       "/products": "이 고객사에 이미 등록된 제품 코드입니다."}.get(self.path)
-            return self.fail(409, message or "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
+            return self.fail(409, "이미 요청에 추가한 제품입니다." if self.path == "/quote-items" else
+                             "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
+        except Invalid as error:
+            return self.fail(400, str(error))
         except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
             return self.send_error(400)
         if created is not None:

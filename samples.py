@@ -137,7 +137,7 @@ def insert(db):
     )
     qid = app.create_quote(db, mid, owner)
     for code, name, qty in [("PCB-001", "제어 보드 PCB", 120), ("PWR-024", "24V 전원 공급 장치", 30)]:
-        pid = app.create_product(db, {"code": code, "name": name}, owner)
+        pid = app.create_product(db, {"name": name}, owner, code)
         app.update_item(db, {"quote": qid, "action": "add", "product": pid, "quantity": qty})
 
     for company, code, name in [
@@ -146,7 +146,7 @@ def insert(db):
         ("모아로보틱스", "CBL-015", "로봇용 케이블 하네스 1.5m"),
         ("유진산업", "CAS-001", "알루미늄 케이스"),
     ]:
-        app.create_product(db, {"code": code, "name": name}, owners[company])
+        app.create_product(db, {"name": name}, owners[company], code)
 
     for sender, company, title, time, message, products in INQUIRIES:
         body = message + "\n\n"
@@ -162,7 +162,6 @@ def insert(db):
         pid = app.create_product(
             db,
             {
-                "code": code,
                 "name": name,
                 "material": "FR-4",
                 "layers": 4,
@@ -171,6 +170,7 @@ def insert(db):
                 "height": 40,
             },
             owner,
+            code,
         )
         items.append({"product": pid, "quantity": qty})
     app.save_kit(db, {"name": "로봇 혼합 키트", "cols": 3, "rows": 1, "width": 180, "height": 40, "items": items})

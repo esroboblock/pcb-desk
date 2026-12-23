@@ -36,7 +36,7 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 @media(max-width:520px){nav{justify-content:space-between;gap:4px}nav span{display:none}nav a{white-space:nowrap}td,th{padding:12px}.catalog td:first-child{width:30%}}
 @media(max-width:640px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}}
 .empty{padding:18px;color:#63718a}
-#products{min-width:0;margin:0}
+#products{min-width:0}
 .itemTable{overflow:auto;margin-top:14px}
 .itemTable th{background:#f4f7fc}
 .itemTable td,.itemTable th{padding:10px}
@@ -91,7 +91,7 @@ em.short{background:#fff0e7;color:#ab3a0c}
 #deleteDialog::backdrop{background:#14203969}
 .dependencies{display:grid;gap:6px;max-height:35vh;overflow:auto;margin-bottom:20px}
 .dependencies a{padding:10px;background:#f3f6fc;border-radius:8px}
-#productDialog{width:min(560px,94%);padding:26px;border:none;border-radius:16px;color:inherit}
+#productDialog{width:min(640px,94%);padding:26px;border:none;border-radius:16px;color:inherit}
 #productDialog::backdrop{background:#14203969}
 #productDialog label,.specFields label{display:grid;gap:7px;font-size:14px;min-width:0}
 #productDialog select{width:100%}
@@ -106,6 +106,26 @@ em.short{background:#fff0e7;color:#ab3a0c}
 .catalog td,.catalog th{padding:16px 12px}
 .catalog td:first-child{width:14%}
 .catalog td:nth-child(4){white-space:normal;overflow-wrap:anywhere;max-width:145px}
+.combo{position:relative;display:flex;align-items:center;background:none;color:inherit;border-radius:0;padding:0;font:inherit}
+.combo i{position:absolute;right:12px;color:#697990;font-style:normal;font-size:13px;pointer-events:none}
+.combo:has(select) i{right:36px}
+.combo:has(i) input{padding-right:42px}.combo:has(select) input{padding-right:32px}.combo:has(select):has(i) input{padding-right:60px}
+#productDialog .combo select,#productSpecs .combo select{position:absolute;right:1px;width:30px;height:calc(100% - 2px);padding:0;border:0;background:none;color:#526585}
+.combo select option{color:#192941}
+input:disabled{background:#eef1f6;color:#5d6b80}
+.pair{display:flex;gap:14px;align-items:end}.pair>label{flex:1;display:grid;gap:7px;font-size:14px;min-width:0}
+#productDialog .pair .check,.pair .check{flex:0 0 116px;display:flex;align-items:center;gap:7px;padding:12px 0;font-size:14px;white-space:nowrap}
+.check input{width:auto}
+@media(max-width:520px){.pair{flex-wrap:wrap;gap:8px 14px}.pair>label{flex:1 1 110px}#productDialog .pair .check,.pair .check{flex-basis:100%;padding:0}}
+input[type=number]{appearance:textfield}
+.moreSpecs summary{margin:0;list-style:none;width:fit-content}.moreSpecs summary::-webkit-details-marker{display:none}
+.moreSpecs summary i{display:inline-block;font-style:normal;margin-left:3px;transition:transform .15s}.moreSpecs[open] summary i{transform:rotate(180deg)}
+.moreSpecs .specFields{margin-top:14px}
+.note{background:#fff7e3;color:#77570f;padding:9px 12px;border-radius:8px}
+#products .note{margin-top:12px}
+.itemTable .textButton{background:none;color:#255acb;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.itemTable .textButton:hover{text-decoration:underline}
+.itemTable .copy{background:#edf4ff;color:#2255be}
 .done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}
 .state{background:none;padding:0;display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .more{width:auto;padding:2px 9px;background:none;color:#526585;font-size:16px;line-height:1.3;border-radius:6px}
@@ -139,24 +159,116 @@ function quantityInput(label,value=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
     aria-label="${label}" placeholder="수량" value="${value??''}">`
 }
+// 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
+const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
+  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',silk_method:'잉크젯'}
+const plating='+단자금'
+function specInput(label,name,{list='',attrs='maxlength="100"',unit=''}={}){
+  return `<label>${label}<span class="combo"><input name="${name}" ${attrs}>${unit?`<i>${unit}</i>`:''}
+    ${list?`<select data-fill="${name}" tabindex="-1" aria-label="${label} 목록"><option value="" hidden></option>
+      ${list.split('|').map(v=>`<option>${v}</option>`).join('')}</select>`:''}</span></label>`
+}
 function specFields(){
-  return `<div class="specFields">
-    <label>재질<input name="material" maxlength="100" placeholder="예시 FR-4"></label>
-    <label>층수<input name="layers" type="number" min="1" step="1" placeholder="예시 4"></label>
-    <label>두께 (mm)<input name="thickness" type="number" min="0" step="any" placeholder="예시 1.6"></label>
+  const pair=(label,name,list)=>`<div class="pair">${specInput(label+' TOP',name+'_top',{list})}
+    ${specInput(label+' BOT',name+'_bottom',{list})}
+    <label class="check"><input type="checkbox" data-same="${name}">같음</label></div>`
+  return `<b>기본 사양</b>
+  <div class="specFields">
+    ${specInput('재질','material',{list:'FR-4|High-TG|할로겐|로저스|테프론'})}
+    ${specInput('층수','layers',{list:'1|2|4|6|8|10|12|14|16',attrs:'type="number" min="1" step="1"'})}
+    ${specInput('두께','thickness',{attrs:'type="number" min="0" step="any"',unit:'mm'})}
+  </div>
+  <div class="specFields">
+    ${specInput('내층 동박','cu_inner',{list:'H|1|2',unit:'oz'})}
+    ${specInput('외층 동박','cu_outer',{list:'1/3|H|1|2|3',unit:'oz'})}
+  </div>
+  ${pair('PSR','psr','GREEN|유광검정|무광검정|파랑')}
+  ${pair('SILK','silk','흰색|검정|노랑')}
+  <div class="pair">${specInput('표면처리','finish',{list:'HASL|무연납|금도금|OSP|TIN'})}
+    <label class="check"><input type="checkbox" data-plating>${plating}</label></div>
+  <b>크기</b>
+  <div class="specFields">
     <label>가로 (mm)<input name="width" type="number" min="0" step="any"></label>
     <label>세로 (mm)<input name="height" type="number" min="0" step="any"></label>
-  </div><small>크기는 가로와 세로를 함께 입력하세요. 긴 변을 가로로 저장합니다.</small>`
+  </div><small>가로와 세로를 함께 입력하세요. 긴 변을 가로로 저장합니다.</small>`
+}
+function detailFields(){
+  return `<details class="moreSpecs"><summary>세부 사양 <i aria-hidden="true">v</i></summary><div class="specFields">
+    ${specInput('드릴 타수(Hole)','drill_holes',{attrs:'inputmode="numeric" pattern="\\s*[0-9][0-9,]*\\s*" title="0 이상의 정수를 입력해 주세요."'})}
+    ${specInput('최소드릴','min_drill',{list:'0.15|0.2|0.25|0.3',attrs:'type="number" min="0.001" step="0.001"'})}
+    ${specInput('최소회로','min_line',{list:'100 ↑|99 ↓'})}
+    ${specInput('최소간격','min_gap',{list:'100 ↑|99 ↓'})}
+    ${specInput('Vcut','vcut',{unit:'line up'})}
+    ${specInput('비아공법','via',{list:'오픈|도포|HP|HPL'})}
+    ${specInput('SILK 방식','silk_method',{list:'잉크젯|노광'})}
+  </div></details>`
+}
+// 막은 칸은 비우고, 다시 풀면 막기 전에 적은 값을 돌려준다.
+function block(input,blocked){
+  if(blocked===input.disabled)return
+  if(blocked)input.dataset.kept=input.value
+  input.value=blocked?'':input.dataset.kept||''
+  input.disabled=blocked
+}
+function syncSpecs(form){
+  const {layers,cu_inner,array_none,array_cols,array_rows}=form.elements
+  block(cu_inner,layers.value!==''&&Number(layers.value)<=2)
+  if(array_none)for(const input of [array_cols,array_rows])block(input,array_none.checked)
+  for(const same of form.querySelectorAll('[data-same]')){
+    const bottom=form.elements[same.dataset.same+'_bottom']
+    bottom.disabled=same.checked
+    if(same.checked)bottom.value=form.elements[same.dataset.same+'_top'].value
+  }
+  for(const list of form.querySelectorAll('[data-fill]'))list.disabled=form.elements[list.dataset.fill].disabled
+}
+function bindSpecs(form,values){
+  for(const name of ['name','width','height','quantity','array_cols','array_rows',
+    ...[...form.querySelectorAll('.combo input')].map(input=>input.name)]){
+    if(form.elements[name])form.elements[name].value=values[name]??''
+  }
+  if(form.elements.array_none)form.elements.array_none.checked=!!values.array_none
+  for(const same of form.querySelectorAll('[data-same]')){
+    const name=same.dataset.same
+    same.checked=(values[name+'_top']??'')===(values[name+'_bottom']??'')
+  }
+  const finish=values.finish||''
+  const plated=finish.endsWith(plating)
+  form.querySelector('[data-plating]').checked=plated
+  if(plated)form.elements.finish.value=finish.slice(0,-plating.length)
+  syncSpecs(form)
+  form.addEventListener('input',()=>syncSpecs(form))
+  form.addEventListener('change',event=>{
+    const list=event.target
+    if(!list.dataset.fill)return
+    const input=form.elements[list.dataset.fill]
+    input.value=list.value
+    list.value=''
+    input.focus()
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+  })
+  // 접힌 세부 사양에 잘못된 값이 있으면 펼쳐야 브라우저가 그 칸과 이유를 보여 준다.
+  form.addEventListener('invalid',event=>{
+    const details=event.target.closest('details')
+    if(details)details.open=true
+  },true)
 }
 function readSpecs(form){
   const data=Object.fromEntries(new FormData(form))
-  for(const key of ['width','height','thickness','layers','quantity','customer_id','cols','rows']){
+  data.drill_holes=data.drill_holes.replaceAll(',','').trim()
+  for(const key of ['width','height','thickness','layers','quantity','customer_id','cols','rows',
+    'array_cols','array_rows','drill_holes','min_drill']){
     if(key in data)data[key]=data[key]===''?null:Number(data[key])
   }
+  for(const same of form.querySelectorAll('[data-same]')){
+    if(same.checked)data[same.dataset.same+'_bottom']=data[same.dataset.same+'_top']
+  }
+  if(form.querySelector('[data-plating]').checked)data.finish=data.finish.trim().replace(/\+단자금$/,'')+plating
+  if(form.elements.array_none)data.array_none=form.elements.array_none.checked
   if((data.width===null)!==(data.height===null))throw Error('가로와 세로를 모두 입력해 주세요.')
   if(['width','height','thickness'].some(k=>data[k]!==null&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
+  if('array_cols' in data&&(data.array_cols===null)!==(data.array_rows===null))throw Error('ARRAY는 가로와 세로 개수를 모두 입력해 주세요.')
   if('cols' in data&&!Number.isSafeInteger(data.cols*data.rows))throw Error('키트 구성 수량을 확인해 주세요.')
-  if(data.code!==undefined&&(!data.code.trim()||!data.name.trim()))throw Error('제품 코드와 제품명을 입력해 주세요.')
+  if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
   return data
 }
 async function submitProduct(form,url,extra){
@@ -172,7 +284,9 @@ async function submitProduct(form,url,extra){
       return
     }
     const target=result.headers.get('Location')
+    // 창에서 저장한 줄은 새 수량을 보여 주고 다른 줄에 적던 수량은 그대로 둔다.
     const drafts=[...document.querySelectorAll('#products form[data-item]')].map(f=>[f.dataset.item,f.elements.quantity.value])
+      .filter(([id])=>Number(id)!==extra.item)
     await load()
     if(target)location.hash=new URL(target,location.href).hash
     else{
@@ -181,34 +295,51 @@ async function submitProduct(form,url,extra){
         if(input)input.value=value
       }
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
-      if(message)message.textContent=extra.quote?'제품과 키트를 등록하고 제품을 요청에 추가했습니다.':'제품 사양을 저장했습니다.'
+      if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
+        extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
     }
   }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
   finally{button.disabled=false}
 }
-function openProductDialog(customerId,quote){
+// request가 있으면 견적요청의 품목을, 없으면 제품 목록에 제품을 등록한다. item과 copy로 수정과 복사를 구분한다.
+function openProductDialog({customer,request,item,copy=false}={}){
   const dialog=document.querySelector('#productDialog')
+  const product=item&&getProduct(item.product_id)
+  const editing=item&&!copy
+  const locked=request?.status==='취소'
+  const others=editing?quoteItems.filter(i=>i.product_id===product.id&&i.quote_id!==request.qid).length:0
+  const notes=[
+    copy?`‘${product.name}’의 값을 복사했습니다. 저장하면 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
+    locked?'취소한 견적요청이라 고칠 수 없습니다.':'',
+    others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. ARRAY와 요청 수량은 이 요청에만 저장됩니다.`:'',
+    request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
+  ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
-    <h2 id="productHeading">제품 등록</h2>
-    <label>고객사 (필수)<select name="customer_id" required ${customerId?'disabled':''}>
-      <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customerId?'selected':''}>${safe(c.name)}</option>`).join('')}
+    <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
+    ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
+    <label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
+      <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customer?'selected':''}>${safe(c.name)}</option>`).join('')}
     </select></label>
-    <div class="fields">
-      <label>제품 코드 (필수)<input name="code" maxlength="32" required></label>
-      <label>제품명 (필수)<input name="name" maxlength="100" required></label>
-    </div>
+    <label>제품명 (필수)<input name="name" maxlength="100" required></label>
     ${specFields()}
-    <b>키트 배열</b>
+    ${request?`<b>ARRAY</b>
+    <div class="pair">
+      <label>가로 개수<input type="number" name="array_cols" min="1"></label>
+      <label>세로 개수<input type="number" name="array_rows" min="1"></label>
+      <label class="check"><input type="checkbox" name="array_none">ARRAY 없음</label>
+    </div>`:`<b>키트 배열</b>
     <div class="fields">
       <label>가로 개수<input type="number" name="cols" min="1" value="1" required></label>
       <label>세로 개수<input type="number" name="rows" min="1" value="1" required></label>
     </div>
-    <small id="kitPreview"></small>
-    ${quote?'<label>요청 수량 (개)<input name="quantity" type="number" min="1" required></label>':''}
+    <small id="kitPreview"></small>`}
+    ${detailFields()}
+    ${request?'<label>요청 수량 (개)<input name="quantity" type="number" min="1" required></label>':''}
     <div role="status"></div>
-    <div class="productActions"><button type="button">취소</button>
-      <button type="submit">${quote?'등록 후 요청에 추가':'등록'}</button></div></form>`
+    <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
+      ${locked?'':`<button type="submit">${editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
   const form=dialog.querySelector('form')
+  bindSpecs(form,item?{...product,...item}:newSpecs)
   function previewKit(){
     const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
@@ -224,36 +355,49 @@ function openProductDialog(customerId,quote){
       ?`${Number(Math.max(w,h).toPrecision(15))} × ${Number(Math.min(w,h).toPrecision(15))} mm`+(w<h?' (긴 변을 가로로 배열도 회전)':'')
       :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
   }
-  form.oninput=previewKit
-  previewKit()
-  form.querySelector('[type=button]').onclick=()=>dialog.close()
+  if(!request){
+    form.addEventListener('input',previewKit)
+    previewKit()
+  }
+  if(locked)form.querySelectorAll('input,select').forEach(el=>el.disabled=true)
+  form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
   form.onsubmit=event=>{
     event.preventDefault()
-    submitProduct(form,quote?'./quote-items':'./products',quote?{action:'create',quote}:customerId?{customer_id:customerId}:{})
+    if(locked)return
+    submitProduct(form,request?'./quote-items':'./products',
+      editing?{action:'update',quote:request.qid,item:item.id}:
+      request?{action:'create',quote:request.qid}:
+      customer?{customer_id:customer}:{})
   }
   dialog.showModal()
+  dialog.scrollTop=0
 }
+const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
 function productPanel(request){
   const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const choices=products.filter(p=>p.customer_id===request.customer_id && !items.some(i=>i.product_id===p.id))
-  return `<fieldset id="products" ${request.status==='취소'?'disabled':''}><b>요청 제품　<span>${items.length}</span></b>
-    <div class="itemTable"><table><thead><tr><th>제품 코드</th><th>제품명</th><th>요청 수량 (개)</th><th>관리</th></tr></thead>
+  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
+    ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
+    <div class="itemTable"><table><thead><tr><th>제품명</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th><th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
       const p=products.find(p=>p.id===i.product_id)
-      return `<tr><td><a href="#products/${p.id}">${safe(p.code)}</a></td>
-        <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
+      return `<tr><td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
+        <td>${sizeText(p)}</td><td>${arrayText(i)}</td>
         <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity)}<button>저장</button></form></td>
-        <td><button class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="4">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+        <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
+          <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
+    }).join('')||'<tr><td colspan="5">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
     <button type="button" class="newProduct">＋ 제품 등록</button>
-    <small role="status"></small></fieldset>`
+    <small role="status"></small></div>`
 }
-function bindProducts(quote){
+function bindProducts(request){
+  const quote=request.qid
   const panel=document.querySelector('#products')
+  if(request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
   async function save(data){
     const drafts=[...panel.querySelectorAll('form[data-item]')].map(form=>[Number(form.dataset.item),form.elements.quantity.value])
     const buttons=panel.querySelectorAll('button')
@@ -281,6 +425,9 @@ function bindProducts(quote){
     save({action:item?'edit':e.target.id,item,...data})
   }
   panel.onclick=e=>{
+    const {open,copy}=e.target.dataset
+    if(open||copy)openProductDialog({customer:request.customer_id,request,copy:!!copy,
+      item:quoteItems.find(i=>i.id===Number(open||copy))})
     if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)})
   }
 }
@@ -519,7 +666,7 @@ function renderCatalog(id,list){
     <section class="detail">
       <a href="#products">← 제품 목록</a>
       <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b><a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a></footer>
-      <form id="productSpecs" class="measure"><b>제품 사양</b>${specFields()}
+      <form id="productSpecs" class="measure">${specFields()}${detailFields()}
         <div class="productActions"><small role="status"></small><button type="submit">사양 저장</button></div></form>
     </section>
     ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
@@ -527,7 +674,7 @@ function renderCatalog(id,list){
     <section>${requests.length?quoteTable(requests):
       '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
   const specs=app.querySelector('#productSpecs')
-  for(const field of specs.querySelectorAll('input'))field.value=p[field.name]??''
+  bindSpecs(specs,p)
   specs.onsubmit=event=>{
     event.preventDefault()
     submitProduct(specs,'./product-specs',{product:p.id})
@@ -570,7 +717,7 @@ function renderCustomers(id,list){
     <div class="productTitle"><h3>보유 제품 <span>${items.length}</span></h3><button class="newProduct">＋ 제품 등록</button></div>
     <section>${items.length?productTable(items,requests):'<div class="empty">등록된 제품이 없습니다.</div>'}</section>
     <h3>보유 키트</h3>${kits.some(k=>k.customer_id===c.id)?kitTable(kits.filter(k=>k.customer_id===c.id)):'<section class="empty">등록된 키트가 없습니다.</section>'}`
-  app.querySelector('.newProduct').onclick=()=>openProductDialog(c.id)
+  app.querySelector('.newProduct').onclick=()=>openProductDialog({customer:c.id})
 }
 const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
 const won=n=>n.toLocaleString('ko-KR')+'원'
@@ -944,8 +1091,8 @@ function renderPage(){
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
     app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　${stateControl(m)}</h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
-    bindProducts(m.qid)
-    app.querySelector(".newProduct").onclick=()=>openProductDialog(m.customer_id,m.qid)
+    bindProducts(m)
+    app.querySelector(".newProduct").onclick=()=>openProductDialog({customer:m.customer_id,request:m})
     const issue=document.querySelector("#issue")
     if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
     return
