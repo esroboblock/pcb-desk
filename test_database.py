@@ -50,6 +50,7 @@ def test_empty_migrations_and_restarts(db, migrate):
 
     migrate()
     for table in (
+        "business_history",
         "customer",
         "mail",
         "quote",
@@ -128,13 +129,14 @@ def test_existing_estimates_get_numbers(empty_database, migrate):
         ]
 
 
-def test_incomplete_schema(db):
+@pytest.mark.parametrize("table", ["sales_order_item", "business_history"])
+def test_incomplete_schema(db, table):
     import app
 
-    db.execute("DROP TABLE sales_order_item")
-    with pytest.raises(SystemExit, match="sales_order_item"):
+    db.execute(f"DROP TABLE {table}")
+    with pytest.raises(SystemExit, match=table):
         app.main(["--port", "0"])
-    with pytest.raises(app.StartupError, match="sales_order_item"):
+    with pytest.raises(app.StartupError, match=table):
         app.create_app()
 
 

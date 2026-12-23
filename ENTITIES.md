@@ -75,6 +75,38 @@ erDiagram
 | 수주의 메일 | `order_mail` | 수주에 이은 메일과 메모, 이은 일시를 기록한다. `(order_id, mid)`가 기본 키다. 수주를 삭제하면 함께 지워지고, 연결된 메일은 삭제할 수 없다. |
 | 이전 수주 아이템 | `sales_order_item` | `0015` 전에 키트 견적서로 등록한 수주의 내용과 수량, 단가를 그대로 보관한다. 새로 쓰지 않는다. |
 
+## 공통 업무 이력
+
+`business_history`는 업무 원본에 외래 키를 두지 않는다. `id`는 bigint IDENTITY, `occurred_at`은 이력 입력 시점의 `clock_timestamp()`를 저장하는 timestamptz이다. `area`는 변경 권한의 영역, `target_kind`는 아래 대상, `target_id`는 정수 ID 또는 정규 UUID를 보존하는 text, `action`은 행위다. `actor_kind`(user/system), `actor_id`, `display_name`을 당시 값으로 복사한다. 대상별 순서 조회에 `(target_kind,target_id,id)` 인덱스를 쓴다. 선택 열은 관련 행 번호 `related_id`(bigint)와 발송 시도 `attempt`(integer)다.
+
+| 영역 | 대상 | 행위 | 관련 번호 |
+|---|---|---|---|
+| customers | customer | delete | |
+| products | product | create, copy, edit(제품명·사양·특이사항), resize, delete | |
+| products | kit | save(등록·구성 변경), delete | |
+| quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
+| estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
+| mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
+| mail | mail_dispatch | send, reply, retry, manual_link, claim, success, failed, unknown, recover, blocked, auto_link, auto_unlink | 답장 대상 또는 연결·해제한 원본 메일 ID |
+
+### 기록 단위와 변경 판정
+
+- 문서 ID를 중심으로 품목·조합·모델·메일 연결은 각각 변경한 행별로 기록한다. 수주 등록 시 선택한 모델과 메일도 포함한다. 새 제품이나 수정한 제품은 별도 대상이다. 같은 제품을 여러 모델에서 고치면 최종 반영값으로 한 번만 판정한다. 단순 참조에는 이력이 없다. 견적요청과 발주의 제품 복사 버튼은 새 제품을 만들 때 `copy`를 표시한다. 기존 클라이언트가 표시 없이 신규 등록하면 create로 남는다.
+- 기본 KIT, 견적서 작성 시 따라오는 메일, 번호 발급, 품목 제거에 따른 조합 정리, 삭제에 딸린 구성 정리 등은 원래 행위에 포함한다. 문서 리비전의 내용과 발신 시각은 계속 `estimate_revision`에 보관한다. 새 리비전 시작·폐기·완료는 내용이 같아도 구분한다.
+- 기존 잠금, 버전과 고유 키를 유지한다. PostgreSQL 18의 `RETURNING`에서 변경 전후 행을 비교하거나 잠근 문서의 정규화된 값과 비교한다. KIT는 구성 순서와 수량까지 본다. 첫 저장으로 접수에서 작성중으로 바뀌면 기록하고 이후 버전만 증가한 저장은 제외한다. 같은 UID·요청 UUID는 최초 저장만, 기존 미수집 원문은 최초 수집 완료만 기록한다.
+- 조회·검색·미리보기·다운로드·읽음·비교·삭제 영향 조회, 인증·권한·검증·버전 거부, 롤백과 무변경은 제외한다. 본문·첨부·전송 자료·오류 응답·사양·양식·필드별 값·인증 자료는 복사하지 않는다.
+
+### 트랜잭션과 메일 주체
+
+`history.record`는 업무 연결에 INSERT만 한다. 저장·삭제와 복합 변경은 이력까지 모두 성공해야 커밋한다. 이력 INSERT 장애는 대상 종류·행위·SQLSTATE만 진단 로그에 남긴다. 웹 업무 저장이 이 때문에 롤백되면 500을 반환한다. 기존 입력 오류와 충돌은 각각 400과 409를 유지한다. 발송 요청·답장·수동 재시도·수동 연결·가상 배달·삭제는 사용자 행위다. 외부 요청은 0에서 시작하고 retry는 실패한 시도 번호를 유지한다. 다음 claim에서 시도 번호가 증가한다.
+
+- 수집기(`system:mail-collector`)가 register에서 원본과 collect를 함께 저장한다.
+- 발송기(`system:mail-sender`)가 claim에서 선점과 시도 키, 이력을 커밋한 뒤 세션 잠금을 유지한다. finish는 현재 시도의 상태 또는 결과가 달라졌을 때 결과 행위를 같은 트랜잭션에 기록한다. 실패·미확인도 저장된 결과다. 작업자 종료나 조회 중 recover로 처리 중에서 미확인으로 바뀌면 발송기가 요청별로 recover를 남긴다. SMTP 전송은 되돌릴 수 없으며 결과 저장 실패로 자동 재전송하지 않는다.
+- 자동 대조는 register 또는 finish를 실행한 시스템 주체로 기록한다. 요청 행을 잠근 뒤 자동 연결과 해제, 늦은 원본에 의한 재시도 차단과 각각의 이력을 같은 세이브포인트에 둔다. 오류가 나면 대조만 되돌리므로 수집·발송 결과와 그 이력은 남길 수 있다. 같은 UID를 다시 수집해 대조를 재개할 수 있다. 선점 단계에서 발송을 차단하면 발송기가 blocked를 기록한다. 수동 연결은 자동 해제하지 않는다.
+
+[이관·보존 정책과 SQL 예시](README.md#업무-이력)
+
 ## 메일과 견적요청
 
 `0006`은 과거 `mail.id`와 `quote.mid`를 유지한다. 기존 메일은 `legacy` 출처에 원래 ID를 메시지 키로 넣고 직원 수신함에 둔다. 표시값 `time`은 그대로 두고 알 수 없는 주소와 송수신 시각은 NULL이다. 같은 과거 양식으로 입력하는 샘플은 트리거가 직원 수신함에 넣는다.
