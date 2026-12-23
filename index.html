@@ -176,7 +176,7 @@ input[type=number]{appearance:textfield}
 #related{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;overflow-wrap:anywhere}#related>div{border:1px solid #dee5ef;border-radius:12px;padding:16px}
 @media(max-width:820px){#related{grid-template-columns:minmax(0,1fr)}}
 #related header{display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;margin-bottom:10px}#related h3{margin:0;font-size:16px}#related header button{width:auto;padding:8px 12px}
-.letters>div{border-top:1px solid #e6ebf2;padding:10px 0}.letters>small{display:block}.letters summary{margin:0;color:inherit;display:flex;gap:9px;align-items:start}.letters summary::before{content:'▸';color:#526585}.letters [open]>summary::before{content:'▾'}
+.letters:empty::before{content:'연결된 메일이 없습니다.';color:#697990;font-size:13px}.letters>div{border-top:1px solid #e6ebf2;padding:10px 0}.letters>small{display:block}.letters summary{margin:0;color:inherit;display:flex;gap:9px;align-items:start}.letters summary::before{content:'▸';color:#526585}.letters [open]>summary::before{content:'▾'}
 .letters small{font-weight:400}.letters summary>span,.hit>div{background:none;color:inherit;border-radius:0;padding:0;font:inherit;display:grid;gap:4px;min-width:0;flex:1}.letters summary em{white-space:nowrap}
 .letter{display:grid;gap:12px;margin:12px 0 0;padding:14px;background:#f6f9fd;border-radius:10px;font-size:14px;max-height:420px;overflow:auto}.letter article{white-space:pre-wrap;padding-top:12px}
 .mailNote{display:flex;gap:8px;margin-top:9px}.mailNote input{flex:1;min-width:0;border:1px solid #ced8e6;border-radius:8px;padding:9px;font:inherit}.mailNote button{width:auto;padding:8px 12px;background:white;color:#b03b40;white-space:nowrap}
@@ -658,7 +658,7 @@ const stateControl=r=>`<span class="state">${stateBadge(r)}${r.status==='완료'
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
 // 견적서는 작성을 마치기 전에만 취소할 수 있다. 새 리비전을 쓰던 중이면 그 작성분만 버리고 앞 리비전으로 돌아간다.
 const estimateMenu=e=>['완료','발신'].includes(e.status)?null:
-  e.status==='취소'?(rows.find(r=>r.qid===e.quote_id).status==='취소'?null:['재개','resume']):
+  e.status==='취소'?(e.request?.status==='취소'?null:['재개','resume']):
   e.revisions.length?['새 리비전 취소','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
 const estimateControl=e=>`<span class="state">${stateBadge(e)}${estimateMenu(e)?
   `<button type="button" class="more" data-estimate="${e.id}" aria-haspopup="menu" aria-label="${estimateNo(e)} 상태 변경">…</button>`:''}</span>`
@@ -729,11 +729,16 @@ async function refresh(){
   combos=catalog.combos
   quoteItems=catalog.items
   customers=catalog.customers
-  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id),revisions:catalog.revisions.filter(r=>r.estimate_id===e.id),
-    mails:catalog.mails.filter(l=>l.estimate_id===e.id)}))
+  // 메일 없이 작성한 견적서는 견적요청(request)이 없고 고객사를 직접 갖는다.
+  estimates=catalog.estimates.map(e=>{
+    const request=e.quote_id?rows.find(r=>r.qid===e.quote_id):undefined
+    const customer=customers.find(c=>c.id===(request||e).customer_id)
+    return {...e,request,customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
+      revisions:catalog.revisions.filter(r=>r.estimate_id===e.id),mails:catalog.mails.filter(l=>l.estimate_id===e.id)}
+  })
   orders=catalog.orders.map(o=>{
     const estimate=estimates.find(e=>e.id===o.estimate_id)
-    return {...o,estimate,request:rows.find(r=>r.qid===estimate.quote_id),
+    return {...o,estimate,
       lines:catalog.order_items.filter(i=>i.order_id===o.id)}
   })
   return true
@@ -1119,24 +1124,24 @@ function renderOrders(id){
   if(!id){
     app.innerHTML=`<h1>수주 목록 <span>${orders.length}</span></h1><div id="list"></div>`
     searchList(app.querySelector('#list'),{page:'orders',name:'수주',hint:'수주 번호, 고객사, 견적서 번호, 제품명',list:orders,
-      texts:o=>[orderNo(o),o.request.customer,estimateNo(o.estimate),...modelsOf(o),...o.lines.map(i=>i.composition)],
+      texts:o=>[orderNo(o),o.estimate.customer,estimateNo(o.estimate),...modelsOf(o),...o.lines.map(i=>i.composition)],
       none:'<section><center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center></section>',
       draw:found=>`<section><table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>수주 금액</th><th>등록일</th></tr>
       ${found.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
-        <td>${customerLink(o.request.customer_id,o.request.customer)}</td>
+        <td>${customerLink(o.estimate.customer_id,o.estimate.customer)}</td>
         <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a>${o.revision?`<small>${revisionName(o.revision)}</small>`:''}</td>
         <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table></section>`})
     return
   }
   const o=orders.find(o=>o.id===Number(id))
   if(!o){location.hash='orders';return}
-  const m=o.request
+  const {request}=o.estimate
   app.innerHTML=`<h1>수주 상세</h1><section class="detail">
     ${backLink('orders')}
-    <h2>${orderNo(o)}　${customerLink(m.customer_id,m.customer)}</h2>
+    <h2>${orderNo(o)}　${customerLink(o.estimate.customer_id,o.estimate.customer)}</h2>
     <footer><b>납기　${o.due_date}</b>
       <a href="#estimates/${o.estimate_id}${o.revision?'/'+o.revision:''}">견적서 ${estimateNo(o.estimate)}${revisionName(o.revision)} ↗</a>
-      <a href="#quotes/${m.qid}">견적요청 ${number(m)} ↗</a><small>등록　${o.created}</small></footer>
+      ${request?`<a href="#quotes/${request.qid}">견적요청 ${number(request)} ↗</a>`:''}<small>등록　${o.created}</small></footer>
     ${o.sheet?`<div class="sheetScroll">${sheetTable(o.sheet.rows)}</div>`:`<div class="itemTable"><table class="orderLines">
       <tr><th>키트 번호</th><th>키트명 · 구성</th><th>키트 수량</th><th>키트당 단가</th><th>금액</th></tr>
       ${o.lines.map(i=>`<tr><td><a href="#kits/${i.kit_id}">${safe(i.code)}</a></td>
@@ -1145,11 +1150,12 @@ function renderOrders(id){
     </table></div>`}
     <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
 }
-function estimateHead(e,m){
+function estimateHead(e){
+  const m=e.request
   const last=e.revisions[0]?.revision||0
   const now=!last?'':['완료','발신'].includes(e.status)?'리비전 '+last:`리비전 ${last+1} 작성 중`
-  return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(m.customer)}</h2>
-    <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a>${now?`<b>${now}</b>`:''}<small>작성　${e.created}</small></footer>`
+  return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(e.customer)}</h2>
+    <footer>${m?`<a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a>`:'<small>견적요청 없이 작성한 견적서</small>'}${now?`<b>${now}</b>`:''}<small>작성　${e.created}</small></footer>`
 }
 function revisionTable(e,shown){
   if(!e.revisions.length)return ''
@@ -1174,21 +1180,21 @@ function showLine(r){
 }
 // 견적 메모는 견적서 양식에 넣지 않고 아래에 따로 보여 준다.
 const memoNotes=rows=>rows.flatMap((row,r)=>row.memo?[`<small class="note">견적 메모　${r+1}번 줄　${safe(row.memo)}</small>`]:[]).join('')
-function renderRevision(e,m,n){
+function renderRevision(e,n){
   const r=e.revisions.find(r=>r.revision===n)
   if(!r){location.hash='estimates/'+e.id;return}
   app.innerHTML=`<h1>견적서 리비전 ${n}</h1><section class="detail">
-    <a href="#estimates/${e.id}">← 견적서 ${estimateNo(e)}</a><h2>${estimateNo(e)}　리비전 ${n}　${stateBadge({status:r.sent?'발신':'완료'})}　${safe(m.customer)}</h2>
+    <a href="#estimates/${e.id}">← 견적서 ${estimateNo(e)}</a><h2>${estimateNo(e)}　리비전 ${n}　${stateBadge({status:r.sent?'발신':'완료'})}　${safe(e.customer)}</h2>
     ${fixedSheet()}${memoNotes(r.sheet.rows)}<footer>${printLink(e.id,n)}</footer>${revisionTable(e,n)}</section>`
   showSheet(app,r.sheet)
 }
 // 완료, 발신, 취소한 견적서는 읽기만 한다.
-function renderFixedSheet(e,m){
-  const open=rows.find(r=>r.qid===e.quote_id).status!=='취소'
+function renderFixedSheet(e){
+  const open=e.request?.status!=='취소'
   const notes={완료:'완료한 견적서는 고칠 수 없습니다. 고치려면 새 리비전을 작성해 주세요.',발신:'고객에게 보낸 견적서입니다. 고치려면 새 리비전을 작성해 주세요.',
     취소:open?'취소한 견적서입니다. 재개하면 이어서 고칠 수 있습니다.':'취소한 견적요청의 견적서입니다. 견적요청을 먼저 재개해 주세요.'}
   const short=e.status==='취소'?{}:shortagesOf(e,suppliedOf(e.sheet.rows))
-  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
     ${fixedSheet()}${memoNotes(e.sheet.rows)}
     ${Object.keys(short).length?`<small class="note">요청 수량보다 부족합니다.　${shortageText(short)}</small>`:''}
     <footer id="estimateActions"><small>${notes[e.status]}</small><span>${printLink(e.id)}${e.status==='완료'?'<button type="button" data-act="send">발신 기록</button>':''}
@@ -1226,8 +1232,8 @@ function bindActions(e,version=()=>e.version){
     finally{buttons.forEach(b=>b.disabled=false)}
   }
 }
-function renderSheet(e,m){
-  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
+function renderSheet(e){
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
     <form id="sheetForm">
       <div class="gridTools"></div>
       ${sheetFrame('<div class="sheetScroll"></div>',true)}
@@ -1347,32 +1353,55 @@ function renderPrint(id,revision){
   app.querySelector('.printBar button').onclick=()=>print()
   sheetPages(papers,{head,rows})
 }
+// 메일과 견적요청 없이 고객사만 골라 빈 견적서를 만든다.
+function startEstimate(){
+  const form=openFinder('신규 견적','고객사명',words=>{
+    const list=customers.filter(c=>hasWords(words,[c.name]))
+    return list.slice(0,foundLimit).map(c=>`<div class="hit"><div><b>${safe(c.name)}</b></div><button type="button" data-customer="${c.id}">선택</button></div>`).join('')+moreFound(list.length)
+      ||`<small>${words.trim()?`${safe(having(words.trim()))}고객사가 없습니다.`:'등록된 고객사가 없습니다.'}</small>`
+  },'<div role="status"></div><div class="productActions"><small>고객사를 고르면 빈 견적서가 만들어집니다.</small><button type="button">닫기</button></div>')
+  const found=form.querySelector('.found'),status=form.querySelector('[role=status]')
+  found.onclick=async event=>{
+    const button=event.target.closest('[data-customer]')
+    if(!button||found.inert)return
+    found.inert=true
+    try{
+      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({customer:Number(button.dataset.customer)})})
+      if(!result.ok){
+        status.textContent=await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.')
+        return
+      }
+      await load()
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+    }catch{status.textContent='견적서 목록을 새로고침해 생성 여부를 확인해 주세요.'}
+    finally{found.inert=false}
+  }
+}
 function renderEstimates(id,revision){
   if(!id){
-    app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><div id="list"></div>`
-    const request=e=>rows.find(r=>r.qid===e.quote_id)
+    app.innerHTML=`<div class="productTitle"><h1>견적서 목록 <span>${estimates.length}</span></h1><button type="button" id="newEstimate">＋ 신규 견적</button></div><div id="list"></div>`
+    newEstimate.onclick=startEstimate
     searchList(app.querySelector('#list'),{page:'estimates',name:'견적서',hint:'견적서 번호, 고객사, 견적요청 번호, 건명, 모델명',list:estimates,
-      texts:e=>[estimateNo(e),request(e).customer,number(request(e)),subject(e),...modelsOf(e)],
+      texts:e=>[estimateNo(e),e.customer,e.request?.number,subject(e),...modelsOf(e)],
       states:['접수','작성중','완료','발신','취소'],stateOf:e=>e.status,
       none:'<section><center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center></section>',
       draw:found=>`<section><table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>건명</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
       ${found.map(e=>{
-        const m=request(e)
+        const m=e.request
         const sums=e.sheet&&sheetSums(e.sheet.rows)
         const total=(sums?!sums.count||sums.missing:e.lines.some(i=>i.price===null))?'단가 입력 중':
           won(sums?sums.total:e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
         return `<tr><td><a href="#estimates/${e.id}">${estimateNo(e)}</a></td>
-          <td>${customerLink(m.customer_id,m.customer)}</td><td><a href="#quotes/${m.qid}">${number(m)}</a></td>
+          <td>${customerLink(e.customer_id,e.customer)}</td><td>${m?`<a href="#quotes/${m.qid}">${number(m)}</a>`:''}</td>
           <td class="subject">${safe(subject(e))}</td><td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td><td>${estimateControl(e)}</td></tr>`
       }).join('')}</table></section>`})
     return
   }
   const e=estimates.find(e=>e.id===Number(id))
   if(!e){location.hash='estimates';return}
-  const m=rows.find(r=>r.qid===e.quote_id)
-  if(revision)return renderRevision(e,m,Number(revision))
-  if(e.sheet)return ['접수','작성중'].includes(e.status)?renderSheet(e,m):renderFixedSheet(e,m)
-  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
+  if(revision)return renderRevision(e,Number(revision))
+  if(e.sheet)return ['접수','작성중'].includes(e.status)?renderSheet(e):renderFixedSheet(e)
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
     <form id="pricing">
       <div class="itemTable"><table>
         <thead><tr><th>키트 · 구성</th><th>키트 수량</th><th>키트당 단가 (원)</th><th>금액</th><th>관리</th></tr></thead>
@@ -1461,7 +1490,7 @@ function renderEstimates(id,revision){
       <td><input aria-label="${index+1}행 키트 수량" type="number" min="1" max="9007199254740991" required value="${i.quantity||''}"></td>
       <td><input aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="단가 입력" value="${i.price??''}"></td>
       <td class="amount"></td><td><button type="button" data-index="${index}">제외</button></td></tr>`).join('')
-    const choices=kits.filter(k=>k.customer_id===m.customer_id&&!lines.some(i=>i.kit_id===k.id))
+    const choices=kits.filter(k=>k.customer_id===e.customer_id&&!lines.some(i=>i.kit_id===k.id))
     select.innerHTML=choices.map(k=>`<option value="${k.id}">${kitNo(k)} · ${kitName(k)} · ${kitSummary(k)}</option>`).join('')
     add.parentElement.hidden=!choices.length
     form.querySelector('[type=submit]').disabled=!lines.length

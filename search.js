@@ -15,6 +15,7 @@ function josa(word,closed,open){
   const last=word.normalize('NFC').at(-1),code=last.charCodeAt(0)-0xac00
   return word+((code>=0&&code<11172?code%28:/[ㄱ-ㅎ0136-8lmnr]/i.test(last))?closed:open)
 }
+const having=words=>`'${josa(words,"'이","'가")} 든 `
 /* 목록 위에 찾기 칸을 둔다. 치는 동안에는 표만 다시 그려 한글 조합과 초점이 끊기지 않게 한다.
    같은 자리에 다시 부르면 찾기 칸은 그대로 두고 목록만 바꾼다. more는 찾을 때 더 읽을 것이 있으면 읽고 true를 준다. */
 function searchList(host,{page,name,hint,list,texts,states=[],stateOf,draw,none,more,failed}){
@@ -39,8 +40,7 @@ function searchList(host,{page,name,hint,list,texts,states=[],stateOf,draw,none,
     all.hidden=!words&&!state
     const next=new URLSearchParams({...words&&{q:input.value},...state&&{state}}).toString()
     searched[page]=next&&'?'+next
-    const having=words&&`'${josa(words,"'이","'가")} 든 `
-    results.innerHTML=(words?notice:'')+(found.length?draw(found):!list.length?none:`<p class="empty">${safe(having)}${
+    results.innerHTML=(words?notice:'')+(found.length?draw(found):!list.length?none:`<p class="empty">${words&&safe(having(words))}${
       !state?josa(name,'이','가'):words?`${name} 가운데 '${josa(state,"'은","'는")}`:`'${state}'인 ${josa(name,'이','가')}`} 없습니다.</p>`)
     if(words&&more&&!notice)more().then(added=>{if(added)again()},()=>{
       notice=failed

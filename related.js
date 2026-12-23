@@ -126,14 +126,13 @@ function openBubble(chip,group,rows,show){
 }
 
 function findProduct(e,insert,show){
-  const owner=rows.find(r=>r.qid===e.quote_id).customer_id
   let last
   const form=openFinder('제품 찾기','제품명 또는 제품 코드',words=>{
-    const list=products.filter(p=>p.customer_id===owner&&hasWords(words,[p.name,p.code]))
+    const list=products.filter(p=>p.customer_id===e.customer_id&&hasWords(words,[p.name,p.code]))
     return list.slice(0,foundLimit).map(p=>`<div class="hit"><div><b>${safe(p.name)}</b>
         <small>${safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))}</small></div>
         <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
-      ||`<small>${words.trim()?`‘${safe(words.trim())}’이 든 제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
+      ||`<small>${words.trim()?`${safe(having(words.trim()))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
   },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양을 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
   const status=form.querySelector('[role=status]')
   form.querySelector('.found').onclick=async event=>{
@@ -158,13 +157,14 @@ function findProduct(e,insert,show){
 
 function bindMails(e,editable){
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
-  const first=rows.find(r=>r.qid===e.quote_id).id
+  // 메일 없이 작성한 견적서에는 최초 메일이 없다.
+  const first=e.request?.id
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
   function add(mid,note=''){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
-    const tag=mid===first?'최초':m.extra===e.quote_id?'보완':''
+    const tag=mid===first?'최초':e.request&&m.extra===e.quote_id?'보완':''
     list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m,tag)}
       ${mid===first?'':editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
@@ -197,14 +197,15 @@ function bindMails(e,editable){
       return false
     }
   }
-  add(first)
+  if(first)add(first)
   for(const {mid,note} of e.mails)add(mid,note)
+  count()
   if(!editable)return
   panel.querySelector('header button').onclick=()=>{
     const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
       const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
       return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
-        ||`<small>${words.trim()?`‘${safe(words.trim())}’이 든 메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
+        ||`<small>${words.trim()?`${safe(having(words.trim()))}메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
     },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>
       <div class="productActions"><button type="button">닫기</button><button>연결</button></div>`)
     const words=form.elements.words

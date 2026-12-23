@@ -343,7 +343,7 @@ def first_type(db, qid, pid):
                     WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %(product)s::bigint)))
             OR EXISTS (SELECT 1 FROM sales_order_item JOIN kit_product USING(kit_id) WHERE product_id=%(product)s)
             THEN '반복' ELSE '신규' END)
-        FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%(quote)s
+        FROM (SELECT 1) item LEFT JOIN quote q ON q.id=%(quote)s::bigint LEFT JOIN mail m ON m.id=q.mid
     """, {"product": pid, "quote": qid}).fetchone()[0]
 
 
@@ -449,10 +449,10 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert_estimate(db, qid, document):
-    """document가 없으면 이전 방식의 키트 견적서다."""
-    eid = db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(%s,%s,%s) RETURNING id",
-                     (qid, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+def insert_estimate(db, qid, document, customer=None):
+    """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
+    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
+                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
     if document:
         db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote_extra WHERE quote_id=%s", (eid, qid))
     return eid
@@ -471,15 +471,16 @@ def lock_estimate(db, eid, version):
     """견적서를 고치거나 상태를 바꾸기 전에 견적요청, 견적서 순서로 잠그고 확인한 버전인지 본다."""
     if type(eid) is not int:
         raise ValueError
-    quote = db.execute("""SELECT q.id,q.customer_id,q.canceled FROM quote q JOIN estimate e ON e.quote_id=q.id
-                          WHERE e.id=%s FOR SHARE OF q""", (eid,)).fetchone()
-    if not quote or not db.execute("SELECT 1 FROM estimate WHERE id=%s FOR UPDATE", (eid,)).fetchone():
+    source = db.execute("SELECT quote_id,customer_id,false FROM estimate WHERE id=%s", (eid,)).fetchone()
+    if source and source[0]:
+        source = db.execute("SELECT id,customer_id,canceled FROM quote WHERE id=%s FOR SHARE", source[:1]).fetchone()
+    if not source or not db.execute("SELECT 1 FROM estimate WHERE id=%s FOR UPDATE", (eid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 견적서입니다. 견적서 목록을 확인해 주세요.")
     with db.cursor(row_factory=dict_row) as cursor:
         estimate = cursor.execute(f"""
             SELECT e.sheet,e.version,r.revision,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION} WHERE e.id=%s
         """, (eid,)).fetchone()
-    estimate.update(quote=quote[0], customer=quote[1], quote_canceled=quote[2], changed=estimate["version"] != version)
+    estimate.update(quote=source[0], customer=source[1], quote_canceled=source[2], changed=estimate["version"] != version)
     return estimate
 
 
@@ -553,16 +554,17 @@ def copy_estimate(db, eid):
     """저장한 내용을 새 번호의 견적서로 복사한다. 작성일은 오늘로 바꾼다."""
     if type(eid) is not int:
         raise ValueError
-    found = db.execute("SELECT quote_id FROM estimate WHERE id=%s", (eid,)).fetchone()
+    found = db.execute("SELECT quote_id,customer_id FROM estimate WHERE id=%s", (eid,)).fetchone()
     if not found:
         raise ValueError
-    lock_open_quote(db, found[0])
+    if found[0]:
+        lock_open_quote(db, found[0])
     source = db.execute("SELECT sheet FROM estimate WHERE id=%s FOR SHARE", (eid,)).fetchone()
     if not source or not source[0]:
         raise ValueError
     document = source[0]
     document["head"]["date"] = today(db)
-    return insert_estimate(db, found[0], document)
+    return insert_estimate(db, found[0], document, found[1])
 
 
 def link_mail(db, data):
@@ -592,8 +594,8 @@ def product_row(db, eid, pid):
     """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량, 단가, ARRAY는 비워 둔다."""
     with db.cursor(row_factory=dict_row) as cursor:
         product = cursor.execute("""
-            SELECT p.*,q.id AS quote FROM estimate e JOIN quote q ON q.id=e.quote_id
-            JOIN product p ON p.customer_id=q.customer_id WHERE e.id=%s AND p.id=%s
+            SELECT p.*,e.quote_id AS quote FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+            JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id) WHERE e.id=%s AND p.id=%s
         """, (eid, pid)).fetchone()
     if not product:
         raise LookupError
@@ -609,9 +611,23 @@ def today(db):
     return db.execute("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')").fetchone()[0]
 
 
+def new_document(db, company, person, rows):
+    return {"head": {"date": today(db), "company": company, "person": person, "contact": "",
+                     "valid_days": "3", "valid_off": False, "notice": ""}, "rows": rows}
+
+
 def create_estimate(db, data):
     if "copy" in data:
         return copy_estimate(db, data["copy"])
+    if "customer" in data:
+        # 견적요청 없이 고객사만 정해 빈 견적서를 만든다. 견적요청이 없으므로 생산 판정과 요청 수량은 보지 않는다.
+        customer = data["customer"]
+        if type(customer) is not int:
+            raise ValueError
+        company = db.execute("SELECT name FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone()
+        if not company:
+            raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+        return insert_estimate(db, None, new_document(db, company[0], "", []), customer)
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
@@ -634,10 +650,7 @@ def create_estimate(db, data):
     company, person = db.execute("""
         SELECT c.name,coalesce(m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
     """, (qid,)).fetchone()
-    document = {"head": {"date": today(db), "company": company, "person": person, "contact": "",
-                         "valid_days": "3", "valid_off": False, "notice": ""},
-                "rows": sheet.product_rows(items)}
-    return insert_estimate(db, qid, document)
+    return insert_estimate(db, qid, new_document(db, company, person, sheet.product_rows(items)))
 
 
 def save_sheet(db, data):
@@ -767,6 +780,7 @@ RECORDS = {
     "customers": ("customer", None, [
         ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
         ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
+        ("estimates", "SELECT id FROM estimate WHERE customer_id=%s"),
         ("products", "SELECT id FROM product WHERE customer_id=%s"),
         ("kits", "SELECT id FROM kit WHERE customer_id=%s")]),
     "products": ("product", None, [
