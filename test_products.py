@@ -2,7 +2,6 @@ import psycopg
 import pytest
 
 import app
-from test_transactions import approve
 
 
 def test_products(db, quote):
@@ -88,13 +87,13 @@ def test_request_product(db, quote):
     def row(pid):
         columns = ",".join(app.PRODUCT_SPECS)
         return db.execute(
-            f"""SELECT code,name,{columns},quantity,array_none,array_cols,array_rows FROM product
+            f"""SELECT code,name,{columns},array_none,array_cols,array_rows FROM product
                 JOIN quote_item ON product_id=product.id WHERE product.id=%s AND quote_id=%s""",
             (pid, quote),
         ).fetchone()
 
     saved = tuple(dict(SPECS, cu_inner="1", via=None).values())
-    data = dict(SPECS, quote=quote, name=" 제어 보드 ", quantity=201, array_cols=2, array_rows=3)
+    data = dict(SPECS, quote=quote, name=" 제어 보드 ", array_cols=2, array_rows=3)
     data |= {"kit_width": 170, "kit_height": 210.5}
 
     def kit(item):
@@ -104,15 +103,15 @@ def test_request_product(db, quote):
     # 자동으로 만들 코드를 이미 쓰고 있어도 등록할 수 있다.
     db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'p-0005','예전 제품')")
     app.update_item(db, dict(data, action="create", code="무시"))
-    assert row(5) == ("P-0005-2", "제어 보드", *saved, 201, False, 2, 3)
+    assert row(5) == ("P-0005-2", "제어 보드", *saved, False, 2, 3)
     app.update_item(db, dict(data, action="create", width=120, array_none=True))
     assert row(6)[0] == "P-0006"
-    assert row(6)[-4:] == (201, True, None, None)
+    assert row(6)[-3:] == (True, None, None)
     assert db.execute("SELECT count(*) FROM kit").fetchone() == kits
 
     item = db.execute("SELECT id FROM quote_item WHERE product_id=5").fetchone()[0]
     assert kit(item) == (170, 210.5)
-    change = dict(data, action="update", item=item, name="제어 보드 B", layers=2, thickness=2, quantity=10)
+    change = dict(data, action="update", item=item, name="제어 보드 B", layers=2, thickness=2)
     app.update_item(db, dict(change, array_cols=None, array_rows=None, kit_width=None, kit_height=None))
     assert kit(item) == (None, None)
     # 2층 이하는 내층 동박을 비운다. 다른 제품은 바뀌지 않는다.
@@ -120,7 +119,6 @@ def test_request_product(db, quote):
         "P-0005-2",
         "제어 보드 B",
         *dict(SPECS, layers=2, thickness=2, cu_inner=None, via=None).values(),
-        10,
         False,
         None,
         None,
@@ -133,7 +131,6 @@ def test_request_product(db, quote):
         {"array_cols": 0},
         {"array_cols": 1.5},
         {"name": " "},
-        {"quantity": 0},
         {"drill_holes": -1},
         {"min_drill": 0},
         {"min_drill": 0.1234},
@@ -150,26 +147,25 @@ def test_request_product(db, quote):
     with pytest.raises(app.Conflict), db.transaction():
         app.update_item(db, change)
     # 등록된 제품을 골라 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
-    app.update_item(db, {"quote": quote, "action": "add", "product": 5, "quantity": 3})
-    assert row(5)[-4:] == (3, False, 1, 1)
+    app.update_item(db, {"quote": quote, "action": "add", "product": 5})
+    assert row(5)[-3:] == (False, 1, 1)
 
 
 def test_add_with_the_last_values(db, quote):
     """화면이 보여 준 지난 요청의 ARRAY와 KIT 크기를 그대로 저장하고, 새로 적은 값과 똑같이 검사한다."""
     def add(**data):
         db.execute("DELETE FROM quote_item WHERE product_id=1")
-        app.update_item(db, {"quote": quote, "action": "add", "product": 1, "quantity": 5, "array_none": False, **data})
-        return db.execute("""SELECT quantity,array_none,array_cols,array_rows,kit_width,kit_height,verdict,type
+        app.update_item(db, {"quote": quote, "action": "add", "product": 1, "array_none": False, **data})
+        return db.execute("""SELECT array_none,array_cols,array_rows,kit_width,kit_height,type
                              FROM quote_item WHERE product_id=1""").fetchone()
 
-    assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (5, False, 3, 2, 310, 170.5, "미판정", "반복")
-    assert add(array_none=True, array_cols=None, array_rows=None) == (5, True, None, None, None, None, "미판정", "반복")
-    assert add(array_cols=None, array_rows=None) == (5, False, None, None, None, None, "미판정", "반복")
+    assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (False, 3, 2, 310, 170.5, "반복")
+    assert add(array_none=True, array_cols=None, array_rows=None) == (True, None, None, None, None, "반복")
+    assert add(array_cols=None, array_rows=None) == (False, None, None, None, None, "반복")
     for kind in ("반복", "수정"):
         db.execute("UPDATE mail SET type=%s WHERE id=1", (kind,))
         assert add(array_cols=1, array_rows=1)[-1] == kind
-    for wrong in ({"array_cols": 3}, {"array_cols": 0, "array_rows": 1}, {"kit_width": 310}, {"kit_width": -1, "kit_height": 1},
-                  {"quantity": 0}):
+    for wrong in ({"array_cols": 3}, {"array_cols": 0, "array_rows": 1}, {"kit_width": 310}, {"kit_width": -1, "kit_height": 1}):
         with pytest.raises(app.Invalid), db.transaction():
             add(**wrong)
     for wrong in ({"product": 2}, {"product": None}, {"array_none": None}):
@@ -178,11 +174,10 @@ def test_add_with_the_last_values(db, quote):
 
 
 def test_sizes_keep_the_entered_order(db, quote):
-    data = dict(SPECS, quote=quote, name="세로가 긴 보드", quantity=6, width=80, height=100.5)
+    data = dict(SPECS, quote=quote, name="세로가 긴 보드", width=80, height=100.5)
     app.update_item(db, dict(data, action="create", array_cols=2, array_rows=3, kit_width=170, kit_height=320))
     kid = app.save_kit(db, {"cols": 2, "rows": 1, "width": 20, "height": 30, "items": [{"product": 1, "quantity": 2}]})
     assert db.execute("SELECT cols,rows,width,height FROM kit WHERE id=%s", (kid,)).fetchone() == (2, 1, 20, 30)
-    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     cells = db.execute("SELECT sheet->'rows'->-1->'cells' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert (cells["pcs_size"], cells["kit_size"], cells["array"]) == ("80*100.5", "170*320", "2*3")
@@ -190,7 +185,7 @@ def test_sizes_keep_the_entered_order(db, quote):
 
 def test_product_note(db, quote):
     note = "첫 줄\r\n둘째 줄 <b>\n"
-    data = dict(SPECS, quote=quote, name="보드", quantity=1)
+    data = dict(SPECS, quote=quote, name="보드")
     app.update_item(db, dict(data, action="create", note=note))
     pid, item = db.execute("SELECT product_id,id FROM quote_item ORDER BY id DESC LIMIT 1").fetchone()
 
@@ -198,7 +193,6 @@ def test_product_note(db, quote):
         return db.execute("SELECT note FROM product WHERE id=%s", (pid,)).fetchone()[0]
 
     assert saved() == "첫 줄\n둘째 줄 <b>"
-    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     rows = "SELECT sheet->'rows'->-1->'cells'->>'note' FROM estimate WHERE id=%s"
     assert db.execute(rows, (eid,)).fetchone() == ("첫 줄\n둘째 줄 <b>",)
@@ -221,17 +215,17 @@ def test_item_types(db, quote):
 
     def readd(pid, **data):
         db.execute("DELETE FROM quote_item WHERE product_id=%s AND quote_id=%s", (pid, quote))
-        app.update_item(db, {"quote": quote, "action": "add", "product": pid, "quantity": 3, **data})
+        app.update_item(db, {"quote": quote, "action": "add", "product": pid, **data})
         return kind(pid)
 
     # 찾아 넣은 제품은 이미 있던 모델이므로 반복이고, 새로 등록한 제품은 신규다.
     assert (readd(1), readd(3)) == ("반복", "반복")
-    app.update_item(db, {"quote": quote, "action": "create", "name": "처음 제품", "quantity": 1})
+    app.update_item(db, {"quote": quote, "action": "create", "name": "처음 제품"})
     assert kind(db.execute("SELECT max(id) FROM product").fetchone()[0]) == "신규"
 
     # 값을 고쳤는지는 제품 창이 판단한다. 서버는 창이 보여 준 구분을 저장하고, 받지 않았으면 그대로 둔다.
     item = db.execute("SELECT id FROM quote_item WHERE product_id=3").fetchone()[0]
-    same = {"quote": quote, "action": "update", "item": item, "name": "전원", "quantity": 3}
+    same = {"quote": quote, "action": "update", "item": item, "name": "전원"}
     for value in ("수정", "신규", "반복"):
         app.update_item(db, dict(same, thickness=1.6, type=value))
         assert kind(3) == value
@@ -243,10 +237,9 @@ def test_item_types(db, quote):
     # 메일에 적은 구분이 있으면 그 값이고, 제품 창에서 고른 값이 가장 먼저다.
     db.execute("UPDATE mail SET type='수정'")
     assert (readd(1), readd(3), readd(3, type="신규")) == ("수정", "수정", "신규")
-    app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품", "quantity": 1})
+    app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품"})
     pid = db.execute("SELECT max(id) FROM product").fetchone()[0]
     assert kind(pid) == "수정"
-    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert [row["cells"]["type"] for row in rows] == ["신규", "수정", "신규", "수정"]

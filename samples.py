@@ -136,9 +136,9 @@ def insert(db):
         "11:15",
     )
     qid = app.create_quote(db, mid, owner)
-    for code, name, qty in [("PCB-001", "제어 보드 PCB", 120), ("PWR-024", "24V 전원 공급 장치", 30)]:
+    for code, name in [("PCB-001", "제어 보드 PCB"), ("PWR-024", "24V 전원 공급 장치")]:
         pid = app.create_product(db, {"name": name}, owner, code)
-        app.update_item(db, {"quote": qid, "action": "add", "product": pid, "quantity": qty})
+        app.update_item(db, {"quote": qid, "action": "add", "product": pid})
 
     for company, code, name in [
         ("세림테크", "SEN-001", "산업용 온도 센서 모듈"),

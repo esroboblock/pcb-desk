@@ -1,0 +1,60 @@
+"""견적요청의 업무 메모와, 요청 수량과 생산 판정을 지우는 마이그레이션."""
+
+from pathlib import Path
+
+import psycopg
+from alembic import command
+from alembic.config import Config
+
+import app
+from test_transactions import post
+
+
+def test_memo(db, quote, web):
+    def save(memo, before=""):
+        return post(web + "/quote-memo", {"quote": quote, "memo": memo, "before": before})
+
+    def memo():
+        return db.execute("SELECT memo FROM quote").fetchone()[0]
+
+    assert save("첫 줄\r\n  둘째 줄 <b>\n\n") == 204
+    assert memo() == "첫 줄\n  둘째 줄 <b>"
+    # 다른 화면에서 고친 메모는 덮어쓰지 않는다.
+    assert save("예전 화면에서 적음") == 409
+    assert memo() == "첫 줄\n  둘째 줄 <b>"
+    assert save("가" * 5001, memo()) == 400
+    assert save("가" * 5000, memo()) == 204
+    assert save(None, memo()) == 400
+    assert post(web + "/quote-status", {"quote": quote, "canceled": True}) == 204
+    assert save("취소한 뒤", memo()) == 409
+    assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
+    app.create_estimate(db, {"quote": quote})
+    assert "가가" not in db.execute("SELECT sheet::text FROM estimate").fetchone()[0]
+    assert save("", memo()) == 204
+    assert memo() == ""
+
+
+def test_existing_items_lose_quantity_and_verdict(empty_database, migrate):
+    migrate("0012")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("""
+            INSERT INTO customer(name) VALUES ('테스트 전자');
+            INSERT INTO mail(title) VALUES ('견적서 있음'), ('견적서 없음');
+            INSERT INTO quote(mid,customer_id,number,memo) VALUES (1,1,'Q1','확인 중'), (2,1,'Q2','');
+            INSERT INTO product(customer_id,code,name) VALUES (1,'P-1','보드');
+            INSERT INTO quote_item(quote_id,product_id,quantity,array_cols,array_rows,type,verdict,reason)
+                VALUES (1,1,5,2,3,'수정','생산 불가','재고 없음'), (2,1,6,NULL,NULL,'신규','생산 가능','');
+            INSERT INTO estimate(quote_id,number,sheet) VALUES (1,'E1','{"rows": [{"cells": {"pcs": "5"}, "product": 1}]}')
+        """)
+        kept = "SELECT quote_id,product_id,array_cols,array_rows,type FROM quote_item ORDER BY id"
+        before = db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate").fetchall()
+        migrate()
+        assert (db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate").fetchall()) == before
+        columns = "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quote_item'"
+        assert not {"quantity", "verdict", "reason"} & {name for name, in db.execute(columns)}
+        assert db.execute("SELECT memo FROM quote ORDER BY id").fetchall() == [("확인 중",), ("",)]
+        # 되돌려도 지운 값은 돌아오지 않는다. 견적서를 만든 요청은 생산 가능으로 본다.
+        command.downgrade(Config(str(Path(__file__).with_name("alembic.ini"))), "0012")
+        assert db.execute("SELECT quantity,verdict,reason FROM quote_item ORDER BY id").fetchall() == [
+            (1, "생산 가능", ""), (1, "미판정", "")]
+        assert db.execute(kept).fetchall() == before[0]

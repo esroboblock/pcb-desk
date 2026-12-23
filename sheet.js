@@ -101,24 +101,13 @@ function missingOf(rows){
     return name?[`${r+1}번 줄 ${name}`]:[]
   })
 }
-// 제품에서 온 줄의 개수를 제품별로 더한다. PCS가 비었으면 KIT 수와 ARRAY로 센다.
-function suppliedOf(rows){
-  const kits=spreadOf(rows,'kit'),counts=new Map()
-  rows.forEach((row,r)=>{
-    if(!row.product)return
-    const count=toNumber(cellOf(row,'pcs'))??(kits[r]??0n)*(pcsPerKit(arrayOf(row))??0n)
-    counts.set(row.product,(counts.get(row.product)??0n)+count)
-  })
-  return counts
-}
-
 function setMerged(row,key,on){
   row.merged=sheetKeys.filter(k=>k===key?on:isMerged(row,k))
 }
 function setCell(row,key,value){
   value=value.replace(/\r\n?/g,'\n').trim()
   if(numberKeys.includes(key))value=String(toNumber(value)??value)
-  // 모델명을 바꾸면 요청한 제품이 아닐 수 있으므로 부족 수량을 셀 때 빼도록 연결을 끊는다.
+  // 모델명을 바꾸면 그 제품이 아닐 수 있으므로 연결을 끊는다.
   if(key==='model'&&value!==cellOf(row,'model'))delete row.product
   if(key==='type')delete row.revised
   if(key==='array'&&row.combo&&/^\d+종조합$/.test(value))value=''

@@ -31,7 +31,6 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 ITEM_TYPES = ("신규", "반복", "수정")
-VERDICTS = ("미판정", "생산 가능", "생산 불가")
 MAX_MEMO = 5000
 ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
 
@@ -147,37 +146,20 @@ def create_product(db, data, owner, code=None):
     return pid
 
 
-def unjudge(db, column, key):
-    """생산 판정을 미판정으로 되돌린다."""
-    db.execute(f"UPDATE quote_item SET verdict='미판정',reason='' WHERE {column}=%s AND verdict<>'미판정'", (key,))
-
-
 def update_specs(db, data):
     """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
-    if type(pid) is not int or not db.execute("UPDATE product SET note=%s WHERE id=%s", (note, pid)).rowcount:
-        raise ValueError
     columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
-    values = [specs[key] for key in PRODUCT_SPECS]
-    changed = bool(db.execute(f"""UPDATE product SET ({columns})=ROW({marks})
-                                  WHERE id=%s AND ({columns}) IS DISTINCT FROM ({marks})""",
-                              (*values, pid, *values)).rowcount)
-    if changed:
-        # 이 제품이 든 모든 견적요청에서 새 사양으로 다시 판정한다.
-        unjudge(db, "product_id", pid)
+    if type(pid) is not int or not db.execute(f"UPDATE product SET note=%s,({columns})=ROW({marks}) WHERE id=%s",
+                                              (note, *(specs[key] for key in PRODUCT_SPECS), pid)).rowcount:
+        raise ValueError
 
 
 def save_size(db, data):
     w, h = dimensions(data)
     pid = data["product"]
-    if type(pid) is not int:
+    if type(pid) is not int or not db.execute("UPDATE product SET width=%s,height=%s WHERE id=%s", (w, h, pid)).rowcount:
         raise ValueError
-    done = db.execute("""UPDATE product SET width=%s,height=%s WHERE id=%s
-                         RETURNING (old.width,old.height) IS DISTINCT FROM (new.width,new.height)""", (w, h, pid)).fetchone()
-    if not done:
-        raise ValueError
-    if done[0]:
-        unjudge(db, "product_id", pid)
 
 
 def validate_grid(cols, rows):
@@ -278,27 +260,6 @@ def save_memo(db, data):
         raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
 
 
-def save_verdict(db, data):
-    """요청 제품 하나를 판정하거나, 화면에 보이던 미판정 제품을 한꺼번에 생산 가능으로 바꾼다."""
-    qid, action = data["quote"], data["action"]
-    lock_open_quote(db, qid)
-    if action == "all":
-        ids = data["items"]
-        if not isinstance(ids, list) or any(type(i) is not int for i in ids):
-            raise ValueError
-        db.execute("UPDATE quote_item SET verdict='생산 가능' WHERE quote_id=%s AND id=ANY(%s) AND verdict='미판정'", (qid, ids))
-        return
-    item, verdict, reason = data["item"], data["verdict"], data.get("reason", "")
-    if action != "one" or type(item) is not int or verdict not in VERDICTS or not isinstance(reason, str):
-        raise ValueError
-    reason = reason.strip() if verdict == "생산 불가" else ""
-    if verdict == "생산 불가" and not 1 <= len(reason) <= sheet.MAX_TEXT:
-        raise Invalid(f"생산 불가 사유를 {sheet.MAX_TEXT}자 이내로 적어 주세요.")
-    if not db.execute("UPDATE quote_item SET verdict=%s,reason=%s WHERE id=%s AND quote_id=%s",
-                      (verdict, reason, item, qid)).rowcount:
-        raise Conflict(ITEM_GONE)
-
-
 def item_array(data):
     """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
     none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
@@ -337,7 +298,7 @@ def update_item(db, data):
     pid = data.get("product")
     owner = lock_open_quote(db, qid)
     action = data["action"]
-    if action in ("remove", "edit", "update") and type(data["item"]) is not int:
+    if action in ("remove", "update") and type(data["item"]) is not int:
         raise ValueError
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
@@ -346,14 +307,6 @@ def update_item(db, data):
         db.execute("""DELETE FROM quote_combo c WHERE quote_id=%s
                       AND (SELECT count(*) FROM quote_item WHERE combo_id=c.id)<2""", (qid,))
         return
-    qty = data["quantity"]
-    if type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
-        raise Invalid("요청 수량은 1 이상의 정수로 입력해 주세요.")
-    if action == "edit":
-        if not db.execute("UPDATE quote_item SET quantity=%s WHERE id=%s AND quote_id=%s",
-                          (qty, data["item"], qid)).rowcount:
-            raise Conflict(ITEM_GONE)
-        return
     # 등록된 제품을 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
     array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
     kit = kit_size(data)
@@ -361,22 +314,18 @@ def update_item(db, data):
         item = db.execute("SELECT product_id FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).fetchone()
         if not item:
             raise Conflict(ITEM_GONE)
-        # 같은 제품을 고치는 다른 견적요청과 서로 기다리지 않도록 품목보다 제품을 먼저 고친다.
         update_specs(db, dict(data, product=item[0]))
         db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
-        resized = db.execute("""
-            UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s,
+        db.execute("""
+            UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
                 type=coalesce(%s,type)
-            WHERE id=%s RETURNING (old.array_none,old.array_cols,old.array_rows,old.kit_width,old.kit_height)
-                IS DISTINCT FROM (new.array_none,new.array_cols,new.array_rows,new.kit_width,new.kit_height)
-        """, (qty, *array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()[0]
-        if resized:
-            unjudge(db, "id", data["item"])
+            WHERE id=%s
+        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"]))
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
@@ -386,11 +335,10 @@ def update_item(db, data):
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
     # 구분은 제품 창에서 고른 값, 메일에 적은 값 순서로 쓴다. 둘 다 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다.
-    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows,
-                                         kit_width,kit_height,type)
-                  SELECT %s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s,m.type,%s)
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
+                  SELECT %s,%s,%s,%s,%s,%s,%s,coalesce(%s,m.type,%s)
                   FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%s""",
-               (qid, pid, qty, *array, *kit, item_type(data), "반복" if action == "add" else "신규", qid))
+               (qid, pid, *array, *kit, item_type(data), "반복" if action == "add" else "신규", qid))
 
 
 def save_combo(db, data):
@@ -419,11 +367,8 @@ def save_combo(db, data):
     if type(cid) is not int or action not in ("size", "release"):
         raise ValueError
     if action == "size":
-        done = db.execute("""UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s
-                             RETURNING (old.kit_width,old.kit_height) IS DISTINCT FROM (new.kit_width,new.kit_height)""",
-                          (*kit_size(data), cid, qid)).fetchone()
-        if done and done[0]:
-            unjudge(db, "combo_id", cid)
+        done = db.execute("UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s",
+                          (*kit_size(data), cid, qid)).rowcount
     else:
         done = db.execute("DELETE FROM quote_combo WHERE id=%s AND quote_id=%s", (cid, qid)).rowcount
     if not done:
@@ -587,7 +532,7 @@ def product_row(db, eid, pid):
         """, (eid, pid)).fetchone()
     if not product:
         raise LookupError
-    empty = dict.fromkeys(("quantity", "array_cols", "array_rows", "kit_width", "kit_height", "combo"))
+    empty = dict.fromkeys(("array_cols", "array_rows", "kit_width", "kit_height", "combo"))
     return sheet.product_rows([{**product, **empty, "array_none": False}])[0]
 
 
@@ -604,7 +549,7 @@ def create_estimate(db, data):
     if "copy" in data:
         return copy_estimate(db, data["copy"])
     if "customer" in data:
-        # 견적요청 없이 고객사만 정해 빈 견적서를 만든다. 견적요청이 없으므로 생산 판정과 요청 수량은 보지 않는다.
+        # 견적요청 없이 고객사만 정해 빈 견적서를 만든다.
         customer = data["customer"]
         if type(customer) is not int:
             raise ValueError
@@ -618,7 +563,7 @@ def create_estimate(db, data):
     # 업체명과 담당자는 요청의 고객사와 보낸 사람으로 채워 두고 견적서에서 고친다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
-            SELECT p.id,p.name,p.note,i.type,i.quantity,i.verdict,{",".join("p." + key for key in BASIC_SPECS)},
+            SELECT p.id,p.name,p.note,i.type,{",".join("p." + key for key in BASIC_SPECS)},
                    i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
                    CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
                    CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height
@@ -626,11 +571,7 @@ def create_estimate(db, data):
             WHERE i.quote_id=%s ORDER BY {ITEM_ORDER}
         """, (qid,)).fetchall()
     if not items:
-        raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
-    verdicts = [item["verdict"] for item in items]
-    left = ", ".join(f"{name} {verdicts.count(name)}개" for name in VERDICTS if name != "생산 가능" and name in verdicts)
-    if left:
-        raise Conflict(f"모든 요청 제품이 생산 가능이어야 견적서를 만들 수 있습니다. ({left})")
+        raise Invalid("견적요청에 제품을 추가해 주세요.")
     company, person = db.execute("""
         SELECT c.name,coalesce(m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
     """, (qid,)).fetchone()
@@ -697,27 +638,13 @@ def save_lines(db, eid, customer_id, lines):
         db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid],))
 
 
-def shortages(db, eid):
-    needed = dict(db.execute("""SELECT i.product_id,i.quantity FROM quote_item i
-                                JOIN estimate e ON i.quote_id=e.quote_id WHERE e.id=%s""", (eid,)))
-    supplied = [(part["product"], qty * part["quantity"]) for qty, raw in db.execute(
-        "SELECT quantity,parts FROM estimate_item WHERE estimate_id=%s", (eid,)) for part in raw]
-    document = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    if document:
-        supplied = sheet.supplied(document["rows"]).items()
-    for pid, qty in supplied:
-        if pid in needed:
-            needed[pid] -= qty
-    return {str(pid): n for pid,n in needed.items() if n>0}
-
-
 def register_order(db, data):
     eid, due = data["estimate"], data["due_date"]
     due_date = date.fromisoformat(due)
     if type(eid) is not int or due_date.isoformat() != due:
         raise ValueError
     with db.transaction():
-        # 견적서와 요청을 잠근 뒤 확인한 수량·가격·부족분을 같은 트랜잭션에서 복사한다.
+        # 견적서와 요청을 잠근 뒤 확인한 수량과 가격을 같은 트랜잭션에서 복사한다.
         # 키트 견적서는 버전 대신 화면에서 확인한 단가와 수량을 비교한다.
         estimate = lock_estimate(db, eid, data.get("version"))
         document = estimate["sheet"]
@@ -729,8 +656,6 @@ def register_order(db, data):
             raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
         if document:
             check_complete(document["rows"])
-            if shortages(db, eid) != data.get("shortages", {}):
-                raise ValueError
             return db.execute("""INSERT INTO sales_order(estimate_id,due_date,sheet,revision) VALUES(%s,%s,%s,%s)
                                  RETURNING id""", (eid, due_date, Jsonb(document), estimate["revision"])).fetchone()[0]
         lines = db.execute("""
@@ -740,7 +665,7 @@ def register_order(db, data):
         prices = {str(i): price for i, _, price in lines}
         if not prices or None in prices.values() or prices != data["prices"]:
             raise ValueError
-        if quantities != data["quantities"] or shortages(db, eid) != data.get("shortages", {}):
+        if quantities != data["quantities"]:
             raise ValueError
         oid = db.execute("""
             INSERT INTO sales_order(estimate_id,due_date) VALUES(%s,%s) RETURNING id
@@ -956,7 +881,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/quote-verdicts", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -990,8 +915,6 @@ class App(BaseHTTPRequestHandler):
                     save_combo(db, data)
                 elif self.path == "/quote-memo":
                     save_memo(db, data)
-                elif self.path == "/quote-verdicts":
-                    save_verdict(db, data)
                 elif self.path == "/quote-status":
                     set_canceled(db, data)
                 else:

@@ -6,7 +6,6 @@ import shutil
 import pytest
 
 import app
-from test_transactions import approve
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -14,7 +13,7 @@ expect = playwright.expect
 
 @pytest.fixture
 def page(web, quote, db):
-    db.execute("UPDATE quote_item SET quantity=100, array_cols=2, array_rows=1, kit_width=80, kit_height=40 WHERE id=1")
+    db.execute("UPDATE quote_item SET array_cols=2, array_rows=1, kit_width=80, kit_height=40 WHERE id=1")
     db.execute("UPDATE product SET material='FR-4', via='HP' WHERE id=1")
     with playwright.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
@@ -26,27 +25,21 @@ def page(web, quote, db):
             browser.close()
 
 
-def test_edit_quantity(page, db, quote):
-    app.update_item(db, dict(action="create", quote=quote, name="센서", quantity=5))
+def test_edit_item(page, db, quote):
+    """제품 창에서 저장해도 표에서 적던 조합 크기와 고른 제품은 남고, 저장에 실패하면 창의 값도 남는다."""
+    app.update_item(db, dict(action="create", quote=quote, name="센서"))
     app.save_combo(db, dict(action="create", quote=quote, items=[1, 2]))
-    approve(db)
     page.reload()
-    row = page.locator('[data-item="1"] input')
-    other = page.locator('[data-item="2"] input')
     width = page.locator('[data-combo] [name=kit_width]')
     pick = page.locator('[data-pick]')
     edit = page.locator('[data-open="1"]')
     dialog = page.locator("#productDialog")
-    quantity = dialog.locator("[name=quantity]")
+    thickness = dialog.locator("[name=thickness]")
     save = dialog.locator("[type=submit]")
-    cancel = dialog.get_by_text("취소", exact=True)
 
-    row.fill("200")
-    edit.click()
-    expect(quantity).to_have_value("200")
-    quantity.fill("250")
-    cancel.click()
-    expect(row).to_have_value("200")
+    expect(page.locator("#products th")).to_have_text(["선택", "제품명", "구분", "제품 크기", "ARRAY", "KIT 사이즈 (mm)", "관리"])
+    width.fill("190")
+    pick.check()
     alerts = []
 
     def accept_alert(alert):
@@ -57,37 +50,20 @@ def test_edit_quantity(page, db, quote):
     page.locator("#issue").click()
     assert "먼저 저장" in alerts[0]
 
-    other.fill("77")
-    width.fill("190")
-    pick.check()
     edit.click()
-    dialog.locator("[name=thickness]").fill("2")
-    save.click()
-    expect(dialog).to_be_hidden()
-    expect(row).to_have_value("200")
-    edit.click()
-    expect(dialog.locator("[name=thickness]")).to_have_value("2")
-    quantity.fill("300")
+    expect(dialog.locator("[name=quantity]")).to_have_count(0)
+    thickness.fill("2")
     page.route("**/quote-items", lambda route: route.fulfill(status=500), times=1)
     save.click()
     expect(dialog.locator("[role=status]")).to_be_visible()
-    expect(quantity).to_have_value("300")
-    expect(row).to_have_value("200")
+    expect(thickness).to_have_value("2")
     save.click()
     expect(dialog).to_be_hidden()
-    expect(row).to_have_value("300")
-    expect(other).to_have_value("77")
     expect(width).to_have_value("190")
     expect(pick).to_be_checked()
-
-    for value in ("", "0", "1.5"):
-        row.fill(value)
-        edit.click()
-        expect(quantity).to_have_value(value)
-        save.click()
-        expect(quantity).to_be_focused()
-        cancel.click()
-        expect(row).to_have_value(value)
+    edit.click()
+    expect(thickness).to_have_value("2")
+    dialog.get_by_text("취소", exact=True).click()
 
 
 def test_copy_combo(page):
@@ -115,7 +91,7 @@ def test_copy_combo(page):
     expect(page.locator("#products [role=status]")).to_contain_text("사이즈를 저장")
     copy.click()
     expected = {
-        "name": "제어", "material": "FR-4", "via": "HP", "quantity": "100",
+        "name": "제어", "material": "FR-4", "via": "HP",
         "array_cols": "2", "array_rows": "1", "kit_width": "180", "kit_height": "40",
     }
     for name, value in expected.items():
@@ -137,8 +113,6 @@ def test_copy_combo(page):
     expect(width).to_have_value("80")
     expect(height).to_have_value("40")
     cancel.click()
-    expect(page.locator("#issue")).to_be_disabled()
-    page.get_by_text("모두 생산 가능").click()
     page.locator("#issue").click()
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")
@@ -177,7 +151,7 @@ def test_repeat_turns_into_change(page, db, quote):
                    ("array_cols", "3"), ("[name=array_none]", True), ("kit_width", "90")):
         edit("수정", change)
     edit("수정", ("kit_width", ""), ("kit_height", ""))
-    edit("반복", ("name", "새 이름"), ("quantity", "7"), ("note", "주의"))
+    edit("반복", ("name", "새 이름"), ("note", "주의"))
     # 되돌리거나 모양만 다르게 적은 값, 빈칸을 채운 값은 고친 것이 아니다.
     edit("반복", ("thickness", "2"), ("thickness", "1.60"))
     edit("반복", ("layers", "4"), ("cu_inner", "1"), ("kit_width", "90"), ("kit_height", "50"), kit=(None, None))
@@ -187,8 +161,8 @@ def test_repeat_turns_into_change(page, db, quote):
     edit("반복", ("array_cols", "3"), array=(1, 1))
     db.execute("INSERT INTO mail(sender) VALUES ('지난 담당')")
     db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (2,1,'지난 요청')")
-    db.execute("""INSERT INTO quote_item(id,quote_id,product_id,quantity) OVERRIDING SYSTEM VALUE
-                  SELECT -1,id,1,1 FROM quote WHERE number='지난 요청'""")
+    db.execute("""INSERT INTO quote_item(id,quote_id,product_id) OVERRIDING SYSTEM VALUE
+                  SELECT -1,id,1 FROM quote WHERE number='지난 요청'""")
     edit("수정", ("array_cols", "3"), array=(1, 1))
     db.execute("UPDATE quote SET canceled=true WHERE number='지난 요청'")
     edit("반복", ("array_cols", "3"), array=(1, 1))
@@ -196,7 +170,7 @@ def test_repeat_turns_into_change(page, db, quote):
 
 def test_repeat_in_sheet(page, db, quote):
     """견적서 표에서 반복 줄에 적혀 있던 사양을 고치면 구분도 수정으로 바뀌고 함께 되돌아온다."""
-    db.execute("UPDATE quote_item SET type='반복', quantity=100, array_cols=2, array_rows=1")
+    db.execute("UPDATE quote_item SET type='반복', array_cols=2, array_rows=1")
     db.execute("UPDATE product SET thickness=1.6 WHERE customer_id=1")
     eid = app.create_estimate(db, {"quote": quote})
     page.goto(f"{page.url.split('#')[0]}#estimates/{eid}")

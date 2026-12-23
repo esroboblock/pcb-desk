@@ -50,8 +50,7 @@ def quote(db):
         app.create_quote(db, 1, 1)
         db.execute("""INSERT INTO product(customer_id, code, name) VALUES
                       (1, 'CTRL', '제어'), (2, 'OTHER', '타사 제품'), (1, 'PWR', '전원')""")
-        db.execute("""INSERT INTO quote_item(quote_id, product_id, quantity, verdict)
-                      VALUES (1, 1, 120, '생산 가능'), (1, 3, 30, '생산 가능')""")
+        db.execute("INSERT INTO quote_item(quote_id, product_id) VALUES (1, 1), (1, 3)")
         db.execute("INSERT INTO kit(customer_id, name, cols, rows) VALUES (2, '타사 키트', 1, 1)")
         db.execute("INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (2, 1, 2, 1)")
     return 1
@@ -64,8 +63,7 @@ def kit_estimate(db, quote):
 
     with db.transaction():
         eid = app.insert_estimate(db, quote, None)
-        items = db.execute("SELECT product_id, quantity FROM quote_item ORDER BY id").fetchall()
-        for pid, qty in items:
+        for pid, qty in ((1, 120), (3, 30)):
             kid = db.execute(
                 """INSERT INTO kit(customer_id, name, cols, rows)
                    SELECT customer_id, name, 1, 1 FROM product WHERE id=%s RETURNING id""",

@@ -37,7 +37,7 @@ def test_seed_retry(demo_db):
     import demo
 
     db = demo_db
-    db.execute("ALTER TABLE quote_item ADD CONSTRAINT fail_seed CHECK (quantity < 10)")
+    db.execute("ALTER TABLE quote_item ADD CONSTRAINT fail_seed CHECK (array_none)")
     with pytest.raises(psycopg.errors.CheckViolation):
         demo.populate(db)
     assert db.execute("SELECT count(*) FROM customer").fetchone() == (0,)
@@ -73,7 +73,7 @@ def test_failed_reset_keeps_user_changes(demo_db):
     db = demo_db
     demo.populate(db)
     db.execute("UPDATE product SET layers=8")
-    db.execute("ALTER TABLE quote_item ADD CONSTRAINT fail_reset CHECK (quantity < 10) NOT VALID")
+    db.execute("ALTER TABLE quote_item ADD CONSTRAINT fail_reset CHECK (array_none) NOT VALID")
     with pytest.raises(psycopg.errors.CheckViolation):
         demo.populate(db, reset=True)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]

@@ -53,8 +53,6 @@ def test_same_flow_without_a_request(db, blank):
     copy = app.create_estimate(db, {"copy": blank})
     assert db.execute("SELECT quote_id,customer_id FROM estimate WHERE id=%s", (copy,)).fetchone() == (None, 1)
     assert sheet_of(db, copy)["rows"] == sheet_of(db)["rows"]
-    # 견적요청이 없으므로 부족한 수량도 없다.
-    assert app.shortages(db, blank) == {}
     oid = app.register_order(db, order_of(db))
     assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'amount' FROM sales_order WHERE id=%s",
                       (oid,)).fetchone() == (1, "5000")

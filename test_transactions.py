@@ -19,11 +19,6 @@ def post(url, data):
         return error.code
 
 
-def approve(db):
-    """견적서를 만들 수 있게 모든 요청 제품을 생산 가능으로 판정한다."""
-    db.execute("UPDATE quote_item SET verdict='생산 가능',reason=''")
-
-
 def simultaneous(url, *payloads):
     ready = Barrier(len(payloads))
 
@@ -88,12 +83,9 @@ def test_stale_or_missing_order_values(db, order):
     db.execute("UPDATE estimate_item SET price=NULL WHERE id=1")
     with pytest.raises(ValueError):
         app.register_order(db, dict(order, prices={"1": None, "2": 0}))
-    db.execute("UPDATE estimate_item SET price=0")
-    db.execute("UPDATE quote_item SET quantity=121 WHERE product_id=1")
-    with pytest.raises(ValueError):
-        app.register_order(db, order)
     assert db.execute("SELECT * FROM sales_order").fetchall() == []
-    app.register_order(db, dict(order, shortages={"1": 1}))
+    db.execute("UPDATE estimate_item SET price=0")
+    app.register_order(db, order)
 
 
 def test_failed_writes_roll_back(db, order):
@@ -172,8 +164,7 @@ def test_concurrent_estimate_numbers(db, quote, web):
     day = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')").fetchone()[0]
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
     other = app.create_quote(db, 2, 1)
-    app.update_item(db, {"quote": other, "action": "add", "product": 1, "quantity": 1})
-    approve(db)
+    app.update_item(db, {"quote": other, "action": "add", "product": 1})
     requests = [{"quote": quote}, {"quote": other}, {"quote": quote}]
     assert simultaneous(web + "/estimates", *requests) == [201] * 3
     numbers = "SELECT number FROM estimate ORDER BY number"
@@ -202,14 +193,14 @@ def test_quote_status(db, quote, web):
     # 취소한 요청은 화면을 거치지 않고 요청해도 바꿀 수 없다.
     assert post(web + "/estimates", {"quote": quote}) == 409
     for data in (
-        {"action": "edit", "item": 1, "quantity": 5},
         {"action": "remove", "item": 1},
-        {"action": "add", "product": 1, "quantity": 1},
-        {"action": "create", "name": "새 제품", "quantity": 1},
-        {"action": "update", "item": 1, "name": "바뀐 제품", "quantity": 1},
+        {"action": "add", "product": 1},
+        {"action": "create", "name": "새 제품"},
+        {"action": "update", "item": 1, "name": "바뀐 제품"},
     ):
         assert post(web + "/quote-items", dict(data, quote=quote)) == 409
-    assert db.execute("SELECT quantity FROM quote_item ORDER BY id").fetchall() == [(120,), (30,)]
+    assert db.execute("SELECT product_id,name FROM quote_item JOIN product ON product.id=product_id ORDER BY quote_item.id").fetchall() == [
+        (1, "제어"), (3, "전원")]
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (0,)
     assert change(False) == 204
     assert status() == "접수"
