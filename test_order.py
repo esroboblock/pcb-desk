@@ -484,8 +484,9 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         tables = ["customer", "mail", "estimate"] + (["sales_order", "order_model", "order_mail"] if start == "0015" else ["external_mail", "mail_dispatch"])
         read = lambda: [db.execute(f"SELECT to_jsonb(t) FROM {name} t").fetchall() for name in tables]  # noqa: E731
         before = read()
-        migrate()
+        migrate("0016")
         assert read() == before
+        migrate()
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
         assert db.execute("SELECT to_regclass('external_mail') IS NOT NULL").fetchone() == (True,)
@@ -610,8 +611,6 @@ def test_numeric_migration(before_models, migrate):
         assert specs(db, "layers", "thickness", "width", "array_cols")[:5] == [
             (None, None, None, None), (4, 1.6, 100, 2), (None, None, 10, None), (None, None, None, None), (None, None, 10, None)]
         assert [m[3] for m in models_of(db)] == [None, 1200, None, None, 9007199254740991]
-        with pytest.raises(app.Invalid, match="수량"), db.transaction():
-            change(db, models_of(db)[0][0], "투입")
         back()
         assert db.execute("SELECT sheet FROM sales_order WHERE id=1").fetchone()[0] == original
     migrate("0015")
@@ -619,6 +618,9 @@ def test_numeric_migration(before_models, migrate):
     db.execute("""UPDATE order_model SET spec=jsonb_set(spec,'{layers}','46'),quantity=120 WHERE id=1""")
     migrate()
     assert db.execute("SELECT spec->'layers',quantity FROM order_model WHERE id=1").fetchone() == (46, 120)
+    # 읽지 못해 수량을 비운 모델은 투입할 수 없다.
+    with pytest.raises(app.Invalid, match="수량"), db.transaction():
+        change(db, models_of(db)[2][0], "투입")
     assert db.execute("SELECT sheet FROM sales_order WHERE id=1").fetchone()[0] == original
 
 

@@ -31,13 +31,16 @@ const amountOf=key=>{
 }
 const compareKeys=(a,b)=>!a-!b||(amountOf(a)<amountOf(b)?-1:amountOf(a)>amountOf(b)?1:a.localeCompare(b,'ko'))
 
+const sheetOf=m=>specs.find(s=>s.id===m.sheet_id)
+const sheetLink=m=>sheetOf(m)?`<a href="#specs/${m.sheet_id}">사양서 ${safe(sheetOf(m).number)} ↗</a>`:''
 /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델을 넣는 함수다.
+   own은 고치고 있는 사양서다. 뺐지만 아직 저장하지 않은 모델은 투입이어도 다시 넣을 수 있다.
    칸의 필터에는 찾는 말과 다른 칸의 필터에 맞는 모델이 가진 값만 보인다. */
-function findWaiting(first,used,add){
+function findWaiting(first,used,add,own){
   const filters={},chosen=new Set()
   // 납기가 이른 순이고 미정은 뒤에 둔다.
   const dueOf=m=>m.due_date||'9999-12-32'
-  const entries=orders.flatMap(o=>o.models).filter(m=>m.status==='대기')
+  const entries=orders.flatMap(o=>o.models).filter(m=>m.status==='대기'||own&&m.sheet_id===own)
     .sort((a,b)=>dueOf(a).localeCompare(dueOf(b))||a.id-b.id)
     .map(m=>({m,names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
       keys:Object.fromEntries(Object.keys(specFilters).map(key=>[key,specKey(m.spec,key)]))}))
@@ -63,7 +66,7 @@ function findWaiting(first,used,add){
     return `<table class="waitingModels"><thead><tr><th><input type="checkbox" name="all" aria-label="보이는 모델 모두 고르기"></th><th>모델</th>
         ${Object.entries(specFilters).map(([key,[name]])=>`<th><label>${name}<select name="${key}" class="${key in filters?'on':''}">${options(hits,key)}</select></label></th>`).join('')}
         <th>ARRAY</th><th>수량</th><th>납기</th></tr></thead><tbody>
-      ${shown.map(({m})=>`<tr><td>${used.has(m.id)?'<small>들어 있음</small>':`<input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}>`}</td>
+      ${shown.map(({m})=>`<tr><td>${used.has(m.id)?'<small>들어 있음</small>':m.quantity===null?'<small title="발주에서 수량을 적어 주세요.">수량 없음</small>':`<input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}>`}</td>
         <td><b>${safe(m.spec.name)}</b><small>${safe(m.order.customer)} · ${orderNo(m.order)}</small></td>
         ${Object.keys(specFilters).map(key=>`<td>${safe(specValue(m.spec,key))}</td>`).join('')}
         <td>${arrayText(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.due_date||'미정'}</td></tr>`).join('')
@@ -193,28 +196,75 @@ function specPaper({number,made,cells,lines},edit){
       ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.length)}</tr>`).join('')}</table>`
 }
 
+// s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderSpecs(id){
-  if(id){location.hash='specs';return}
+  const s=id&&specs.find(s=>s.id===Number(id))
+  if(id&&!s){location.hash='specs';return}
   // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
-  const sheet={number:null,made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:autoCells([]),manual:new Set(),lines:[]}
-  app.innerHTML=`<div class="productTitle"><h1>사양서</h1><button type="button" class="bring">수주 대기 모델 불러오기</button></div>
-    <div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
-  const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring')
+  const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
+    {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
+  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring">수주 대기 모델 불러오기</button><button type="button" class="save">사양서 저장</button></div>`
+  app.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
+    ${s?`<section class="detail"><a href="#specs">＋ 새 사양서</a><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
+      orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
+    ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
+  const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring'),save=app.querySelector('.save')
+  const status=app.querySelector('.specTools [role=status]')
   const models=()=>sheet.lines.map(line=>line.m)
-  const content=()=>JSON.stringify([sheet.cells,sheet.lines.map(({m,cells})=>[m.id,cells])])
-  const saved=content()
-  unsaved=()=>paper.isConnected&&content()!==saved
+  // 빈칸은 저장하지 않으므로 빼고 비교한다.
+  const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
+  const content=()=>JSON.stringify([filled(sheet.cells),sheet.lines.map(({m,cells})=>[m.id,filled(cells)])])
+  let saved
+  const dirty=()=>content()!==saved
+  function update(){
+    save.disabled=!sheet.lines.length||!!s&&!dirty()
+    bring.classList.toggle('quiet',sheet.lines.length>0)
+    status.textContent=!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
+  }
   function draw(){
-    const auto=autoCells(models()),mixed=mixedSpecs(models())
-    for(const key in auto)if(!sheet.manual.has(key))sheet.cells[key]=auto[key]
+    const mixed=mixedSpecs(models())
     notes.innerHTML=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
     paper.innerHTML=specPaper(sheet,true)
+    update()
   }
-  bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),added=>{
-    sheet.lines.push(...added.map(m=>({m,cells:modelCells(m)})))
+  // 모델을 넣거나 빼면 고치지 않은 머리 칸을 다시 채운다.
+  function change(lines){
+    sheet.lines=lines
+    const auto=autoCells(models())
+    for(const key in auto)if(!sheet.manual.has(key))sheet.cells[key]=auto[key]
     draw()
     bring.focus()
-  })
+  }
+  bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),
+    added=>change([...sheet.lines,...added.map(m=>({m,cells:modelCells(m)}))]),s?.id)
+  async function submit(){
+    const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
+      rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
+    paper.inert=bring.disabled=save.disabled=true
+    try{
+      const result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
+      if(!result.ok){
+        const message=await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.')
+        // 다시 불러올 때 최신 모델이 보이게 한다. 적은 값은 그대로 둔다.
+        await refresh().catch(()=>false)
+        return message
+      }
+      if(!s){
+        unsaved=()=>false
+        location.hash=new URL(result.headers.get('Location'),location.href).hash
+        return
+      }
+      await load()
+      app.querySelector('.specTools [role=status]').textContent='저장했습니다.'
+    }catch{return '저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
+    finally{
+      paper.inert=bring.disabled=save.disabled=false
+    }
+  }
+  save.onclick=async()=>{
+    const message=await submit()
+    if(message)status.textContent=message
+  }
   paper.oninput=event=>{
     const box=event.target.closest('[data-key]'),{key}=box.dataset,line=sheet.lines[box.closest('[data-line]')?.dataset.line]
     const text=box.matches('select')?box.value:(key==='special'?box.innerText:box.innerText.replace(/\s+/g,' ')).trim()
@@ -222,21 +272,20 @@ function renderSpecs(id){
       sheet.cells[key]=text
       sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
       if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
-      return
+    }else{
+      // KIT를 고치지 않았으면 고친 수량으로 다시 계산한다.
+      const follows=key==='quantity'&&(line.cells.kit||'')===kitText(line.m.spec,line.cells.quantity)
+      line.cells[key]=text
+      if(follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
     }
-    // KIT를 고치지 않았으면 고친 수량으로 다시 계산한다.
-    const follows=key==='quantity'&&line.cells.kit===kitText(line.m.spec,line.cells.quantity)
-    line.cells[key]=text
-    if(follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
+    update()
   }
   paper.onclick=event=>{
     const drop=event.target.closest('.drop')
     if(!drop)return event.target.closest('td')?.querySelector('[data-key]')?.focus()
     const line=sheet.lines[drop.closest('tr').dataset.line]
-    if(JSON.stringify(line.cells)!==JSON.stringify(modelCells(line.m))&&!confirm(`‘${line.cells.name}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
-    sheet.lines=sheet.lines.filter(other=>other!==line)
-    draw()
-    bring.focus()
+    if(JSON.stringify(filled(line.cells))!==JSON.stringify(filled(modelCells(line.m)))&&!confirm(`‘${line.cells.name||'제품명 없음'}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
+    change(sheet.lines.filter(other=>other!==line))
   }
   // Enter는 다음 칸으로 간다. 한글을 정하는 Enter와 여러 줄을 적는 특이사항은 그대로 둔다.
   paper.onkeydown=event=>{
@@ -254,5 +303,8 @@ function renderSpecs(id){
     const line=sheet.lines[box.closest('[data-line]')?.dataset.line]
     box.textContent=(line||sheet).cells[box.dataset.key]||''
   })
+  if(!s)sheet.cells=autoCells([])
+  saved=content()
+  unsaved=()=>paper.isConnected&&dirty()
   draw()
 }

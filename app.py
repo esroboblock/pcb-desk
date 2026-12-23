@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 import preview
 import sheet
 import mail_sync
+import spec as spec_form
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from database import check_database, connect
@@ -962,9 +963,12 @@ def change_model(db, data):
     if not found:
         raise Conflict("다른 화면에서 삭제한 모델입니다. 새로고침해 확인해 주세요.")
     lock_current_order(db, found[0], data["version"])
-    before, quantity = db.execute("SELECT status,quantity FROM order_model WHERE id=%s", (mid,)).fetchone()
+    before, quantity, used = db.execute("""SELECT status,quantity,(SELECT number FROM spec_sheet WHERE id=sheet_id)
+                                           FROM order_model WHERE id=%s""", (mid,)).fetchone()
     if before == status or "대기" not in (before, status):
         raise Conflict("이미 바뀐 모델입니다. 새로고침해 확인해 주세요.")
+    if used:
+        raise Conflict(f"사양서 {used}에 들어 있는 모델입니다. 사양서 {used}에서 빼 주세요.")
     reason = sheet.read_text(data["reason"], sheet.MAX_TEXT, "취소 사유는") if status == "취소" else ""
     if status == "취소" and not reason:
         raise Invalid("취소 사유를 적어 주세요.")
@@ -972,6 +976,68 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
+
+
+def lock_model_orders(db, models):
+    """사양서에 넣거나 뺄 모델의 수주를 번호 순서로 잠근다. 수주 화면의 상태 변경처럼 version을 올린다."""
+    orders = [row[0] for row in db.execute("""SELECT id FROM sales_order WHERE id IN (SELECT order_id FROM order_model WHERE id=ANY(%s))
+                                              ORDER BY id FOR UPDATE""", (list(models),))]
+    db.execute("UPDATE sales_order SET version=version+1 WHERE id=ANY(%s)", (orders,))
+
+
+def move_models(db, models, status, sid):
+    db.execute("UPDATE order_model SET status=%s,sheet_id=%s WHERE id=ANY(%s)", (status, sid, list(models)))
+
+
+def refused_model(raw, found):
+    """사양서에 넣을 수 없는 까닭. seen은 화면이 불러올 때 읽은 수주의 값이다."""
+    name, seen = raw["cells"].get("name") or "제품명 없음", raw["seen"]
+    if not found:
+        return f"‘{name}’ 모델은 다른 화면에서 삭제했습니다."
+    if found["number"]:
+        return f"‘{name}’ 모델은 사양서 {found['number']}에 들어 있습니다."
+    if found["status"] != "대기":
+        return f"‘{name}’ 모델은 이미 {found['status']} 상태입니다."
+    if found["quantity"] is None:
+        return f"‘{name}’ 모델은 수주에 수량이 없습니다."
+    due = found["due_date"] and found["due_date"].isoformat()
+    if (seen["spec"], seen["quantity"], seen["due_date"]) != (found["spec"], found["quantity"], due):
+        return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
+
+
+def save_spec(db, data):
+    """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다."""
+    head, rows, sid = spec_form.read_head(data["head"]), spec_form.read_rows(data["rows"]), data.get("sheet")
+    wanted, before = {row["model"] for row in rows}, set()
+    if sid is not None:
+        if type(sid) is not int:
+            raise ValueError
+        found = db.execute("SELECT version FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
+        if not found:
+            raise Conflict("다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
+        if found[0] != data["version"]:
+            raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
+        before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
+    added, removed = wanted - before, before - wanted
+    # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
+    lock_model_orders(db, added | removed)
+    with db.cursor(row_factory=dict_row) as cursor:
+        models = {model["id"]: model for model in cursor.execute("""
+            SELECT m.id,m.status,m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
+            WHERE m.id=ANY(%s)""", (list(added),))}
+    refused = [reason for raw in data["rows"] if raw["model"] in added and (reason := refused_model(raw, models.get(raw["model"])))]
+    if refused:
+        raise Conflict("\n".join([*refused, "줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."]))
+    if sid is None:
+        created = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
+                                VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s) RETURNING id""",
+                             (next_number(db, "spec_counter", "W-"), Jsonb(head), Jsonb(rows))).fetchone()[0]
+    else:
+        created = None
+        db.execute("UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s", (Jsonb(head), Jsonb(rows), sid))
+    move_models(db, removed, "대기", None)
+    move_models(db, added, "투입", created or sid)
+    return created
 
 
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
@@ -1006,7 +1072,9 @@ RECORDS = {
     "estimates": ("estimate", ("estimate_item", "estimate_id"), [
         ("orders", """SELECT id FROM sales_order WHERE estimate_id=%s
                       UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""")]),
-    "orders": ("sales_order", ("order_model", "order_id"), []),
+    "orders": ("sales_order", ("order_model", "order_id"), [
+        ("specs", "SELECT DISTINCT sheet_id FROM order_model WHERE order_id=%s AND sheet_id IS NOT NULL ORDER BY 1")]),
+    "specs": ("spec_sheet", None, []),
 }
 
 
@@ -1058,6 +1126,10 @@ def delete_record(db, kind, rid, count):
             db.execute(f"DELETE FROM {child_table} WHERE {key}=%s", (rid,))
         if kind == "orders":
             db.execute("DELETE FROM sales_order_item WHERE order_id=%s", (rid,))
+        if kind == "specs":
+            models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (rid,))]
+            lock_model_orders(db, models)
+            move_models(db, models, "대기", None)
         db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
         return 200, {}
 
@@ -1219,7 +1291,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/specs", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = mail_version = None
@@ -1241,6 +1313,8 @@ class App(BaseHTTPRequestHandler):
                     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
                 elif self.path == "/order-status":
                     change_model(db, data)
+                elif self.path == "/specs":
+                    created = save_spec(db, data)
                 elif self.path == "/estimates":
                     created = create_estimate(db, data)
                 elif self.path == "/estimate-sheet":
@@ -1304,6 +1378,7 @@ class App(BaseHTTPRequestHandler):
                     "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
                     "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
+                    "specs": db.execute("SELECT * FROM spec_sheet ORDER BY id DESC").fetchall(),
                 }
                 kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
                 for item in db.execute("""

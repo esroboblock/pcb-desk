@@ -2,10 +2,12 @@
 .filterTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.filterTools button{width:auto;padding:8px 14px}
 .waitingModels{font-size:13px}.waitingModels thead{position:sticky;top:0;z-index:1;background:#f4f7fc}
 .waitingModels :is(td,th){padding:9px 8px}.waitingModels :is(td,th):first-child{width:1%;padding-left:14px;white-space:nowrap}
-.waitingModels td:nth-child(2){min-width:150px;overflow-wrap:anywhere}.waitingModels tbody tr:has(input){cursor:pointer}.waitingModels tr:has(td :checked){background:#edf4ff}
+.waitingModels td{white-space:normal;overflow-wrap:break-word}.waitingModels td:nth-child(2){min-width:150px;overflow-wrap:anywhere}.waitingModels td:nth-last-child(-n+3){white-space:nowrap}.waitingModels tbody tr:has(input){cursor:pointer}.waitingModels tr:has(td :checked){background:#edf4ff}
 .waitingModels th label{display:grid;gap:4px}.waitingModels select{width:100%;min-width:78px;max-width:130px;padding:5px;border:1px solid #ced8e6;border-radius:6px;background:white;font:inherit;font-weight:400}
 .waitingModels select.on{border-color:#265ddb;background:#e4edff}.waitingModels input{width:18px;height:18px;margin:0;vertical-align:middle}
-.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
+.specTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0;padding:10px 0;background:#f5f7fb}
+.specTools small{flex:1 1 260px;white-space:pre-line}.specTools button{width:auto}
+.specOrders{display:grid;gap:9px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
 .specPaper{width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black}
 .specPaper table{width:100%;table-layout:fixed;border-collapse:collapse;font:11px/1.3 "Malgun Gothic",sans-serif}.specPaper table+table{margin-top:-1px}
 .specPaper :is(td,th){position:relative;height:21px;padding:2px;border:1px solid black;text-align:center;vertical-align:middle;overflow-wrap:anywhere;font-size:inherit}

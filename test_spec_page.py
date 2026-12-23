@@ -30,8 +30,6 @@ def sheet(page, web, db):  # noqa: F811
     db.execute("UPDATE order_model SET status='투입' WHERE spec->>'name'='투입한 보드'")
     db.execute("UPDATE order_model SET status='취소',cancel_reason='중복' WHERE spec->>'name'='취소한 보드'")
     db.execute("""UPDATE order_model SET spec=spec||'{"thickness":"1.60","cu_outer":"1 "}' WHERE spec->>'name'='전원 보드'""")
-    # 이전 발주에서 옮긴 모델은 수량이 없을 수 있다.
-    db.execute("UPDATE order_model SET quantity=NULL WHERE spec->>'layers'='14'")
     page.goto("about:blank")
     page.goto(f"{web}/#specs")
     page.locator(".bring").click()
@@ -143,7 +141,7 @@ def test_fill_and_edit(sheet):
     pick(sheet, "센서 보드", "14층")
     for key, value in {"thickness": "1.55", "panels": "12", "layers": "4", "company": "테스트 전자, 다른 고객", "due": "2027-01-20"}.items():
         expect(field(sheet, key)).to_have_text(value)
-    assert [field(sheet, "kit", line).inner_text() for line in range(4)] == ["201", "70", "", ""]
+    assert [field(sheet, "kit", line).inner_text() for line in range(4)] == ["201", "70", "", "2"]
     expect(field(sheet, "name", 3)).to_have_text("<b>긴</b> 14층")
     assert sheet.locator(".specNotes .note div").all_inner_texts() == [
         "재질이 다릅니다: FR-4 제어 보드 외 2개 / 미입력 센서 보드",
@@ -199,3 +197,88 @@ def test_setup_values_and_keys(sheet):
     sheet.keyboard.type("나")
     field(sheet, "link").click()
     assert field(sheet, "special").inner_text() == "가\n나"
+
+
+def test_save_edit_and_delete(sheet, db):
+    save, status = sheet.locator(".save"), sheet.locator(".specTools [role=status]")
+    pick(sheet, "제어 보드", "센서 보드")
+    field(sheet, "special").fill("한 줄\n둘째 줄")
+    field(sheet, "layers").fill("6")
+    save.click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
+    expect(sheet.locator(".specHead .number")).to_have_text(number)
+    expect(save).to_be_disabled()
+    assert db.execute("SELECT spec->>'name',sheet_id FROM order_model WHERE status='투입' ORDER BY id").fetchall() == [
+        ("제어 보드", 1), ("센서 보드", 1), ("투입한 보드", None)]
+    # 고친 칸은 다시 연 뒤에도 모델을 빼고 넣을 때 그대로 둔다. 뺐다가 저장하기 전에는 다시 넣을 수 있다.
+    sheet.reload()
+    assert field(sheet, "special").inner_text() == "한 줄\n둘째 줄"
+    sheet.locator('[data-line="0"] .drop').click()
+    expect(field(sheet, "layers")).to_have_text("6")
+    expect(field(sheet, "thickness")).to_have_text("1")
+    expect(status).to_contain_text("저장되지 않은")
+    sheet.locator(".bring").click()
+    assert "제어 보드" in names(sheet)
+    pick(sheet, "전원 보드")
+    save.click()
+    expect(status).to_have_text("저장했습니다.")
+    assert db.execute("SELECT spec->>'name' FROM order_model WHERE sheet_id=1 ORDER BY id").fetchall() == [("전원 보드",), ("센서 보드",)]
+    assert db.execute("SELECT status FROM order_model WHERE spec->>'name'='제어 보드'").fetchone() == ("대기",)
+    # 수주 목록에서 사양서 번호로 찾아 사양서로 간다. 사양서에 든 모델은 수주에서 되돌리지 못한다.
+    messages = []
+    sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    sheet.locator("#orderNav").click()
+    sheet.locator(".search input").fill(number)
+    expect(sheet.locator(".models tr[data-id]")).to_have_count(2)
+    sheet.locator(".models .more").first.click()
+    sheet.get_by_role("menuitem", name="대기로 되돌리기").click()
+    sheet.wait_for_timeout(300)
+    assert number in messages[-1]
+    sheet.locator(".models .specToggle").first.click()
+    sheet.locator(".specRow a", has_text=number).click()
+    # 수주 삭제도 막고 사양서를 삭제하면 모두 대기로 돌아간다.
+    assert app.delete_record(db, "orders", 1, 3)[0] == 409
+    sheet.get_by_role("button", name="사양서 삭제").click()
+    expect(sheet.locator("#deleteDialog")).to_contain_text("수주 대기로 돌아갑니다")
+    sheet.locator(".confirmDelete").click()
+    expect(sheet.locator("h1")).to_have_text("사양서")
+    assert db.execute("SELECT count(*) FROM order_model WHERE status='투입'").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
+
+
+def test_refused_save_keeps_values(sheet, web, db):
+    """불러온 사이 다른 화면이 먼저 넣거나 수량을 바꾼 모델은 거부하고, 적던 값은 남아 다시 불러올 수 있다."""
+    pick(sheet, "제어 보드", "센서 보드", "전원 보드")
+    field(sheet, "panels").fill("12")
+    other = sheet.context.browser.new_page()
+    other.goto(f"{web}/#specs")
+    other.locator(".bring").click()
+    pick(other, "센서 보드")
+    other.locator(".save").click()
+    expect(other.locator("h1")).to_contain_text("W-")
+    db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='전원 보드'")
+    status, save = sheet.locator(".specTools [role=status]"), sheet.locator(".save")
+    save.click()
+    expect(status).to_contain_text("‘센서 보드’ 모델은 사양서 W-")
+    expect(status).to_contain_text("‘전원 보드’ 모델은 불러온 뒤에")
+    expect(field(sheet, "panels")).to_have_text("12")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+    sheet.locator('[data-line="1"] .drop').click()
+    sheet.locator('[data-line="1"] .drop').click()
+    sheet.locator(".bring").click()
+    assert "센서 보드" not in names(sheet)
+    pick(sheet, "전원 보드")
+    expect(field(sheet, "quantity", 1)).to_have_text("77")
+    save.click()
+    expect(sheet.locator("h1")).to_contain_text("0002")
+    expect(field(sheet, "panels")).to_have_text("12")
+
+
+def test_long_names_wrap(sheet, db):
+    db.execute("UPDATE order_model SET spec=spec||%s::jsonb WHERE spec->>'name'='제어 보드'", ('{"name": "' + "A1B2C3D4E5" * 9 + '"}',))
+    sheet.set_viewport_size({"width": 1500, "height": 900})
+    sheet.reload()
+    sheet.locator(".bring").click()
+    expect(sheet.locator(".waitingModels")).to_contain_text("A1B2C3")
+    assert sheet.locator("#finder .found").evaluate("el => el.scrollWidth <= el.clientWidth")

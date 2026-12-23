@@ -1,0 +1,139 @@
+"""사양서 저장: 번호, 투입과 대기, 겹친 요청, 삭제, 이전 버전으로 되돌리기."""
+
+import json
+import re
+from pathlib import Path
+from urllib.request import urlopen
+
+import pytest
+from alembic import command
+from alembic.config import Config
+
+import app
+from test_transactions import post, simultaneous
+
+SPEC = {"name": "제어 보드", "material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1", "array_cols": 3, "array_rows": 2}
+
+
+@pytest.fixture
+def models(db, quote):
+    """고객사 1의 발주에 모델 셋, 고객사 2의 발주에 모델 하나가 대기 중이다."""
+    with db.transaction():
+        for customer, names in ((1, "가나다"), (2, "라")):
+            app.create_order(db, {"customer": customer, "memo": "", "mails": [], "models": [
+                {"id": None, "product": None, "type": "신규", "spec": {**SPEC, "name": name}, "quantity": 100, "due_date": "2027-01-20", "changed": False}
+                for name in names]})
+    return [row[0] for row in db.execute("SELECT id FROM order_model ORDER BY id")]
+
+
+def row(db, model, **cells):
+    spec, quantity, due = db.execute("SELECT spec,quantity,due_date FROM order_model WHERE id=%s", (model,)).fetchone()
+    return {"model": model, "cells": {"name": spec["name"], **cells},
+            "seen": {"spec": spec, "quantity": quantity, "due_date": due and due.isoformat()}}
+
+
+def body(db, *models, **more):
+    return {"head": {"cells": {"company": " 고객 ", "gap": ""}, "manual": ["gap"]}, "rows": [row(db, model) for model in models], **more}
+
+
+def states(db):
+    return db.execute("SELECT status,sheet_id FROM order_model ORDER BY id").fetchall()
+
+
+def versions(db):
+    return [row[0] for row in db.execute("SELECT version FROM sales_order ORDER BY id")]
+
+
+def test_save_and_edit(db, models, web):
+    before = versions(db)
+    assert post(web + "/specs", body(db, models[3], models[0])) == 201
+    number, today, head, rows = db.execute("""SELECT number,made=(now() AT TIME ZONE 'Asia/Seoul')::date,head,rows FROM spec_sheet""").fetchone()
+    assert re.fullmatch(r"W-\d{6}0001", number) and today
+    assert head == {"cells": {"company": "고객"}, "manual": ["gap"]}
+    assert rows == [{"model": models[3], "cells": {"name": "라"}}, {"model": models[0], "cells": {"name": "가"}}]
+    assert states(db) == [("투입", 1), ("대기", None), ("대기", None), ("투입", 1)]
+    # 수주 화면의 상태 변경처럼 수주의 version이 올라 먼저 열어 둔 수주 화면은 다시 확인한다.
+    assert versions(db) == [n + 1 for n in before]
+    assert json.load(urlopen(web + "/products"))["specs"][0]["number"] == number
+    # 빼면 대기, 더하면 투입이다. 그대로 둔 모델의 수주는 건드리지 않는다.
+    assert post(web + "/specs", body(db, models[1], models[3], sheet=1, version=1)) == 204
+    assert states(db) == [("대기", None), ("투입", 1), ("대기", None), ("투입", 1)]
+    assert versions(db) == [before[0] + 2, before[1] + 1]
+    assert post(web + "/specs", body(db, models[0], sheet=1, version=1)) == 409
+    assert post(web + "/specs", body(db, models[0], sheet=9, version=1)) == 409
+    assert states(db)[0] == ("대기", None)
+
+
+def test_refused(db, models, web):
+    url, fresh = web + "/specs", body(db, *models[:3])
+    order = versions(db)[0]
+    app.change_model(db, {"model": models[0], "status": "취소", "reason": "중복", "version": order})
+    db.execute("UPDATE order_model SET quantity=5 WHERE id=%s", (models[1],))
+    app.change_model(db, {"model": models[2], "status": "투입", "version": order + 1})
+    with pytest.raises(app.Conflict) as error, db.transaction():
+        app.save_spec(db, fresh)
+    assert str(error.value).split("\n")[:3] == ["‘가’ 모델은 이미 취소 상태입니다.", "‘나’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다.", "‘다’ 모델은 이미 투입 상태입니다."]
+    db.execute("UPDATE order_model SET quantity=NULL WHERE id=%s", (models[1],))
+    with pytest.raises(app.Conflict, match="수량이 없습니다"), db.transaction():
+        app.save_spec(db, body(db, models[1]))
+    gone = body(db, models[3])
+    db.execute("DELETE FROM order_model WHERE id=%s", (models[3],))
+    with pytest.raises(app.Conflict, match="삭제했습니다"), db.transaction():
+        app.save_spec(db, gone)
+    db.execute("UPDATE order_model SET quantity=5 WHERE id=%s", (models[1],))
+    good = body(db, models[1])
+    for wrong in ({"rows": []}, {"rows": good["rows"] * 2}, {"rows": [{**good["rows"][0], "cells": {"other": "가"}}]},
+                  {"rows": [{**good["rows"][0], "cells": {"name": 3}}]}, {"rows": [{"model": models[1], "cells": {}}]},
+                  {"head": {"cells": {"other": ""}, "manual": []}}, {"head": {"cells": {}, "manual": ["other"]}},
+                  {"head": {"cells": {"special": "가" * 301}, "manual": []}}, {"sheet": "1", "version": 1}):
+        assert post(url, {**good, **wrong}) == 400, wrong
+    assert db.execute("SELECT count(*),(SELECT count(*) FROM spec_counter) FROM spec_sheet").fetchone() == (0, 0)
+
+
+def test_at_the_same_time(db, models, web):
+    """같은 모델은 한 장에만 들어가고, 다른 모델의 사양서는 번호가 겹치지 않는다. 수주 화면과 겹쳐도 멈추지 않는다."""
+    url = web + "/specs"
+    assert sorted(simultaneous(url, body(db, models[0], models[3]), body(db, models[3], models[0]))) == [201, 409]
+    assert simultaneous(url, body(db, models[1]), body(db, models[2])) == [201, 201]
+    numbers = [row[0][-4:] for row in db.execute("SELECT number FROM spec_sheet ORDER BY number")]
+    assert numbers == ["0001", "0002", "0003"]
+    # 같은 사양서를 두 화면에서 고치면 하나만 저장한다.
+    held = db.execute("SELECT id FROM spec_sheet WHERE rows @> jsonb_build_array(jsonb_build_object('model',%s::bigint))", (models[0],)).fetchone()[0]
+    change = body(db, models[3], sheet=held, version=1)
+    assert sorted(simultaneous(url, change, change)) == [204, 409]
+    assert states(db)[0] == ("대기", None)
+
+
+def test_order_side_and_delete(db, models):
+    with db.transaction():
+        assert app.save_spec(db, body(db, models[0], models[3])) == 1
+    number, order = db.execute("SELECT number FROM spec_sheet").fetchone()[0], versions(db)[0]
+    with pytest.raises(app.Conflict, match=f"{number}에서 빼"), db.transaction():
+        app.change_model(db, {"model": models[0], "status": "대기", "version": order})
+    code, info = app.delete_record(db, "orders", 1, 3)
+    assert code == 409 and info["links"] == [{"kind": "specs", "id": 1}]
+    before = versions(db)
+    assert app.deletion_info(db, "specs", 1) == {"links": [], "count": 0}
+    assert app.delete_record(db, "specs", 1, 0) == (200, {})
+    assert states(db) == [("대기", None)] * 4 and versions(db) == [n + 1 for n in before]
+    # 지운 번호는 다시 쓰지 않는다.
+    with db.transaction():
+        app.save_spec(db, body(db, models[0]))
+    assert db.execute("SELECT number FROM spec_sheet").fetchone()[0][-4:] == "0002"
+
+
+def test_migration(db, models, migrate):
+    config = Config(str(Path(__file__).with_name("alembic.ini")))
+    columns = "id,order_id,product_id,type,spec,quantity,due_date,status,cancel_reason,created"
+    read = lambda: db.execute(f"SELECT {columns} FROM order_model ORDER BY id").fetchall()  # noqa: E731
+    before = read()
+    with db.transaction():
+        app.save_spec(db, body(db, models[0]))
+    with pytest.raises(RuntimeError, match="1장"):
+        command.downgrade(config, "0016")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+    app.delete_record(db, "specs", 1, 0)
+    command.downgrade(config, "0016")
+    assert read() == before
+    migrate()
+    assert read() == before and states(db) == [("대기", None)] * 4
