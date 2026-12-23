@@ -64,6 +64,33 @@ def status(db, eid=1):
     return db.execute(f"SELECT {app.ESTIMATE_STATUS} FROM estimate e {app.LATEST_REVISION} WHERE e.id=%s", (eid,)).fetchone()[0]
 
 
+@pytest.mark.parametrize("kit_width,kit_height,pcs_cell,kit_cell", [
+    (60, 45, "50*40", "60*45"),
+    (None, None, "", "50*40"),
+])
+def test_quote_single_sizes_round_trip(db, quote, kit_width, kit_height, pcs_cell, kit_cell):
+    db.execute("DELETE FROM quote_item")
+    app.update_item(db, {"quote": quote, "action": "create", "name": "단품", "array_none": True,
+                         "width": 50, "height": 40, "kit_width": kit_width, "kit_height": kit_height})
+    eid = app.create_estimate(db, {"quote": quote})
+    rows = sheet_of(db, eid)["rows"]
+    shown = values(rows, "array", "pcs_size", "kit_size", "pcs", "kit", "price")
+    rows[0]["cells"].update(kit="10", price="5")
+    rows[0]["manual"] = ["kit"]
+    save(db, rows, eid)
+    change(db, "complete", eid)
+
+    # 제품이 바뀌어도 견적서에 적힌 크기를 복원해야 한다.
+    db.execute("UPDATE product SET width=70,height=55 WHERE id=%s", (rows[0]["product"],))
+    result = app.estimate_models(db, eid)
+    assert not result["notices"]
+    line, = result["models"]
+    order_from(db, eid, {**line, "product": line["product_id"], "initial": line["spec"], "due_date": None})
+    assert db.execute("""SELECT spec->'width',spec->'height',spec->'kit_width',spec->'kit_height',quantity
+                         FROM order_model""").fetchone() == (50, 40, kit_width, kit_height, 10)
+    assert shown == [("무", pcs_cell, kit_cell, "", "", "")]
+
+
 def test_estimate_copies_products(db, request_items):
     kits = db.execute("SELECT count(*) FROM kit").fetchone()
     eid = app.create_estimate(db, {"quote": request_items})

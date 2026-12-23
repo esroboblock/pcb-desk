@@ -329,7 +329,8 @@ with connect() as db: samples.insert(db)'
 
 | ARRAY | 견적서의 ARRAY | PCS SIZE | KIT SIZE | 견적서에 적는 수량 | 금액 계산 |
 |---|---|---|---|---|---|
-| 없음 | `무` | 빈칸 | KIT 크기, 비었으면 PCS 크기 | KIT | KIT × 단가 |
+| 없음 (PCS와 KIT 크기 모두 입력) | `무` | PCS 크기 | KIT 크기 | KIT | KIT × 단가 |
+| 없음 (PCS 크기만 입력) | `무` | 빈칸 | PCS 크기 | KIT | KIT × 단가 |
 | 2×3 | `2*3` | PCS 크기 | KIT 크기 | PCS 201을 적으면 KIT는 34 | PCS × 단가 |
 | 미입력 | 빈칸 | PCS 크기 | KIT 크기 | PCS | PCS × 단가 |
 

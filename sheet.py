@@ -254,9 +254,9 @@ def product_rows(items):
         array = "무" if item["array_none"] else size(item["array_cols"], item["array_rows"])
         pcs_size, kit_size = size(item["width"], item["height"]), size(item["kit_width"], item["kit_height"])
         single = item["array_none"] and not item["combo"]
-        # 수주 단품에 두 크기가 있으면 각 칸에 적는다. 기존 견적요청과 PCS만 있는 단품은 KIT SIZE를 쓴다.
-        if single and not (item.get("order_model") and kit_size):
-            pcs_size, kit_size = "", kit_size or pcs_size
+        # 단품에 PCS 크기만 있으면 KIT SIZE에 적고, 두 크기가 있으면 각각 유지한다.
+        if single and not kit_size:
+            pcs_size, kit_size = "", pcs_size
         cells = {
             "model": item["name"], "type": item["type"], "material": item["material"], "layers": plain_number(item["layers"]),
             "thickness": "" if item["thickness"] is None else str(float(item["thickness"])),
@@ -277,7 +277,7 @@ def product_rows(items):
         if item.get("order_model"):
             row["order_model"] = item["order_model"]
         if item.get("quantity"):
-            # 배열하지 않는 단품은 크기처럼 수량도 KIT에 적는다.
+            # 배열하지 않는 단품은 수량을 KIT에 적는다.
             row["cells"]["kit" if single else "pcs"] = str(item["quantity"])
             row["manual"] = ["kit"] if single else []
         above = item["combo"]
@@ -322,7 +322,7 @@ def order_model(rows, r, product):
     single = array == "무"
     # 조합의 KIT 크기는 여러 모델이 함께 쓰는 값이라 한 모델에 넣지 않는다.
     pcs_size, kit = cell("pcs_size"), "" if combo else cell("kit_size")
-    # 배열하지 않는 단품은 제품 크기를 KIT SIZE에 적는다.
+    # 단품에서 PCS SIZE가 비어 있을 때만 KIT SIZE를 제품 크기로 읽는다.
     from_kit = single and not combo and not pcs_size
     if from_kit:
         pcs_size, kit = kit, ""
