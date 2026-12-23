@@ -10,6 +10,9 @@ import pytest
 import app
 
 
+pytestmark = pytest.mark.integration
+
+
 def post(url, data):
     try:
         with urlopen(Request(url, data=json.dumps(data).encode()), timeout=5) as response:

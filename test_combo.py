@@ -4,6 +4,9 @@ import pytest
 import app
 
 
+pytestmark = pytest.mark.integration
+
+
 @pytest.fixture
 def items(db, quote):
     """요청 1에 제품 네 개를 품목 1~4로 둔다. 앞의 두 개는 제어 보드와 통신 보드다."""

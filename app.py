@@ -2,19 +2,17 @@ import argparse
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from functools import partial, wraps
 from html import escape
-from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from flask import Blueprint, Flask, Response, abort, current_app, has_request_context, request, url_for
+from flask import Blueprint, Response, abort, current_app, has_request_context, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from werkzeug.routing import IntegerConverter
 from werkzeug.serving import WSGIRequestHandler, run_simple
 
 import history
@@ -24,6 +22,9 @@ import sheet
 import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
+from backend import EstimateId, create_application
+from backend.common.responses import empty_response, fail, json_response
+from backend.common.serialization import json_date
 from database import check_database
 from sheet import Invalid, check_single_size
 
@@ -1171,38 +1172,11 @@ def delete_record(db, kind, rid, count):
         return 200, {}
 
 
-def json_date(value):
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M:%S")
-    if isinstance(value, date):
-        return value.isoformat()
-    raise TypeError
-
-
-class EstimateId(IntegerConverter):
-    regex = r"[0-9]{1,18}"
-
-
 web = Blueprint("desk", __name__)
 
 
 def connect():
     return psycopg.connect(current_app.config["DATABASE_URL"])
-
-
-def json_response(data, status=200, *, charset=False):
-    mime = "application/json" + ("; charset=utf-8" if charset else "")
-    return Response(json.dumps(data, default=json_date), status, content_type=mime)
-
-
-def empty_response(status, **headers):
-    response = Response(status=status, headers=headers)
-    del response.headers["Content-Type"]
-    return response
-
-
-def fail(code, message):
-    return json_response({"message": message}, code)
 
 
 @web.errorhandler(history.WriteError)
@@ -1532,6 +1506,18 @@ def asset(filename):
     return Response((root / filename).read_bytes(), mimetype=mime)
 
 
+# Explicit allowlist: never expose the repository or the whole frontend tree.
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css")
+
+
+@web.get('/frontend/<path:filename>')
+def frontend_asset(filename):
+    if filename not in FRONTEND_ASSETS:
+        abort(404)
+    mime = "text/css" if filename.endswith(".css") else "text/javascript"
+    return Response((root / "frontend" / filename).read_bytes(), mimetype=mime)
+
+
 @web.get("/")
 def index():
     return page("index.html")
@@ -1593,8 +1579,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
             pass
     if not deliver:
         mode, sender = "off", ""
-    app = Flask(__name__, static_folder=None)
-    app.config.update(
+    config = dict(
         DATABASE_URL=os.environ["DATABASE_URL"],
         MAIL_MODE=mode,
         MAIL_FROM=sender,
@@ -1605,20 +1590,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
-    app.url_map.converters["id18"] = EstimateId
-    app.url_map.merge_slashes = False
-    app.register_blueprint(web, url_prefix=prefix)
-
-    if prefix:
-        @app.route(prefix, methods=["GET", "POST", "DELETE"])
-        def redirect_base():
-            query = "?" + request.query_string.decode("latin1") if request.query_string else ""
-            return empty_response(308, Location=prefix + "/" + query)
-
-    @app.before_request
-    def check_method():
-        if request.method not in ("GET", "POST", "DELETE"):
-            abort(501)
+    app = create_application(config, base_path=base_path, blueprints=[web])
 
     @app.before_request
     def identify_user():
@@ -1637,23 +1609,6 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
                 or user.actor_id == identity.DEFAULT_USER.actor_id):
             return fail(503, "사용자 정보를 확인할 수 없습니다.")
         request.desk_user = user
-
-    @app.errorhandler(400)
-    @app.errorhandler(404)
-    @app.errorhandler(405)
-    @app.errorhandler(409)
-    @app.errorhandler(501)
-    def http_error(error):
-        code = 404 if error.code == 405 else error.code
-        # 삭제 주소의 구간 수가 틀리면 400, 모르는 종류나 접두사 밖의 주소는 404다.
-        if code == 404 and request.path.startswith(prefix + "/"):
-            path = request.path[len(prefix):]
-            deletion = request.method == "DELETE" or (request.method == "GET" and path.startswith("/records/"))
-            if deletion and path.count("/") != 3:
-                code = 400
-        title = f"{code} {HTTPStatus(code).phrase}"
-        return Response(f"<!doctype html><title>{title}</title><h1>{title}</h1>",
-                        status=code, content_type="text/html;charset=utf-8")
 
     return app
 

@@ -7,6 +7,9 @@ import pytest
 
 import app
 
+pytestmark = pytest.mark.browser
+
+
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
 

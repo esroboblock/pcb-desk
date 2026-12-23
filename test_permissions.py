@@ -6,6 +6,11 @@ from test_mail_sync import CHANNEL, CONFIG, external, sent_letter
 from test_order import model, new_order
 from test_virtual_mail import draft
 
+import pytest
+
+
+pytestmark = pytest.mark.common
+
 
 def client(*areas):
     actor = identity.Actor("tester", "검사", set(areas))

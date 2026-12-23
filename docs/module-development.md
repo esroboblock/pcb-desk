@@ -1,0 +1,139 @@
+# 업무 모듈 개발 지침
+
+[기준선](foundation-baseline.md)과 [실행 검증](foundation-validation.md)을 함께 참고한다.
+이번 단계에서는 업무 구현을 이전하지 않았다. 다음 고객사 이전을 표준 사례로 삼는다.
+
+## 구조와 명명
+
+```text
+app.py                        # 공개 factory/CLI, 미이전 업무와 조립 지점
+backend/__init__.py           # Flask 앱 조립, blueprint 등록, 공통 HTTP 처리
+backend/common/responses.py   # HTTP 응답
+backend/common/serialization.py # JSON 날짜 변환
+frontend/app.js               # 앱 초기화 및 classic script 연결
+frontend/common/api.js        # 통신과 오류 메시지
+frontend/common/navigation.js # 화면 전환과 미저장 보호
+frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진 분리)
+index.html                    # 골격과 미이전 업무 CSS/JS
+```
+
+확정된 업무 이름은 양쪽에서 동일하게 쓴다.
+
+| 업무 | 디렉터리 이름 | 이전 단계 |
+|---|---|---|
+| 고객사 | customers | #65 |
+| 메일 | mail | #70 |
+| 제품 | products | #66 |
+| KIT | kits | #66 |
+| 견적요청 | quote_requests | #67 |
+| 견적서 | estimates | #68 |
+| 수주 | orders | #69 |
+| 제조사양 | specifications | 기능 개발 시 |
+| 공정 | processes | 기능 개발 시 |
+
+업무를 실제 이전할 때만 디렉터리를 만든다. 기존 HTTP 경로(`/quotes` 등)는
+디렉터리 이름 변경과 무관하게 유지한다.
+
+## 서버 책임과 의존
+
+- `backend/<업무>/routes.py`: blueprint, HTTP 입력/출력, 사용자 문맥과 상태 코드.
+  app.py의 조립 지점에서 blueprint를 명시적으로 등록한다.
+- `service.py`: Flask를 import하지 않는 업무 검증과 SQL. 연결을 인자로 받아
+  호출자가 소유한 트랜잭션을 사용한다. 권한과 이력이 빠지지 않도록 이전 시
+  사용자/권한 문맥을 명시적으로 전달하고 기존 검사를 함께 이전한다.
+- `queries.py`: 복잡하거나 반복되는 조회에만 사용한다. 모든 SQL을 나누지 않는다.
+- common은 업무 모듈을 import하지 않는다. 검색과 관련 업무 연결은 등록/주입으로
+  연결한다. 업무 간 순환 의존도 금지한다.
+
+조회 JOIN은 허용하되 권한과 업무 판단은 담당 서비스가 보장한다. 다른 업무의
+변경은 공개 서비스 함수를 호출하며 타 업무 테이블을 우회해 변경하지 않는다.
+복합 변경은 바깥 호출자가 연 단일 트랜잭션/연결을 공유한다. 하위 서비스는
+독자 커밋이나 새 연결로 부분 저장하지 않는다. 기존 잠금 순서·격리 수준·롤백을
+유지한다. database.py, identity.py, history.py와 메일 공개 모듈을 재사용한다.
+공통 HTTP 모듈은 업무 예외를 새로 해석하지 않는다.
+
+## 화면과 ES Modules
+
+`frontend/<업무>/view.js`는 화면과 이벤트를 소유하고 필요한 경우에만 `style.css`,
+편집·출력 파일을 추가한다. 상대 import와 export를 사용하며 빌드 단계는 없다.
+공통 모듈은 업무 배열이나 DOM 내부를 직접 수정하지 않는다. 업무 간 화면 이동과
+조회/변경은 명시적 공개 함수 또는 등록한 콜백으로 연결한다.
+
+`frontend/app.js`는 마지막 classic script가 정의된 뒤 실행되는 module 진입점이다.
+현재의 classic 순서(search/sheet/related/order/mail/inline)를 유지하며, 공통 초기화만
+여기서 시작한다. 앱 초기 load와 hashchange/beforeunload 설치는 navigation이 한 번
+담당한다. import를 여러 번 해도 module은 한 번 평가된다.
+
+임시 호환 연결은 다음과 같다.
+
+- app.js가 classic 전역의 load/unsaved/shownHash를 콜백으로 전달한다. #65~#70에서
+  각 화면을 export로 이전하고 #71에서 이 연결을 제거한다.
+- inline reason과 mail.js의 mailRequest는 api.js를 dynamic import한다. guest.html도
+  같은 classic mail.js를 사용하므로 즉시 module로 바꾸지 않는다. #70에서 메일
+  진입점을 module로 이전하고 #71에서 불필요한 wrapper를 제거한다.
+- window.onhashchange는 mail.js의 BroadcastChannel에서 직접 호출하므로 유지한다.
+  #70에서 콜백 등록으로 바꾸고 #71에서 정리한다.
+
+새로운 전역은 만들지 않는다. 기존 전역 상태는 이전할 때 해당 view 내부로 옮기고
+타 화면 DOM이나 내부 배열을 직접 바꾸지 않는다. 핸들러는 화면 수명에 맞춰 설치하고,
+기존 입력 복원·미저장 확인·오래된 응답 폐기 로직을 유지한다.
+
+공용 CSS는 기존 style보다 앞에 링크하여 cascade를 유지한다. 현재 inline CSS 중
+업무 전용 규칙은 해당 업무 이전 시 style.css로 옮긴다. 디자인 변경은 별도 작업이다.
+
+## 경로와 패키징
+
+HTML의 자산/API 주소는 `./`로, ES Modules의 import는 해당 파일을 기준으로 적는다.
+`/products` 같은 절대 URL이나 `/next/` 하드코딩은 금지한다. 서버가 생성하는 Location은
+url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한다.
+정적 파일은 명시적인 허용 목록으로만 제공한다. 저장소 루트를 static_folder로
+노출하지 않는다. 새 자산을 추가하면 허용 목록, Dockerfile, .dockerignore를 함께
+갱신한다. Python/설정 파일과 상위 경로 접근이 404인지 검사한다.
+
+## 테스트 분류와 실행
+
+기본 수집 패턴을 변경하지 않았다. 파일의 `pytestmark`로 주 분류를 선언하고 외부
+사용자·복합 워커처럼 두 성격이 실제 겹칠 때만 복수 마커를 쓴다. 복수 마커가
+있어도 한 번의 pytest 명령에서는 각 node ID가 한 번만 실행된다.
+
+| 마커 | 현재 파일 |
+|---|---|
+| common | test_database, test_identity, test_permissions, test_history |
+| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail |
+| integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions |
+| browser | test_product_dialog, test_foundation_browser |
+| contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
+
+위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
+browser_permissions(browser/common), check_gunicorn(contract/integration)이다.
+선택 실행이 별도 파일을 자동 포함하지 않으며 기본 전체 명령의 기존 범위를 보존한다.
+
+README의 PostgreSQL 18 테스트 DB, pytest, Playwright/Chromium, 선택 Gunicorn을 준비한다.
+모든 pytest DB 작업은 conftest의 임시 스키마를 유지한다.
+
+```sh
+python -m pytest --collect-only -q
+python -m pytest -m common
+python -m pytest -m module
+python -m pytest -m integration
+python -m pytest -m browser
+python -m pytest -m contract
+python -m pytest -m "not browser"
+python -m pytest -q
+python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
+python -m pytest -m browser test_product_dialog.py test_foundation_browser.py browser_sync.py browser_permissions.py
+python -m pytest -m contract test_wsgi.py test_identity.py test_base_path.py test_foundation.py test_mail_sync.py browser_sync.py check_gunicorn.py
+```
+
+browser_mail.py는 pytest 수집 검사가 아닌 CLI 검사다. README의 별도 빈 테스트 DB
+초기화·합성 자료 준비 후 `python browser_mail.py / 18781`와
+`python browser_mail.py /next/ 18782`를 각각 실행한다. 실제 메일 전송은 하지 않는다.
+
+## 점진 이전과 고객사 인계
+
+#65에서는 customers의 서버·화면·검사를 함께 옮기고 고객사 목록/선택/연락처/
+납품처의 공개 인터페이스를 문서화한다. backend.create_application의 blueprints 목록은
+app.py에서 조립하고 각 업무가 common을 역참조하지 않게 한다. 기존 app 함수의
+외부 사용처가 남으면 같은 import 경로에 재수출한다. API의 요청/응답·상태 코드와
+사용자/이력 문맥은 유지한다. 기존 검사는 삭제/약화하지 않고 node ID 변화를 기록한다.
+#71에서 잔여 inline/호환 wrapper/중복과 의존 방향을 다시 점검한다.

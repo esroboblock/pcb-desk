@@ -20,6 +20,9 @@ from test_order import model, new_order
 from test_virtual_mail import draft
 
 
+pytestmark = pytest.mark.common
+
+
 def actions(db):
     return [a for a, in db.execute("SELECT action FROM business_history ORDER BY id")]
 

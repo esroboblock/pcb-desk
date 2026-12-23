@@ -20,15 +20,10 @@ function safe(value){
   return el.innerHTML.replaceAll('"','&quot;')
 }
 async function mailRequest(url,data){
-  const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
-  if(!response.ok){
-    const info=await response.json().catch(()=>({}))
-    const error=Error(info.message||'메일을 확인할 수 없습니다.')
-    error.status=response.status
-    throw error
-  }
-  return response.json()
+  const {requestJSON}=await import('./frontend/common/api.js')
+  return requestJSON(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
 }
+
 function fileData(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()

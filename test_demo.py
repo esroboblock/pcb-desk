@@ -2,6 +2,9 @@ import psycopg
 import pytest
 
 
+pytestmark = pytest.mark.integration
+
+
 @pytest.fixture
 def demo_db(db):
     db.execute(

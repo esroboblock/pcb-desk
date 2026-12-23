@@ -6,6 +6,9 @@ from flask import Flask
 import app
 
 
+pytestmark = pytest.mark.contract
+
+
 @pytest.mark.parametrize("path", ["next", "//", "/a//b", "/../", "/next?x=1", "/next/#", ""])
 def test_invalid_path(path):
     with pytest.raises(app.StartupError, match="기준 경로"):

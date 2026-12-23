@@ -16,6 +16,9 @@ from test_permissions import client
 from test_virtual_mail import draft
 
 
+pytestmark = [pytest.mark.browser, pytest.mark.common]
+
+
 @contextmanager
 def serve(path, name, permissions):
     def identify():

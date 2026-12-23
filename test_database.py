@@ -7,6 +7,9 @@ import psycopg
 import pytest
 
 
+pytestmark = pytest.mark.common
+
+
 def test_import_without_database(tmp_path):
     # DB가 없어도 import할 수 있고 DB 파일이나 서버를 만들지 않는다.
     env = dict(os.environ, PYTHONPATH=str(Path(__file__).parent))

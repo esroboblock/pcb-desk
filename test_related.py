@@ -10,6 +10,9 @@ from database import connect
 from test_transactions import post, simultaneous
 
 
+pytestmark = pytest.mark.integration
+
+
 @pytest.fixture
 def estimate(db, quote):
     """메일 1은 견적요청의 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""

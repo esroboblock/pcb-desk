@@ -6,24 +6,8 @@
 <link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
 <link rel="stylesheet" href="./mail.css">
+<link rel="stylesheet" href="./frontend/common/common.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#192941;font:15px "Malgun Gothic",sans-serif}
-header,section{background:white;border:1px solid #dee5ef}nav,#app{width:min(1160px,94%);margin:auto}
-nav,footer{display:flex;align-items:center;gap:16px}nav{height:68px;gap:32px}strong{font:800 23px Arial;color:#2357cb;margin-right:25px}
-nav{overflow-x:auto;white-space:nowrap}nav small{margin-left:auto}a{color:#255acb;text-decoration:none;font-weight:bold}nav a{color:#63718a;padding:22px 0}.on{border-bottom:3px solid;color:#2357cb}
-h1{font-size:26px;margin:28px 0 20px}span,em{background:#e9f1ff;color:#2357cb;border-radius:20px;font:bold 14px Arial;padding:4px 9px;vertical-align:middle}
-@media(min-width:781px){main section:first-child{max-height:calc(100vh - 170px)}main{align-items:start}}
-main{display:grid;grid-template-columns:34% 1fr;gap:20px}section{border-radius:16px;overflow:auto}
-.item{display:block;padding:19px 22px;border-bottom:1px solid #edf0f5;color:inherit;font-weight:400}.item div{margin:7px 0}.item:hover,tr:hover{background:#f6f9ff}
-.active{background:#edf4ff;box-shadow:inset 4px 0 #306af3}time,small{display:block;color:#697990;font-size:13px}time{float:right}
-.detail{padding:30px;display:flex;flex-direction:column;gap:24px}h2{margin:0;font-size:22px}
-article{white-space:pre-line;line-height:1.75;border-top:1px solid #e6ebf2;padding-top:22px;flex:1}
-footer{background:#f4f7fc;padding:18px;border-radius:12px;flex-wrap:wrap;justify-content:space-between}
-select,button{background:white;border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;cursor:pointer}select{flex:1}
-button{background:#265ddb;color:white;font-weight:bold;border:none;padding:14px 18px}button:hover{background:#143fa9}
-em{background:#dcf8ee;color:#067556;font-size:12px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
-td,th{padding:20px;border-bottom:1px solid #edf0f5}th{color:#64738a;font-size:13px}center{padding:75px}
-@media(max-width:780px){main{display:block}.item{padding:12px}main section:first-child{max-height:210px;margin-bottom:14px}nav small{display:none}nav{gap:12px;font-size:13px}strong{font-size:17px;margin:0}.detail{padding:18px}button{width:100%}}
 #products{border:1px solid #dce4f1;padding:18px;border-radius:12px}
 #products form,.product{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
 #products input,#products select{flex:1;min-width:0;width:100%;padding:11px;border:1px solid #ced8e6;border-radius:8px;font:inherit}
@@ -245,7 +229,7 @@ const appTitle=document.title
 let unsaved=()=>false
 let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 async function reason(result,fallback){
-  try{return (await result.json()).message||fallback}catch{return fallback}
+  return (await import('./frontend/common/api.js')).reason(result,fallback)
 }
 function connected(qid){
   const used=quoteItems.filter(l=>l.quote_id===qid)
@@ -853,7 +837,8 @@ async function load(){
 const refresh=()=>lastRead=readData()
 async function readData(){
   const version=++loadVersion
-  const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products'].map(async url=>(await fetch(url)).json()))
+  const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products'].map(async url=>
+    (await import('./frontend/common/api.js')).requestJSON(url,undefined,'자료를 불러오지 못했습니다.')))
   if(version!==loadVersion)return false
   messages=overview.messages
   dispatches={requests:overview.requests,more_requests:overview.more_requests}
@@ -1691,13 +1676,5 @@ async function changeMail(url,data){
   if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
   await load()
 }
-window.onhashchange=()=>{
-  if(location.hash!==shownHash&&unsaved()&&!confirm('저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?')){
-    history.replaceState(null,'',shownHash||'#')
-    return
-  }
-  load()
-}
-window.onbeforeunload=event=>{if(unsaved())event.preventDefault()}
-load()
-</script></html>
+</script>
+<script type="module" src="./frontend/app.js"></script></html>

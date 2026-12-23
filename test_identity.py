@@ -10,6 +10,9 @@ from identity import (
 )
 
 
+pytestmark = [pytest.mark.common, pytest.mark.contract]
+
+
 reader = Actor("a", "가상 독자", set())
 editor = Actor("b", "가상 작성자", {"orders", "mail"})
 

@@ -3,6 +3,9 @@ import pytest
 import app
 
 
+pytestmark = pytest.mark.integration
+
+
 def test_kit_flow(db, kit_estimate):
     eid = kit_estimate
     with db.transaction():

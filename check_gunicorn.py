@@ -10,6 +10,11 @@ from urllib.request import urlopen
 
 from test_transactions import post
 
+import pytest
+
+
+pytestmark = [pytest.mark.contract, pytest.mark.integration]
+
 
 def wait_until(check):
     deadline = monotonic() + 10

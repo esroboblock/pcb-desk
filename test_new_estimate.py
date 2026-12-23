@@ -11,6 +11,9 @@ from test_related import current_link, links
 from test_transactions import post, simultaneous
 
 
+pytestmark = pytest.mark.module
+
+
 @pytest.fixture
 def blank(db, quote):
     return app.create_estimate(db, {"customer": 1})
