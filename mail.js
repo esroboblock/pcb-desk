@@ -78,6 +78,13 @@ function compose(panel,url,identity,parent){
     }
   }
 }
+// 메일 원문. reply는 답장 대상 원문의 링크다.
+const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe(m.sender)}　${safe(m.sender_address)}<br>
+      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
+      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
+      ${reply}
+      <article>${safe(m.body)}</article>
+      ${m.files.map(f=>`<a download href="${url}/${m.id}/${f.id}">↓ ${safe(f.filename)} · ${f.size} B · #${f.id}</a>`).join('')}`
 async function showMailbox(messages,url,identity,actions){
   const [page,key]=location.hash.slice(1).split('/')
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
@@ -107,12 +114,7 @@ async function showMailbox(messages,url,identity,actions){
     if(!panel.isConnected)return
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
-      <div>보낸 사람　${safe(m.sender)}　${safe(m.sender_address)}<br>
-      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
-      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
-      ${m.reply_to?'원문　'+link(m.reply_to):''}
-      <article>${safe(m.body)}</article>
-      ${m.files.map(f=>`<a download href="${url}/${id}/${f.id}">↓ ${safe(f.filename)} · ${f.size} B · #${f.id}</a>`).join('')}
+      ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       <a href="#reply/${id}">답장</a>
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(!sent&&actions)actions(panel,id)

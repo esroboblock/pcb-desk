@@ -394,8 +394,11 @@ def insert_line(db, eid, kid, qty, price=None):
 
 def insert_estimate(db, qid, document):
     """document가 없으면 이전 방식의 키트 견적서다."""
-    return db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(%s,%s,%s) RETURNING id",
-                      (qid, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+    eid = db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(%s,%s,%s) RETURNING id",
+                     (qid, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+    if document:
+        db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote_extra WHERE quote_id=%s", (eid, qid))
+    return eid
 
 
 # 견적서의 상태는 저장하지 않고 계산한다. 키트 견적서는 리비전이 없고 수주를 등록하면 완료다.
@@ -423,10 +426,15 @@ def lock_estimate(db, eid, version):
     return estimate
 
 
-def lock_draft(db, eid, version):
+def lock_editable(db, eid, version=None):
     estimate = lock_estimate(db, eid, version)
     if estimate["status"] not in ("접수", "작성중"):
         raise Conflict(f"{estimate['status']} 상태의 견적서는 고칠 수 없습니다. 새로고침해 확인해 주세요.")
+    return estimate
+
+
+def lock_draft(db, eid, version):
+    estimate = lock_editable(db, eid, version)
     if estimate["changed"]:
         raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다.")
     return estimate
@@ -498,6 +506,46 @@ def copy_estimate(db, eid):
     document = source[0]
     document["head"]["date"] = today(db)
     return insert_estimate(db, found[0], document)
+
+
+def link_mail(db, data):
+    """견적서에 다른 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
+    eid, mid, note, remove = data["estimate"], data["mail"], data.get("note", ""), data.get("remove", False)
+    if type(mid) is not int or type(remove) is not bool or not isinstance(note, str):
+        raise ValueError
+    if len(note.strip()) > sheet.MAX_TEXT:
+        raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
+    estimate = lock_editable(db, eid)
+    if not estimate["sheet"]:
+        raise ValueError
+    if db.execute("SELECT 1 FROM quote WHERE id=%s AND mid=%s", (estimate["quote"], mid)).fetchone():
+        raise Invalid("견적요청의 최초 메일은 이미 연결되어 있고 뺄 수 없습니다.")
+    if remove:
+        db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s", (eid, mid))
+        return
+    # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
+    if not db.execute("""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
+                         FOR SHARE OF mail, mailbox_entry""", (mid,)).fetchone():
+        raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
+    db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
+                  ON CONFLICT(estimate_id,mid) DO UPDATE SET note=excluded.note""", (eid, mid, note.strip()))
+
+
+def product_row(db, eid, pid):
+    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량, 단가, ARRAY는 비워 둔다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        product = cursor.execute("""
+            SELECT p.*,q.id AS quote FROM estimate e JOIN quote q ON q.id=e.quote_id
+            JOIN product p ON p.customer_id=q.customer_id WHERE e.id=%s AND p.id=%s
+        """, (eid, pid)).fetchone()
+    if not product:
+        raise LookupError
+    # 견적요청에 있는 제품이면 거기서 정한 구분을 쓴다.
+    requested = db.execute("SELECT type FROM quote_item WHERE quote_id=%s AND product_id=%s",
+                           (product["quote"], pid)).fetchone()
+    empty = dict.fromkeys(("quantity", "array_cols", "array_rows", "kit_width", "kit_height", "combo"))
+    return sheet.product_rows([{**product, **empty, "array_none": False,
+                                "type": requested[0] if requested else first_type(db, product["quote"], pid)}])[0]
 
 
 def today(db):
@@ -652,6 +700,7 @@ RECORDS = {
     "mail": ("mail", None, [
         ("quotes", "SELECT id FROM quote WHERE mid=%s"),
         ("quotes", "SELECT quote_id FROM quote_extra WHERE mid=%s"),
+        ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
         ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
                     WHERE m.id=%s AND m.source='legacy'""")]),
     "customers": ("customer", None, [
@@ -847,7 +896,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/estimate-status", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -873,6 +922,8 @@ class App(BaseHTTPRequestHandler):
                     save_sheet(db, data)
                 elif self.path == "/estimate-status":
                     change_status(db, data)
+                elif self.path == "/estimate-mails":
+                    link_mail(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
                 elif self.path == "/quote-items":
@@ -919,6 +970,7 @@ class App(BaseHTTPRequestHandler):
                     "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
                                                 ORDER BY e.id DESC""").fetchall(),
                     "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
+                    "mails": db.execute("SELECT * FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
                     "orders": db.execute("SELECT * FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_items": db.execute("SELECT * FROM sales_order_item ORDER BY id").fetchall(),
@@ -931,6 +983,14 @@ class App(BaseHTTPRequestHandler):
                 catalog["kits"] = list(kits.values())
             body = json.dumps(catalog, default=json_date).encode()
             mime = "application/json"
+        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/([0-9]{1,18})", self.path):
+            try:
+                with connect() as db:
+                    row = product_row(db, int(found[1]), int(found[2]))
+            except LookupError:
+                return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
+            body = json.dumps(row).encode()
+            mime = "application/json"
         elif self.path == "/data":
             with connect() as db:
                 rows = PostgresMailbox(db, "staff").messages()
@@ -939,7 +999,7 @@ class App(BaseHTTPRequestHandler):
         elif self.path == "/mail.css":
             body = (root / "mail.css").read_bytes()
             mime = "text/css"
-        elif self.path in ("/mail.js", "/sheet.js"):
+        elif self.path in ("/mail.js", "/related.js", "/sheet.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
         elif self.path == "/guest" and self.server.mail_demo:

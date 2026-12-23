@@ -170,6 +170,20 @@ input[type=number]{appearance:textfield}
 .sheetOptions :is(textarea,input:not([type=checkbox])){border:1px solid #ced8e6;border-radius:8px;padding:10px;font:inherit}
 .sheetOptions .validDays{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.validDays>input{width:64px;text-align:right}
 .validDays label{display:flex;margin-left:10px}
+#related{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;overflow-wrap:anywhere}#related>div{border:1px solid #dee5ef;border-radius:12px;padding:16px}
+@media(max-width:820px){#related{grid-template-columns:minmax(0,1fr)}}
+#related header{display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;margin-bottom:10px}#related h3{margin:0;font-size:16px}#related header button{width:auto;padding:8px 12px}
+.letters>div{border-top:1px solid #e6ebf2;padding:10px 0}.letters>small{display:block}.letters summary{margin:0;color:inherit;display:flex;gap:9px;align-items:start}.letters summary::before{content:'▸';color:#526585}.letters [open]>summary::before{content:'▾'}
+.letters small{font-weight:400}.letters summary>span,.hit>div{background:none;color:inherit;border-radius:0;padding:0;font:inherit;display:grid;gap:4px;min-width:0;flex:1}.letters summary em{white-space:nowrap}
+.letter{display:grid;gap:12px;margin:12px 0 0;padding:14px;background:#f6f9fd;border-radius:10px;font-size:14px;max-height:420px;overflow:auto}.letter article{white-space:pre-wrap;padding-top:12px}
+.mailNote{display:flex;gap:8px;margin-top:9px}.mailNote input{flex:1;min-width:0;border:1px solid #ced8e6;border-radius:8px;padding:9px;font:inherit}.mailNote button{width:auto;padding:8px 12px;background:white;color:#b03b40;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{width:auto;padding:8px 12px;background:#edf4ff;color:#2255be;text-align:left;overflow-wrap:anywhere}.chips button small{margin-right:7px;color:inherit;opacity:.75}
+#specBubble{position:absolute;inset:auto;margin:0;width:min(400px,calc(100vw - 16px));overflow:auto;border:1px solid #cbd6e6;border-radius:14px;padding:16px;box-shadow:0 12px 34px #1420392e;color:inherit;overflow-wrap:anywhere}
+#specBubble section{border:0;border-radius:0;overflow:visible}#specBubble section+section{border-top:1px solid #dee5ef;margin-top:14px;padding-top:14px}#specBubble header{display:flex;justify-content:space-between;align-items:start;gap:10px;border:0;background:none;padding:0}#specBubble header button{width:auto;padding:7px 11px;white-space:nowrap}
+#specBubble h4{margin:12px 0 6px;font-size:13px;color:#526585}#specBubble dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:5px 14px;margin:0;font-size:14px}#specBubble dl div{display:flex;gap:8px}#specBubble dt{color:#697990;white-space:nowrap}#specBubble dd{margin:0;min-width:0}#specBubble p{white-space:pre-wrap;margin:0;font-size:14px}
+#finder{width:min(620px,94%);max-height:88vh;padding:24px;border:0;border-radius:16px;color:inherit;overflow-wrap:anywhere}#finder::backdrop{background:#14203969}#finder form{display:grid;gap:15px}#finder form>label{display:grid;gap:7px;font-size:14px}#finder form>label input{border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit;width:100%;min-width:0}
+.found{max-height:44vh;overflow:auto;border:1px solid #dee5ef;border-radius:10px}.found>small{display:block;padding:14px}.hit{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid #edf1f7}label.hit{cursor:pointer}.hit:has(:checked){background:#edf4ff}.hit>button{width:auto;padding:8px 14px;white-space:nowrap}
+.sheetItems tr.spotted{animation:spotted 1.8s}@keyframes spotted{0%,60%{background:#fff1b8}}
 :is(#memoDialog,#orderDialog){width:min(440px,92%);padding:26px;border:0;border-radius:16px;color:inherit}
 :is(#memoDialog,#orderDialog)::backdrop{background:#14203969}
 :is(#memoDialog,#orderDialog) form{display:grid;gap:18px}:is(#memoDialog,#orderDialog) label{display:grid;gap:8px;font-size:14px}
@@ -206,12 +220,12 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--><small>가상 메일</small></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
-<dialog id="memoDialog" aria-labelledby="memoHeading"></dialog>
+<dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="orderDialog" aria-labelledby="orderHeading"><form><h2 id="orderHeading">수주 등록</h2>
   <label>납기<input type="date" name="due_date" required max="9999-12-31"></label><small role="status"></small>
   <div class="productActions"><button type="button">취소</button><button>등록</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"><button type="button" role="menuitem"></button></div>
-<script src="./sheet.js"></script>
+<script src="./sheet.js"></script><script src="./related.js"></script>
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
@@ -648,7 +662,8 @@ async function refresh(){
   combos=catalog.combos
   quoteItems=catalog.items
   customers=catalog.customers
-  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id),revisions:catalog.revisions.filter(r=>r.estimate_id===e.id)}))
+  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id),revisions:catalog.revisions.filter(r=>r.estimate_id===e.id),
+    mails:catalog.mails.filter(l=>l.estimate_id===e.id)}))
   orders=catalog.orders.map(o=>{
     const estimate=estimates.find(e=>e.id===o.estimate_id)
     return {...o,estimate,request:rows.find(r=>r.qid===estimate.quote_id),
@@ -1057,6 +1072,14 @@ function showSheet(host,sheet){
   showHead(host,sheet.head)
   showTotal(host,sheetSums(sheet.rows))
 }
+// 읽기만 하는 견적서에서 고른 줄로 가 잠시 색으로 알린다.
+function showLine(r){
+  const line=app.querySelector(`.sheetItems [data-line="${r}"]`)
+  line.scrollIntoView({block:'center'})
+  line.classList.remove('spotted')
+  void line.offsetWidth
+  line.classList.add('spotted')
+}
 // 견적 메모는 견적서 양식에 넣지 않고 아래에 따로 보여 준다.
 const memoNotes=rows=>rows.flatMap((row,r)=>row.memo?[`<small class="note">견적 메모　${r+1}번 줄　${safe(row.memo)}</small>`]:[]).join('')
 function renderRevision(e,m,n){
@@ -1079,9 +1102,10 @@ function renderFixedSheet(e,m){
     <footer id="estimateActions"><small>${notes[e.status]}</small><span>${printLink(e.id)}${e.status==='완료'?'<button type="button" data-act="send">발신 기록</button>':''}
       ${e.status==='취소'?'':'<button type="button" class="quiet" data-act="revise">새 리비전 작성</button>'}
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
-    ${orderPanel(e)}${revisionTable(e)}</section>`
+    ${relatedPanel(false)}${orderPanel(e)}${revisionTable(e)}</section>`
   showSheet(app,e.sheet)
   bindActions(e)
+  bindRelated(e,{lines:()=>e.sheet.rows,show:showLine})
   bindOrder(()=>{
     const missing=missingOf(e.sheet.rows)
     return missing.length?'빠진 값을 입력해 주세요: '+missing.slice(0,3).join(', ')+(missing.length>3?' 등':''):''
@@ -1125,7 +1149,7 @@ function renderSheet(e,m){
       <footer><small role="status"></small><button type="button" class="quiet" id="openPrint">견적서 보기 · PDF</button><button type="submit">저장</button></footer>
     </form>
     <footer id="estimateActions"><small id="completeNote"></small><span><button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>
-      <button type="button" data-act="complete">완료</button></span></footer>${orderPanel(e)}${revisionTable(e)}</section>`
+      <button type="button" data-act="complete">완료</button></span></footer>${relatedPanel(true)}${orderPanel(e)}${revisionTable(e)}</section>`
   const form=app.querySelector('#sheetForm'),status=form.querySelector('footer [role=status]')
   const fields=Object.keys(e.sheet.head).map(key=>form.elements[key])
   const head=()=>Object.fromEntries(fields.map(el=>[el.name,el.type==='checkbox'?el.checked:el.value.trim()]))
@@ -1140,6 +1164,7 @@ function renderSheet(e,m){
   const dirty=()=>content()!==saved
   const lacking=()=>shortagesOf(e,suppliedOf(grid.all()))
   bindActions(e,()=>version)
+  const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert:row=>grid.insert(row)})
   function checkComplete(){
     const missing=missingOf(grid.all())
     const message=dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
@@ -1164,6 +1189,7 @@ function renderSheet(e,m){
       Object.keys(short).length?'요청 수량보다 부족합니다.　'+shortageText(short):'',
     ].filter(Boolean).map(note=>`<small class="note">${note}</small>`).join('')
     status.textContent=dirty()?'저장되지 않은 변경사항이 있습니다.':''
+    drawProducts()
     checkComplete()
   }
   unsaved=dirty
@@ -1393,7 +1419,7 @@ async function render(){
   shownHash=location.hash
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,orderDialog])dialog.close()
+  for(const dialog of [productDialog,memoDialog,orderDialog,finder])dialog.close()
   const modal=document.querySelector('#deleteDialog')
   if(modal.open)modal.close()
   const version=loadVersion

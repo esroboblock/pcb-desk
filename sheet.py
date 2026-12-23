@@ -271,7 +271,7 @@ def product_rows(items):
             "silk": sides(item["silk_top"], item["silk_bottom"]),
             "finish": item["finish"], "array": "" if item["combo"] else array,
             "pcs_size": "" if single else pcs_size, "kit_size": kit_size or (pcs_size if single else ""),
-            "kit" if single else "pcs": str(item["quantity"]), "note": item["note"],
+            "kit" if single else "pcs": plain_number(item["quantity"]), "note": item["note"],
         }
         row = {"cells": {key: value for key, value in cells.items() if value}, "product": item["id"]}
         if single:

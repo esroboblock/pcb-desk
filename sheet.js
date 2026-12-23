@@ -901,6 +901,18 @@ function sheetGrid(host,tools,source,onchange){
       draw()
     },
     all:()=>rows,
-    select(r,c){go(r,c);focus()},
+    select(r,key=sheetKeys[0]){go(r,sheetKeys.indexOf(key));focus()},
+    // 고른 줄이 비었으면 그 줄, 아니면 첫 빈 줄에 넣고 줄 위치를 돌려준다. 자리가 없으면 false다.
+    insert(row){
+      commit()
+      const free=r=>rows[r]&&!rows[r].fee&&isBlank(rows[r],rows[r+1])
+      let r=free(at.r)?at.r:rows.findIndex((_,r)=>free(r))
+      if(r<0){
+        if(rows.length>=sheetLimit.rows)return false
+        r=rows.length
+      }
+      change(()=>{rows[r]={merged:[],manual:[],...row}})
+      return r
+    },
   }
 }

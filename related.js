@@ -1,0 +1,195 @@
+// 견적서 아래에 보여 주는 연결된 메일과 견적 제품, 메일 찾기와 제품 찾아 넣기.
+// 띄어 쓴 낱말이 모두 들어 있는지 본다. 대소문자는 구분하지 않는다.
+const plainText=text=>String(text).normalize('NFC').toLowerCase()
+function hasWords(words,texts){
+  const text=plainText(texts.filter(Boolean).join('\n'))
+  return plainText(words).split(/\s+/).every(word=>text.includes(word))
+}
+const foundLimit=50
+const moreFound=count=>count>foundLimit?`<small>${count-foundLimit}건이 더 있습니다. 찾는 말을 더 적어 주세요.</small>`:''
+// 목록만 다시 그려 한글을 이어 치는 동안 입력이 끊기지 않게 한다.
+function openFinder(title,label,draw,rest){
+  finder.innerHTML=`<form><h2 id="finderHeading">${title}</h2><label>${label}<input type="search" name="words" autocomplete="off"></label>
+    <div class="found" tabindex="-1"></div>${rest}</form>`
+  const form=finder.querySelector('form'),words=form.elements.words,found=form.querySelector('.found')
+  const show=()=>{found.innerHTML=draw(words.value);found.scrollTop=0}
+  words.oninput=show
+  words.onkeydown=event=>{if(event.key==='Enter')event.preventDefault()}
+  form.querySelector('.productActions [type=button]').onclick=()=>finder.close()
+  finder.onclose=null
+  show()
+  finder.showModal()
+  return form
+}
+const mailFrom=m=>[m.sent?'받는 사람 '+m.recipients.join(', '):m.sender,m.company,m.time].filter(Boolean).join(' · ')
+const mailFacts=m=>`<b>${safe(m.title)}</b><small>${m.sent?'보낸 메일　':''}${safe(mailFrom(m))}${m.attached?'　📎 첨부':''}</small>`
+
+const relatedPanel=editable=>`<div id="related">
+    <div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
+      <div class="letters"></div><small role="status"></small></div>
+    <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<button type="button" class="quiet">제품 찾기</button>':''}</header>
+      <div class="chips"></div></div></div><div id="specBubble" popover></div>`
+
+// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
+function bindRelated(e,{editable=false,lines,show,insert}){
+  bindMails(e,editable)
+  const panel=app.querySelector('#sheetProducts')
+  if(editable)panel.querySelector('header button').onclick=()=>findProduct(e,insert,show)
+  panel.onclick=event=>{
+    const chip=event.target.closest('[data-lines]')
+    if(chip)openBubble(chip,chip.dataset.lines.split(',').map(Number),lines(),show)
+  }
+  function draw(){
+    const rows=lines(),groups=[]
+    rows.forEach((row,r)=>{
+      if(row.combo&&rows[r-1]?.combo===row.combo)groups.at(-1).push(r)
+      else if(row.combo||!row.fee&&cellOf(row,'model').trim())groups.push([r])
+    })
+    panel.querySelector('h3 span').textContent=groups.length
+    panel.querySelector('.chips').innerHTML=groups.map(group=>`<button type="button" data-lines="${group}">
+      <small>${group.length>1?`${group[0]+1}~${group.at(-1)+1}`:group[0]+1}</small>${rows[group[0]].combo?group.length+'종조합':safe(cellOf(rows[group[0]],'model'))}</button>`).join('')
+      ||'<small>표에 적은 제품이 없습니다.</small>'
+  }
+  draw()
+  return draw
+}
+
+const bothSides=(top,bottom)=>top&&bottom&&top!==bottom?`${top}/${bottom}`:top||bottom
+function specTable(p){
+  const unit=(value,text)=>value===null?null:value+text
+  const table=facts=>`<dl>${facts.map(([name,value])=>`<div><dt>${name}</dt><dd>${safe(value||'—')}</dd></div>`).join('')}</dl>`
+  return `<h4>기본 사양</h4>${table([['재질',p.material],['층수',unit(p.layers,'층')],['두께',unit(p.thickness,' mm')],
+      ['내층 동박',unit(p.cu_inner,'oz')],['외층 동박',unit(p.cu_outer,'oz')],['PSR',bothSides(p.psr_top,p.psr_bottom)],
+      ['SILK',bothSides(p.silk_top,p.silk_bottom)],['표면처리',p.finish],['PCS 크기',sizeText(p)]])}
+    <h4>세부 사양</h4>${table([['드릴 타수',p.drill_holes?.toLocaleString('ko-KR')],['최소드릴',unit(p.min_drill,' mm')],['최소회로',p.min_line],
+      ['최소간격',p.min_gap],['Vcut',unit(p.vcut,' line up')],['비아공법',p.via],['SILK 방식',p.silk_method]])}
+    ${p.note?`<h4>특이사항</h4><p>${safe(p.note)}</p>`:''}`
+}
+function openBubble(chip,group,rows,show){
+  specBubble.innerHTML=group.map(r=>{
+    const p=getProduct(rows[r].product)
+    return `<section><header><b>${safe(cellOf(rows[r],'model')||'모델명 없음')}</b><button type="button" class="quiet" data-line="${r}">${r+1}번 줄로</button></header>
+      ${p?`<small>${safe(p.code)} · 제품에 저장된 값</small>${specTable(p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
+  }).join('')
+  specBubble.onclick=event=>{
+    const line=event.target.dataset.line
+    if(line===undefined)return
+    specBubble.hidePopover()
+    show(Number(line))
+  }
+  specBubble.style.maxHeight=''
+  specBubble.showPopover()
+  // 위아래 가운데 넓은 쪽에 화면을 벗어나지 않는 높이로 놓는다.
+  const spot=chip.getBoundingClientRect(),{width}=specBubble.getBoundingClientRect()
+  const above=spot.top-16,below=innerHeight-spot.bottom-16
+  specBubble.style.maxHeight=Math.max(above,below)+'px'
+  const height=specBubble.offsetHeight
+  specBubble.style.left=Math.max(8,Math.min(spot.left,document.documentElement.clientWidth-width-8))+scrollX+'px'
+  specBubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
+}
+
+function findProduct(e,insert,show){
+  const owner=rows.find(r=>r.qid===e.quote_id).customer_id
+  let last
+  const form=openFinder('제품 찾기','제품명 또는 제품 코드',words=>{
+    const list=products.filter(p=>p.customer_id===owner&&hasWords(words,[p.name,p.code]))
+    return list.slice(0,foundLimit).map(p=>`<div class="hit"><div><b>${safe(p.name)}</b>
+        <small>${safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))}</small></div>
+        <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
+      ||`<small>${words.trim()?`‘${safe(words.trim())}’이 든 제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
+  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양을 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
+  const status=form.querySelector('[role=status]')
+  form.querySelector('.found').onclick=async event=>{
+    const button=event.target.closest('[data-product]')
+    if(!button)return
+    button.disabled=true
+    try{
+      const result=await fetch(`./estimate-rows/${e.id}/${button.dataset.product}`)
+      if(!result.ok){
+        status.textContent=await reason(result,'제품을 넣지 못했습니다. 새로고침해 확인해 주세요.')
+        return
+      }
+      const row=await result.json(),line=insert(row)
+      status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
+      if(line!==false)last=line
+    }catch{status.textContent='서버 연결을 확인해 주세요.'}
+    finally{button.disabled=false}
+  }
+  // 닫으면 마지막에 넣은 줄의 수량부터 적을 수 있다.
+  finder.onclose=()=>{if(last!==undefined)show(last,'pcs')}
+}
+
+function bindMails(e,editable){
+  const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
+  const first=rows.find(r=>r.qid===e.quote_id).id
+  const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
+  const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
+  function add(mid,note=''){
+    const m=messages.find(m=>m.id===mid)
+    if(!m)return
+    const tag=mid===first?'최초':m.extra===e.quote_id?'보완':''
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}"><details><summary>${tag?`<em>${tag}</em>`:''}<span>${mailFacts(m)}</span></summary><div class="letter"></div></details>
+      ${mid===first?'':editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
+        note?`<small>메모　${safe(note)}</small>`:''}</div>`)
+    const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
+    entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(entry.querySelector('.letter'),mid)}
+    if(input){
+      input.value=note
+      input.onchange=()=>save({mail:mid,note:input.value},'메모를 저장했습니다.')
+      entry.querySelector('.remove').onclick=async()=>{
+        if(!confirm('이 견적서에서 메일을 뺄까요? 메일은 지워지지 않습니다.'))return
+        if(!await save({mail:mid,remove:true},'메일을 뺐습니다.'))return
+        entry.remove()
+        count()
+      }
+    }
+    count()
+  }
+  async function save(data,message){
+    try{
+      const result=await fetch('./estimate-mails',{method:'POST',body:JSON.stringify({estimate:e.id,...data})})
+      if(!result.ok){
+        alert(await reason(result,'메일 연결을 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
+        return false
+      }
+      status.textContent=message
+      await refresh().catch(()=>{})
+      return true
+    }catch{
+      alert('저장 결과를 확인하려면 새로고침해 주세요.')
+      return false
+    }
+  }
+  add(first)
+  for(const {mid,note} of e.mails)add(mid,note)
+  if(!editable)return
+  panel.querySelector('header button').onclick=()=>{
+    const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목',words=>{
+      const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,[m.sender,m.sender_address,m.company,m.title,...m.sent?m.recipients:[]]))
+      return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
+        ||`<small>${words.trim()?`‘${safe(words.trim())}’이 든 메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
+    },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>
+      <div class="productActions"><button type="button">닫기</button><button>연결</button></div>`)
+    form.onsubmit=async event=>{
+      event.preventDefault()
+      const mail=Number(form.elements.mail?.value),note=form.elements.note.value.trim(),button=form.querySelector('.productActions button:last-child')
+      if(!mail)return
+      button.disabled=true
+      if(await save({mail,note},'메일을 연결했습니다.')){
+        add(mail,note)
+        finder.close()
+      }
+      button.disabled=false
+    }
+  }
+}
+async function openLetter(host,mid){
+  if(host.dataset.shown)return
+  host.dataset.shown='1'
+  host.textContent='불러오는 중입니다.'
+  try{host.innerHTML=letterHtml(await mailRequest('./messages/staff/'+mid,{}),'./messages/staff')}
+  catch(error){
+    host.textContent=error.message
+    delete host.dataset.shown
+  }
+}
