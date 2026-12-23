@@ -35,6 +35,7 @@ MAX_TEXT = 100_000  # 글자 파일에서 보여 주는 글자 수
 MAX_SHEETS, MAX_ROWS, MAX_COLS = 8, 400, 40
 MAX_XML, MAX_TAGS = 40 * 1024 * 1024, 2_000_000  # 엑셀 파일 하나에서 압축을 풀어 읽는 크기와 태그 수
 MAX_PARTS = 5000
+MAX_FORMAT = 255  # 엑셀이 허용하는 서식 글자 수
 MAX_CELL, MAX_CELLS = 2000, 1_000_000  # 칸 하나와 엑셀 파일 전체에서 보여 주는 글자 수
 
 BROKEN = "엑셀 파일을 읽지 못했습니다. 파일이 깨졌거나 엑셀 파일(xlsx)이 아닙니다."
@@ -362,13 +363,13 @@ BUILT_IN = {9: "0%", 10: "0.00%", 18: "h:mm", 19: "h:mm:ss", 20: "h:mm", 21: "h:
 
 
 def read_formats(book, path):
-    """칸의 서식 번호마다 서식 글자."""
+    """칸의 서식 번호마다 서식 글자. 칸마다 다시 다듬지 않도록 여기서 한 번만 다듬는다."""
     custom, formats, inside = {}, [], False
 
     def start(tag, attrs):
         nonlocal inside
         if tag == "numFmt":
-            custom[int(attrs["numFmtId"])] = attrs["formatCode"]
+            custom[int(attrs["numFmtId"])] = unquoted(attrs["formatCode"][:MAX_FORMAT])
         elif tag == "cellXfs":
             inside = True
         elif tag == "xf" and inside:
@@ -399,18 +400,18 @@ def shown_value(cell, strings, formats, epoch):
     if not math.isfinite(value):
         return text
     code = formats[cell["style"]] if 0 <= cell["style"] < len(formats) else ""
-    return dated(value, code, epoch) or (f"{value * 100:.15g}%" if "%" in unquoted(code) else f"{value:.15g}")
+    return dated(value, code, epoch) or (f"{value * 100:.15g}%" if "%" in code else f"{value:.15g}")
 
 
 def unquoted(code):
     """서식에서 그대로 찍는 글자, 색, 조건을 뺀 첫 구역. 지난 시간을 적는 [h]는 남긴다."""
-    code = re.sub(r'"[^"]*"|[\\_*].|\[(?!(?:h+|m+|s+)\])[^\]]*\]', "", code, flags=re.IGNORECASE)
+    # 닫히지 않은 [가 이어져도 다음 [에서 멈춰 같은 곳을 거듭 훑지 않는다.
+    code = re.sub(r'"[^"]*"|[\\_*].|\[(?!(?:h+|m+|s+)\])[^\[\]]*\]', "", code, flags=re.IGNORECASE)
     return code.partition(";")[0].lower().replace("general", "")
 
 
 def dated(value, code, epoch):
     """날짜나 시각 서식이면 2026-12-23 14:05처럼 적은 글자, 아니면 빈 글자."""
-    code = unquoted(code)
     elapsed = re.search(r"\[[hms]+\]", code)
     day, clock = re.search("[yd]", code), re.search("[hs]", code)
     if not (day or clock or "m" in code) or value < 0:

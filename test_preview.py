@@ -3,6 +3,7 @@ import io
 import json
 import struct
 import zipfile
+from time import process_time
 from urllib.error import HTTPError
 from urllib.parse import quote as encoded
 from urllib.request import urlopen
@@ -151,6 +152,16 @@ def test_hostile_workbooks():
     many = "".join(f'<c r="A{n}" t="s"><v>0</v></c><c r="B{n}" t="s"><v>0</v></c>' for n in range(1, 401))
     long = book(xlsx(many, strings="<si><t>" + "가" * 5000 + "</t></si>"))["sheets"][0]
     assert sum(len(text) for row in long["rows"] for text in row) <= 1_000_000 and "일부만" in long["notes"][-1]
+    # 닫히지 않은 [가 이어진 서식. 길게 한 번, 엑셀이 허용하는 길이로 칸마다 다르게 적는다.
+    letters = [chr(65 + n) for n in range(26)] + ["A" + chr(65 + n) for n in range(14)]
+    grid = "".join(f'<c r="{letter}{n + 1}" s="{n * 40 + at}"><v>1</v></c>' for n in range(400) for at, letter in enumerate(letters))
+    for count, code in ((1, "[" * 200_000), (16_000, "[h" * 127)):
+        styles = ("<numFmts>" + "".join(f'<numFmt numFmtId="{200 + n}" formatCode="{code}"/>' for n in range(count)) + "</numFmts><cellXfs>"
+                  + "".join(f'<xf numFmtId="{200 + n % count}"/>' for n in range(16_000)) + "</cellXfs>")
+        content = xlsx(grid, styles=styles)
+        began = process_time()
+        assert len(book(content)["sheets"][0]["rows"]) == 400
+        assert process_time() - began < 2
     whole = xlsx('<c r="A1"><v>1</v></c>')
     for content in (b"PK\3\4", whole[:len(whole) // 2], b"<html>", xlsx(**{sheet: "<worksheet>"}), xlsx(**{sheet: None}),
                     xlsx(**{"xl/workbook.xml": None}), xlsx('<c r="A0"><v>1</v></c>'), xlsx("<c><v>가</v></c>"),
