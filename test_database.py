@@ -100,7 +100,8 @@ def test_existing_quotes_get_numbers(empty_database, migrate):
             ("OLD-1", 4, None, None)
         ]
         assert db.execute("SELECT array_none, array_cols FROM quote_item").fetchall() == [(False, None)]
-        assert db.execute("SELECT kit_id, specs FROM estimate_item").fetchall() == [(1, None)]
+        assert db.execute("SELECT kit_id, quantity FROM estimate_item").fetchall() == [(1, 10)]
+        assert db.execute("SELECT sheet FROM estimate").fetchall() == [(None,)]
 
 
 def test_existing_estimates_get_numbers(empty_database, migrate):

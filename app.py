@@ -10,17 +10,15 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+import sheet
 from database import check_database, connect
+from sheet import Invalid
 
 root = Path(__file__).resolve().parent
 
 
 class Conflict(Exception):
     """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
-
-
-class Invalid(ValueError):
-    """입력값이 잘못된 이유를 화면에 그대로 보여 준다."""
 
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
@@ -366,9 +364,10 @@ def create_estimate(db, data):
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
+    # 업체명과 담당자는 요청의 고객사와 보낸 사람으로 채워 두고 견적서에서 고친다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
-            SELECT p.id,p.code,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
+            SELECT p.id,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
                    i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
                    CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
                    CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height
@@ -377,13 +376,36 @@ def create_estimate(db, data):
         """, (qid,)).fetchall()
     if not items:
         raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
+    company, person, today = db.execute("""
+        SELECT c.name,coalesce(m.sender,''),to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')
+        FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
+    """, (qid,)).fetchone()
+    document = {"head": {"date": today, "company": company, "person": person, "contact": "",
+                         "valid_days": "3", "valid_off": False, "notice": ""},
+                "rows": sheet.product_rows(items)}
     eid = insert_estimate(db, qid)
-    for item in items:
-        pid, code, name, qty = (item.pop(key) for key in ("id", "code", "name", "quantity"))
-        db.execute("""INSERT INTO estimate_item(estimate_id,quantity,code,name,parts,specs)
-                      VALUES(%s,%s,%s,%s,%s,%s)""",
-                   (eid, qty, code, name, Jsonb([{"product": pid, "quantity": 1}]), Jsonb(item)))
+    db.execute("UPDATE estimate SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
     return eid
+
+
+def save_sheet(db, data):
+    eid, version = data["estimate"], data["version"]
+    if type(eid) is not int or type(version) is not int:
+        raise ValueError
+    document = {"head": sheet.read_head(data["head"]), "rows": sheet.read_rows(data["rows"])}
+    with db.transaction():
+        owner = db.execute("""
+            UPDATE estimate e SET version=version+1,sheet=%s FROM quote q
+            WHERE e.id=%s AND e.version=%s AND e.sheet IS NOT NULL AND q.id=e.quote_id RETURNING q.customer_id
+        """, (Jsonb(document), eid, version)).fetchone()
+        if not owner:
+            raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다.")
+        # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
+        products = {row["product"] for row in document["rows"] if "product" in row}
+        found = db.execute("SELECT id FROM product WHERE id=ANY(%s) AND customer_id=%s FOR SHARE",
+                           (list(products), owner[0])).fetchall()
+        if len(found) != len(products):
+            raise ValueError
 
 
 def save_prices(db, data):
@@ -395,7 +417,7 @@ def save_prices(db, data):
         owner = db.execute("""
             UPDATE estimate e SET version = version + 1
             FROM quote q
-            WHERE e.id=%s AND e.version=%s AND q.id=e.quote_id
+            WHERE e.id=%s AND e.version=%s AND e.sheet IS NULL AND q.id=e.quote_id
             RETURNING q.customer_id
         """, (eid, version)).fetchone()
         if not owner:
@@ -413,16 +435,7 @@ def line_values(line):
 
 
 def save_lines(db, eid, customer_id, lines):
-    rows = db.execute("SELECT id,kit_id FROM estimate_item WHERE estimate_id=%s", (eid,)).fetchall()
-    if all(kid is None for _, kid in rows):
-        # 제품 견적서는 줄을 더하거나 빼지 않고 수량과 단가만 고친다.
-        ids = [line["id"] for line in lines]
-        if any(type(iid) is not int for iid in ids) or sorted(ids) != sorted(iid for iid, _ in rows):
-            raise ValueError
-        for line in lines:
-            db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (*line_values(line), line["id"]))
-        return
-    existing = {kid: iid for iid, kid in rows}
+    existing = dict(db.execute("SELECT kit_id,id FROM estimate_item WHERE estimate_id=%s", (eid,)))
     used = set()
     for line in lines:
         kid = line["kit_id"]
@@ -446,11 +459,14 @@ def save_lines(db, eid, customer_id, lines):
 def shortages(db, eid):
     needed = dict(db.execute("""SELECT i.product_id,i.quantity FROM quote_item i
                                 JOIN estimate e ON i.quote_id=e.quote_id WHERE e.id=%s""", (eid,)))
-    for qty, raw in db.execute("SELECT quantity,parts FROM estimate_item WHERE estimate_id=%s", (eid,)):
-        for part in raw:
-            pid = part["product"]
-            if pid in needed:
-                needed[pid] -= qty*part["quantity"]
+    supplied = [(part["product"], qty * part["quantity"]) for qty, raw in db.execute(
+        "SELECT quantity,parts FROM estimate_item WHERE estimate_id=%s", (eid,)) for part in raw]
+    document = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
+    if document:
+        supplied = sheet.supplied(document["rows"]).items()
+    for pid, qty in supplied:
+        if pid in needed:
+            needed[pid] -= qty
     return {str(pid): n for pid,n in needed.items() if n>0}
 
 
@@ -461,11 +477,25 @@ def register_order(db, data):
         raise ValueError
     with db.transaction():
         # 견적서와 요청을 잠근 뒤 확인한 수량·가격·부족분을 같은 트랜잭션에서 복사한다.
-        if not db.execute("""
-            SELECT e.id FROM estimate e JOIN quote q ON q.id=e.quote_id
+        estimate = db.execute("""
+            SELECT e.version,e.sheet FROM estimate e JOIN quote q ON q.id=e.quote_id
             WHERE e.id=%s FOR UPDATE OF e FOR SHARE OF q
-        """, (eid,)).fetchone():
+        """, (eid,)).fetchone()
+        if not estimate:
             raise ValueError
+        version, document = estimate
+        if document:
+            if data["version"] != version:
+                raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
+            if not document["rows"]:
+                raise Invalid("견적서에 품목을 입력해 주세요.")
+            missing = sheet.missing(document["rows"])
+            if missing:
+                raise Invalid("빠진 값을 입력해 주세요: " + ", ".join(missing))
+            if shortages(db, eid) != data.get("shortages", {}):
+                raise ValueError
+            return db.execute("INSERT INTO sales_order(estimate_id,due_date,sheet) VALUES(%s,%s,%s) RETURNING id",
+                              (eid, due_date, Jsonb(document))).fetchone()[0]
         lines = db.execute("""
             SELECT id, quantity, price FROM estimate_item WHERE estimate_id=%s FOR UPDATE
         """, (eid,)).fetchall()
@@ -479,8 +509,8 @@ def register_order(db, data):
             INSERT INTO sales_order(estimate_id,due_date) VALUES(%s,%s) RETURNING id
         """, (eid, due_date)).fetchone()[0]
         db.execute("""
-            INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,specs,quantity,price)
-            SELECT %s,kit_id,code,name,composition,specs,quantity,price FROM estimate_item
+            INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
+            SELECT %s,kit_id,code,name,composition,quantity,price FROM estimate_item
             WHERE estimate_id=%s ORDER BY id
         """, (oid, eid))
         return oid
@@ -499,7 +529,9 @@ RECORDS = {
         ("kits", "SELECT kit_id FROM kit_product WHERE product_id=%s"),
         ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=%s"),
         ("estimates", """SELECT DISTINCT estimate_id FROM estimate_item
-                         WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))""")]),
+                         WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
+        ("estimates", """SELECT id FROM estimate
+                         WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %s::bigint))""")]),
     "kits": ("kit", ("kit_product", "kit_id"), [
         ("estimates", "SELECT estimate_id FROM estimate_item WHERE kit_id=%s"),
         ("orders", "SELECT order_id FROM sales_order_item WHERE kit_id=%s")]),
@@ -522,6 +554,9 @@ def deletion_info(db, kind, rid, *, lock=False):
     if child:
         child_table, key = child
         count = db.execute(f"SELECT count(*) FROM {child_table} WHERE {key}=%s", (rid,)).fetchone()[0]
+    if kind in ("estimates", "orders"):
+        count += db.execute(f"SELECT coalesce(jsonb_array_length(sheet->'rows'),0) FROM {table} WHERE id=%s",
+                            (rid,)).fetchone()[0]
     return {"links": links, "count": count}
 
 
@@ -605,7 +640,7 @@ class App(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -625,6 +660,8 @@ class App(BaseHTTPRequestHandler):
                     created = register_order(db, data)
                 elif self.path == "/estimates":
                     created = create_estimate(db, data)
+                elif self.path == "/estimate-sheet":
+                    save_sheet(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
                 elif self.path == "/quote-items":
@@ -693,9 +730,10 @@ class App(BaseHTTPRequestHandler):
                 """).fetchall()
             body = json.dumps(rows, default=json_date).encode()
             mime = "application/json"
-        elif self.path == "/":
-            body = (root / "index.html").read_bytes()
-            mime = "text/html"
+        elif self.path in ("/", "/sheet.js"):
+            name = self.path[1:] or "index.html"
+            body = (root / name).read_bytes()
+            mime = "text/javascript" if name.endswith(".js") else "text/html"
         else:
             return self.send_error(404)
         self.send_response(200)

@@ -3,6 +3,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY migrations migrations
-COPY alembic.ini database.py app.py demo.py samples.py index.html ./
+COPY alembic.ini database.py app.py sheet.py demo.py samples.py index.html sheet.js ./
 USER nobody
 CMD ["python", "app.py"]

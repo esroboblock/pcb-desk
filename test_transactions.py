@@ -174,8 +174,8 @@ def test_concurrent_estimate_numbers(db, quote, web):
     assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (1, 2, 3)]
     # 실패한 생성은 번호를 쓰지 않고 삭제한 번호는 다시 쓰지 않는다.
     last = db.execute("SELECT id FROM estimate WHERE number=%s", (f"E-{day}0003",)).fetchone()[0]
-    db.execute("DELETE FROM estimate_item WHERE estimate_id=%s", (last,))
-    assert app.delete_record(db, "estimates", last, 0)[0] == 200
+    count = app.deletion_info(db, "estimates", last)["count"]
+    assert app.delete_record(db, "estimates", last, count)[0] == 200
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
     assert post(web + "/estimates", {"quote": app.create_quote(db, 3, 1)}) == 400
     assert post(web + "/estimates", {"quote": quote}) == 201

@@ -112,27 +112,18 @@ def test_combo_after_removing_items(db, items):
 def test_combo_estimate(db, items):
     cid = combine(db, items, 1, 3)
     app.save_combo(db, {"quote": items, "action": "size", "combo": cid, "kit_width": 180, "kit_height": 40})
-    eid = app.create_estimate(db, {"quote": items})
-    copied = "SELECT name,quantity,specs FROM estimate_item ORDER BY id"
-    lines = db.execute(copied).fetchall()
-    # 조합한 줄은 붙어 있고 조합의 KIT 크기를 쓴다.
-    assert [(name, qty, s["combo"], s["kit_width"], s["kit_height"]) for name, qty, s in lines] == [
-        ("제어 보드", 200, cid, 180, 40),
-        ("통신 보드", 100, cid, 180, 40),
-        ("전원 보드", 10, None, 90, 70),
-        ("센서 보드", 5, None, None, None),
+    app.create_estimate(db, {"quote": items})
+    document = "SELECT sheet->'rows' FROM estimate"
+    rows = db.execute(document).fetchone()[0]
+    # 조합한 줄은 붙어 있고 KIT SIZE와 KIT는 첫 줄의 병합한 칸 하나에 들어간다.
+    keys = ("model", "array", "pcs_size", "kit_size", "pcs", "kit")
+    assert [tuple(row["cells"].get(key, "") for key in keys) for row in rows] == [
+        ("제어 보드", "2종조합", "60*40", "180*40", "200", "100"),
+        ("통신 보드", "", "60*40", "", "100", ""),
+        ("전원 보드", "무", "", "90*70", "", "10"),
+        ("센서 보드", "", "60*40", "", "5", ""),
     ]
+    assert [(row.get("combo"), row.get("own")) for row in rows] == [(cid, "2*1"), (cid, "1*1"), (None, None), (None, None)]
+    assert rows[1]["merged"] == ["array", "kit_size", "kit"]
     app.save_combo(db, {"quote": items, "action": "release", "combo": cid})
-    assert db.execute(copied).fetchall() == lines
-    db.execute("UPDATE estimate_item SET price=100")
-    rows = db.execute("SELECT id,quantity FROM estimate_item").fetchall()
-    app.register_order(
-        db,
-        {
-            "estimate": eid,
-            "due_date": "2027-05-20",
-            "prices": {str(i): 100 for i, _ in rows},
-            "quantities": {str(i): qty for i, qty in rows},
-        },
-    )
-    assert db.execute(copied.replace("estimate_item", "sales_order_item")).fetchall() == lines
+    assert db.execute(document).fetchone()[0] == rows

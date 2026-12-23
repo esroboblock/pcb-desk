@@ -52,7 +52,6 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 .sum{text-align:right;font-size:20px;color:#2357cb;font-weight:bold;padding:22px 10px}
 @media(max-width:950px){nav small{display:none}nav{gap:14px}nav strong{margin:0}}
 @media(max-width:640px){nav{gap:0;font-size:12px}}
-#due{padding:10px;border:1px solid #bbc9db;border-radius:8px;font:inherit}
 .orderLines :is(td,th):nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
 button:disabled{background:#8897b3;cursor:default}
 @media(max-width:1050px){nav small{display:none}}
@@ -130,8 +129,10 @@ input[type=number]{appearance:textfield}
 .sheet{min-width:0;border:1px solid #cfd8e4;padding:26px 20px;background:white}
 .sheet h3{margin:0 0 18px;text-align:center;font:700 30px "Malgun Gothic",serif;letter-spacing:14px;text-indent:14px}
 .sheet p{margin:0 0 12px}
-.sheetHead{display:flex;justify-content:space-between;align-items:end;margin-bottom:14px}.sheetHead>div{flex:0 0 34%;min-width:0}.sheetHead>div+div{flex-basis:50%}
+.sheetHead{display:flex;gap:18px;align-items:end;margin-bottom:14px}.sheetHead>div{flex:0 0 32%;min-width:0}.sheetHead>:last-child{flex-basis:42%}
+.sheetNotice{flex:1;min-width:0;align-self:center;text-align:center;white-space:pre-line;overflow-wrap:anywhere;color:#d0202e;font-size:20px;font-weight:bold;line-height:1.45}
 .sheet table{white-space:normal;font-size:13px}
+.sheetHead input{width:100%;margin:-4px -6px;padding:4px 6px;border:1px solid #d5deea;border-radius:4px;font:inherit}
 :is(.sheetHead,.sheetTotal,.sheetTerms) :is(td,th){padding:7px 9px;border:1px solid #bfcad8;color:inherit}
 :is(.sheetHead,.sheetTotal,.sheetTerms) th{width:1%;white-space:nowrap;background:#f3f6fa}
 .sheetHead .party{white-space:normal;width:34px;text-align:center;line-height:1.5;word-break:break-all}
@@ -143,12 +144,37 @@ input[type=number]{appearance:textfield}
 .sheetItems{font-size:12px}
 .sheetItems :is(td,th){height:34px;padding:4px 5px;border:1px solid #bfcad8;text-align:center}
 .sheetItems th{background:#f3f6fa;font-size:11px;color:inherit}
-.sheetItems .model{min-width:110px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.sheetItems td{white-space:pre-line;overflow-wrap:anywhere}
+.sheetItems .words{min-width:110px;text-align:left}.sheetItems [data-key=note]{min-width:80px}
 .sheetItems .count{text-align:right;font-variant-numeric:tabular-nums}
-.sheetItems input{width:74px;padding:5px;border:1px solid #bbc9db;border-radius:5px;font:inherit;text-align:right}
+#app:has(#sheetForm){width:min(1440px,96%)}.detail:has(#sheetForm){overflow:visible}
+.gridTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 0;background:white}
+.gridTools>div{display:flex;flex-wrap:wrap;gap:4px}
+.gridTools :is(button,select){flex:none;width:auto;padding:7px 10px;border:1px solid #ced8e6;border-radius:6px;background:white;color:#364863;font-size:13px;font-weight:400}
+.gridTools button:hover,.gridTools [aria-pressed=true]{background:#e4edff}.gridTools button:disabled{color:#a9b4c5;background:white}
+.gridStatus{flex:1 0 100%;min-height:18px;color:#526585}.grid td{scroll-margin:120px 0 12px}.gridStatus.bad{color:#aa2935}
+.gridArea{position:relative;min-width:1160px;cursor:cell;user-select:none}
+.grid .gutter{width:30px;background:#e9eef6;color:#697990;font-weight:400}.grid .gutter.memo{box-shadow:inset 3px 0 #e0a100}
+.grid .lit{background:#d3e2ff;color:#1b4fc0}.grid tr:hover{background:none}
+.grid .no{background:#fafbfd}.grid .locked{background:#f1f3f7}.grid .wrong{background:#fde7e9}
+.grid .manual{background:linear-gradient(#5b8def,#5b8def) 100% 0/6px 6px no-repeat}.grid .manual.wrong{background-color:#fde7e9}
+.gridRange{position:absolute;border:2px solid #265ddb;background:#265ddb14;pointer-events:none}
+.gridArea textarea{position:absolute;margin:0;padding:5px;border:2px solid #265ddb;font:12px "Malgun Gothic",sans-serif;resize:none;overflow:hidden;background:white;opacity:0;pointer-events:none}
+.gridArea textarea.on{opacity:1;pointer-events:auto;min-width:90px;cursor:text}
+.sheetOptions{display:flex;flex-wrap:wrap;gap:20px;background:#f4f7fc;padding:18px;border-radius:12px;font-size:14px}
+.sheetOptions>*{flex:1 1 300px;display:grid;gap:8px;align-content:start}.sheetOptions label{display:grid;gap:8px}
+.sheetOptions :is(textarea,input:not([type=checkbox])){border:1px solid #ced8e6;border-radius:8px;padding:10px;font:inherit}
+.sheetOptions .validDays{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.validDays>input{width:64px;text-align:right}
+.validDays label{display:flex;margin-left:10px}
+:is(#memoDialog,#orderDialog){width:min(440px,92%);padding:26px;border:0;border-radius:16px;color:inherit}
+:is(#memoDialog,#orderDialog)::backdrop{background:#14203969}
+:is(#memoDialog,#orderDialog) form{display:grid;gap:18px}:is(#memoDialog,#orderDialog) label{display:grid;gap:8px;font-size:14px}
+:is(#memoDialog,#orderDialog) :is(textarea,input){border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit}
+#orderDialog small{color:#aa2935}#orderDialog small:empty{display:none}
 .sheetTerms{margin-top:14px}
 #sheetForm{min-width:0;display:grid;gap:14px}
-@media(max-width:640px){:is(.sheetTotal,.sheetTerms) :is(td,th){padding:6px 4px;font-size:12px}.sheetHead{display:block}.sheetHead>div+div{margin-top:14px}.sheet{padding:18px 10px}}
+@media(max-width:780px){.gridTools{position:static}.grid td{scroll-margin:0}}
+@media(max-width:640px){:is(.sheetTotal,.sheetTerms) :is(td,th){padding:6px 4px;font-size:12px}.sheetHead{display:block}.sheetHead>*+*{display:block;margin-top:14px}.sheet{padding:18px 10px}}
 #products .pick input{flex:none;width:18px;height:18px;margin:0;vertical-align:middle}
 #products .comboCell{background:#f4f7fc;border-left:3px solid #7ea2ee;border-right:1px solid #dfe6ef}
 #products td.comboCell~.comboCell{border-left:1px solid #dfe6ef}
@@ -156,7 +182,7 @@ input[type=number]{appearance:textfield}
 .itemTable .release{padding:6px 9px;background:white;border:1px solid #ced8e6;color:#526585;font-size:13px}
 #products .comboCell input[type=number]{flex:0 0 74px;width:74px}
 .tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
-.sheetItems .model small{font-size:11px;margin-top:2px}
+.sheetItems .words small{font-size:11px;margin-top:2px}
 .done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}
 .state{background:none;padding:0;display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .more{width:auto;padding:2px 9px;background:none;color:#526585;font-size:16px;line-height:1.3;border-radius:6px}
@@ -167,13 +193,20 @@ input[type=number]{appearance:textfield}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
+<dialog id="memoDialog" aria-labelledby="memoHeading"></dialog>
+<dialog id="orderDialog" aria-labelledby="orderHeading"><form><h2 id="orderHeading">수주 등록</h2>
+  <label>납기<input type="date" name="due_date" required max="9999-12-31"></label><small role="status"></small>
+  <div class="productActions"><button type="button">취소</button><button>등록</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"><button type="button" role="menuitem"></button></div>
+<script src="./sheet.js"></script>
 <script>
 if(location.pathname!=='/'){
   document.querySelector('nav small').remove()
   document.querySelector('nav strong').insertAdjacentHTML('beforeend',' <em>신규 버전</em>')
   document.title='QuoteDesk · 신규 버전'
 }
+// 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다.
+let shownHash='',unsaved=()=>false
 let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
@@ -536,6 +569,10 @@ async function changeState(qid,canceled){
 }
 const greeting=r=>'안녕하세요. '+r.company+' '+r.sender+'입니다.'
 async function load(){
+  await refresh()
+  render()
+}
+async function refresh(){
   const [mails,catalog]=await Promise.all(['./data','./products'].map(async url=>(await fetch(url)).json()))
   rows=mails
   products=catalog.products
@@ -549,7 +586,6 @@ async function load(){
     return {...o,estimate,request:rows.find(r=>r.qid===estimate.quote_id),
       lines:catalog.order_items.filter(i=>i.order_id===o.id)}
   })
-  render()
 }
 function quoteTable(list,control=stateBadge){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>등록 일시</th><th>상태</th></tr>
@@ -823,27 +859,28 @@ async function issueEstimate(qid,button){
   finally{button.disabled=false}
 }
 const orderNo=o=>'SO-'+String(o.id).padStart(4,'0')
-const orderTotal=o=>won(o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+const orderTotal=o=>won(o.sheet?sheetSums(o.sheet.rows).total:o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+// 제품 견적서와 수주는 표(sheet)를, 이전에 만든 키트 견적서와 수주는 품목(lines)을 갖는다.
+const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
 function orderPanel(e){
   const order=orders.find(o=>o.estimate_id===e.id)
-  if(order)return `<footer><b>수주 등록 완료</b>납기　${order.due_date}
-    <a href="#orders/${order.id}">${orderNo(order)} 수주 보기 →</a></footer>`
-  return `<form id="registerOrder"><footer>
-    <label for="due"><b>납기</b></label><input type="date" id="due" required max="9999-12-31">
-    <small role="status"></small><button>수주 등록</button>
-  </footer></form>`
+  if(order)return `<footer><b>수주 등록 완료</b><a href="#orders/${order.id}">${orderNo(order)} 수주 보기 →</a></footer>`
+  return `<footer id="registerOrder"><small role="status"></small><button type="button">수주 등록</button></footer>`
 }
-// 제품별 요청 수량에서 견적 품목의 수량을 뺀 부족분이다. 다른 제품의 초과분으로 채우지 않는다.
-function shortagesOf(e,lines){
-  const found=[]
+// 제품별 요청 수량에서 견적한 수량을 뺀 부족분이다. 다른 제품의 초과분으로 채우지 않는다.
+function shortagesOf(e,supplied){
+  const found={}
   for(const r of quoteItems.filter(r=>r.quote_id===e.quote_id)){
-    let need=BigInt(r.quantity)
-    for(const line of lines)for(const p of line.parts){
-      if(p.product===r.product_id)need-=BigInt(p.quantity)*BigInt(line.quantity)
-    }
-    if(need>0n)found.push([r.product_id,need])
+    const need=BigInt(r.quantity)-(supplied.get(r.product_id)??0n)
+    if(need>0n)found[r.product_id]=Number(need)
   }
   return found
+}
+const shortageText=short=>Object.entries(short).map(([id,need])=>`${safe(getProduct(id).name)} ${need.toLocaleString('ko-KR')}개`).join(', ')
+function kitSupply(lines){
+  const counts=new Map()
+  for(const line of lines)for(const p of line.parts)counts.set(p.product,(counts.get(p.product)??0n)+BigInt(p.quantity)*BigInt(line.quantity))
+  return counts
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')
@@ -857,47 +894,47 @@ async function submitPrices(form,e,lines){
     }
     if(!result.ok)throw Error()
     await load()
-    const notice=app.querySelector('#pricing [role=status],#sheetForm [role=status]')
+    const notice=app.querySelector('#pricing [role=status]')
     if(notice)notice.textContent='저장했습니다.'
   }catch{status.textContent='저장하지 못했습니다. 견적 품목과 수량을 확인해 주세요.'}
   finally{controls.forEach(c=>c.disabled=false)}
 }
-function bindOrder(e,isDirty){
-  const form=document.querySelector('#registerOrder')
-  if(!form)return
-  const status=form.querySelector('small')
-  const button=form.querySelector('button')
-  function checkPrices(){
-    const dirty=isDirty()
-    status.textContent=dirty?'변경된 견적서를 먼저 저장해 주세요.':
-      e.lines.some(i=>i.price===null)?'모든 단가를 입력하고 저장해 주세요.':''
-    button.disabled=!!status.textContent
+// blocked는 수주를 등록할 수 없는 까닭을, payload는 확인한 견적 내용을 돌려준다. 납기는 창에서 적는다.
+function bindOrder(blocked,payload){
+  const panel=app.querySelector('#registerOrder')
+  if(!panel)return
+  const button=panel.querySelector('button')
+  function check(){
+    const message=blocked()
+    panel.querySelector('small').textContent=message
+    button.disabled=!!message
   }
-  checkPrices()
-
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    button.disabled=true
-    const prices=Object.fromEntries(e.lines.map(i=>[i.id,i.price]))
-    const quantities=Object.fromEntries(e.lines.map(i=>[i.id,i.quantity]))
-    const shortages=Object.fromEntries(shortagesOf(e,e.lines).map(([id,need])=>[id,Number(need)]))
-    if(Object.keys(shortages).length&&!confirm('요청 수량보다 부족한 제품이 있습니다. 이 수량으로 수주를 등록할까요?')){
-      button.disabled=false
-      return
+  button.onclick=()=>{
+    const form=orderDialog.querySelector('form'),status=form.querySelector('small'),[cancel,submit]=form.querySelectorAll('button')
+    form.reset()
+    status.textContent=''
+    cancel.onclick=()=>orderDialog.close()
+    form.onsubmit=async event=>{
+      event.preventDefault()
+      const data={...payload(),due_date:form.elements.due_date.value}
+      if(Object.keys(data.shortages).length&&!confirm('요청 수량보다 부족한 제품이 있습니다. 이 수량으로 수주를 등록할까요?'))return
+      submit.disabled=true
+      try{
+        const result=await fetch('./orders',{method:'POST',body:JSON.stringify(data)})
+        if(!result.ok){
+          status.textContent=await reason(result,'새로고침 후 견적서의 수량과 단가를 확인해 주세요.')
+          return
+        }
+        orderDialog.close()
+        await load()
+        location.hash=new URL(result.headers.get('Location'),location.href).hash
+      }catch{status.textContent='새로고침 후 수주 등록 여부를 확인해 주세요.'}
+      finally{submit.disabled=false}
     }
-    const due_date=form.querySelector('input').value
-    try{
-      const result=await fetch('./orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices,quantities,shortages})})
-      if(result.status===409){await load();return}
-      if(!result.ok)throw Error()
-      await load()
-      location.hash=new URL(result.headers.get('Location'),location.href).hash
-    }catch{
-      status.textContent='새로고침 후 수주 등록 여부와 수량, 단가를 확인해 주세요.'
-      button.disabled=false
-    }
+    orderDialog.showModal()
   }
-  return checkPrices
+  check()
+  return check
 }
 function renderOrders(id){
   if(!id){
@@ -906,7 +943,7 @@ function renderOrders(id){
       ${orders.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
         <td>${customerLink(o.request.customer_id,o.request.customer)}</td>
         <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a></td>
-        <td><b>${o.due_date}</b></td><td>${o.lines.length}종</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table>
+        <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table>
       ${orders.length?'':'<center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center>'}</section>`
     return
   }
@@ -919,7 +956,7 @@ function renderOrders(id){
     <footer><b>납기　${o.due_date}</b>
       <a href="#estimates/${o.estimate_id}">견적서 ${estimateNo(o.estimate)} ↗</a>
       <a href="#quotes/${m.qid}">견적요청 ${number(m)} ↗</a><small>등록　${o.created}</small></footer>
-    ${o.lines[0].specs?`<div class="sheetScroll">${sheetTable(o.lines)}</div>`:`<div class="itemTable"><table class="orderLines">
+    ${o.sheet?`<div class="sheetScroll">${sheetTable(o.sheet.rows)}</div>`:`<div class="itemTable"><table class="orderLines">
       <tr><th>키트 번호</th><th>키트명 · 구성</th><th>키트 수량</th><th>키트당 단가</th><th>금액</th></tr>
       ${o.lines.map(i=>`<tr><td><a href="#kits/${i.kit_id}">${safe(i.code)}</a></td>
         <td>${safe(i.name)}<small>${safe(i.composition)}</small></td><td>${i.quantity.toLocaleString('ko-KR')}</td>
@@ -927,142 +964,90 @@ function renderOrders(id){
     </table></div>`}
     <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
 }
-// 공개 저장소이므로 공급자는 가상 값만 쓴다. 한 줄에 두 쌍까지 놓는다.
-const supplier=[[['사업자번호','합성 자료']],[['상호','가상 PCB 공급소'],['대표','합성 자료']],[['주소','합성 자료']],
-  [['업태','합성 자료'],['종목','합성 자료']],[['담당자','합성 자료'],['연락처','합성 자료']]]
-function koreanAmount(value){
-  const digits=['','일','이','삼','사','오','육','칠','팔','구'],places=['','십','백','천']
-  const units=['','만','억','조','경','해','자','양','구']
-  let text=''
-  for(let unit=0;value;unit++,value/=10000n){
-    let part=''
-    String(value%10000n).split('').reverse().forEach((d,i)=>{if(d!=='0')part=digits[d]+places[i]+part})
-    if(part)text=part+units[unit]+text
-  }
-  return text||'영'
-}
-// 조합한 줄을 한 묶음으로 모은다. 조합하지 않은 줄은 한 줄이 한 묶음이다.
-function sheetGroups(lines){
-  const groups=[]
-  for(const line of lines){
-    const last=groups.at(-1)
-    if(line.specs.combo&&line.specs.combo===last?.[0].specs.combo)last.push(line)
-    else groups.push([line])
-  }
-  return groups
-}
-// KIT 하나에 들어가는 개수다. ARRAY가 미입력이면 알 수 없다.
-const perKit=s=>s.array_none?1n:s.array_cols?BigInt(s.array_cols)*BigInt(s.array_rows):null
-// 묶음이 함께 쓰는 칸이다. ARRAY가 없는 단품만 KIT로 세고 나머지는 PCS로 센다.
-function sheetKit(group){
-  const s=group[0].specs
-  const single=!s.combo&&s.array_none
-  const needs=group.map(({specs,quantity})=>{
-    const per=perKit(specs)
-    return per&&quantity?(BigInt(quantity)+per-1n)/per:null
-  })
-  return {
-    unit:single?'KIT':'PCS',
-    array:s.combo?`${group.length}종조합`:single?'무':s.array_cols?`${s.array_cols}*${s.array_rows}`:'',
-    size:s.kit_width?`${s.kit_width}*${s.kit_height}`:single?pcsSize(s):'',
-    count:needs.includes(null)?null:needs.reduce((a,b)=>a>b?a:b),
-  }
-}
-const pcsSize=s=>s.width?`${s.width}*${s.height}`:''
-function sheetTable(lines,{editable=false,rows=0}={}){
-  const count=n=>n?n.toLocaleString('ko-KR'):''
-  const groups=sheetGroups(lines).flatMap((group,index)=>group.map((line,row)=>({group,index,row})))
-  const ounce=v=>v?safe(v)+'oz':''
-  const sides=(top,bottom)=>safe(top&&bottom&&top!==bottom?top+'/'+bottom:top||bottom||'')
-  const thickness=v=>v===null?'':Number.isInteger(v)?v.toFixed(1):v
-  const blank=Array.from({length:Math.max(0,rows-lines.length)},()=>`<tr>${'<td></td>'.repeat(19)}</tr>`).join('')
-  return `<table class="sheetItems"><thead>
-    <tr><th rowspan="2">No</th><th rowspan="2">모델명</th><th rowspan="2">구분</th><th rowspan="2">재질</th><th rowspan="2">층수</th>
-      <th rowspan="2">두께</th><th colspan="2">동박</th><th rowspan="2">PSR</th><th rowspan="2">SILK</th><th rowspan="2">표면</th>
-      <th rowspan="2">ARRAY</th><th rowspan="2">PCS SIZE</th><th rowspan="2">KIT SIZE</th><th colspan="2">수량</th>
-      <th rowspan="2">단가</th><th rowspan="2">공급가액</th><th rowspan="2">특이사항</th></tr>
-    <tr><th>내층</th><th>외층</th><th>PCS</th><th>KIT</th></tr></thead>
-    <tbody>${lines.map((line,index)=>{
-      const s=line.specs
-      const {group,index:no,row}=groups[index]
-      const c=sheetKit(group)
-      const merged=(content,style='')=>row?'':`<td class="${style}" ${group.length>1?`rowspan="${group.length}"`:''}>${content}</td>`
-      const quantity=editable?`<input name="quantity" aria-label="${index+1}행 ${c.unit} 수량" type="number" min="1" max="9007199254740991" required value="${line.quantity}">`:count(line.quantity)
-      const price=editable?`<input name="price" aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="입력" value="${line.price??''}">`:line.price.toLocaleString('ko-KR')
-      return `<tr data-line="${index}"><td>${row?'':no+1}</td>
-        <td class="model">${safe(line.name)}${s.combo&&perKit(s)?`<small>(KIT당 ${count(perKit(s))} PCS)</small>`:''}</td><td></td><td>${safe(s.material||'')}</td><td>${s.layers??''}</td>
-        <td>${thickness(s.thickness)}</td><td>${ounce(s.cu_inner)}</td><td>${ounce(s.cu_outer)}</td>
-        <td>${sides(s.psr_top,s.psr_bottom)}</td><td>${sides(s.silk_top,s.silk_bottom)}</td><td>${safe(s.finish||'')}</td>
-        ${merged(c.array)}<td>${c.unit==='PCS'?pcsSize(s):''}</td>${merged(c.size)}
-        <td class="count">${c.unit==='PCS'?quantity:''}</td>${merged(c.unit==='KIT'?quantity:count(c.count),'count kit')}
-        <td class="count">${price}</td><td class="count amount">${line.price===null?'':amount(line,line.price).toLocaleString('ko-KR')}</td><td></td></tr>`
-    }).join('')}${blank}</tbody></table>`
-}
 function renderSheet(e,m){
-  const party=(title,rows)=>`<table>${rows.map((pairs,index)=>`<tr>${index?'':`<th class="party" rowspan="${rows.length}">${title}</th>`}
-    ${pairs.map(([name,value])=>`<th>${name}</th><td ${pairs.length===1?'colspan="3"':''}>${value}</td>`).join('')}</tr>`).join('')}</table>`
   app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
     <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
     <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
     <form id="sheetForm">
-      <div class="sheet"><h3>見積書</h3>
-        <div class="sheetHead">
-          <div><p>작성일자　${e.created.slice(0,10)}</p>${party('수신',[[['업체명',safe(m.customer)]],[['담당자',safe(m.sender)]],[['연락처','']]])}</div>
-          <div>${party('공급자',supplier)}</div>
-        </div>
-        <p>아래와 같이 견적합니다.</p>
-        <table class="sheetTotal"><tr><th>공급가의 합계(부가세별도)</th><td></td><th>원정</th><td></td></tr></table>
-        <div class="sheetScroll">${sheetTable(e.lines,{editable:true,rows:10})}</div>
-        <table class="sheetTerms"><tr><th>결재조건</th><td>익월말 현금결재</td><th>유효기간</th><td>작성일로부터 3일</td><td>귀사 지정장소</td></tr></table>
-      </div>
+      <div class="gridTools"></div>
+      ${sheetFrame('<div class="sheetScroll"></div>',true)}
       <div id="sheetNotes" aria-live="polite"></div>
-      <footer><small role="status"></small><button type="submit">견적서 저장</button></footer>
+      <div class="sheetOptions">
+        <label>안내 문구<textarea name="notice" rows="3" maxlength="200" placeholder="견적서 위쪽 가운데에 빨간 글씨로 들어갑니다."></textarea></label>
+        <div><label>작성일<input type="date" name="date" max="9999-12-31"></label>
+          <label for="validDays">유효기간</label><div class="validDays">작성일로부터 <input id="validDays" name="valid_days" inputmode="numeric" pattern="[0-9]*" maxlength="4"> 일
+            <label><input type="checkbox" name="valid_off"> 작성하지 않음</label></div></div>
+      </div>
+      <footer><small role="status"></small><button type="submit">저장</button></footer>
     </form>${orderPanel(e)}</section>`
-  const form=document.querySelector('#sheetForm')
-  const lines=e.lines.map(i=>({...i}))
-  let dirty=false
-  const updateOrder=bindOrder(e,()=>dirty)
-  function calculate(){
-    let total=0n,missing=0
-    lines.forEach((line,index)=>{
-      const row=form.querySelector(`[data-line="${index}"]`)
-      const {value:qty}=row.querySelector('[name=quantity]'),price=row.querySelector('[name=price]')
-      line.quantity=Number.isSafeInteger(Number(qty))&&Number(qty)>0?Number(qty):0
-      const validPrice=/^[0-9]+$/.test(price.value)&&Number.isSafeInteger(Number(price.value))
-      price.setCustomValidity(price.value&&!validPrice?'0 이상의 정수 단가를 입력해 주세요.':'')
-      line.price=validPrice?Number(price.value):null
-      const valid=line.quantity&&validPrice
-      const value=valid?amount(line,line.price):0n
-      row.querySelector('.amount').textContent=valid?value.toLocaleString('ko-KR'):''
-      total+=value
-      if(!valid)missing++
-    })
-    for(const group of sheetGroups(lines)){
-      const {unit,count}=sheetKit(group)
-      if(unit==='PCS')form.querySelector(`[data-line="${lines.indexOf(group[0])}"] .kit`).textContent=count?.toLocaleString('ko-KR')??''
-    }
-    const [korean,sum]=form.querySelectorAll('.sheetTotal td')
-    const empty=missing===lines.length
-    korean.textContent=empty?'':koreanAmount(total)
-    sum.textContent='₩'+(empty?'':total.toLocaleString('ko-KR'))
+  const form=app.querySelector('#sheetForm'),status=form.querySelector('footer [role=status]')
+  const fields=Object.keys(e.sheet.head).map(key=>form.elements[key])
+  const head=()=>Object.fromEntries(fields.map(el=>[el.name,el.type==='checkbox'?el.checked:el.value.trim()]))
+  for(const el of fields){
+    if(el.type==='checkbox')el.checked=e.sheet.head[el.name]
+    else el.value=e.sheet.head[el.name]
+  }
+  let version=e.version
+  const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update())
+  const content=()=>JSON.stringify([head(),grid.rows()])
+  let saved=content()
+  const dirty=()=>content()!==saved
+  const lacking=()=>shortagesOf(e,suppliedOf(grid.all()))
+  const checkOrder=bindOrder(()=>{
+    const missing=missingOf(grid.all())
+    return dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
+      missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:''
+  },()=>({estimate:e.id,version,shortages:lacking()}))
+  function update(){
+    const rows=grid.all(),sums=sheetSums(rows)
+    showHead(form,head())
+    showTotal(form,sums)
+    const wrong=rows.flatMap((row,r)=>numberKeys.filter(key=>cellOf(row,key)&&toNumber(cellOf(row,key))===null).map(key=>`${r+1}번 줄 ${sheetColumns[key]}`))
+    const kits=spreadOf(rows,'kit')
+    const mixed=blocksOf(rows,'price').filter(([start,end])=>end-start>1&&!isManual(rows[start],'amount')&&new Set(kits.slice(start,end)).size>1)
+      .map(([start,end])=>`${start+1}~${end}번 줄`)
+    const short=lacking()
     // 작성 중인 상태는 견적서 양식 밖에 알린다.
-    const short=shortagesOf(e,lines).map(([id,need])=>`${safe(getProduct(id).name)} ${need.toLocaleString('ko-KR')}개`)
     form.querySelector('#sheetNotes').innerHTML=[
-      empty?'단가 입력 전':missing?`입력분 소계 (단가 미입력 ${missing}줄)`:'',
-      short.length?'요청 수량보다 부족합니다.　'+short.join(', '):'',
+      sums.missing===sums.count?'단가 입력 전':sums.missing?`입력분 소계 (단가 미입력 ${sums.missing}줄)`:'',
+      wrong.length?'숫자가 아니어서 계산하지 않았습니다.　'+wrong.join(', '):'',
+      mixed.length?`단가를 병합했는데 KIT 수량이 줄마다 달라 공급가액을 계산하지 않았습니다. 공급가액을 직접 적어 주세요.　${mixed.join(', ')}`:'',
+      Object.keys(short).length?'요청 수량보다 부족합니다.　'+shortageText(short):'',
     ].filter(Boolean).map(note=>`<small class="note">${note}</small>`).join('')
-    updateOrder?.()
+    status.textContent=dirty()?'저장되지 않은 변경사항이 있습니다.':''
+    checkOrder?.()
   }
-  form.oninput=()=>{
-    dirty=true
-    form.querySelector('[role=status]').textContent='저장되지 않은 변경사항이 있습니다.'
-    calculate()
-  }
-  form.onsubmit=event=>{
+  unsaved=dirty
+  form.oninput=event=>{if(fields.includes(event.target))update()}
+  form.onsubmit=async event=>{
     event.preventDefault()
-    submitPrices(form,e,lines.map(({id,quantity,price})=>({id,quantity,price})))
+    grid.commit()
+    form.inert=true
+    try{
+      const result=await fetch('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:grid.rows()})})
+      if(result.status===409){
+        status.innerHTML=`다른 화면에서 이 견적서를 먼저 저장했습니다. 입력한 값은 이 화면에 남아 있습니다.
+          <a href="#estimates/${e.id}" target="_blank" rel="noopener">최신 내용 확인 (새 탭)</a>　<a href="#estimates/${e.id}" class="reopen">최신 내용으로 다시 열기</a>`
+        status.querySelector('.reopen').onclick=event=>{
+          event.preventDefault()
+          if(confirm('이 화면에 입력한 값을 버리고 최신 내용을 열까요?'))load()
+        }
+        return
+      }
+      if(!result.ok){
+        status.textContent=await reason(result,'저장하지 못했습니다. 입력한 값을 확인해 주세요.')
+        return
+      }
+      version++
+      grid.tidy()
+      saved=content()
+      update()
+      status.textContent='저장했습니다.'
+      await refresh().catch(()=>{})
+    }catch{status.textContent='저장 결과를 확인하지 못했습니다. 최신 내용을 새 탭에서 확인해 주세요.'}
+    finally{form.inert=false}
   }
-  calculate()
+  update()
 }
 function renderEstimates(id){
   if(!id){
@@ -1070,10 +1055,12 @@ function renderEstimates(id){
       <table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>품목</th><th>합계</th><th>작성 일시</th></tr>
       ${estimates.map(e=>{
         const m=rows.find(r=>r.qid===e.quote_id)
-        const total=e.lines.some(i=>i.price===null)?'단가 입력 중':won(e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+        const sums=e.sheet&&sheetSums(e.sheet.rows)
+        const total=(sums?!sums.count||sums.missing:e.lines.some(i=>i.price===null))?'단가 입력 중':
+          won(sums?sums.total:e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
         return `<tr><td><a href="#estimates/${e.id}">${estimateNo(e)}</a></td>
           <td>${customerLink(m.customer_id,m.customer)}</td><td><a href="#quotes/${m.qid}">${number(m)}</a></td>
-          <td>${e.lines.length}종</td><td>${total}</td><td>${e.created.slice(0,16)}</td></tr>`
+          <td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td></tr>`
       }).join('')}</table>
       ${estimates.length?'':'<center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center>'}</section>`
     return
@@ -1081,7 +1068,7 @@ function renderEstimates(id){
   const e=estimates.find(e=>e.id===Number(id))
   if(!e){location.hash='estimates';return}
   const m=rows.find(r=>r.qid===e.quote_id)
-  if(e.lines[0].specs)return renderSheet(e,m)
+  if(e.sheet)return renderSheet(e,m)
   app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
     <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
     <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
@@ -1103,7 +1090,9 @@ function renderEstimates(id){
   const lines=e.lines.map(i=>({...i}))
   const requested=quoteItems.filter(i=>i.quote_id===e.quote_id)
   let dirty=false
-  const updateOrder=bindOrder(e,()=>dirty)
+  const updateOrder=bindOrder(()=>dirty?'변경된 견적서를 먼저 저장해 주세요.':e.lines.some(i=>i.price===null)?'모든 단가를 입력하고 저장해 주세요.':'',
+    ()=>({estimate:e.id,shortages:shortagesOf(e,kitSupply(e.lines)),prices:Object.fromEntries(e.lines.map(i=>[i.id,i.price])),
+      quantities:Object.fromEntries(e.lines.map(i=>[i.id,i.quantity]))}))
   function calculate(){
     let total=0n,missing=0
     const supplied=new Map()
@@ -1216,7 +1205,9 @@ function recordTitle(kind,id){
   }
 }
 function render(){
-  document.querySelector('#productDialog').close()
+  shownHash=location.hash
+  unsaved=()=>false
+  for(const dialog of [productDialog,memoDialog,orderDialog])dialog.close()
   const modal=document.querySelector('#deleteDialog')
   if(modal.open)modal.close()
   renderPage()
@@ -1337,6 +1328,13 @@ function renderPage(){
     location.hash='quotes'
   }
 }
-window.onhashchange=render
+window.onhashchange=()=>{
+  if(location.hash!==shownHash&&unsaved()&&!confirm('저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?')){
+    history.replaceState(null,'',shownHash||'#')
+    return
+  }
+  render()
+}
+window.onbeforeunload=event=>{if(unsaved())event.preventDefault()}
 load()
 </script></html>

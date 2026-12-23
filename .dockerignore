@@ -4,7 +4,9 @@
 !alembic.ini
 !database.py
 !app.py
+!sheet.py
 !demo.py
 !samples.py
 !index.html
+!sheet.js
 **/__pycache__
