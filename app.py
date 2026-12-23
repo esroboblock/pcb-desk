@@ -367,8 +367,8 @@ def update_item(db, data):
                           (qty, data["item"], qid)).rowcount:
             raise Conflict(ITEM_GONE)
         return
-    # 등록된 제품을 골라 추가하면 ARRAY는 1×1로 시작한다.
-    array = (False, 1, 1) if action == "add" else item_array(data)
+    # 등록된 제품을 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
+    array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
     kit = kit_size(data)
     if action == "update":
         item = db.execute("SELECT product_id FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).fetchone()

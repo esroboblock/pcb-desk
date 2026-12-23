@@ -149,9 +149,32 @@ def test_request_product(db, quote):
     app.update_item(db, {"quote": quote, "action": "remove", "item": item})
     with pytest.raises(app.Conflict), db.transaction():
         app.update_item(db, change)
-    # 등록된 제품을 골라 추가하면 1×1로 시작한다.
+    # 등록된 제품을 골라 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
     app.update_item(db, {"quote": quote, "action": "add", "product": 5, "quantity": 3})
     assert row(5)[-4:] == (3, False, 1, 1)
+
+
+def test_add_with_the_last_values(db, quote):
+    """화면이 보여 준 지난 요청의 ARRAY와 KIT 크기를 그대로 저장하고, 새로 적은 값과 똑같이 검사한다."""
+    def add(**data):
+        db.execute("DELETE FROM quote_item WHERE product_id=1")
+        app.update_item(db, {"quote": quote, "action": "add", "product": 1, "quantity": 5, "array_none": False, **data})
+        return db.execute("""SELECT quantity,array_none,array_cols,array_rows,kit_width,kit_height,verdict,type
+                             FROM quote_item WHERE product_id=1""").fetchone()
+
+    assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (5, False, 3, 2, 310, 170.5, "미판정", "신규")
+    assert add(array_none=True, array_cols=None, array_rows=None) == (5, True, None, None, None, None, "미판정", "신규")
+    assert add(array_cols=None, array_rows=None) == (5, False, None, None, None, None, "미판정", "신규")
+    for kind in ("반복", "수정"):
+        db.execute("UPDATE mail SET type=%s WHERE id=1", (kind,))
+        assert add(array_cols=1, array_rows=1)[-1] == kind
+    for wrong in ({"array_cols": 3}, {"array_cols": 0, "array_rows": 1}, {"kit_width": 310}, {"kit_width": -1, "kit_height": 1},
+                  {"quantity": 0}):
+        with pytest.raises(app.Invalid), db.transaction():
+            add(**wrong)
+    for wrong in ({"product": 2}, {"product": None}, {"array_none": None}):
+        with pytest.raises(ValueError), db.transaction():
+            add(**wrong)
 
 
 def test_sizes_keep_the_entered_order(db, quote):

@@ -8,6 +8,9 @@ function openFinder(title,label,draw,rest){
   const form=finder.querySelector('form'),words=form.elements.words,found=form.querySelector('.found')
   const show=()=>{found.innerHTML=draw(words.value);found.scrollTop=0}
   words.oninput=show
+  // 화면을 다시 그려도 창을 남기려면 연 쪽에서 stay에 그 주소를 적는다. render가 새 자료로 redraw를 부른다.
+  finder.stay=null
+  finder.redraw=()=>{found.innerHTML=draw(words.value)}
   words.onkeydown=event=>{if(event.key==='Enter')event.preventDefault()}
   form.querySelector('.productActions [type=button]').onclick=()=>finder.close()
   finder.onclose=null
@@ -120,12 +123,14 @@ function openBubble(chip,group,rows,show){
   specBubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
 }
 
+const productFacts=p=>safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))
+const productHint='제품명, 제품 코드, 사양 (예: 4층 1.6 100x80)'
 function findProduct(e,insert,show){
   let last
-  const form=openFinder('제품 찾기','제품명 또는 제품 코드',words=>{
-    const list=products.filter(p=>p.customer_id===e.customer_id&&hasWords(words,[p.name,p.code]))
+  const form=openFinder('제품 찾기',productHint,words=>{
+    const list=products.filter(p=>p.customer_id===e.customer_id&&matchesProduct(words,p))
     return list.slice(0,foundLimit).map(p=>`<div class="hit"><div><b>${safe(p.name)}</b>
-        <small>${safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))}</small></div>
+        <small>${productFacts(p)}</small></div>
         <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
       ||`<small>${words.trim()?`${safe(having(words.trim()))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
   },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양을 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
