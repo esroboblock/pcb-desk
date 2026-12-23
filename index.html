@@ -184,7 +184,8 @@ input[type=number]{appearance:textfield}
 #products .comboCell input[type=number]{flex:0 0 74px;width:74px}
 .tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
 .sheetItems .words small{font-size:11px;margin-top:2px}
-.done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}
+.done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}.drafting{background:#fff4d6;color:#8a5a00}.sent{background:#efe7ff;color:#6a35c2}
+button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quiet:hover{background:#eff4fc}#estimateActions span{display:flex;flex-wrap:wrap;gap:8px;background:none;padding:0}#revisions h3{margin:26px 0 8px;font-size:16px}#revisions div{overflow-x:auto}#estimateState{display:contents}
 .state{background:none;padding:0;display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .more{width:auto;padding:2px 9px;background:none;color:#526585;font-size:16px;line-height:1.3;border-radius:6px}
 .more:hover,.more:focus-visible{background:#e6ecf5}
@@ -533,20 +534,39 @@ function bindProducts(request){
   }
 }
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{완료:'done',취소:'canceled'}[r.status]||''}">${r.status}</em>`
+const stateBadge=r=>`<em class="${{완료:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
 const stateControl=r=>`<span class="state">${stateBadge(r)}${r.status==='완료'?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
+// 견적서는 작성을 마치기 전에만 취소할 수 있다. 새 리비전을 쓰던 중이면 그 작성분만 버리고 앞 리비전으로 돌아간다.
+const estimateMenu=e=>['완료','발신'].includes(e.status)?null:
+  e.status==='취소'?(rows.find(r=>r.qid===e.quote_id).status==='취소'?null:['재개','resume']):
+  e.revisions.length?['새 리비전 취소','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
+const estimateControl=e=>`<span class="state">${stateBadge(e)}${estimateMenu(e)?
+  `<button type="button" class="more" data-estimate="${e.id}" aria-haspopup="menu" aria-label="${estimateNo(e)} 상태 변경">…</button>`:''}</span>`
 app.addEventListener('click',event=>{
-  const button=event.target.closest('[data-state]')
+  const button=event.target.closest('[data-state],[data-estimate]')
   if(!button)return
-  const qid=Number(button.dataset.state)
-  const cancel=rows.find(r=>r.qid===qid).status!=='취소'
+  let label,run
+  if(button.dataset.estimate){
+    const e=estimates.find(e=>e.id===Number(button.dataset.estimate))
+    const [name,action,question]=estimateMenu(e)
+    label=name
+    run=()=>{
+      const message=[unsaved()?'저장하지 않은 내용은 사라집니다.':'',question||(unsaved()?'견적서를 취소할까요?':'')].filter(Boolean).join(' ')
+      if(!message||confirm(message))changeEstimate(e,action,e.version)
+    }
+  }else{
+    const qid=Number(button.dataset.state)
+    const cancel=rows.find(r=>r.qid===qid).status!=='취소'
+    label=cancel?'취소':'재개'
+    run=()=>changeState(qid,cancel)
+  }
   const action=stateMenu.querySelector('button')
-  action.textContent=cancel?'취소':'재개'
+  action.textContent=label
   action.onclick=()=>{
     stateMenu.hidePopover()
-    changeState(qid,cancel)
+    run()
   }
   stateMenu.showPopover()
   const box=button.getBoundingClientRect()
@@ -564,6 +584,17 @@ async function changeState(qid,canceled){
     else app.querySelector(`[data-state="${qid}"]`)?.focus()
   }catch{alert('새로고침해 견적요청 상태를 확인해 주세요.')}
 }
+async function changeEstimate(e,action,version){
+  try{
+    const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version})})
+    const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
+    // 거부되면 입력하던 값을 화면에 남긴다.
+    if(result.ok||!unsaved())await load()
+    if(message)alert(message)
+    else app.querySelector(`[data-estimate="${e.id}"]`)?.focus()
+    return result.ok
+  }catch{alert('새로고침해 견적서 상태를 확인해 주세요.')}
+}
 let messages=[],loadVersion=0
 async function load(){
   if(await refresh())await render()
@@ -580,7 +611,7 @@ async function refresh(){
   combos=catalog.combos
   quoteItems=catalog.items
   customers=catalog.customers
-  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id)}))
+  estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id),revisions:catalog.revisions.filter(r=>r.estimate_id===e.id)}))
   orders=catalog.orders.map(o=>{
     const estimate=estimates.find(e=>e.id===o.estimate_id)
     return {...o,estimate,request:rows.find(r=>r.qid===estimate.quote_id),
@@ -837,7 +868,7 @@ function estimateLinks({qid,status}){
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const ready=items.length && items.every(i=>i.quantity)
   return `<footer><b>견적서 <span>${docs.length}</span></b>
-    ${docs.map(e=>`<a href="#estimates/${e.id}">${estimateNo(e)} →</a>`).join('')}
+    ${docs.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimateNo(e)} →</a>${stateBadge(e)}</span>`).join('')}
     ${status==='취소'?'<small>취소한 요청입니다. 재개하면 견적서를 생성할 수 있습니다.</small>':
       ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
   </footer>`
@@ -846,7 +877,7 @@ async function issueEstimate(qid,button){
   if([...document.querySelectorAll('#products input,#products select')].some(el=>el.value!==(el.defaultValue??''))){
     return alert('아이템 변경사항을 먼저 저장하거나 입력을 취소해 주세요.')
   }
-  if(estimates.some(e=>e.quote_id===qid)&&!confirm('이미 견적서가 있습니다. 하나 더 만들까요?'))return
+  if(estimates.some(e=>e.quote_id===qid&&e.status!=='취소')&&!confirm('이미 견적서가 있습니다. 하나 더 만들까요?'))return
   button.disabled=true
   try{
     const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid})})
@@ -863,10 +894,12 @@ async function issueEstimate(qid,button){
 const orderNo=o=>'SO-'+String(o.id).padStart(4,'0')
 const orderTotal=o=>won(o.sheet?sheetSums(o.sheet.rows).total:o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
 // 제품 견적서와 수주는 표(sheet)를, 이전에 만든 키트 견적서와 수주는 품목(lines)을 갖는다.
+const revisionName=n=>n?` 리비전 ${n}`:''
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
 function orderPanel(e){
   const order=orders.find(o=>o.estimate_id===e.id)
-  if(order)return `<footer><b>수주 등록 완료</b><a href="#orders/${order.id}">${orderNo(order)} 수주 보기 →</a></footer>`
+  if(order)return `<footer><b>수주 등록 완료</b><a href="#orders/${order.id}">${orderNo(order)}${revisionName(order.revision)} 수주 보기 →</a></footer>`
+  if(e.status==='취소'||e.sheet&&!['완료','발신'].includes(e.status))return ''
   return `<footer id="registerOrder"><small role="status"></small><button type="button">수주 등록</button></footer>`
 }
 // 제품별 요청 수량에서 견적한 수량을 뺀 부족분이다. 다른 제품의 초과분으로 채우지 않는다.
@@ -944,7 +977,7 @@ function renderOrders(id){
       <table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>수주 금액</th><th>등록일</th></tr>
       ${orders.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
         <td>${customerLink(o.request.customer_id,o.request.customer)}</td>
-        <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a></td>
+        <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a>${o.revision?`<small>${revisionName(o.revision)}</small>`:''}</td>
         <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table>
       ${orders.length?'':'<center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center>'}</section>`
     return
@@ -956,7 +989,7 @@ function renderOrders(id){
     <a href="#orders">← 수주 목록</a>
     <h2>${orderNo(o)}　${customerLink(m.customer_id,m.customer)}</h2>
     <footer><b>납기　${o.due_date}</b>
-      <a href="#estimates/${o.estimate_id}">견적서 ${estimateNo(o.estimate)} ↗</a>
+      <a href="#estimates/${o.estimate_id}${o.revision?'/'+o.revision:''}">견적서 ${estimateNo(o.estimate)}${revisionName(o.revision)} ↗</a>
       <a href="#quotes/${m.qid}">견적요청 ${number(m)} ↗</a><small>등록　${o.created}</small></footer>
     ${o.sheet?`<div class="sheetScroll">${sheetTable(o.sheet.rows)}</div>`:`<div class="itemTable"><table class="orderLines">
       <tr><th>키트 번호</th><th>키트명 · 구성</th><th>키트 수량</th><th>키트당 단가</th><th>금액</th></tr>
@@ -966,10 +999,80 @@ function renderOrders(id){
     </table></div>`}
     <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
 }
+function estimateHead(e,m){
+  const last=e.revisions[0]?.revision||0
+  const now=!last?'':['완료','발신'].includes(e.status)?'리비전 '+last:`리비전 ${last+1} 작성 중`
+  return `<a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(m.customer)}</h2>
+    <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a>${now?`<b>${now}</b>`:''}<small>작성　${e.created}</small></footer>`
+}
+function revisionTable(e,shown){
+  if(!e.revisions.length)return ''
+  return `<div id="revisions"><h3>리비전</h3><div><table><tr><th>리비전</th><th>상태</th><th>합계</th><th>완료 일시</th><th>발신 일시</th><th></th></tr>
+    ${e.revisions.map(r=>`<tr><td>리비전 ${r.revision}</td><td>${stateBadge({status:r.sent?'발신':'완료'})}</td><td>${won(sheetSums(r.sheet.rows).total)}</td>
+      <td>${r.completed.slice(0,16)}</td><td>${r.sent?r.sent.slice(0,16):'—'}</td>
+      <td>${r.revision===shown?'보는 중':`<a href="#estimates/${e.id}/${r.revision}">보기 →</a>`}</td></tr>`).join('')}</table></div></div>`
+}
+const fixedSheet=()=>sheetFrame('<div class="sheetScroll"></div>')
+function showSheet(host,sheet){
+  host.querySelector('.sheetScroll').innerHTML=sheetTable(sheet.rows,{least:leastRows})
+  showHead(host,sheet.head)
+  showTotal(host,sheetSums(sheet.rows))
+}
+// 견적 메모는 견적서 양식에 넣지 않고 아래에 따로 보여 준다.
+const memoNotes=rows=>rows.flatMap((row,r)=>row.memo?[`<small class="note">견적 메모　${r+1}번 줄　${safe(row.memo)}</small>`]:[]).join('')
+function renderRevision(e,m,n){
+  const r=e.revisions.find(r=>r.revision===n)
+  if(!r){location.hash='estimates/'+e.id;return}
+  app.innerHTML=`<h1>견적서 리비전 ${n}</h1><section class="detail">
+    <a href="#estimates/${e.id}">← 견적서 ${estimateNo(e)}</a><h2>${estimateNo(e)}　리비전 ${n}　${stateBadge({status:r.sent?'발신':'완료'})}　${safe(m.customer)}</h2>
+    ${fixedSheet()}${memoNotes(r.sheet.rows)}${revisionTable(e,n)}</section>`
+  showSheet(app,r.sheet)
+}
+// 완료, 발신, 취소한 견적서는 읽기만 한다.
+function renderFixedSheet(e,m){
+  const open=rows.find(r=>r.qid===e.quote_id).status!=='취소'
+  const notes={완료:'완료한 견적서는 고칠 수 없습니다. 고치려면 새 리비전을 작성해 주세요.',발신:'고객에게 보낸 견적서입니다. 고치려면 새 리비전을 작성해 주세요.',
+    취소:open?'취소한 견적서입니다. 재개하면 이어서 고칠 수 있습니다.':'취소한 견적요청의 견적서입니다. 견적요청을 먼저 재개해 주세요.'}
+  const short=e.status==='취소'?{}:shortagesOf(e,suppliedOf(e.sheet.rows))
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
+    ${fixedSheet()}${memoNotes(e.sheet.rows)}
+    ${Object.keys(short).length?`<small class="note">요청 수량보다 부족합니다.　${shortageText(short)}</small>`:''}
+    <footer id="estimateActions"><small>${notes[e.status]}</small><span>${e.status==='완료'?'<button type="button" data-act="send">발신 기록</button>':''}
+      ${e.status==='취소'?'':'<button type="button" class="quiet" data-act="revise">새 리비전 작성</button>'}
+      ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
+    ${orderPanel(e)}${revisionTable(e)}</section>`
+  showSheet(app,e.sheet)
+  bindActions(e)
+  bindOrder(()=>{
+    const missing=missingOf(e.sheet.rows)
+    return missing.length?'빠진 값을 입력해 주세요: '+missing.slice(0,3).join(', ')+(missing.length>3?' 등':''):''
+  },()=>({estimate:e.id,version:e.version,shortages:shortagesOf(e,suppliedOf(e.sheet.rows))}))
+}
+function bindActions(e,version=()=>e.version){
+  const panel=app.querySelector('#estimateActions')
+  const questions={
+    complete:()=>`완료하면 지금 저장된 내용이 리비전 ${(e.revisions[0]?.revision||0)+1}로 남고 고칠 수 없습니다. 완료할까요?`,
+    send:()=>'고객에게 보낸 견적서로 기록할까요? 실제 메일은 보내지 않으며 되돌릴 수 없습니다.',
+  }
+  panel.onclick=async event=>{
+    const action=event.target.dataset.act
+    if(!action)return
+    if(action==='copy'&&unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
+    if(questions[action]&&!confirm(questions[action]()))return
+    const buttons=[...panel.querySelectorAll('button:enabled')]
+    buttons.forEach(b=>b.disabled=true)
+    try{
+      if(action!=='copy')return await changeEstimate(e,action,version())
+      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({copy:e.id})})
+      if(!result.ok)return alert(await reason(result,'견적서를 복사하지 못했습니다. 새로고침해 확인해 주세요.'))
+      await load()
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+    }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
+    finally{buttons.forEach(b=>b.disabled=false)}
+  }
+}
 function renderSheet(e,m){
-  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
-    <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
-    <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
     <form id="sheetForm">
       <div class="gridTools"></div>
       ${sheetFrame('<div class="sheetScroll"></div>',true)}
@@ -981,7 +1084,9 @@ function renderSheet(e,m){
             <label><input type="checkbox" name="valid_off"> 작성하지 않음</label></div></div>
       </div>
       <footer><small role="status"></small><button type="submit">저장</button></footer>
-    </form>${orderPanel(e)}</section>`
+    </form>
+    <footer id="estimateActions"><small id="completeNote"></small><span><button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>
+      <button type="button" data-act="complete">완료</button></span></footer>${orderPanel(e)}${revisionTable(e)}</section>`
   const form=app.querySelector('#sheetForm'),status=form.querySelector('footer [role=status]')
   const fields=Object.keys(e.sheet.head).map(key=>form.elements[key])
   const head=()=>Object.fromEntries(fields.map(el=>[el.name,el.type==='checkbox'?el.checked:el.value.trim()]))
@@ -995,11 +1100,14 @@ function renderSheet(e,m){
   let saved=content()
   const dirty=()=>content()!==saved
   const lacking=()=>shortagesOf(e,suppliedOf(grid.all()))
-  const checkOrder=bindOrder(()=>{
+  bindActions(e,()=>version)
+  function checkComplete(){
     const missing=missingOf(grid.all())
-    return dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
+    const message=dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
       missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:''
-  },()=>({estimate:e.id,version,shortages:lacking()}))
+    completeNote.textContent=message||'완료하면 수주를 등록할 수 있습니다.'
+    app.querySelector('[data-act=complete]').disabled=!!message
+  }
   function update(){
     const rows=grid.all(),sums=sheetSums(rows)
     showHead(form,head())
@@ -1017,7 +1125,7 @@ function renderSheet(e,m){
       Object.keys(short).length?'요청 수량보다 부족합니다.　'+shortageText(short):'',
     ].filter(Boolean).map(note=>`<small class="note">${note}</small>`).join('')
     status.textContent=dirty()?'저장되지 않은 변경사항이 있습니다.':''
-    checkOrder?.()
+    checkComplete()
   }
   unsaved=dirty
   form.oninput=event=>{if(fields.includes(event.target))update()}
@@ -1028,7 +1136,7 @@ function renderSheet(e,m){
     try{
       const result=await fetch('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:grid.rows()})})
       if(result.status===409){
-        status.innerHTML=`다른 화면에서 이 견적서를 먼저 저장했습니다. 입력한 값은 이 화면에 남아 있습니다.
+        status.innerHTML=`${safe(await reason(result,'다른 화면에서 이 견적서를 먼저 저장했습니다.'))} 입력한 값은 이 화면에 남아 있습니다.
           <a href="#estimates/${e.id}" target="_blank" rel="noopener">최신 내용 확인 (새 탭)</a>　<a href="#estimates/${e.id}" class="reopen">최신 내용으로 다시 열기</a>`
         status.querySelector('.reopen').onclick=event=>{
           event.preventDefault()
@@ -1044,6 +1152,8 @@ function renderSheet(e,m){
       grid.tidy()
       saved=content()
       update()
+      const now=estimates.find(o=>o.id===e.id)
+      if(now)estimateState.innerHTML=estimateControl(Object.assign(now,{version,status:'작성중'}))
       status.textContent='저장했습니다.'
       await refresh().catch(()=>{})
     }catch{status.textContent='저장 결과를 확인하지 못했습니다. 최신 내용을 새 탭에서 확인해 주세요.'}
@@ -1051,10 +1161,10 @@ function renderSheet(e,m){
   }
   update()
 }
-function renderEstimates(id){
+function renderEstimates(id,revision){
   if(!id){
     app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><section>
-      <table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>품목</th><th>합계</th><th>작성 일시</th></tr>
+      <table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
       ${estimates.map(e=>{
         const m=rows.find(r=>r.qid===e.quote_id)
         const sums=e.sheet&&sheetSums(e.sheet.rows)
@@ -1062,7 +1172,7 @@ function renderEstimates(id){
           won(sums?sums.total:e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
         return `<tr><td><a href="#estimates/${e.id}">${estimateNo(e)}</a></td>
           <td>${customerLink(m.customer_id,m.customer)}</td><td><a href="#quotes/${m.qid}">${number(m)}</a></td>
-          <td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td></tr>`
+          <td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td><td>${estimateControl(e)}</td></tr>`
       }).join('')}</table>
       ${estimates.length?'':'<center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center>'}</section>`
     return
@@ -1070,10 +1180,9 @@ function renderEstimates(id){
   const e=estimates.find(e=>e.id===Number(id))
   if(!e){location.hash='estimates';return}
   const m=rows.find(r=>r.qid===e.quote_id)
-  if(e.sheet)return renderSheet(e,m)
-  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
-    <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
-    <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
+  if(revision)return renderRevision(e,m,Number(revision))
+  if(e.sheet)return ['접수','작성중'].includes(e.status)?renderSheet(e,m):renderFixedSheet(e,m)
+  app.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e,m)}
     <form id="pricing">
       <div class="itemTable"><table>
         <thead><tr><th>키트 · 구성</th><th>키트 수량</th><th>키트당 단가 (원)</th><th>금액</th><th>관리</th></tr></thead>
@@ -1185,6 +1294,11 @@ function renderEstimates(id){
     changed()
   }
   draw()
+  unsaved=()=>dirty
+  if(e.status==='취소'){
+    for(const control of form.elements)control.disabled=true
+    status.textContent='취소한 견적서입니다. 재개하면 이어서 고칠 수 있습니다.'
+  }
   form.onsubmit=event=>{
     event.preventDefault()
     submitPrices(form,e,lines)
@@ -1242,9 +1356,10 @@ async function render(){
       if(!check.ok)throw Error()
       const info=await check.json()
       if(!button.isConnected)return
-      const blocked=info.links.length>0
-      const message=blocked?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':
-        (info.count?`소속 ${kind==='kits'?'구성 제품 연결':'아이템'} ${info.count}건도 함께 삭제됩니다. `:'')+
+      const blocked=info.links.length>0||!!info.blocked
+      const revisions=info.revisions||0,items=info.count-revisions
+      const message=info.links.length?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':info.blocked||
+        (info.count?`소속 ${[items?`${kind==='kits'?'구성 제품 연결':'아이템'} ${items}건`:'',revisions?`리비전 ${revisions}건`:''].filter(Boolean).join(', ')}도 함께 삭제됩니다. `:'')+
         ({mail:'가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'원본 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
         '삭제 후에는 되돌릴 수 없습니다.'
       modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${blocked?' 불가':' 확인'}</h2>
@@ -1292,7 +1407,7 @@ function renderPage(){
   kitNav.className=page==='kits'?'on':''
   if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
-  if(page==='estimates')return renderEstimates(id)
+  if(page==='estimates')return renderEstimates(id,mode)
   if(page==='customers')return renderCustomers(id,list)
   if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){

@@ -238,7 +238,7 @@ def set_canceled(db, data):
     if type(canceled) is not bool:
         raise ValueError
     lock_quote(db, qid)
-    if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s", (qid,)).fetchone():
+    if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
         raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
     db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
 
@@ -359,12 +359,121 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert_estimate(db, qid):
-    return db.execute("INSERT INTO estimate(quote_id,number) VALUES(%s,%s) RETURNING id",
-                      (qid, next_number(db, "estimate_counter", "E-"))).fetchone()[0]
+def insert_estimate(db, qid, document):
+    """document가 없으면 이전 방식의 키트 견적서다."""
+    return db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(%s,%s,%s) RETURNING id",
+                      (qid, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+
+
+# 견적서의 상태는 저장하지 않고 계산한다. 키트 견적서는 리비전이 없고 수주를 등록하면 완료다.
+LATEST_REVISION = """LEFT JOIN LATERAL (SELECT revision,sent FROM estimate_revision
+                         WHERE estimate_id=e.id ORDER BY revision DESC LIMIT 1) r ON true"""
+ESTIMATE_STATUS = """CASE WHEN e.canceled THEN '취소'
+                          WHEN NOT e.drafting THEN CASE WHEN r.sent IS NULL THEN '완료' ELSE '발신' END
+                          WHEN e.sheet IS NULL AND EXISTS(SELECT 1 FROM sales_order o WHERE o.estimate_id=e.id) THEN '완료'
+                          WHEN e.version>1 OR r.revision IS NOT NULL THEN '작성중' ELSE '접수' END AS status"""
+
+
+def lock_estimate(db, eid, version):
+    """견적서를 고치거나 상태를 바꾸기 전에 견적요청, 견적서 순서로 잠그고 확인한 버전인지 본다."""
+    if type(eid) is not int:
+        raise ValueError
+    quote = db.execute("""SELECT q.id,q.customer_id,q.canceled FROM quote q JOIN estimate e ON e.quote_id=q.id
+                          WHERE e.id=%s FOR SHARE OF q""", (eid,)).fetchone()
+    if not quote or not db.execute("SELECT 1 FROM estimate WHERE id=%s FOR UPDATE", (eid,)).fetchone():
+        raise Conflict("다른 화면에서 삭제한 견적서입니다. 견적서 목록을 확인해 주세요.")
+    with db.cursor(row_factory=dict_row) as cursor:
+        estimate = cursor.execute(f"""
+            SELECT e.sheet,e.version,r.revision,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION} WHERE e.id=%s
+        """, (eid,)).fetchone()
+    estimate.update(quote=quote[0], customer=quote[1], quote_canceled=quote[2], changed=estimate["version"] != version)
+    return estimate
+
+
+def lock_draft(db, eid, version):
+    estimate = lock_estimate(db, eid, version)
+    if estimate["status"] not in ("접수", "작성중"):
+        raise Conflict(f"{estimate['status']} 상태의 견적서는 고칠 수 없습니다. 새로고침해 확인해 주세요.")
+    if estimate["changed"]:
+        raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다.")
+    return estimate
+
+
+def check_complete(rows):
+    if not rows:
+        raise Invalid("견적서에 품목을 입력해 주세요.")
+    missing = sheet.missing(rows)
+    if missing:
+        raise Invalid("빠진 값을 입력해 주세요: " + ", ".join(missing))
+
+
+def change_status(db, data):
+    """견적서를 취소·재개하거나 완료하고, 발신을 기록하고, 새 리비전을 시작하거나 버린다."""
+    eid, action = data["estimate"], data["action"]
+    if action == "complete":
+        draft = lock_draft(db, eid, data["version"])
+        if not draft["sheet"]:
+            raise ValueError
+        check_complete(draft["sheet"]["rows"])
+        db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES(%s,%s,%s)",
+                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"])))
+        db.execute("UPDATE estimate SET drafting=false,version=version+1 WHERE id=%s", (eid,))
+        return
+    estimate = lock_estimate(db, eid, data["version"])
+    status, revision = estimate["status"], estimate["revision"]
+    drafting = status in ("접수", "작성중")
+    allowed = {
+        "cancel": (drafting and not revision, "완료하거나 발신한 견적서는 취소할 수 없습니다."),
+        "resume": (status == "취소", "취소한 견적서가 아닙니다."),
+        "send": (status == "완료" and revision, "완료한 견적서만 발신을 한 번 기록할 수 있습니다."),
+        "revise": (status in ("완료", "발신") and revision, "완료한 견적서만 새 리비전을 작성할 수 있습니다."),
+        "discard": (drafting and revision, "작성 중인 새 리비전이 없습니다."),
+    }
+    if action not in allowed:
+        raise ValueError
+    possible, message = allowed[action]
+    if not possible:
+        raise Conflict(message + " 새로고침해 확인해 주세요.")
+    if estimate["changed"]:
+        raise Conflict("다른 화면에서 이 견적서를 먼저 바꿨습니다. 새로고침해 확인해 주세요.")
+    if action == "resume" and estimate["quote_canceled"]:
+        raise Conflict("취소한 견적요청의 견적서는 재개할 수 없습니다. 견적요청을 먼저 재개해 주세요.")
+    # 취소와 재개는 내용을 바꾸지 않으므로 버전을 그대로 두어 접수와 작성중을 구분한다.
+    if action in ("cancel", "resume"):
+        db.execute("UPDATE estimate SET canceled=%s WHERE id=%s", (action == "cancel", eid))
+        return
+    if action == "send":
+        db.execute("UPDATE estimate_revision SET sent=CURRENT_TIMESTAMP WHERE estimate_id=%s AND revision=%s",
+                   (eid, revision))
+    if action == "discard":
+        db.execute("""UPDATE estimate SET sheet=r.sheet FROM estimate_revision r
+                      WHERE id=%s AND r.estimate_id=id AND r.revision=%s""", (eid, revision))
+    db.execute("UPDATE estimate SET drafting=%s,version=version+1 WHERE id=%s", (action == "revise", eid))
+
+
+def copy_estimate(db, eid):
+    """저장한 내용을 새 번호의 견적서로 복사한다. 작성일은 오늘로 바꾼다."""
+    if type(eid) is not int:
+        raise ValueError
+    found = db.execute("SELECT quote_id FROM estimate WHERE id=%s", (eid,)).fetchone()
+    if not found:
+        raise ValueError
+    lock_open_quote(db, found[0])
+    source = db.execute("SELECT sheet FROM estimate WHERE id=%s FOR SHARE", (eid,)).fetchone()
+    if not source or not source[0]:
+        raise ValueError
+    document = source[0]
+    document["head"]["date"] = today(db)
+    return insert_estimate(db, found[0], document)
+
+
+def today(db):
+    return db.execute("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')").fetchone()[0]
 
 
 def create_estimate(db, data):
+    if "copy" in data:
+        return copy_estimate(db, data["copy"])
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
@@ -380,53 +489,42 @@ def create_estimate(db, data):
         """, (qid,)).fetchall()
     if not items:
         raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
-    company, person, today = db.execute("""
-        SELECT c.name,coalesce(m.sender,''),to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')
-        FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
+    company, person = db.execute("""
+        SELECT c.name,coalesce(m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
     """, (qid,)).fetchone()
-    document = {"head": {"date": today, "company": company, "person": person, "contact": "",
+    document = {"head": {"date": today(db), "company": company, "person": person, "contact": "",
                          "valid_days": "3", "valid_off": False, "notice": ""},
                 "rows": sheet.product_rows(items)}
-    eid = insert_estimate(db, qid)
-    db.execute("UPDATE estimate SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
-    return eid
+    return insert_estimate(db, qid, document)
 
 
 def save_sheet(db, data):
-    eid, version = data["estimate"], data["version"]
-    if type(eid) is not int or type(version) is not int:
-        raise ValueError
+    eid = data["estimate"]
     document = {"head": sheet.read_head(data["head"]), "rows": sheet.read_rows(data["rows"])}
     with db.transaction():
-        owner = db.execute("""
-            UPDATE estimate e SET version=version+1,sheet=%s FROM quote q
-            WHERE e.id=%s AND e.version=%s AND e.sheet IS NOT NULL AND q.id=e.quote_id RETURNING q.customer_id
-        """, (Jsonb(document), eid, version)).fetchone()
-        if not owner:
-            raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다.")
+        draft = lock_draft(db, eid, data["version"])
+        if not draft["sheet"]:
+            raise ValueError
+        db.execute("UPDATE estimate SET version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
         products = {row["product"] for row in document["rows"] if "product" in row}
         found = db.execute("SELECT id FROM product WHERE id=ANY(%s) AND customer_id=%s FOR SHARE",
-                           (list(products), owner[0])).fetchall()
+                           (list(products), draft["customer"])).fetchall()
         if len(found) != len(products):
             raise ValueError
 
 
 def save_prices(db, data):
-    eid, lines, version = data["estimate"], data["lines"], data["version"]
-    if type(eid) is not int or type(version) is not int or not isinstance(lines, list) or not lines:
+    eid, lines = data["estimate"], data["lines"]
+    if not isinstance(lines, list) or not lines:
         raise ValueError
     with db.transaction():
-        # 수주 등록 및 삭제와 같은 견적서 행을 잠근다. 이전 버전의 변경은 거부한다.
-        owner = db.execute("""
-            UPDATE estimate e SET version = version + 1
-            FROM quote q
-            WHERE e.id=%s AND e.version=%s AND e.sheet IS NULL AND q.id=e.quote_id
-            RETURNING q.customer_id
-        """, (eid, version)).fetchone()
-        if not owner:
+        # 수주 등록 및 삭제와 같은 견적서 행을 잠근다. 이전 버전의 변경은 거부한다. 키트 견적서는 수주 뒤에도 고칠 수 있다.
+        estimate = lock_estimate(db, eid, data["version"])
+        if estimate["changed"] or estimate["sheet"] or estimate["status"] == "취소":
             raise Conflict
-        save_lines(db, eid, owner[0], lines)
+        db.execute("UPDATE estimate SET version=version+1 WHERE id=%s", (eid,))
+        save_lines(db, eid, estimate["customer"], lines)
 
 
 def line_values(line):
@@ -481,25 +579,21 @@ def register_order(db, data):
         raise ValueError
     with db.transaction():
         # 견적서와 요청을 잠근 뒤 확인한 수량·가격·부족분을 같은 트랜잭션에서 복사한다.
-        estimate = db.execute("""
-            SELECT e.version,e.sheet FROM estimate e JOIN quote q ON q.id=e.quote_id
-            WHERE e.id=%s FOR UPDATE OF e FOR SHARE OF q
-        """, (eid,)).fetchone()
-        if not estimate:
-            raise ValueError
-        version, document = estimate
+        # 키트 견적서는 버전 대신 화면에서 확인한 단가와 수량을 비교한다.
+        estimate = lock_estimate(db, eid, data.get("version"))
+        document = estimate["sheet"]
+        if document and estimate["status"] not in ("완료", "발신"):
+            raise Conflict("완료한 견적서만 수주로 등록할 수 있습니다. 새로고침해 확인해 주세요.")
+        if estimate["status"] == "취소":
+            raise Conflict("취소한 견적서는 수주로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
+        if document and estimate["changed"]:
+            raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
         if document:
-            if data["version"] != version:
-                raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
-            if not document["rows"]:
-                raise Invalid("견적서에 품목을 입력해 주세요.")
-            missing = sheet.missing(document["rows"])
-            if missing:
-                raise Invalid("빠진 값을 입력해 주세요: " + ", ".join(missing))
+            check_complete(document["rows"])
             if shortages(db, eid) != data.get("shortages", {}):
                 raise ValueError
-            return db.execute("INSERT INTO sales_order(estimate_id,due_date,sheet) VALUES(%s,%s,%s) RETURNING id",
-                              (eid, due_date, Jsonb(document))).fetchone()[0]
+            return db.execute("""INSERT INTO sales_order(estimate_id,due_date,sheet,revision) VALUES(%s,%s,%s,%s)
+                                 RETURNING id""", (eid, due_date, Jsonb(document), estimate["revision"])).fetchone()[0]
         lines = db.execute("""
             SELECT id, quantity, price FROM estimate_item WHERE estimate_id=%s FOR UPDATE
         """, (eid,)).fetchall()
@@ -537,7 +631,8 @@ RECORDS = {
         ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=%s"),
         ("estimates", """SELECT DISTINCT estimate_id FROM estimate_item
                          WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
-        ("estimates", """SELECT id FROM estimate
+        ("estimates", """SELECT DISTINCT estimate_id FROM (SELECT id AS estimate_id,sheet FROM estimate
+                             UNION ALL SELECT estimate_id,sheet FROM estimate_revision) s
                          WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %s::bigint))""")]),
     "kits": ("kit", ("kit_product", "kit_id"), [
         ("estimates", "SELECT estimate_id FROM estimate_item WHERE kit_id=%s"),
@@ -568,7 +663,14 @@ def deletion_info(db, kind, rid, *, lock=False):
     if kind in ("estimates", "orders"):
         count += db.execute(f"SELECT coalesce(jsonb_array_length(sheet->'rows'),0) FROM {table} WHERE id=%s",
                             (rid,)).fetchone()[0]
-    return {"links": links, "count": count}
+    info = {"links": links, "count": count}
+    if kind == "estimates":
+        revisions, sent = db.execute("SELECT count(*),count(sent) FROM estimate_revision WHERE estimate_id=%s",
+                                     (rid,)).fetchone()
+        info.update(count=count + revisions, revisions=revisions)
+        if sent:
+            info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
+    return info
 
 
 def delete_record(db, kind, rid, count):
@@ -576,7 +678,7 @@ def delete_record(db, kind, rid, count):
         info = deletion_info(db, kind, rid, lock=True)
         if info is None:
             return 404, {}
-        if info["links"] or info["count"] != count:
+        if info["links"] or info.get("blocked") or info["count"] != count:
             return 409, info
         table, child, _ = RECORDS[kind]
         if kind == "mail" and db.execute(
@@ -712,7 +814,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/estimate-status", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -736,6 +838,8 @@ class App(BaseHTTPRequestHandler):
                     created = create_estimate(db, data)
                 elif self.path == "/estimate-sheet":
                     save_sheet(db, data)
+                elif self.path == "/estimate-status":
+                    change_status(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
                 elif self.path == "/quote-items":
@@ -779,7 +883,9 @@ class App(BaseHTTPRequestHandler):
                     "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
                     "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
                     "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
-                    "estimates": db.execute("SELECT * FROM estimate ORDER BY id DESC").fetchall(),
+                    "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
+                                                ORDER BY e.id DESC""").fetchall(),
+                    "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
                     "orders": db.execute("SELECT * FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_items": db.execute("SELECT * FROM sales_order_item ORDER BY id").fetchall(),

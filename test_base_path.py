@@ -24,7 +24,7 @@ def test_mounted_routes(web, quote):
         assert response.headers["Content-Type"] == "text/javascript; charset=utf-8"
     url = web + "records/estimates/1"
     with urlopen(url, timeout=3) as response:
-        assert json.load(response) == {"links": [], "count": 2}
+        assert json.load(response) == {"links": [], "count": 2, "revisions": 0}
     with urlopen(Request(url, method="DELETE", headers={"X-Item-Count": "2"}), timeout=3) as response:
         assert response.status == 200
     for wrong in (web + "next/data", urljoin(web, "/data")):

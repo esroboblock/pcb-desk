@@ -58,6 +58,16 @@ def order_of(db, eid=1, **changes):
     return {"estimate": eid, "due_date": "2027-05-20", "version": version, "shortages": app.shortages(db, eid), **changes}
 
 
+def change(db, action, eid=1, **data):
+    version = db.execute("SELECT version FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
+    with db.transaction():
+        app.change_status(db, {"estimate": eid, "version": version, "action": action, **data})
+
+
+def status(db, eid=1):
+    return db.execute(f"SELECT {app.ESTIMATE_STATUS} FROM estimate e {app.LATEST_REVISION} WHERE e.id=%s", (eid,)).fetchone()[0]
+
+
 def test_estimate_copies_products(db, request_items):
     kits = db.execute("SELECT count(*) FROM kit").fetchone()
     eid = app.create_estimate(db, {"quote": request_items})
@@ -223,46 +233,206 @@ def test_concurrent_saves(db, request_items, web):
     assert post(web + "/prices", {"estimate": 1, "version": 3, "lines": [{}]}) == 409
 
 
-def test_order_copies_sheet(db, request_items, web):
+def priced(**cells):
+    return [row(model="단품", array="무", kit=200, price=1000, manual=["kit"], **cells)]
+
+
+def test_complete_needs_every_value(db, request_items):
     app.create_estimate(db, {"quote": request_items})
-    pid = db.execute("SELECT id FROM product WHERE name='단품'").fetchone()[0]
-    for data, message in ((order_of(db), "1번 줄 단가, 2번 줄 단가, 3번 줄 단가"),):
-        with pytest.raises(app.Invalid, match=message):
-            app.register_order(db, data)
+    with pytest.raises(app.Invalid, match="1번 줄 단가, 2번 줄 단가, 3번 줄 단가"):
+        change(db, "complete")
     rows = [
-        row(model="단품", product=pid, array="무", kit=150, price=1000, manual=["kit"]),
-        row(model="배열", pcs=201, price=1000, amount=190000, manual=["amount"], memo="내부 메모"),
+        row(model="단품", array="무", kit=150, price=1000, manual=["kit"]),
         row(model="빈 수량", price=5),
         row(model="운송비", amount=50000, manual=["amount"], fee=True),
     ]
-    save(db, rows)
-    with pytest.raises(app.Invalid, match="3번 줄 수량"):
+    for line, message in (
+        (rows[1], "2번 줄 수량"),
+        (row(model="0개", price=5, pcs=0), "2번 줄 수량"),
+        (row(model="빈 단가", pcs=3, amount=7, manual=["amount"]), "2번 줄 단가"),
+        (row(model="빈 비용", fee=True), "2번 줄 공급가액"),
+    ):
+        save(db, [rows[0], line, rows[2]])
+        with pytest.raises(app.Invalid, match=message):
+            change(db, "complete")
+    save(db, [])
+    with pytest.raises(app.Invalid, match="품목"):
+        change(db, "complete")
+    assert status(db) == "작성중"
+    save(db, [rows[0], rows[2]])
+    change(db, "complete")
+    assert status(db) == "완료"
+
+
+def test_revisions(db, request_items):
+    eid = app.create_estimate(db, {"quote": request_items})
+    assert status(db) == "접수"
+    save(db, priced(note="첫 번째"))
+    assert status(db) == "작성중"
+    with pytest.raises(app.Conflict):
+        change(db, "send")
+    change(db, "complete")
+    first = sheet_of(db)
+    for action in ("complete", "cancel", "resume", "discard"):
+        with pytest.raises(app.Conflict):
+            change(db, action)
+    with pytest.raises(app.Conflict, match="완료 상태"):
+        save(db, priced(note="완료 뒤"))
+    # 새 리비전을 버리면 앞 리비전의 내용과 상태로 돌아간다.
+    change(db, "revise")
+    save(db, priced(note="버릴 내용"))
+    assert status(db) == "작성중"
+    with pytest.raises(app.Conflict):
+        change(db, "cancel")
+    change(db, "discard")
+    assert (status(db), sheet_of(db)) == ("완료", first)
+    change(db, "send")
+    assert status(db) == "발신"
+    for action in ("send", "cancel"):
+        with pytest.raises(app.Conflict):
+            change(db, action)
+    change(db, "revise")
+    change(db, "discard")
+    assert status(db) == "발신"
+    change(db, "revise")
+    save(db, priced(note="두 번째"))
+    change(db, "complete")
+    assert status(db) == "완료"
+    kept = db.execute("SELECT revision,sheet,sent IS NOT NULL FROM estimate_revision ORDER BY revision").fetchall()
+    assert kept == [(1, first, True), (2, sheet_of(db), False)]
+    assert values(kept[1][1]["rows"], "note") == [("두 번째",)]
+    # 보낸 기록이 있으면 삭제할 수 없다.
+    info = app.deletion_info(db, "estimates", eid)
+    assert (info["count"], info["revisions"], "보낸 기록" in info["blocked"]) == (3, 2, True)
+    assert app.delete_record(db, "estimates", eid, 3)[0] == 409
+    assert app.create_estimate(db, {"copy": eid}) == 2
+    assert (status(db, 2), sheet_of(db, 2)["rows"]) == ("접수", sheet_of(db)["rows"])
+    # 저장하지 않은 복사본도 값이 모두 있으면 바로 완료할 수 있고, 보내지 않았으면 리비전과 함께 삭제한다.
+    change(db, "complete", 2)
+    assert app.delete_record(db, "estimates", 2, 1)[0] == 409
+    assert app.delete_record(db, "estimates", 2, 2)[0] == 200
+    with pytest.raises(ValueError):
+        change(db, "unknown")
+
+
+def test_cancel_and_resume(db, request_items, web):
+    app.create_estimate(db, {"quote": request_items})
+
+    def quote_status():
+        with urlopen(web + "/data", timeout=5) as response:
+            return json.load(response)[0]["status"]
+
+    original = sheet_of(db)
+    change(db, "cancel")
+    assert (status(db), quote_status()) == ("취소", "접수")
+    for action in ("cancel", "complete", "revise", "discard", "send"):
+        with pytest.raises(app.Conflict):
+            change(db, action)
+    with pytest.raises(app.Conflict, match="취소 상태"):
+        save(db, priced())
+    with pytest.raises(app.Conflict):
         app.register_order(db, order_of(db))
-    rows[2]["cells"]["pcs"] = "0"
-    save(db, rows)
-    with pytest.raises(app.Invalid, match="3번 줄 수량"):
-        app.register_order(db, order_of(db))
-    rows[2] = row(model="빈 단가", pcs=3, amount=7, manual=["amount"])
-    save(db, rows)
-    with pytest.raises(app.Invalid, match="3번 줄 단가"):
-        app.register_order(db, order_of(db))
-    del rows[2]
-    save(db, rows)
-    # 요청 제품 줄을 지우거나 줄이면 부족으로 센다. 제품에서 오지 않은 줄은 세지 않는다.
+    # 견적요청까지 취소하면 견적서를 재개하거나 복사할 수 없다.
+    app.set_canceled(db, {"quote": request_items, "canceled": True})
+    with pytest.raises(app.Conflict, match="견적요청"):
+        change(db, "resume")
+    with pytest.raises(app.Conflict):
+        app.create_estimate(db, {"copy": 1})
+    app.set_canceled(db, {"quote": request_items, "canceled": False})
+    change(db, "resume")
+    assert (status(db), quote_status(), sheet_of(db)) == ("접수", "완료", original)
+    with pytest.raises(app.Conflict):
+        app.set_canceled(db, {"quote": request_items, "canceled": True})
+    save(db, priced())
+    change(db, "cancel")
+    change(db, "resume")
+    assert status(db) == "작성중"
+
+
+def test_simultaneous_status_changes(db, request_items, web):
+    app.create_estimate(db, {"quote": request_items})
+    save(db, priced())
+
+    def ask(action, version):
+        return {"estimate": 1, "action": action, "version": version}
+
+    url = web + "/estimate-status"
+    assert simultaneous(url, ask("complete", 2), ask("complete", 2)) == [204, 409]
+    assert simultaneous(url, ask("send", 3), ask("send", 3)) == [204, 409]
+    assert post(url, ask("revise", 3)) == 409
+    assert simultaneous(url, ask("revise", 4), ask("revise", 4)) == [204, 409]
+    assert db.execute("SELECT revision FROM estimate_revision").fetchall() == [(1,)]
+    # 다른 화면에서 저장한 내용을 확인하지 않고 완료하지 못한다.
+    save(db, priced(note="나중"))
+    assert post(url, ask("complete", 5)) == 409
+    assert post(url, {"estimate": 1, "action": "complete"}) == 400
+    assert post(url, {"estimate": 9, "action": "complete", "version": 1}) == 409
+
+
+def test_order_copies_sheet(db, request_items, web):
+    app.create_estimate(db, {"quote": request_items})
     ids = dict(db.execute("SELECT name,id FROM product"))
-    assert app.shortages(db, 1) == {str(pid): 50, str(ids["배열"]): 201, str(ids["미정"]): 5}
+    rows = [
+        row(model="단품", product=ids["단품"], array="무", kit=150, price=1000, manual=["kit"]),
+        row(model="배열", pcs=201, price=1000, amount=190000, manual=["amount"], memo="내부 메모"),
+        row(model="운송비", amount=50000, manual=["amount"], fee=True),
+    ]
+    save(db, rows)
+    with pytest.raises(app.Conflict, match="완료한 견적서만"):
+        app.register_order(db, order_of(db))
+    change(db, "complete")
+    # 요청 제품 줄을 지우거나 줄이면 부족으로 센다. 제품에서 오지 않은 줄은 세지 않는다.
+    assert app.shortages(db, 1) == {str(ids["단품"]): 50, str(ids["배열"]): 201, str(ids["미정"]): 5}
     with pytest.raises(ValueError):
         app.register_order(db, order_of(db, shortages={}))
     with pytest.raises(app.Conflict):
         app.register_order(db, order_of(db, version=1))
+    change(db, "revise")
+    with pytest.raises(app.Conflict):
+        app.register_order(db, order_of(db))
+    change(db, "complete")
     assert simultaneous(web + "/orders", order_of(db), order_of(db)) == [201, 409]
     copied = sheet_of(db)
+    change(db, "revise")
     save(db, [row(model="바뀐 견적")])
-    (oid,) = db.execute("SELECT id FROM sales_order").fetchone()
+    oid, revision = db.execute("SELECT id,revision FROM sales_order").fetchone()
+    assert revision == 2
     assert sheet_of(db, oid, "sales_order") == copied
     assert values(copied["rows"], "amount") == [("150000",), ("190000",), ("50000",)]
     with urlopen(web + "/products", timeout=5) as response:
-        assert json.load(response)["orders"][0]["sheet"] == copied
+        catalog = json.load(response)
+    assert catalog["orders"][0]["sheet"] == copied
+    assert [(line["revision"], line["sheet"] == copied) for line in catalog["revisions"]] == [(2, True), (1, True)]
+
+
+def test_kit_estimate_status(db, kit_estimate):
+    assert status(db, kit_estimate) == "접수"
+    db.execute("UPDATE estimate_item SET price=15")
+    lines = [{"kit_id": kid, "quantity": n, "price": 15}
+             for kid, n in db.execute("SELECT kit_id,quantity FROM estimate_item ORDER BY id")]
+    app.save_prices(db, {"estimate": kit_estimate, "version": 1, "lines": lines})
+    assert status(db, kit_estimate) == "작성중"
+    with pytest.raises(ValueError):
+        change(db, "complete", kit_estimate)
+    with pytest.raises(ValueError):
+        app.create_estimate(db, {"copy": kit_estimate})
+    change(db, "cancel", kit_estimate)
+    with pytest.raises(app.Conflict):
+        app.save_prices(db, {"estimate": kit_estimate, "version": 2, "lines": lines})
+    order = {
+        "estimate": kit_estimate,
+        "due_date": "2027-05-20",
+        "prices": {str(i): 15 for i, in db.execute("SELECT id FROM estimate_item")},
+        "quantities": {str(i): n for i, n in db.execute("SELECT id,quantity FROM estimate_item")},
+    }
+    with pytest.raises(app.Conflict, match="취소한 견적서"):
+        app.register_order(db, order)
+    change(db, "resume", kit_estimate)
+    app.register_order(db, order)
+    assert status(db, kit_estimate) == "완료"
+    for action in ("cancel", "send", "revise"):
+        with pytest.raises(app.Conflict):
+            change(db, action, kit_estimate)
 
 
 def test_products_in_sheets_are_kept(db, request_items):
@@ -273,6 +443,17 @@ def test_products_in_sheets_are_kept(db, request_items):
     assert app.delete_record(db, "estimates", eid, 2)[0] == 409
     assert app.delete_record(db, "estimates", eid, 3)[0] == 200
     assert app.delete_record(db, "products", pid, 0)[0] == 200
+
+
+def test_products_in_revisions_are_kept(db, request_items):
+    eid = app.create_estimate(db, {"quote": request_items})
+    pid = db.execute("SELECT id FROM product WHERE name='단품'").fetchone()[0]
+    db.execute("DELETE FROM quote_item")
+    save(db, [dict(line, product=pid) for line in priced()])
+    change(db, "complete")
+    change(db, "revise")
+    save(db, priced())
+    assert app.delete_record(db, "products", pid, 0)[1]["links"] == [{"kind": "estimates", "id": eid}]
 
 
 OLD_SPECS = {
@@ -310,7 +491,18 @@ def test_existing_estimates_become_sheets(empty_database, migrate):
         db.execute("""INSERT INTO sales_order_item(order_id, quantity, price, code, name, specs)
                       SELECT 1, quantity, coalesce(price, 9), code, name, specs FROM estimate_item WHERE estimate_id=1
                       ORDER BY id""")
+        migrate("0005")
+        # 수주한 뒤에 고쳐 저장한 견적서
+        db.execute("INSERT INTO estimate(quote_id, number, version, sheet) SELECT 1, 'E-2612230003', 6, sheet FROM estimate WHERE id=1")
+        db.execute("""INSERT INTO sales_order(estimate_id, due_date, sheet)
+                      SELECT 3, '2027-02-01', jsonb_set(sheet, '{head,notice}', '"수주 때"') FROM estimate WHERE id=3""")
+        db.execute("INSERT INTO estimate(quote_id, number, sheet) SELECT 1, 'E-2612230004', sheet FROM estimate WHERE id=1")
         migrate()
+        assert [status(db, eid) for eid in (1, 2, 3, 4)] == ["완료", "작성중", "완료", "접수"]
+        assert db.execute("SELECT estimate_id, revision, sheet->'head'->>'notice' FROM estimate_revision ORDER BY 1, 2").fetchall() == [
+            (1, 1, ""), (1, 2, ""), (3, 1, "수주 때"), (3, 2, "")]
+        assert db.execute("SELECT count(*) FROM sales_order o JOIN estimate_revision r USING(estimate_id, revision) WHERE o.sheet=r.sheet").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM estimate e JOIN estimate_revision r ON r.estimate_id=e.id AND r.revision=2 WHERE e.sheet=r.sheet").fetchone() == (2,)
         document = sheet_of(db)
         assert document["head"] == {
             "date": "2026-12-23", "company": "기존 고객", "person": "보낸 사람", "contact": "",
@@ -338,4 +530,4 @@ def test_existing_estimates_become_sheets(empty_database, migrate):
         assert sheet_of(db, 2) is None
         assert db.execute("SELECT estimate_id, kit_id, quantity, price FROM estimate_item").fetchall() == [(2, 1, 10, 3)]
         assert db.execute("SELECT count(*) FROM sales_order_item").fetchone() == (0,)
-        assert db.execute("SELECT version FROM estimate ORDER BY id").fetchall() == [(4,), (4,)]
+        assert db.execute("SELECT version FROM estimate ORDER BY id").fetchall() == [(4,), (4,), (6,), (1,)]

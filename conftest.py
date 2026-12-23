@@ -62,7 +62,7 @@ def kit_estimate(db, quote):
     import app
 
     with db.transaction():
-        eid = app.insert_estimate(db, quote)
+        eid = app.insert_estimate(db, quote, None)
         items = db.execute("SELECT product_id, quantity FROM quote_item ORDER BY id").fetchall()
         for pid, qty in items:
             kid = db.execute(
