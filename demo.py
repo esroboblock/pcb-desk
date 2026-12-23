@@ -1,0 +1,50 @@
+"""Compose 전용 데모 자료 준비와 초기화."""
+
+import argparse
+import os
+
+import samples
+from database import check_database, connect
+
+DEMO_URL = "postgresql://pcb_demo@/pcb_demo?host=/var/run/postgresql"
+
+
+def populate(db, *, reset=False):
+    with db.transaction():
+        if not db.execute("SELECT to_regclass('demo_state')").fetchone()[0]:
+            raise SystemExit("데모 전용 DB 표식이 없습니다.")
+        state = db.execute("SELECT seeded FROM demo_state WHERE singleton FOR UPDATE").fetchone()
+        if not state:
+            raise SystemExit("데모 상태를 확인할 수 없습니다.")
+        if reset:
+            db.execute("""
+                TRUNCATE sales_order_item, sales_order, estimate_item, estimate, quote_item, quote,
+                         kit_product, kit, product, mail, customer RESTART IDENTITY
+            """)
+        elif state[0]:
+            print("데모 자료가 이미 준비되었습니다.")
+            return
+        samples.insert(db)
+        db.execute("UPDATE demo_state SET seeded=true WHERE singleton")
+    print("데모 자료 준비 완료")
+
+
+def run(*, reset=False):
+    if os.environ.get("DATABASE_URL") != DEMO_URL:
+        raise SystemExit("Compose 전용 데모 DB에서만 실행할 수 있습니다.")
+    check_database()
+    with connect() as db:
+        target = db.execute("SELECT current_database(), current_user, current_schema()").fetchone()
+        if target != ("pcb_demo", "pcb_demo", "public"):
+            raise SystemExit("데모 DB 접속 대상을 확인하세요.")
+        populate(db, reset=reset)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["seed", "reset"])
+    parser.add_argument("--confirm")
+    args = parser.parse_args()
+    if args.action == "reset" and args.confirm != "pcb_demo":
+        parser.error("데모 자료를 모두 삭제하려면 --confirm pcb_demo 를 지정하세요.")
+    run(reset=args.action == "reset")

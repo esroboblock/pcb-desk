@@ -2,6 +2,7 @@
 <html lang="ko">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#192941;font:15px "Malgun Gothic",sans-serif}
@@ -109,6 +110,11 @@ em.short{background:#fff0e7;color:#ab3a0c}
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <script>
+if(location.pathname!=='/'){
+  document.querySelector('nav small').remove()
+  document.querySelector('nav strong').insertAdjacentHTML('beforeend',' <em>신규 버전</em>')
+  document.title='QuoteDesk · 신규 버전'
+}
 let kits=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
@@ -212,7 +218,7 @@ function openProductDialog(customerId,quote){
   form.querySelector('[type=button]').onclick=()=>dialog.close()
   form.onsubmit=event=>{
     event.preventDefault()
-    submitProduct(form,quote?'/quote-items':'/products',quote?{action:'create',quote}:customerId?{customer_id:customerId}:{})
+    submitProduct(form,quote?'./quote-items':'./products',quote?{action:'create',quote}:customerId?{customer_id:customerId}:{})
   }
   dialog.showModal()
 }
@@ -242,7 +248,7 @@ function bindProducts(quote){
     const buttons=panel.querySelectorAll('button')
     buttons.forEach(b=>b.disabled=true)
     try{
-      const result=await fetch('/quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
+      const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
       if(result.status===409)return alert('이 고객사에 이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
       if(!result.ok)return alert('제품 정보를 확인해 주세요.')
       await load()
@@ -271,7 +277,7 @@ function bindProducts(quote){
 const number=r=>'Q-'+String(r.qid).padStart(4,'0')
 const greeting=r=>'안녕하세요. '+r.company+' '+r.sender+'입니다.'
 async function load(){
-  const [mails,catalog]=await Promise.all(['/data','/products'].map(async url=>(await fetch(url)).json()))
+  const [mails,catalog]=await Promise.all(['./data','./products'].map(async url=>(await fetch(url)).json()))
   rows=mails
   products=catalog.products
   kits=catalog.kits
@@ -453,7 +459,7 @@ function renderKits(id,mode){
   form.onsubmit=e=>{
     e.preventDefault()
     const items=[{product:first.id,quantity:remaining()},...extra]
-    saveDimensions(form,'/kits',{id:k?.id,name:input('name').value,...counts(),items})
+    saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items})
   }
   paint()
 }
@@ -483,7 +489,7 @@ function renderCatalog(id,list){
   for(const field of specs.querySelectorAll('input'))field.value=p[field.name]??''
   specs.onsubmit=event=>{
     event.preventDefault()
-    submitProduct(specs,'/product-specs',{product:p.id})
+    submitProduct(specs,'./product-specs',{product:p.id})
   }
 }
 function customerLink(id,name){
@@ -543,7 +549,7 @@ async function issueEstimate(qid,button){
   }
   button.disabled=true
   try{
-    const result=await fetch('/estimates',{method:'POST',body:JSON.stringify({quote:qid})})
+    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid})})
     if(!result.ok)return alert('저장된 제품과 수량을 확인해 주세요.')
     await load()
     location.hash=new URL(result.headers.get('Location'),location.href).hash
@@ -593,7 +599,7 @@ function bindOrder(e,isDirty){
     }
     const due_date=form.querySelector('input').value
     try{
-      const result=await fetch('/orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices,quantities,shortages})})
+      const result=await fetch('./orders',{method:'POST',body:JSON.stringify({estimate:e.id,due_date,prices,quantities,shortages})})
       if(result.status===409){await load();return}
       if(!result.ok)throw Error()
       await load()
@@ -767,7 +773,11 @@ function renderEstimates(id){
     const controls=[...form.elements]
     controls.forEach(c=>c.disabled=true)
     try{
-      const result=await fetch('/prices',{method:'POST',body:JSON.stringify({estimate:e.id,lines})})
+      const result=await fetch('./prices',{method:'POST',body:JSON.stringify({estimate:e.id,version:e.version,lines})})
+      if(result.status===409){
+        status.textContent='다른 요청이 견적서를 변경했습니다. 새로고침 후 변경 내용을 확인해 주세요.'
+        return
+      }
       if(!result.ok)throw Error()
       await load()
       const notice=document.querySelector('#pricing [role=status]')
@@ -813,7 +823,7 @@ function render(){
   button.textContent=recordNames[kind]+' 삭제'
   bar.append(button)
   button.onclick=async()=>{
-    const url='/records/'+kind+'/'+id
+    const url='./records/'+kind+'/'+id
     const title=recordTitle(kind,id)
     button.disabled=true
     try{
@@ -908,7 +918,7 @@ function renderPage(){
   if(!m.qid)document.querySelector('button').onclick=async()=>{
     const select=document.querySelector('select')
     if(!select.reportValidity())return
-    const result=await fetch('/quotes',{method:'POST',body:JSON.stringify({id:m.id,customer:select.value})})
+    const result=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:m.id,customer:select.value})})
     if(!result.ok)return alert('등록에 실패했습니다.')
     await load()
     location.hash='quotes'

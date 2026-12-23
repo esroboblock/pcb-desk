@@ -3,3 +3,6 @@ runtime.zip
 *.db
 *.log
 __pycache__/
+.venv/
+.pytest_cache/
+.env

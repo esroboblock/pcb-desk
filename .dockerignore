@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!migrations/
+!alembic.ini
+!database.py
+!app.py
+!demo.py
+!samples.py
+!index.html
+**/__pycache__
