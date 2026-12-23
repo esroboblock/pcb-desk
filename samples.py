@@ -135,9 +135,7 @@ def insert(db):
         "제어 보드 PCB 120개와 24V 전원 공급 장치 30개의 견적을 부탁드립니다.",
         "11:15",
     )
-    qid = db.execute("INSERT INTO quote(mid, customer_id) VALUES (%s,%s) RETURNING id", (mid, owner)).fetchone()[
-        0
-    ]
+    qid = app.create_quote(db, mid, owner)
     for code, name, qty in [("PCB-001", "제어 보드 PCB", 120), ("PWR-024", "24V 전원 공급 장치", 30)]:
         pid = app.create_product(db, {"code": code, "name": name}, owner)
         app.update_item(db, {"quote": qid, "action": "add", "product": pid, "quantity": qty})

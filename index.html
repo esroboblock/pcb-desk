@@ -36,7 +36,7 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 @media(max-width:520px){nav{justify-content:space-between;gap:4px}nav span{display:none}nav a{white-space:nowrap}td,th{padding:12px}.catalog td:first-child{width:30%}}
 @media(max-width:640px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}}
 .empty{padding:18px;color:#63718a}
-#products{min-width:0}
+#products{min-width:0;margin:0}
 .itemTable{overflow:auto;margin-top:14px}
 .itemTable th{background:#f4f7fc}
 .itemTable td,.itemTable th{padding:10px}
@@ -106,9 +106,17 @@ em.short{background:#fff0e7;color:#ab3a0c}
 .catalog td,.catalog th{padding:16px 12px}
 .catalog td:first-child{width:14%}
 .catalog td:nth-child(4){white-space:normal;overflow-wrap:anywhere;max-width:145px}
+.done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}
+.state{background:none;padding:0;display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
+.more{width:auto;padding:2px 9px;background:none;color:#526585;font-size:16px;line-height:1.3;border-radius:6px}
+.more:hover,.more:focus-visible{background:#e6ecf5}
+#stateMenu{position:fixed;margin:0;padding:5px;border:1px solid #d5deea;border-radius:9px;background:white;box-shadow:0 6px 22px #1420392b}
+#stateMenu button{width:auto;min-width:92px;padding:9px 13px;background:white;color:inherit;font-weight:400;font-size:14px;text-align:left;border-radius:6px}
+#stateMenu button:hover,#stateMenu button:focus-visible{background:#eff4fc}
 </style>
 <header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><small>데모 워크스페이스</small></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
+<div id="stateMenu" popover role="menu"><button type="button" role="menuitem"></button></div>
 <script>
 if(location.pathname!=='/'){
   document.querySelector('nav small').remove()
@@ -120,6 +128,9 @@ function safe(value){
   const el=document.createElement('div')
   el.textContent=value
   return el.innerHTML
+}
+async function reason(result,fallback){
+  try{return (await result.json()).message||fallback}catch{return fallback}
 }
 function connected(qid){
   return products.filter(p=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===p.id))
@@ -157,7 +168,7 @@ async function submitProduct(form,url,extra){
   try{
     const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...extra})})
     if(!result.ok){
-      notice.textContent=result.status===409?'이 고객사에 이미 등록된 제품 코드입니다.':'제품 정보를 확인해 주세요.'
+      notice.textContent=await reason(result,'제품 정보를 확인해 주세요.')
       return
     }
     const target=result.headers.get('Location')
@@ -226,7 +237,7 @@ function productPanel(request){
   const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const choices=products.filter(p=>p.customer_id===request.customer_id && !items.some(i=>i.product_id===p.id))
-  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
+  return `<fieldset id="products" ${request.status==='취소'?'disabled':''}><b>요청 제품　<span>${items.length}</span></b>
     <div class="itemTable"><table><thead><tr><th>제품 코드</th><th>제품명</th><th>요청 수량 (개)</th><th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
       const p=products.find(p=>p.id===i.product_id)
@@ -239,7 +250,7 @@ function productPanel(request){
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
     <button type="button" class="newProduct">＋ 제품 등록</button>
-    <small role="status"></small></div>`
+    <small role="status"></small></fieldset>`
 }
 function bindProducts(quote){
   const panel=document.querySelector('#products')
@@ -249,8 +260,7 @@ function bindProducts(quote){
     buttons.forEach(b=>b.disabled=true)
     try{
       const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
-      if(result.status===409)return alert('이 고객사에 이미 등록된 제품 코드입니다. 제품 목록에서 선택해 주세요.')
-      if(!result.ok)return alert('제품 정보를 확인해 주세요.')
+      if(!result.ok)return alert(await reason(result,'제품 정보를 확인해 주세요.'))
       await load()
       for(const [id,value] of drafts){
         const input=document.querySelector(`form[data-item="${id}"] input`)
@@ -274,7 +284,38 @@ function bindProducts(quote){
     if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)})
   }
 }
-const number=r=>'Q-'+String(r.qid).padStart(4,'0')
+const number=r=>r.number
+const stateBadge=r=>`<em class="${{완료:'done',취소:'canceled'}[r.status]||''}">${r.status}</em>`
+// 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
+const stateControl=r=>`<span class="state">${stateBadge(r)}${r.status==='완료'?'':
+  `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
+app.addEventListener('click',event=>{
+  const button=event.target.closest('[data-state]')
+  if(!button)return
+  const qid=Number(button.dataset.state)
+  const cancel=rows.find(r=>r.qid===qid).status!=='취소'
+  const action=stateMenu.querySelector('button')
+  action.textContent=cancel?'취소':'재개'
+  action.onclick=()=>{
+    stateMenu.hidePopover()
+    changeState(qid,cancel)
+  }
+  stateMenu.showPopover()
+  const box=button.getBoundingClientRect()
+  stateMenu.style.left=Math.max(8,Math.min(box.left,innerWidth-stateMenu.offsetWidth-8))+'px'
+  stateMenu.style.top=Math.min(box.bottom+4,innerHeight-stateMenu.offsetHeight-8)+'px'
+  action.focus()
+})
+addEventListener('scroll',()=>stateMenu.hidePopover(),true)
+async function changeState(qid,canceled){
+  try{
+    const result=await fetch('./quote-status',{method:'POST',body:JSON.stringify({quote:qid,canceled})})
+    const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
+    await load()
+    if(message)alert(message)
+    else app.querySelector(`[data-state="${qid}"]`)?.focus()
+  }catch{alert('새로고침해 견적요청 상태를 확인해 주세요.')}
+}
 const greeting=r=>'안녕하세요. '+r.company+' '+r.sender+'입니다.'
 async function load(){
   const [mails,catalog]=await Promise.all(['./data','./products'].map(async url=>(await fetch(url)).json()))
@@ -291,9 +332,9 @@ async function load(){
   })
   render()
 }
-function quoteTable(list){
+function quoteTable(list,control=stateBadge){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td><em>접수</em></td></tr>`).join('')}</table>`
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${r.title}</a></td><td>${connected(r.qid).length}개</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
 }
 function ownerLink(p){
   return customerLink(p.customer_id,customers.find(c=>c.id===p.customer_id).name)
@@ -534,13 +575,14 @@ function renderCustomers(id,list){
 const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
 const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
-function estimateLinks(qid){
+function estimateLinks({qid,status}){
   const docs=estimates.filter(e=>e.quote_id===qid)
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const ready=items.length && items.every(i=>i.quantity)
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<a href="#estimates/${e.id}">${estimateNo(e)} →</a>`).join('')}
-    ${ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
+    ${status==='취소'?'<small>취소한 요청입니다. 재개하면 견적서를 생성할 수 있습니다.</small>':
+      ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
   </footer>`
 }
 async function issueEstimate(qid,button){
@@ -550,7 +592,11 @@ async function issueEstimate(qid,button){
   button.disabled=true
   try{
     const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid})})
-    if(!result.ok)return alert('저장된 제품과 수량을 확인해 주세요.')
+    if(!result.ok){
+      const message=await reason(result,'저장된 제품과 수량을 확인해 주세요.')
+      if(result.status===409)await load()
+      return alert(message)
+    }
     await load()
     location.hash=new URL(result.headers.get('Location'),location.href).hash
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
@@ -797,7 +843,7 @@ function recordTitle(kind,id){
       return p?p.code+' · '+p.name:'제품 '+id
     }
     case 'kits': return kitNo({id})
-    case 'quotes': return number({qid:id})
+    case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
     case 'estimates': return estimateNo({id})
     case 'orders': return orderNo({id})
   }
@@ -885,7 +931,7 @@ function renderPage(){
   if(page==='customers')return renderCustomers(id,list)
   if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){
-    app.innerHTML=`<h1>견적요청 목록</h1><section>${quoteTable(list)}
+    app.innerHTML=`<h1>견적요청 목록</h1><section>${quoteTable(list,stateControl)}
     ${list.length?'':'<center>아직 등록된 견적요청이 없습니다.<p><a href="#mail/1">메일에서 등록하기 →</a></p></center>'}</section>`
     return
   }
@@ -897,7 +943,7 @@ function renderPage(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　<em>접수</em></h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m.qid)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　${stateControl(m)}</h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
     bindProducts(m.qid)
     app.querySelector(".newProduct").onclick=()=>openProductDialog(m.customer_id,m.qid)
     const issue=document.querySelector("#issue")
@@ -907,7 +953,7 @@ function renderPage(){
   app.innerHTML=`<h1>받은 메일 <span>${rows.length}</span></h1><main><section>
   ${rows.map(r=>`<a class="item ${r===m?'active':''}" href="#mail/${r.id}"><time>${r.time}</time><b>${r.sender}</b> ${r.qid?'<em>등록 완료</em>':''}<div>${r.title}</div><small>${greeting(r)}</small></a>`).join('')}
   </section><section class="detail">${m.qid?`<div class="linked">
-    <b>연결된 견적요청　<em>접수</em></b>
+    <b>연결된 견적요청　${stateBadge(m)}</b>
     <a href="#quotes/${m.qid}">${number(m)} · ${m.title} <b>→</b></a>
     <small>${m.customer}　·　${m.created.slice(0,16)} 등록　·　제품 ${connected(m.qid).length}종</small>
   </div>`:''}

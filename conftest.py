@@ -29,7 +29,7 @@ def empty_database(monkeypatch):
 @pytest.fixture
 def migrate():
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    return lambda: command.upgrade(config, "head")
+    return lambda revision="head": command.upgrade(config, revision)
 
 
 @pytest.fixture
@@ -41,11 +41,13 @@ def db(empty_database, migrate):
 
 @pytest.fixture
 def quote(db):
+    import app
+
     with db.transaction():
         db.execute("INSERT INTO customer(name) VALUES ('테스트 전자'), ('다른 고객')")
         db.execute("""INSERT INTO mail(sender, sender_company_id, title, body, time)
                       VALUES ('담당자', 1, '견적 요청', '제어 120개, 전원 30개', '10:30')""")
-        db.execute("INSERT INTO quote(mid, customer_id) VALUES (1, 1)")
+        app.create_quote(db, 1, 1)
         db.execute("""INSERT INTO product(customer_id, code, name) VALUES
                       (1, 'CTRL', '제어'), (2, 'OTHER', '타사 제품'), (1, 'PWR', '전원')""")
         db.execute("INSERT INTO quote_item(quote_id, product_id, quantity) VALUES (1, 1, 120), (1, 3, 30)")

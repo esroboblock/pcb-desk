@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import psycopg
 import pytest
 
 
@@ -50,6 +51,7 @@ def test_empty_migrations_and_restarts(db, migrate):
         "customer",
         "mail",
         "quote",
+        "quote_counter",
         "product",
         "kit",
         "kit_product",
@@ -66,6 +68,37 @@ def test_empty_migrations_and_restarts(db, migrate):
             pass
     assert db.execute("SELECT * FROM customer").fetchall() == [(1, "보존")]
     assert db.execute("SELECT * FROM mail").fetchall() == []
+
+
+def test_existing_quotes_get_numbers(empty_database, migrate):
+    migrate("0001")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("INSERT INTO customer(name) VALUES ('기존 고객')")
+        # 한국 시간으로 12월 22일 한 건, 23일 두 건이다. 등록 순서는 id 순서와 다르다.
+        for created in ("2026-12-23 09:00+09", "2026-12-22 15:00+00", "2026-12-22 14:59+00"):
+            db.execute("""WITH m AS (INSERT INTO mail(sender_company_id) VALUES (1) RETURNING id)
+                          INSERT INTO quote(mid, customer_id, created) SELECT id, 1, %s FROM m""", (created,))
+        db.execute("INSERT INTO product(customer_id, code, name, layers) VALUES (1, 'OLD-1', '기존 제품', 4)")
+        db.execute("INSERT INTO quote_item(quote_id, product_id, quantity) VALUES (1, 1, 10)")
+        db.execute("INSERT INTO kit(customer_id, name, cols, rows) VALUES (1, '기존 키트', 1, 1)")
+        db.execute("INSERT INTO estimate(quote_id) VALUES (1)")
+        db.execute("""INSERT INTO estimate_item(estimate_id, kit_id, quantity, code, name, composition, parts)
+                      VALUES (1, 1, 10, 'K-0001', '기존 키트', '1×1', '[{"product": 1, "quantity": 1}]')""")
+        migrate()
+        assert db.execute("SELECT number, canceled FROM quote ORDER BY id").fetchall() == [
+            ("Q2612230002", False),
+            ("Q2612230001", False),
+            ("Q2612220001", False),
+        ]
+        assert db.execute("SELECT day::text, last FROM quote_counter ORDER BY day").fetchall() == [
+            ("2026-12-22", 1),
+            ("2026-12-23", 2),
+        ]
+        assert db.execute("SELECT code, layers, finish, drill_holes FROM product").fetchall() == [
+            ("OLD-1", 4, None, None)
+        ]
+        assert db.execute("SELECT array_none, array_cols FROM quote_item").fetchall() == [(False, None)]
+        assert db.execute("SELECT kit_id, specs FROM estimate_item").fetchall() == [(1, None)]
 
 
 def test_incomplete_schema(db):

@@ -15,6 +15,10 @@ from database import check_database, connect
 root = Path(__file__).resolve().parent
 
 
+class Conflict(Exception):
+    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
+
+
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
         "SELECT product_id,quantity FROM kit_product WHERE kit_id=%s ORDER BY position", (kid,))]
@@ -147,14 +151,52 @@ def save_kit(db, data):
     return kid
 
 
+def create_quote(db, mid, customer_id):
+    if type(mid) is not int or not db.execute("SELECT 1 FROM mail WHERE id=%s FOR UPDATE", (mid,)).fetchone():
+        raise ValueError
+    found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
+    if found:
+        return found[0]
+    # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다.
+    day, last = db.execute("""
+        INSERT INTO quote_counter(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
+        ON CONFLICT(day) DO UPDATE SET last=quote_counter.last+1 RETURNING day,last
+    """).fetchone()
+    return db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
+                      (mid, customer_id, f"Q{day:%y%m%d}{last:04}")).fetchone()[0]
+
+
+def lock_quote(db, qid):
+    """상태 변경, 품목 저장, 견적서 생성이 같은 견적요청 행을 차례로 사용하게 한다."""
+    if type(qid) is not int:
+        raise ValueError
+    quote = db.execute("SELECT customer_id,canceled FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
+    if not quote:
+        raise ValueError
+    return quote
+
+
+def lock_open_quote(db, qid):
+    customer_id, canceled = lock_quote(db, qid)
+    if canceled:
+        raise Conflict("취소한 견적요청입니다. 재개한 뒤 다시 시도해 주세요.")
+    return customer_id
+
+
+def set_canceled(db, data):
+    qid, canceled = data["quote"], data["canceled"]
+    if type(canceled) is not bool:
+        raise ValueError
+    lock_quote(db, qid)
+    if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s", (qid,)).fetchone():
+        raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
+    db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+
+
 def update_item(db, data):
     qid = data["quote"]
     pid = data.get("product")
-    if type(qid) is not int:
-        raise ValueError
-    owner = db.execute("SELECT customer_id FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
-    if not owner:
-        raise ValueError
+    owner = lock_open_quote(db, qid)
     action = data["action"]
     if action in ("remove", "edit") and type(data["item"]) is not int:
         raise ValueError
@@ -171,10 +213,10 @@ def update_item(db, data):
             raise ValueError
         return
     if action == "create":
-        pid = create_product(db, data, owner[0])
+        pid = create_product(db, data, owner)
     if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
-    if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner[0])).fetchone():
+    if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
     db.execute("INSERT INTO quote_item(quote_id,product_id,quantity) VALUES(%s,%s,%s)", (qid, pid, qty))
 
@@ -187,10 +229,7 @@ def insert_line(db, eid, kid, qty, price=None):
 
 def create_estimate(db, data):
     qid = data["quote"]
-    if type(qid) is not int:
-        raise ValueError
-    if not db.execute("SELECT id FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone():
-        raise ValueError
+    lock_open_quote(db, qid)
     eid = db.execute("INSERT INTO estimate(quote_id) VALUES(%s) RETURNING id", (qid,)).fetchone()[0]
     items = db.execute("SELECT product_id,quantity FROM quote_item WHERE quote_id=%s ORDER BY id", (qid,)).fetchall()
     if not items:
@@ -201,10 +240,6 @@ def create_estimate(db, data):
                            (pid,)).fetchone()
         insert_line(db, eid, found[0] if found else single_kit(db,pid), qty)
     return eid
-
-
-class Conflict(Exception):
-    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다."""
 
 
 def save_prices(db, data):
@@ -401,8 +436,16 @@ class App(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.record_action(True)
 
+    def fail(self, code, message):
+        body = json.dumps({"message": message}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -426,11 +469,19 @@ class App(BaseHTTPRequestHandler):
                     save_prices(db, data)
                 elif self.path == "/quote-items":
                     update_item(db, data)
+                elif self.path == "/quote-status":
+                    set_canceled(db, data)
                 else:
-                    db.execute("INSERT INTO quote(mid,customer_id) VALUES(%s,(SELECT id FROM customer WHERE name=%s)) ON CONFLICT(mid) DO NOTHING",
-                           (data["id"], data["customer"]))
-        except (Conflict, psycopg.errors.UniqueViolation):
-            return self.send_error(409)
+                    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
+                    if not owner:
+                        raise ValueError
+                    create_quote(db, data["id"], owner[0])
+        except Conflict as error:
+            return self.fail(409, str(error))
+        except psycopg.errors.UniqueViolation:
+            message = {"/quote-items": "이미 요청에 있거나 등록된 제품입니다.",
+                       "/products": "이 고객사에 이미 등록된 제품 코드입니다."}.get(self.path)
+            return self.fail(409, message or "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
         except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
             return self.send_error(400)
         if created is not None:
@@ -468,7 +519,10 @@ class App(BaseHTTPRequestHandler):
             with connect() as db:
                 db.row_factory = dict_row
                 rows = db.execute("""
-                    SELECT m.*,s.name AS company,q.id AS qid,q.customer_id,c.name AS customer,q.created
+                    SELECT m.*,s.name AS company,q.id AS qid,q.customer_id,c.name AS customer,q.created,
+                           q.number,CASE WHEN q.canceled THEN '취소'
+                               WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id) THEN '완료'
+                               WHEN q.id IS NOT NULL THEN '접수' END AS status
                     FROM mail m JOIN customer s ON s.id=m.sender_company_id
                     LEFT JOIN quote q ON q.mid=m.id
                     LEFT JOIN customer c ON c.id=q.customer_id ORDER BY m.id DESC

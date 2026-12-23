@@ -34,7 +34,7 @@ def test_deletion(db, quote):
     remove("quotes", quote, 2)
     for table in ("quote_item", "estimate_item", "sales_order_item"):
         assert not db.execute(f"SELECT * FROM {table}").fetchall()
-    new_id = db.execute("INSERT INTO quote(mid,customer_id) VALUES(1,1) RETURNING id").fetchone()[0]
+    new_id = app.create_quote(db, 1, 1)
     assert new_id > quote
     remove("quotes", new_id)
     for kind, table in (("kits", "kit"), ("products", "product"), ("mail", "mail"), ("customers", "customer")):
