@@ -86,7 +86,7 @@ erDiagram
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
-| orders | sales_order | create, model_add, model_edit, model_remove, model_status, memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
 | mail | mail_dispatch | send, reply, retry, manual_link, claim, success, failed, unknown, recover, blocked, auto_link, auto_unlink | 답장 대상 또는 연결·해제한 원본 메일 ID |
 
@@ -99,7 +99,7 @@ erDiagram
 
 ### 트랜잭션과 메일 주체
 
-`history.record`는 업무 연결에 INSERT만 한다. 저장·삭제와 복합 변경은 이력까지 모두 성공해야 커밋한다. 발송 요청·답장·수동 재시도·수동 연결·가상 배달·삭제는 사용자 행위다. 외부 요청은 0에서 시작하고 retry는 실패한 시도 번호를 유지한다. 다음 claim에서 시도 번호가 증가한다.
+`history.record`는 업무 연결에 INSERT만 한다. 저장·삭제와 복합 변경은 이력까지 모두 성공해야 커밋한다. 이력 INSERT 장애는 대상 종류·행위·SQLSTATE만 진단 로그에 남긴다. 웹 업무 저장이 이 때문에 롤백되면 500을 반환한다. 기존 입력 오류와 충돌은 각각 400과 409를 유지한다. 발송 요청·답장·수동 재시도·수동 연결·가상 배달·삭제는 사용자 행위다. 외부 요청은 0에서 시작하고 retry는 실패한 시도 번호를 유지한다. 다음 claim에서 시도 번호가 증가한다.
 
 - 수집기(`system:mail-collector`)가 register에서 원본과 collect를 함께 저장한다.
 - 발송기(`system:mail-sender`)가 claim에서 선점과 시도 키, 이력을 커밋한 뒤 세션 잠금을 유지한다. finish는 현재 시도의 상태 또는 결과가 달라졌을 때 결과 행위를 같은 트랜잭션에 기록한다. 실패·미확인도 저장된 결과다. 작업자 종료나 조회 중 recover로 처리 중에서 미확인으로 바뀌면 발송기가 요청별로 recover를 남긴다. SMTP 전송은 되돌릴 수 없으며 결과 저장 실패로 자동 재전송하지 않는다.

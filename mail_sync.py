@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from database import connect
-from history import record
+from history import WriteError, record
 from identity import MAIL_COLLECTOR, MAIL_SENDER
 from mail_store import RetryConflict, add_entry, check_reply, decode_files, save_files, stored_files, validate_files
 
@@ -289,7 +289,7 @@ def _reconcile(db, source, account, message_id, actor):
             if not _differences(db, mid, payload, evidence):
                 _link(db, key, parent, mid, "auto")
                 record(db, "mail_dispatch", key, "auto_link", related=mid, attempt=attempt, actor=actor)
-    except (psycopg.Error, RetryConflict, PermissionError, KeyError, TypeError, ValueError, OverflowError):
+    except (psycopg.Error, WriteError, RetryConflict, PermissionError, KeyError, TypeError, ValueError, OverflowError):
         logging.getLogger(__name__).warning("발신 원본 대조를 완료하지 못했습니다. 재수집해 확인하세요.")
 
 

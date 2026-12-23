@@ -1061,7 +1061,8 @@ def create_order(db, data):
 def change_model(db, data):
     """모델을 대기에서 투입이나 취소로 바꾸거나 대기로 되돌린다."""
     mid, status = data["model"], data["status"]
-    if type(mid) is not int or status not in ("대기", "투입", "취소"):
+    actions = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
+    if type(mid) is not int or status not in actions:
         raise ValueError
     found = db.execute("SELECT order_id FROM order_model WHERE id=%s", (mid,)).fetchone()
     if not found:
@@ -1077,7 +1078,7 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
-    record(db, "sales_order", found[0], "model_status", related=mid)
+    record(db, "sales_order", found[0], actions[status], related=mid)
 
 
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
@@ -1202,6 +1203,11 @@ def empty_response(status, **headers):
 
 def fail(code, message):
     return json_response({"message": message}, code)
+
+
+@web.errorhandler(history.WriteError)
+def history_failure(error):
+    return fail(500, "업무 이력을 저장하지 못했습니다.")
 
 
 @web.after_request

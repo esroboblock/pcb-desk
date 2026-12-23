@@ -79,7 +79,7 @@ def test_registered_actions(db, kit_estimate):
             ("products", "create edit resize save"),
             ("quotes", "receive item_add combo_create memo cancel"),
             ("estimates", "create sheet mail_link cancel prices"),
-            ("orders", "create model_add model_edit memo mail_link model_status"),
+            ("orders", "create model_add model_edit memo mail_link model_release"),
         ] for action in names.split()]
     assert client("orders").post("/order-models", json=actions["orders"]["order-models"]).status_code == 409
     assert client("quotes").post("/quote-memo", json=actions["quotes"]["quote-memo"]).status_code == 409

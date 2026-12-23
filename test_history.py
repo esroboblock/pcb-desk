@@ -126,6 +126,16 @@ def test_orders(db, quote):
         ("4", "copy"), ("1", "edit")]
 
 
+def test_model_status_actions(db, quote):
+    client = app.create_app().test_client()
+    assert client.post("/orders", json=new_order(model("제어", 1))).status_code == 201
+    for version, status in enumerate(("투입", "대기", "취소", "대기"), 2):
+        data = dict(model=1, version=version, status=status, reason="합성")
+        assert client.post("/order-status", json=data).status_code == 204
+        assert client.post("/order-status", json=data).status_code == 409
+    assert actions(db) == ["create", "model_add", "model_release", "model_resume", "model_cancel", "model_resume"]
+
+
 def test_estimate_workflow(db, kit_estimate):
     client = app.create_app().test_client()
     for version in (1, 2):
@@ -193,15 +203,16 @@ def stored():
 
 
 @pytest.mark.parametrize("action", ["create", "memo", "delete", "item_add", "model_add", "send", "collect"])
-def test_rejected_insert(db, quote, external, action):
+def test_rejected_insert(db, quote, external, action, caplog):
     reject(db, action)
     before = stored()
     client = app.create_app().test_client()
+    response = None
     if action == "collect":
         with pytest.raises(psycopg.errors.CheckViolation):
             mail_sync.register(db, **LETTER)
     elif action == "delete":
-        assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 409
+        response = client.delete("/records/quotes/1", headers={"X-Item-Count": "2"})
     else:
         path, payload = {
             "create": ("products", dict(customer_id=1, name="신규")),
@@ -210,7 +221,12 @@ def test_rejected_insert(db, quote, external, action):
             "model_add": ("orders", new_order(model("신규"), mails=[1])),
             "send": ("messages/staff", draft("visitor@example.test", mode="external", channel=CONFIG)),
         }[action]
-        assert client.post("/" + path, json=payload).status_code == (500 if action == "send" else 400)
+        response = client.post("/" + path, json=payload)
+    if response is not None:
+        assert response.status_code == 500
+        assert response.json == {"message": "업무 이력을 저장하지 못했습니다."}
+    assert f"action={action} sqlstate=23514" in caplog.text
+    assert "기본 사용자" not in caplog.text and "메일 수집기" not in caplog.text
     assert stored() == before
 
 
