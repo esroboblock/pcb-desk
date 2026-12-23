@@ -450,6 +450,8 @@ def test_manual_permissions_and_race(external, web, db):
     mid = register(db, **dict(letter, uid="43"))
     assert simultaneous(url, *(dict(link, mid=mid, link=k) for k in keys)) == [200, 409]
     assert db.execute("SELECT mid FROM mail_dispatch WHERE mid IS NOT NULL").fetchall() == [(mid,)]
+    other, = db.execute("SELECT request_id::text FROM mail_dispatch WHERE mid IS NULL").fetchone()
+    assert_link_conflict(url, dict(link, mid=mid, link=other), "이미 연결된 원본")
 
 
 def test_matching_error_isolated(external, web, db):
@@ -505,6 +507,13 @@ def test_upgrade_legacy_dispatch(empty_database, migrate):
         assert item["request_id"] == key and item["reply_to"] == parent and item["original_id"] == "<legacy>"
 
 
+def assert_link_conflict(url, payload, reason):
+    with pytest.raises(HTTPError) as error:
+        read(url, payload)
+    assert error.value.code == 409
+    assert reason in json.load(error.value)["message"]
+
+
 def test_manual_cannot_reuse_earlier_attempt_or_own_parent(external, web, db):
     url = web + "/messages/staff"
     parent = register(db, **dict(LETTER, sent=True, folder="Sent"))
@@ -516,7 +525,8 @@ def test_manual_cannot_reuse_earlier_attempt_or_own_parent(external, web, db):
         finish(key, 2, "success")
     old_mid = register(db, **sent_letter(first))
     link = dict(mode="external", channel=CONFIG, link=key, attempt=2)
-    assert post(url, dict(link, mid=old_mid)) == 409
+    assert_link_conflict(url, dict(link, mid=old_mid), "다른 발송 시도")
+    assert_link_conflict(url, dict(link, mid=old_mid, attempt=1), "요청 상태")
     assert post(url, dict(link, mid=parent)) == 409
     assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
 
@@ -584,7 +594,7 @@ def test_manual_link_rejects_reply_cycle(external, web, db):
     key = submit(web, reply_to=second)
     with claim(*CHANNEL):
         finish(key, 1, "success")
-    assert post(url, dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=first)) == 409
+    assert_link_conflict(url, dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=first), "순환")
     assert db.execute("SELECT reply_to FROM mail ORDER BY id").fetchall() == [(None,), (first,)]
 
 
@@ -604,6 +614,38 @@ def test_failed_result_and_conflicting_originals(external, web, db, collect_firs
     register(db, **dict(sent_letter(job), uid="43"))
     assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("failed", None)
     assert db.execute("SELECT id FROM mail WHERE reply_to IS NOT NULL").fetchall() == []
+    item, = read(url + "/overview")["requests"]
+    assert not item["can_retry"]
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 409
+    with claim(*CHANNEL) as empty:
+        assert empty is None
+
+
+def test_only_current_sent_candidates_block_retry(external, web, db):
+    url = web + "/messages/staff"
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "failed")
+    for change in [dict(sent=False), dict(source="other"), dict(account="other"), dict(original_id=None, uid="9")]:
+        register(db, **dict(sent_letter(job), **change))
+    assert read(url + "/overview")["requests"][0]["can_retry"]
+    register(db, **dict(sent_letter(job), uid="10", body="서비스 변환"))
+    item, = read(url + "/overview")["requests"]
+    assert item["mid"] is None and not item["can_retry"]
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 409
+
+
+def test_sent_candidate_between_retry_and_claim(external, web, db):
+    url = web + "/messages/staff"
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "failed", result="거절")
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 200
+    register(db, **dict(sent_letter(job), body="서비스 변환"))
+    with claim(*CHANNEL) as empty:
+        assert empty is None
+    item, = read(url + "/overview")["requests"]
+    assert (item["state"], item["attempt"], item["can_retry"]) == ("failed", 1, False)
 
 
 def test_deleted_parent_prevents_manual_link(external, web, db):
@@ -630,3 +672,24 @@ def test_competing_manual_replies_cannot_form_cycle(external, web, db):
         links.append(dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=mid))
     assert simultaneous(url, *links) == [200, 409]
     assert db.execute("SELECT count(reply_to) FROM mail").fetchone() == (1,)
+
+
+def test_recent_requests_and_on_demand_history(external, web, db):
+    url = web + "/messages/staff"
+    key = submit(web)
+    db.execute("""INSERT INTO mail_dispatch(request_id, source, account, payload, state, updated)
+                  SELECT gen_random_uuid(),source,account,payload,'success',updated - i * interval '1 hour'
+                  FROM mail_dispatch CROSS JOIN generate_series(1,30) i""")
+    overview = read(url + "/overview")
+    assert len(overview["requests"]) == 25 and overview["more_requests"]
+    assert overview["requests"][0]["request_id"] == key
+    assert read(url + "/requests") == {"requests": overview["requests"], "more_requests": True}
+    history = read(url + "/history")
+    assert not history["more_requests"] and len(history["requests"]) == 31
+    with claim(*CHANNEL):
+        finish(key, 1, "success")
+    assert read(url + "/requests")["requests"][0]["state"] == "success"
+    for endpoint in ("requests", "history"):
+        with pytest.raises(HTTPError) as error:
+            read(web + "/messages/guest@example.test/" + endpoint)
+        assert error.value.code == 404

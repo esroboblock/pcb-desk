@@ -848,7 +848,7 @@ async function readData(){
   const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products'].map(async url=>(await fetch(url)).json()))
   if(version!==loadVersion)return false
   messages=overview.messages
-  dispatches=overview.requests
+  dispatches={requests:overview.requests,more_requests:overview.more_requests}
   rows=messages.filter(m=>!m.sent)
   products=catalog.products
   kits=catalog.kits

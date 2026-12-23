@@ -149,6 +149,14 @@ _MATCHING_PARENT = """(parent IS NULL OR EXISTS (
 ))"""
 
 
+# 내용이 달라지거나 UID가 여러 개여도 현재 시도의 발신 후보는 재발송을 막는다.
+_SENT_CANDIDATE = """EXISTS (
+    SELECT 1 FROM dispatch_key k JOIN external_mail x ON x.original_id=k.message_id
+    WHERE k.request_id=mail_dispatch.request_id AND k.attempt=mail_dispatch.attempt
+      AND x.sent AND x.source=mail_dispatch.source AND x.account=mail_dispatch.account
+)"""
+
+
 def recover(db):
     """작업자 세션이 사라진 처리 건만 미확인으로 돌린다."""
     db.execute("""
@@ -166,11 +174,17 @@ def claim(source, account):
             UPDATE mail_dispatch SET state='failed',updated=now(),result='원문과 발송 계정이 달라 차단했습니다.'
             WHERE source=%s AND account=%s AND state='pending' AND NOT {_MATCHING_PARENT}
         """, (source, account))
+        # 재시도 신청 후 수집된 원본도 확인한다. 대조 실패로 연결이 없어도 보호한다.
+        db.execute(f"""
+            UPDATE mail_dispatch SET state='failed',updated=now()
+            WHERE source=%s AND account=%s AND state='pending' AND attempt>0 AND {_SENT_CANDIDATE}
+        """, (source, account))
         job = cur.execute(f"""
-            UPDATE mail_dispatch SET state='processing',attempt=attempt+1,updated=now()
+            UPDATE mail_dispatch SET state='processing',attempt=attempt+1,result='',updated=now()
             WHERE request_id=(
                 SELECT request_id FROM mail_dispatch
                 WHERE source=%s AND account=%s AND state='pending' AND {_MATCHING_PARENT}
+                AND (attempt=0 OR NOT {_SENT_CANDIDATE})
                 ORDER BY updated FOR UPDATE SKIP LOCKED LIMIT 1
             ) RETURNING request_id::text,source,account,attempt,payload,parent
         """, (source, account)).fetchone()
@@ -223,16 +237,18 @@ def _reconcile(db, source, account, message_id):
             # 같은 시도에 대한 수집·결과·수동 연결을 요청 행으로 직렬화한다.
             # READ COMMITTED에서 잠금을 얻은 뒤 별도 문장으로 후보를 다시 읽는다.
             row = db.execute("""
-                SELECT d.request_id,d.payload,d.parent,d.mid FROM mail_dispatch d
+                SELECT d.request_id,d.payload,d.parent,d.mid,d.state FROM mail_dispatch d
                 JOIN dispatch_key k USING(request_id,attempt)
                 WHERE k.message_id=%s AND d.source=%s AND d.account=%s
-                  AND d.state IN ('processing','unknown','success','failed')
                   AND (d.mid IS NULL OR d.link_method='auto')
                 FOR UPDATE OF d
             """, (message_id, source, account)).fetchone()
             if not row:
                 return
-            key, payload, parent, linked = row
+            key, payload, parent, linked, state = row
+            if state == "pending":
+                # 시도 키가 있는 대기는 실패 후 재시도를 신청한 이전 시도다.
+                db.execute("UPDATE mail_dispatch SET state='failed',updated=now() WHERE request_id=%s", (key,))
             candidates = db.execute("""
                 SELECT mid,in_reply_to FROM external_mail
                 WHERE source=%s AND account=%s AND sent AND original_id=%s LIMIT 2
@@ -266,6 +282,10 @@ def _differences(db, mid, payload, evidence):
     return different
 
 
+class LinkConflict(RetryConflict):
+    """직원에게 표시할 원본 연결 거부 사유."""
+
+
 def _check_chain(db, source, account, parent, mid):
     # 같은 계정에서 두 답장 관계를 동시에 추가해도 순환하지 않도록
     # 메일 행을 잠그기 전에 직렬화한 뒤 최신 조상을 읽는다.
@@ -278,7 +298,7 @@ def _check_chain(db, source, account, parent, mid):
         )
         SELECT 1 FROM ancestors WHERE id=%s
     """, (parent, mid)).fetchone():
-        raise RetryConflict
+        raise LinkConflict("답장 관계가 순환합니다. 다른 발신 원본을 선택하세요.")
 
 
 def _lock_original(db, source, account, mid):
@@ -293,13 +313,13 @@ def _lock_original(db, source, account, mid):
     if not evidence:
         raise PermissionError
     if db.execute("SELECT 1 FROM mail_dispatch WHERE mid=%s", (mid,)).fetchone():
-        raise RetryConflict
+        raise LinkConflict("이미 연결된 원본입니다. 다른 원본을 선택하세요.")
     return evidence
 
 
 def _link(db, key, parent, mid, method):
     if not db.execute("UPDATE mail SET reply_to=%s WHERE id=%s AND reply_to IS NULL", (parent, mid)).rowcount:
-        raise RetryConflict
+        raise LinkConflict("답장 관계가 이미 있는 원본입니다. 다른 원본을 선택하세요.")
     db.execute("UPDATE mail_dispatch SET mid=%s,link_method=%s WHERE request_id=%s", (mid, method, key))
 
 
@@ -319,7 +339,7 @@ def link_original(db, box, source, account, sender, key, attempt, mid, *, compar
             raise PermissionError
         parent, current, state, linked, payload = row
         if attempt != current or state not in ("success", "unknown") or linked:
-            raise RetryConflict
+            raise LinkConflict("요청 상태 또는 연결이 변경됐습니다. 결과를 새로고침하세요.")
         if parent:
             _check_chain(db, source, account, parent, mid)
             check_reply(db, box, parent, (source, account))
@@ -328,7 +348,7 @@ def link_original(db, box, source, account, sender, key, attempt, mid, *, compar
             SELECT 1 FROM external_mail x JOIN dispatch_key k ON k.message_id=x.original_id
             WHERE x.mid=%s AND (k.request_id,k.attempt)<>(%s,%s)
         """, (mid, UUID(key), attempt)).fetchone():
-            raise RetryConflict
+            raise LinkConflict("다른 발송 시도의 Message-ID가 있는 원본입니다. 해당 시도를 확인하세요.")
         if compare:
             return {"different": _differences(db, mid, payload, evidence)}
         _link(db, key, parent, mid, "manual")
@@ -337,25 +357,33 @@ def link_original(db, box, source, account, sender, key, attempt, mid, *, compar
 
 def retry(db, source, account, sender, key, attempt):
     # 이전 시도의 재시도 버튼을 늦게 다시 눌러도 새 시도를 시작하지 않는다.
-    if not db.execute(f"""
-        UPDATE mail_dispatch SET state='pending',updated=now(),result=''
-        WHERE requester='staff' AND source=%s AND account=%s AND payload->>'sender_address'=%s
-          AND request_id=%s AND attempt=%s AND state='failed' AND mid IS NULL AND {_MATCHING_PARENT}
-        RETURNING request_id
-    """, (source, account, sender, UUID(key), attempt)).fetchone():
-        raise RetryConflict
+    with db.transaction():
+        # 수집 쪽의 잠금을 기다렸다면 다음 SQL에서 새로 커밋된 후보까지 읽는다.
+        if not db.execute(f"""
+            SELECT 1 FROM mail_dispatch
+            WHERE requester='staff' AND source=%s AND account=%s AND payload->>'sender_address'=%s
+              AND request_id=%s AND attempt=%s AND state='failed' AND mid IS NULL AND {_MATCHING_PARENT}
+            FOR UPDATE
+        """, (source, account, sender, UUID(key), attempt)).fetchone():
+            raise RetryConflict
+        if not db.execute(f"""
+            UPDATE mail_dispatch SET state='pending',updated=now()
+            WHERE request_id=%s AND NOT {_SENT_CANDIDATE}
+        """, (UUID(key),)).rowcount:
+            raise RetryConflict
     return {"request_id": key}
 
 
-def requests(db):
+def requests(db, *, limit=None):
     with db.cursor(row_factory=dict_row) as cur:
         return cur.execute(f"""
             SELECT request_id::text,requester,source,account,state,attempt,updated,result,
                    parent,mid,link_method,quote_id,estimate_id,order_id,
                    {_MATCHING_PARENT} AS matching_parent,
+                   (state='failed' AND (mid IS NOT NULL OR {_SENT_CANDIDATE})) AS retry_blocked,
                    (parent IS NULL OR EXISTS (
                        SELECT 1 FROM mailbox_entry b WHERE b.mailbox='staff' AND b.mid=parent
                    )) AS visible_parent,
                    payload->>'sender_address' AS sender_address,payload->>'title' AS title,payload->'recipients' AS recipients
-            FROM mail_dispatch ORDER BY updated DESC
-        """).fetchall()
+            FROM mail_dispatch ORDER BY updated DESC,mail_dispatch.request_id LIMIT %s
+        """, (limit,)).fetchall()

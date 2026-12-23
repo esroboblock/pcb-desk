@@ -25,6 +25,7 @@ def upgrade():
         UPDATE mail_dispatch d SET quote_id=q.id FROM quote q WHERE q.mid=d.parent;
         ALTER TABLE mail_dispatch ADD CHECK ((mid IS NULL) = (link_method IS NULL));
 
+        CREATE INDEX dispatch_recent ON mail_dispatch(updated DESC, request_id);
         CREATE TABLE dispatch_key (
             request_id uuid REFERENCES mail_dispatch,
             attempt integer CHECK(attempt > 0),
@@ -43,6 +44,7 @@ def downgrade():
             END IF;
         END $$;
         DROP TABLE dispatch_key;
+        DROP INDEX dispatch_recent;
         ALTER TABLE mail_dispatch DROP COLUMN requester, DROP COLUMN quote_id,
             DROP COLUMN estimate_id, DROP COLUMN order_id, DROP COLUMN link_method,
             ADD CHECK ((state='success') = (mid IS NOT NULL));
