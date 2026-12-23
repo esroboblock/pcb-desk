@@ -377,11 +377,20 @@ def retry(db, source, account, sender, key, attempt):
 _RETRY_BLOCKED = f"(state='failed' AND (mid IS NOT NULL OR {_SENT_CANDIDATE}))"
 
 
+# 발신 후보와 답장 원문을 대조하기 전에 최근 요청으로 범위를 제한한다.
+_REQUEST_WINDOW = """
+    FROM (
+        SELECT *,xmin FROM mail_dispatch ORDER BY updated DESC,request_id LIMIT %s
+    ) AS mail_dispatch
+    ORDER BY updated DESC,mail_dispatch.request_id
+"""
+
+
 def progress(db, limit):
     """첨부가 큰 요청도 폴링할 때는 payload를 읽지 않는다."""
     return db.execute(f"""
         SELECT request_id::text,xmin::text,{_RETRY_BLOCKED}
-        FROM mail_dispatch ORDER BY updated DESC,mail_dispatch.request_id LIMIT %s
+        {_REQUEST_WINDOW}
     """, (limit,)).fetchall()
 
 
@@ -396,5 +405,5 @@ def requests(db, *, limit=None):
                        SELECT 1 FROM mailbox_entry b WHERE b.mailbox='staff' AND b.mid=parent
                    )) AS visible_parent,
                    payload->>'sender_address' AS sender_address,payload->>'title' AS title,payload->'recipients' AS recipients
-            FROM mail_dispatch ORDER BY updated DESC,mail_dispatch.request_id LIMIT %s
+            {_REQUEST_WINDOW}
         """, (limit,)).fetchall()
