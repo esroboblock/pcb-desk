@@ -514,7 +514,11 @@ def test_upgrade_legacy_dispatch(empty_database, migrate):
         assert db.execute("""SELECT request_id,source,account,payload,parent,state,attempt,updated,result,mid
                              FROM mail_dispatch ORDER BY request_id""").fetchall() == before
         assert db.execute("SELECT quote_id FROM mail_dispatch WHERE mid=%s", (mid,)).fetchone() == (qid,)
-        assert register(db, **dict(letter, original_id="<legacy>")) == mid
+        assert not db.execute("SELECT 1 FROM business_history").fetchall()
+        for _ in range(2):
+            assert register(db, **dict(letter, original_id="<legacy>")) == mid
+        assert db.execute("SELECT target_kind,target_id,action,actor_id FROM business_history").fetchall() == [
+            ("mail", str(mid), "collect", "system:mail-collector")]
         assert db.execute("SELECT note FROM estimate_mail WHERE mid=%s", (mid,)).fetchone() == ("보존",)
         assert db.execute("SELECT content FROM mail_file WHERE mid=%s ORDER BY id", (mid,)).fetchall() == [
             (b"a",), (b"b",)]
