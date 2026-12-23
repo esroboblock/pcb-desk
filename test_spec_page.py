@@ -319,6 +319,45 @@ def test_print(sheet, db):
         opened.value.wait_for_event("close")
 
 
+def test_qr(sheet, db):
+    """저장한 사양서의 화면과 PDF에 작지번호만 담은 QR이 있다. PDF를 그림으로 바꿔 읽는다."""
+    image = sheet.locator(".specPaper img")
+    pick(sheet, "제어 보드")
+    expect(image).to_have_count(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
+    ready = "img => img.decode().then(() => true)"
+    watch_print = "() => { window.print = () => { document.title = '인쇄함' } }"
+    assert image.evaluate(ready)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    paper = opened.value
+    assert paper.locator(".specPaper img").evaluate(ready)
+    paper.evaluate(watch_print)
+    data = paper.pdf(prefer_css_page_size=True)
+    paper.locator(".printBar button").click()
+    expect(paper).to_have_title("인쇄함")
+    # QR을 받지 못했으면 인쇄하지 않고 알린다.
+    paper.route("**/spec-qr/*", lambda route: route.abort())
+    paper.reload()
+    expect(paper.locator(".specPaper img")).to_have_count(1)
+    paper.evaluate(watch_print)
+    messages = []
+    paper.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    paper.locator(".printBar button").click()
+    expect(paper).not_to_have_title("인쇄함")
+    assert "QR을 불러오지 못했습니다" in messages[0]
+
+    # 읽는 프로그램이 없으면 여기서 건너뛴다. pip install pypdfium2 pillow zxing-cpp
+    pdfium, reader = pytest.importorskip("pypdfium2"), pytest.importorskip("zxingcpp")
+    (found,) = reader.read_barcodes(pdfium.PdfDocument(data)[0].render(scale=200 / 72).to_pil())
+    assert found.text == number
+    # 여백을 뺀 무늬의 한 변이 15mm 이상이다.
+    corner = found.position
+    assert (corner.top_right.x - corner.top_left.x) / 200 * 25.4 >= 14.9
+
+
 def test_long_names_wrap(sheet, db):
     db.execute("UPDATE order_model SET spec=spec||%s::jsonb WHERE spec->>'name'='제어 보드'", ('{"name": "' + "A1B2C3D4E5" * 9 + '"}',))
     sheet.set_viewport_size({"width": 1500, "height": 900})

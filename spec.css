@@ -13,8 +13,11 @@
 .specPaper :is(td,th){height:21px;padding:2px;border:1px solid black;text-align:center;vertical-align:middle;overflow-wrap:anywhere;font-size:inherit}.specPaper td{white-space:pre-wrap}
 .specPaper th{background:#f2f2f2;color:black;font-weight:bold}.specPaper tr:hover{background:none}
 .specPaper .yellow,.specPaper .usual{background:#ff0}.specPaper .red,.specPaper .usual{color:red;font-weight:bold}
-.specPaper .tall>*{height:34px}.specPaper .print{font-size:17px;font-weight:bold}.specPaper .number{height:30px;font-size:18px;font-weight:bold}
-.specPaper .number small{font-weight:400}.specPaper .specSteps td{height:24px}
+.specPaper .tall>*{height:34px}.specPaper .print{font-size:17px;font-weight:bold}.specPaper .number{height:39px;font-size:18px;font-weight:bold}
+.specPaper .number small{font-weight:400}
+/* 둘레 여백을 뺀 무늬만 15mm다. */
+.specPaper .qr{padding:0}.specPaper .qr img{display:block;width:20.8mm;height:20.8mm;margin:auto}
+.specPaper .specSteps td{height:24px}
 .specPaper [contenteditable]{min-height:15px;white-space:pre-wrap;outline:none;cursor:text}.specPaper td:has([contenteditable]):hover{background:#eef4ff}
 .specPaper td:has([contenteditable]:focus){outline:2px solid #265ddb;outline-offset:-1px;background:white}
 .specPaper select{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}

@@ -173,7 +173,7 @@ function specPaper({number,made,cells,lines,fixed},edit){
   const print=edit&&prints.length?`<select data-key="print" aria-label="인쇄 종류">${[...new Set([...prints,cells.print||''])].map(text=>
     `<option ${text===(cells.print||'')?'selected':''}>${safe(text)}</option>`).join('')}</select>`:field('print','인쇄 종류',cells.print)
   return `<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
-    <tr><td colspan="4" rowspan="3"></td><td colspan="10" rowspan="3" class="print ${cells.print&&cells.print===prints[0]?'usual':''}">${print}</td>
+    <tr><td colspan="4" rowspan="3" class="qr">${number?`<img src="./spec-qr/${encodeURIComponent(number)}" alt="작지번호 QR">`:''}</td><td colspan="10" rowspan="3" class="print ${cells.print&&cells.print===prints[0]?'usual':''}">${print}</td>
       <td colspan="18" class="number">${number?safe(number):edit?'<small>저장하면 작지번호가 붙습니다.</small>':''}</td></tr>
     <tr>${label(4,'생산 번호')}<td colspan="6"></td>${label(4,'생산 구분')}${cell(4,'kind')}</tr>
     <tr><td colspan="18">${safe(made)}</td></tr>
@@ -207,7 +207,11 @@ function printSpec(id){
   app.innerHTML=`<style>@page{size:A4 portrait;margin:0}</style>
     <div class="printBar"><b>사양서 ${safe(number)}</b><small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
       <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${specPaper({number,made,cells,lines:s.rows})}</section></div>`
-  app.querySelector('.printBar button').onclick=()=>print()
+  app.querySelector('.printBar button').onclick=async()=>{
+    // QR이 빠진 종이를 뽑지 않는다.
+    try{await app.querySelector('.qr img').decode()}catch{return alert('QR을 불러오지 못했습니다. 새로고침한 뒤 인쇄해 주세요.')}
+    print()
+  }
 }
 
 // s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다.

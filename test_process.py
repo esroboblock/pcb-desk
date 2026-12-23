@@ -112,6 +112,18 @@ def test_only_scanning_records(db, sheets, web):
     assert (records(db), places(db), version(db)) == before
 
 
+def test_qr(db, sheets, web):
+    with urlopen(web + "/spec-qr/" + sheets[0]) as response:
+        assert response.headers["Content-Type"].startswith("image/svg+xml")
+        image = response.read().decode()
+    # 가장 작은 QR(21칸)에 둘레 여백 네 칸씩을 더한 크기이고 다른 주소의 그림을 쓰지 않는다.
+    assert 'viewBox="0 0 29 29"' in image and "href" not in image
+    with urlopen(web + "/spec-qr/" + sheets[1]) as response:
+        assert response.read().decode() != image
+    for wrong in ("W-0", "", "1"):
+        assert send(web + "/spec-qr/" + wrong)[0] == 404
+
+
 def test_board_order(db, sheets, web):
     for text in (sheets[2], sheets[0], sheets[1]):
         scan(web, text, "P1")

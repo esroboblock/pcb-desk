@@ -1,6 +1,9 @@
 """공정 이동. 찍은 작지번호를 읽어 사양서가 지금 있는 공정을 기록한다."""
 
+import io
 import unicodedata
+
+import segno
 
 from sheet import Invalid
 
@@ -42,6 +45,16 @@ def find_sheet(db, text):
     sid, head, rows = found
     return {"sheet": sid, "number": number, "company": head["cells"].get("company", ""),
             "models": [{key: row["cells"].get(key, "") for key in ("name", "quantity", "due")} for row in rows]}
+
+
+def qr(db, number):
+    """작지번호만 담은 QR 그림(SVG). 둘레의 여백 네 칸을 넣고 바탕은 비운다. 저장한 사양서의 번호가 아니면 None이다."""
+    if not db.execute("SELECT 1 FROM spec_sheet WHERE number=%s", (number,)).fetchone():
+        return None
+    image = io.BytesIO()
+    # 작은 형식(Micro QR)은 읽지 못하는 스캐너가 있어 쓰지 않는다.
+    segno.make_qr(number, error="m").save(image, kind="svg", border=4, omitsize=True)
+    return image.getvalue()
 
 
 def korean(column):
