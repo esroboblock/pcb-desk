@@ -127,3 +127,27 @@ def test_external_reader(browser, db, external):
         expect(page.get_by_role("button", name="원본 연결")).to_be_disabled()
         expect(page.locator('a[href="#write"]')).to_have_count(0)
         assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
+
+
+def test_estimate_denial_keeps_mail_note(browser, db, quote):
+    app.create_estimate(db, {"quote": quote})
+    rights = {"estimates"}
+    with serve("/next/", "견적 담당", rights) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 2400})
+        page.set_default_timeout(5000)
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(base + "#estimates/1")
+        note = page.locator(".mailNote input")
+        note.fill("저장 전 메모")
+        rights.clear()
+        with page.expect_response("**/estimate-mails") as update:
+            note.blur()
+        assert update.value.status == 403
+        expect(page.locator(".mailNote .retry")).to_be_visible()
+        page.locator("[data-estimate]").click()
+        with page.expect_response("**/estimate-status") as change, page.expect_event("dialog") as alert:
+            page.get_by_role("menuitem", name="취소").click()
+        assert change.value.status == 403 and "권한" in alert.value.message
+        assert note.input_value() == "저장 전 메모"
+        assert db.execute("SELECT canceled,version FROM estimate").fetchone() == (False, 1)
+        assert db.execute("SELECT note FROM estimate_mail").fetchone() == ("",)

@@ -164,13 +164,20 @@ def create_product(db, data, owner, code=None):
     return pid
 
 
+def write_product_fields(db, pid, values):
+    """검사한 제품 필드만 정규화된 값 그대로 저장한다."""
+    fields = [key for key in MODEL_FIELDS if key in values]
+    assignments = ",".join(f"{key}=%s" for key in fields)
+    if not db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(values[key] for key in fields), pid)).rowcount:
+        raise ValueError
+
+
 def update_specs(db, data):
     """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
-    columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
-    if type(pid) is not int or not db.execute(f"UPDATE product SET note=%s,({columns})=ROW({marks}) WHERE id=%s",
-                                              (note, *(specs[key] for key in PRODUCT_SPECS), pid)).rowcount:
+    if type(pid) is not int:
         raise ValueError
+    write_product_fields(db, pid, {"note": note, **specs})
 
 
 def save_size(db, data):
@@ -359,8 +366,7 @@ def update_item(db, data):
             check_single_size({**data, **values, "kit_width": data.get("kit_width", old_kit_width)})
         if values != current:
             require_change("products")
-            update_specs(db, dict(values, product=pid))
-            db.execute("UPDATE product SET name=%s WHERE id=%s", (values["name"], pid))
+            write_product_fields(db, pid, values)
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
@@ -948,8 +954,7 @@ def write_models(db, order, models, removed, edits):
     oid, owner = order["id"], order["customer_id"]
     db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (removed,))
     for pid, changes in edits.items():
-        assignments = ",".join(f"{key}=%s" for key in changes)
-        db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*changes.values(), pid))
+        write_product_fields(db, pid, changes)
     for model in models:
         spec, pid = model["spec"], model["product"]
         if pid is None:
@@ -1327,7 +1332,7 @@ def save(action, resource, area):
         if not isinstance(data, dict):
             raise TypeError
         if action in (save_memo, link_mail):
-            targets = {"order", "quote" if action is save_memo else "estimate"}
+            targets = {"order", "quote", "estimate"}
             if targets.intersection(data) != {area.removesuffix("s")}:
                 return fail(400, "저장 경로와 대상 문서가 일치하지 않습니다.")
         with connect() as db:

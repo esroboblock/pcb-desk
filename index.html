@@ -813,7 +813,7 @@ async function changeEstimate(e,action,version){
     const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     // 거부되면 입력하던 값을 화면에 남긴다.
-    if(result.ok||!unsaved())await load()
+    if(result.ok||result.status!==403&&!unsaved())await load()
     if(message)alert(message)
     else app.querySelector(`[data-estimate="${e.id}"]`)?.focus()
     return result.ok

@@ -23,7 +23,7 @@ def snapshot(db):
 
 def checked(db, area, path, data, status=204):
     before = snapshot(db)
-    for user in (client(), client(*(identity.ALL_PERMISSIONS - {area}))):
+    for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area}))):
         response = user.post(path, json={**data, "permissions": [area]})
         assert response.status_code == 403, path
         assert "권한" in response.json["message"]
@@ -93,7 +93,7 @@ def test_delete(db, quote):
         assert info.status_code == 200
         headers = {"X-Item-Count": str(info.json["count"])}
         before = snapshot(db)
-        for user in (client(), client(*(identity.ALL_PERMISSIONS - {area}))):
+        for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area}))):
             assert user.delete(path, headers=headers).status_code == 403
         assert snapshot(db) == before
         assert client(area).delete(path, headers=headers).status_code == 200
@@ -106,10 +106,18 @@ def test_shared_targets(db, quote):
     for action, pair in (("memo", ("quote", "order")), ("mails", ("estimate", "order"))):
         for source, other in (pair, pair[::-1]):
             user = client(source + "s")
-            for targets in ({other: 1}, {source: 1, other: 1}):
+            third, = {"quote", "estimate", "order"} - set(pair)
+            for targets in ({other: 1}, {source: 1, other: 1}, {source: 1, third: 1}):
                 data = dict(targets, action="link", mail=1, memo="수정", before="")
                 assert user.post(f"/{source}-{action}", json=data).status_code == 400
     assert snapshot(db) == before
+
+
+def test_item_normalizes_product_once(db, quote):
+    data = dict(quote=quote, action="update", item=1, name="제어", cu_outer="1 oz oz")
+    assert client("quotes", "products").post("/quote-items", json=data).status_code == 204
+    assert db.execute("SELECT cu_outer FROM product WHERE id=1").fetchone() == ("1 oz",)
+    assert client("quotes").post("/quote-items", json=data).status_code == 204
 
 
 def test_product_writes(db, quote):
@@ -143,12 +151,14 @@ def test_product_writes(db, quote):
 def test_virtual_mail(db, monkeypatch):
     monkeypatch.setenv("MAIL_DEMO", "1")
     guest = "/messages/a@example.test"
-    mid = checked(db, "mail", guest, draft(), 200)
+    payload = draft(files=[{"filename": "도면.txt", "data": "YWJj"}])
+    mid = checked(db, "mail", guest, payload, 200)
     reader = client()
     message = reader.post(f"/messages/staff/{mid}", json={}).json
     assert not message["can_reply"]
     assert db.execute("SELECT is_read FROM mailbox_entry WHERE mailbox='staff'").fetchone() == (True,)
-    assert reader.get(f"/messages/staff/{mid}/1").data == b"\0\1"
+    assert reader.get(f"/messages/staff/{mid}/1").data == b"abc"
+    assert reader.get(f"/messages/staff/{mid}/1/view").json["text"] == "abc"
     checked(db, "mail", "/messages/staff", draft("a@example.test", reply_to=mid), 200)
     assert reader.post(guest + "/" + str(mid), json={}).status_code == 200
 
@@ -171,3 +181,12 @@ def test_external_mail(db, external):
     assert snapshot(db) == before
     checked(db, "mail", path, dict(args, link=key), 200)
     assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (mid,)
+
+
+def test_read_recovers_abandoned_dispatch(db, external):
+    path = "/messages/staff"
+    payload = draft("visitor@example.test", mode="external", channel=CONFIG)
+    assert client("mail").post(path, json=payload).status_code == 200
+    db.execute("UPDATE mail_dispatch SET state='processing',attempt=1")
+    assert client().get(path + "/overview").json["requests"][0]["state"] == "unknown"
+    assert db.execute("SELECT state FROM mail_dispatch").fetchone() == ("unknown",)
