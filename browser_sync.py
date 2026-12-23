@@ -127,6 +127,7 @@ def test_manual_link(db, empty_database, path):
         page.goto(base + f"#sent/{mid}")
         expect(page.locator(".detail article")).to_have_text("확인")
         page.get_by_label("발송 요청 선택").select_option(value=job["request_id"])
+        expect(page.locator(".detail")).to_contain_text("주소·제목·본문·첨부 일치")
         page.on("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="원본 연결", exact=True).click()
         expect(page.locator(".dispatch")).to_contain_text("결과 미확인 · 원본 연결 완료")

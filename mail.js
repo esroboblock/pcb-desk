@@ -294,13 +294,20 @@ function manualLink(panel,url,m,requests){
   select.setAttribute('aria-label','발송 요청 선택')
   select.add(new Option('연결할 발송 요청 선택',''))
   for(const r of choices)select.add(new Option(`${r.updated} · ${r.title} · ${r.recipients.join(', ')} · ${r.request_id}`,r.request_id))
-  select.onchange=()=>{
+  select.onchange=async()=>{
     const r=choices.find(r=>r.request_id===select.value)
     info.replaceChildren()
-    button.disabled=!r
+    button.disabled=true
+    note.textContent=''
     if(r){
       info.append(element('p',`${stateLabels[r.state]} · ${r.sender_address} → ${r.recipients.join(', ')} · ${r.attempt}차`))
       showWork(info,r)
+      try{
+        const check=await mailRequest(url,{mode:mailMode,channel,compare:r.request_id,attempt:r.attempt,mid:m.id})
+        if(select.value!==r.request_id)return
+        note.textContent=check.different.length?'요청과 다른 항목 · '+check.different.join(', '):'주소·제목·본문·첨부 일치'
+        button.disabled=false
+      }catch(error){if(select.value===r.request_id)note.textContent=error.message}
     }
   }
   button.onclick=async()=>{
@@ -313,7 +320,7 @@ function manualLink(panel,url,m,requests){
       await load()
     }catch(error){note.textContent=error.message}
   }
-  panel.append(element('b','발송 요청과 수동 연결'),select,info,button,note)
+  panel.append(element('b','발송 요청과 수동 연결'),select,info,note,button)
 }
 
 function showRequests(host,url,requests){
@@ -335,6 +342,7 @@ function showRequests(host,url,requests){
     if(r.mid)row.append(element('a','원본 열기',{href:'#sent/'+r.mid}))
     else if(r.can_link)row.append(element('small','보낸 메일에서 미연결 원본을 열면 수동으로 연결할 수 있습니다.'))
     showWork(row,r)
+    if(r.state==='failed'&&r.mid)row.append('발신 원본이 있어 재시도를 차단했습니다. 접수 근거를 확인하세요.')
     if(r.state==='unknown')row.append('외부 접수 여부를 확인하세요. 자동으로 다시 보내지 않습니다.')
     if(r.can_retry){
       const button=element('button','다시 발송')

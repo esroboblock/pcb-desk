@@ -212,7 +212,7 @@ def finish(request_id, attempt, state, *, result=""):
             raise RetryConflict
         key = db.execute("SELECT message_id FROM dispatch_key WHERE request_id=%s AND attempt=%s",
                          (request_id, attempt)).fetchone()
-        if key and state != "failed":
+        if key:
             _reconcile(db, *row, key[0])
 
 
@@ -226,7 +226,7 @@ def _reconcile(db, source, account, message_id):
                 SELECT d.request_id,d.payload,d.parent,d.mid FROM mail_dispatch d
                 JOIN dispatch_key k USING(request_id,attempt)
                 WHERE k.message_id=%s AND d.source=%s AND d.account=%s
-                  AND d.state IN ('processing','unknown','success')
+                  AND d.state IN ('processing','unknown','success','failed')
                   AND (d.mid IS NULL OR d.link_method='auto')
                 FOR UPDATE OF d
             """, (message_id, source, account)).fetchone()
@@ -248,57 +248,90 @@ def _reconcile(db, source, account, message_id):
                 SELECT 1 FROM external_mail WHERE mid=%s AND original_id=%s
             """, (parent, reply_header)).fetchone():
                 return
-            evidence = db.execute("""
-                SELECT sender_address,recipients,cc,title,body FROM mail WHERE id=%s
-            """, (mid,)).fetchone()
-            if (evidence == tuple(payload[k] for k in ("sender_address", "recipients", "cc", "title", "body"))
-                    and stored_files(db, mid) == decode_files(payload)):
-                _link(db, key, parent, source, account, mid, "auto")
+            if parent:
+                _check_chain(db, source, account, parent, mid)
+            evidence = _lock_original(db, source, account, mid)
+            if not _differences(db, mid, payload, evidence):
+                _link(db, key, parent, mid, "auto")
     except (psycopg.Error, RetryConflict, PermissionError, KeyError, TypeError, ValueError, OverflowError):
         logging.getLogger(__name__).warning("발신 원본 대조를 완료하지 못했습니다. 재수집해 확인하세요.")
 
 
-def _link(db, key, parent, source, account, mid, method):
+def _differences(db, mid, payload, evidence):
+    fields = [("sender_address", "발신 주소"), ("recipients", "수신 주소"), ("cc", "참조"),
+              ("title", "제목"), ("body", "본문")]
+    different = [label for (key, label), value in zip(fields, evidence, strict=True) if payload[key] != value]
+    if stored_files(db, mid) != decode_files(payload):
+        different.append("첨부")
+    return different
+
+
+def _check_chain(db, source, account, parent, mid):
+    # 같은 계정에서 두 답장 관계를 동시에 추가해도 순환하지 않도록
+    # 메일 행을 잠그기 전에 직렬화한 뒤 최신 조상을 읽는다.
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,45))", (json.dumps([source, account]),))
+    if db.execute("""
+        WITH RECURSIVE ancestors(id) AS (
+            SELECT %s::bigint
+            UNION
+            SELECT m.reply_to FROM mail m JOIN ancestors a ON a.id=m.id WHERE m.reply_to IS NOT NULL
+        )
+        SELECT 1 FROM ancestors WHERE id=%s
+    """, (parent, mid)).fetchone():
+        raise RetryConflict
+
+
+def _lock_original(db, source, account, mid):
     # 요청을 잠근 상태에서 실제 직원 메일함과 방향을 확인하고 다른 요청과의 경쟁을 막는다.
-    if not db.execute("""
-        SELECT 1 FROM external_mail x JOIN mailbox_entry b USING(mid) JOIN mail m ON m.id=x.mid
+    evidence = db.execute("""
+        SELECT m.sender_address,m.recipients,m.cc,m.title,m.body
+        FROM external_mail x JOIN mailbox_entry b USING(mid) JOIN mail m ON m.id=x.mid
         WHERE x.mid=%s AND b.mailbox='staff' AND b.sent AND x.sent AND x.collected
           AND x.source=%s AND x.account=%s AND m.source='external'
         FOR UPDATE OF m,x,b
-    """, (mid, source, account)).fetchone():
+    """, (mid, source, account)).fetchone()
+    if not evidence:
         raise PermissionError
     if db.execute("SELECT 1 FROM mail_dispatch WHERE mid=%s", (mid,)).fetchone():
         raise RetryConflict
+    return evidence
+
+
+def _link(db, key, parent, mid, method):
     if not db.execute("UPDATE mail SET reply_to=%s WHERE id=%s AND reply_to IS NULL", (parent, mid)).rowcount:
         raise RetryConflict
     db.execute("UPDATE mail_dispatch SET mid=%s,link_method=%s WHERE request_id=%s", (mid, method, key))
 
 
-def link_original(db, box, source, account, sender, key, attempt, mid):
+def link_original(db, box, source, account, sender, key, attempt, mid, *, compare=False):
     if box != "staff":
         raise PermissionError
     if type(attempt) is not int or type(mid) is not int:
         raise ValueError
     with db.transaction():
         row = db.execute(f"""
-            SELECT parent,attempt,state,mid FROM mail_dispatch
+            SELECT parent,attempt,state,mid,payload FROM mail_dispatch
             WHERE request_id=%s AND requester=%s AND source=%s AND account=%s
               AND payload->>'sender_address'=%s AND {_MATCHING_PARENT}
             FOR UPDATE
         """, (UUID(key), box, source, account, sender)).fetchone()
         if not row:
             raise PermissionError
-        parent, current, state, linked = row
+        parent, current, state, linked, payload = row
         if attempt != current or state not in ("success", "unknown") or linked:
             raise RetryConflict
-        if mid == parent or db.execute("""
+        if parent:
+            _check_chain(db, source, account, parent, mid)
+            check_reply(db, box, parent, (source, account))
+        evidence = _lock_original(db, source, account, mid)
+        if db.execute("""
             SELECT 1 FROM external_mail x JOIN dispatch_key k ON k.message_id=x.original_id
             WHERE x.mid=%s AND (k.request_id,k.attempt)<>(%s,%s)
         """, (mid, UUID(key), attempt)).fetchone():
             raise RetryConflict
-        if parent:
-            check_reply(db, box, parent, (source, account))
-        _link(db, key, parent, source, account, mid, "manual")
+        if compare:
+            return {"different": _differences(db, mid, payload, evidence)}
+        _link(db, key, parent, mid, "manual")
     return {"mid": mid}
 
 
@@ -320,6 +353,9 @@ def requests(db):
             SELECT request_id::text,requester,source,account,state,attempt,updated,result,
                    parent,mid,link_method,quote_id,estimate_id,order_id,
                    {_MATCHING_PARENT} AS matching_parent,
+                   (parent IS NULL OR EXISTS (
+                       SELECT 1 FROM mailbox_entry b WHERE b.mailbox='staff' AND b.mid=parent
+                   )) AS visible_parent,
                    payload->>'sender_address' AS sender_address,payload->>'title' AS title,payload->'recipients' AS recipients
             FROM mail_dispatch ORDER BY updated DESC
         """).fetchall()

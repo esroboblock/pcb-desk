@@ -1172,7 +1172,7 @@ class App(BaseHTTPRequestHandler):
                                        item["sender_address"] == self.server.sender and not item["mid"] and
                                        (item["source"], item["account"]) == self.server.channel)
                             item["can_retry"] = allowed and item["state"] == "failed"
-                            item["can_link"] = allowed and item["state"] in ("success", "unknown")
+                            item["can_link"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
                         result = {"requests": result, "messages": service.messages()}
                     elif self.command == "POST" and len(parts) == 1:
                         if not self.server.deliver:
@@ -1184,11 +1184,13 @@ class App(BaseHTTPRequestHandler):
                         if (draft.get("mode", "virtual") != self.server.mode or
                                 draft.get("channel") != self.server.channel_id):
                             return self.fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
-                        if "link" in draft:
+                        if "link" in draft or "compare" in draft:
                             if not self.server.channel or box != "staff":
                                 raise PermissionError
-                            result = mail_sync.link_original(db, box, *self.server.channel, self.server.sender,
-                                                             draft["link"], draft["attempt"], draft["mid"])
+                            compare = "compare" in draft
+                            result = mail_sync.link_original(
+                                db, box, *self.server.channel, self.server.sender,
+                                draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
                         elif "retry" in draft and self.server.channel:
                             result = mail_sync.retry(db, *self.server.channel, self.server.sender,
                                                      draft["retry"], draft["attempt"])

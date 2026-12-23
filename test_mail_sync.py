@@ -557,3 +557,76 @@ def test_order_reference_is_read_only(external, web, db, quote):
     assert item["order_id"] == oid and item["mid"] == mid
     assert db.execute("SELECT status FROM order_model WHERE order_id=%s", (oid,)).fetchall() == [("대기",)]
     assert not db.execute("SELECT 1 FROM order_mail").fetchone()
+
+
+def test_staff_can_compare_without_linking_or_copying_payload(external, web, db):
+    url = web + "/messages/staff"
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "unknown")
+    letter = dict(sent_letter(job), original_id=None, files=[("수정.txt", b"changed")], body="변환")
+    mid = register(db, **letter)
+    compare = dict(mode="external", channel=CONFIG, compare=key, attempt=1, mid=mid)
+    assert read(url, compare) == {"different": ["본문", "첨부"]}
+    assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("unknown", None)
+    other = register(db, **dict(letter, account="other"))
+    assert post(url, dict(compare, mid=other)) == 403
+    assert post(url, dict(compare, attempt=2)) == 409
+
+
+def test_manual_link_rejects_reply_cycle(external, web, db):
+    url = web + "/messages/staff"
+    first = register(db, **dict(LETTER, sent=True, folder="Sent"))
+    key = submit(web, reply_to=first)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    second = register(db, **sent_letter(job))
+    key = submit(web, reply_to=second)
+    with claim(*CHANNEL):
+        finish(key, 1, "success")
+    assert post(url, dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=first)) == 409
+    assert db.execute("SELECT reply_to FROM mail ORDER BY id").fetchall() == [(None,), (first,)]
+
+
+@pytest.mark.parametrize("collect_first", [True, False])
+def test_failed_result_and_conflicting_originals(external, web, db, collect_first):
+    parent = register(db, **LETTER)
+    key = submit(web, reply_to=parent)
+    with claim(*CHANNEL) as job:
+        if collect_first:
+            register(db, **sent_letter(job))
+        finish(key, 1, "failed")
+    mid = register(db, **sent_letter(job))
+    url = web + "/messages/staff"
+    item, = read(url + "/overview")["requests"]
+    assert item["state"] == "failed" and item["mid"] == mid and not item["can_retry"]
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 409
+    register(db, **dict(sent_letter(job), uid="43"))
+    assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("failed", None)
+    assert db.execute("SELECT id FROM mail WHERE reply_to IS NOT NULL").fetchall() == []
+
+
+def test_deleted_parent_prevents_manual_link(external, web, db):
+    url = web + "/messages/staff"
+    parent = register(db, **LETTER)
+    key = submit(web, reply_to=parent)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    mid = register(db, **dict(sent_letter(job), original_id=None))
+    assert app.delete_record(db, "mail", parent, 0)[0] == 200
+    item, = read(url + "/overview")["requests"]
+    assert not item["can_link"]
+    assert post(url, dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=mid)) == 404
+
+
+def test_competing_manual_replies_cannot_form_cycle(external, web, db):
+    url = web + "/messages/staff"
+    a, b = (register(db, **dict(LETTER, uid=uid, sent=True, folder="Sent")) for uid in ("1", "2"))
+    links = []
+    for parent, mid in [(a, b), (b, a)]:
+        key = submit(web, reply_to=parent)
+        with claim(*CHANNEL):
+            finish(key, 1, "success")
+        links.append(dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=mid))
+    assert simultaneous(url, *links) == [200, 409]
+    assert db.execute("SELECT count(reply_to) FROM mail").fetchone() == (1,)
