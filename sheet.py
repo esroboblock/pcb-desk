@@ -133,18 +133,6 @@ def missing(rows):
     return found
 
 
-def supplied(rows):
-    """제품에서 온 줄의 개수를 제품별로 더한다. PCS가 비었으면 KIT 수와 ARRAY로 센다."""
-    counts = {}
-    for row, kit in zip(rows, spread(rows, "kit")):
-        if "product" in row:
-            count = number(text(row, "pcs"))
-            if count is None:
-                count = (kit or 0) * (pcs_per_kit(array_of(row)) or 0)
-            counts[row["product"]] = counts.get(row["product"], 0) + count
-    return counts
-
-
 def read_text(value, limit, what):
     if type(value) is not str:
         raise ValueError
@@ -254,13 +242,13 @@ def sides(top, bottom):
 
 
 def product_rows(items):
-    """견적요청 품목의 제품 사양과 수량을 견적서의 줄로 바꾼다. 조합한 품목은 이어져 있어야 한다."""
+    """견적요청 품목의 제품 사양을 견적서의 줄로 바꾼다. 수량은 견적서에서 적는다. 조합한 품목은 이어져 있어야 한다."""
     rows = []
     above = None
     for item in items:
         array = "무" if item["array_none"] else size(item["array_cols"], item["array_rows"])
         pcs_size, kit_size = size(item["width"], item["height"]), size(item["kit_width"], item["kit_height"])
-        # 배열하지 않는 단품은 PCS 대신 KIT로 센다. 조합 안에서는 모두 PCS로 센다.
+        # 배열하지 않는 단품의 제품 크기는 KIT SIZE에 적는다. 조합 안에서는 PCS SIZE에 적는다.
         single = item["array_none"] and not item["combo"]
         cells = {
             "model": item["name"], "type": item["type"], "material": item["material"], "layers": plain_number(item["layers"]),
@@ -271,11 +259,9 @@ def product_rows(items):
             "silk": sides(item["silk_top"], item["silk_bottom"]),
             "finish": item["finish"], "array": "" if item["combo"] else array,
             "pcs_size": "" if single else pcs_size, "kit_size": kit_size or (pcs_size if single else ""),
-            "kit" if single else "pcs": str(item["quantity"]), "note": item["note"],
+            "note": item["note"],
         }
         row = {"cells": {key: value for key, value in cells.items() if value}, "product": item["id"]}
-        if single:
-            row["manual"] = ["kit"]
         if item["combo"]:
             row.update(combo=item["combo"], own=array)
             if item["combo"] == above:

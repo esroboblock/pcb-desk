@@ -13,7 +13,7 @@ expect = playwright.expect
 
 @pytest.fixture
 def page(web, quote, db):
-    db.execute("UPDATE quote_item SET quantity=100, array_cols=2, array_rows=1, kit_width=80, kit_height=40 WHERE id=1")
+    db.execute("UPDATE quote_item SET array_cols=2, array_rows=1, kit_width=80, kit_height=40 WHERE id=1")
     db.execute("UPDATE product SET material='FR-4', via='HP' WHERE id=1")
     with playwright.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
@@ -25,26 +25,21 @@ def page(web, quote, db):
             browser.close()
 
 
-def test_edit_quantity(page, db, quote):
-    app.update_item(db, dict(action="create", quote=quote, name="센서", quantity=5))
+def test_edit_item(page, db, quote):
+    """제품 창에서 저장해도 표에서 적던 조합 크기와 고른 제품은 남고, 저장에 실패하면 창의 값도 남는다."""
+    app.update_item(db, dict(action="create", quote=quote, name="센서"))
     app.save_combo(db, dict(action="create", quote=quote, items=[1, 2]))
     page.reload()
-    row = page.locator('[data-item="1"] input')
-    other = page.locator('[data-item="2"] input')
     width = page.locator('[data-combo] [name=kit_width]')
     pick = page.locator('[data-pick]')
     edit = page.locator('[data-open="1"]')
     dialog = page.locator("#productDialog")
-    quantity = dialog.locator("[name=quantity]")
+    thickness = dialog.locator("[name=thickness]")
     save = dialog.locator("[type=submit]")
-    cancel = dialog.get_by_text("취소", exact=True)
 
-    row.fill("200")
-    edit.click()
-    expect(quantity).to_have_value("200")
-    quantity.fill("250")
-    cancel.click()
-    expect(row).to_have_value("200")
+    expect(page.locator("#products th")).to_have_text(["선택", "제품명", "구분", "제품 크기", "ARRAY", "KIT 사이즈 (mm)", "관리"])
+    width.fill("190")
+    pick.check()
     alerts = []
 
     def accept_alert(alert):
@@ -55,37 +50,20 @@ def test_edit_quantity(page, db, quote):
     page.locator("#issue").click()
     assert "먼저 저장" in alerts[0]
 
-    other.fill("77")
-    width.fill("190")
-    pick.check()
     edit.click()
-    dialog.locator("[name=thickness]").fill("2")
-    save.click()
-    expect(dialog).to_be_hidden()
-    expect(row).to_have_value("200")
-    edit.click()
-    expect(dialog.locator("[name=thickness]")).to_have_value("2")
-    quantity.fill("300")
+    expect(dialog.locator("[name=quantity]")).to_have_count(0)
+    thickness.fill("2")
     page.route("**/quote-items", lambda route: route.fulfill(status=500), times=1)
     save.click()
     expect(dialog.locator("[role=status]")).to_be_visible()
-    expect(quantity).to_have_value("300")
-    expect(row).to_have_value("200")
+    expect(thickness).to_have_value("2")
     save.click()
     expect(dialog).to_be_hidden()
-    expect(row).to_have_value("300")
-    expect(other).to_have_value("77")
     expect(width).to_have_value("190")
     expect(pick).to_be_checked()
-
-    for value in ("", "0", "1.5"):
-        row.fill(value)
-        edit.click()
-        expect(quantity).to_have_value(value)
-        save.click()
-        expect(quantity).to_be_focused()
-        cancel.click()
-        expect(row).to_have_value(value)
+    edit.click()
+    expect(thickness).to_have_value("2")
+    dialog.get_by_text("취소", exact=True).click()
 
 
 def test_copy_combo(page):
@@ -113,7 +91,7 @@ def test_copy_combo(page):
     expect(page.locator("#products [role=status]")).to_contain_text("사이즈를 저장")
     copy.click()
     expected = {
-        "name": "제어", "material": "FR-4", "via": "HP", "quantity": "100",
+        "name": "제어", "material": "FR-4", "via": "HP",
         "array_cols": "2", "array_rows": "1", "kit_width": "180", "kit_height": "40",
     }
     for name, value in expected.items():
@@ -138,3 +116,353 @@ def test_copy_combo(page):
     page.locator("#issue").click()
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")
+
+
+def test_repeat_turns_into_change(page, db, quote):
+    """반복 제품의 값을 하나라도 바꾸면 구분이 수정으로 바뀌고, 보인 구분이 그대로 저장된다."""
+    dialog = page.locator("#productDialog")
+    kind = dialog.locator("[name=type]")
+
+    def field(name):
+        return dialog.locator(f"[name={name}]")
+
+    def saved():
+        return db.execute("SELECT type FROM quote_item WHERE id=1").fetchone()[0]
+
+    def edit(expected, *values, array=(2, 1), kit=(80, 40), pick=None):
+        db.execute("UPDATE product SET name='제어', note=NULL, thickness=1.6, layers=NULL, finish='HASL', width=50, height=40 WHERE id=1")
+        db.execute("UPDATE quote_item SET type='반복',array_none=false,array_cols=%s,array_rows=%s,kit_width=%s,kit_height=%s WHERE id=1",
+                   (*array, *kit))
+        page.reload()
+        page.locator('[data-open="1"]').click()
+        if pick:
+            kind.select_option(pick)
+        for name, value in values:
+            if value is True:
+                dialog.locator(name).check()
+            else:
+                field(name).fill(value)
+        expect(kind).to_have_value(expected)
+        dialog.locator("[type=submit]").click()
+        expect(dialog).to_be_hidden()
+        assert saved() == expected, values
+
+    for change in (("thickness", "2"), ("thickness", ""), ("finish", "OSP"), ("[data-plating]", True), ("width", "51"),
+                   ("array_cols", "3"), ("[name=array_none]", True), ("kit_width", "90"), ("name", "제어2"), ("note", "주")):
+        edit("수정", change)
+    edit("수정", ("kit_width", ""), ("kit_height", ""))
+    # 빈칸을 채우거나 처음 값인 1×1을 바꿔도 고친 것이다.
+    edit("수정", ("kit_width", "90"), ("kit_height", "50"), kit=(None, None))
+    edit("수정", ("layers", "4"))
+    edit("수정", ("array_cols", "3"), array=(1, 1))
+    # 아무것도 바꾸지 않았거나 되돌렸거나 모양만 다르게 적었으면 그대로다.
+    edit("반복")
+    edit("반복", ("thickness", "2"), ("name", "새 이름"), ("note", "주의"), ("thickness", "1.60"), ("name", "제어 "), ("note", ""))
+    # 직접 고른 구분은 바꾸지 않는다.
+    edit("반복", ("thickness", "2"), pick="반복")
+    edit("신규", ("thickness", "2"), pick="신규")
+
+
+def open_sheet(page, db, quote):
+    eid = app.create_estimate(db, {"quote": quote})
+    # 생성 전 자료로 해시 이동을 처리하지 않도록 새 문서에서 연다.
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(f"{base}#estimates/{eid}")
+    expect(page.locator("#linkedMails")).to_be_visible()
+
+
+def test_repeat_in_sheet(page, db, quote):
+    """견적서 표에서 반복 줄의 모델명이나 사양을 바꾸면 구분도 수정으로 바뀌고 함께 되돌아온다."""
+    db.execute("UPDATE quote_item SET type='반복', array_cols=2, array_rows=1")
+    db.execute("UPDATE product SET thickness=1.6 WHERE customer_id=1")
+    open_sheet(page, db, quote)
+    notes = page.locator("#sheetNotes")
+
+    def cell(row, key):
+        return page.locator(f'.grid [data-r="{row}"][data-key="{key}"]')
+
+    def write(row, key, text):
+        cell(row, key).click()
+        page.keyboard.type(text)
+        page.keyboard.press("Enter")
+
+    def types(*expected):
+        for row, value in enumerate(expected):
+            expect(cell(row, "type")).to_have_text(value)
+
+    for key, text in (("price", "500"), ("pcs", "70"), ("note", "주의"), ("thickness", "1.60")):
+        write(0, key, text)
+    types("반복", "반복")
+    # 비어 있던 칸을 채우거나 모델명을 바꿔도 고친 것이다. 모델명을 바꾸면 제품과의 연결도 끊긴다.
+    for key, text in (("thickness", "2.0"), ("finish", "HASL"), ("model", "제어 개정")):
+        before = cell(0, key).inner_text()
+        write(0, key, text)
+        types("수정", "반복")
+        expect(notes).to_contain_text("구분을 반복에서 수정으로 바꿨습니다.　1번 줄")
+        page.keyboard.press("Control+z")
+        types("반복", "반복")
+        expect(cell(0, key)).to_have_text(before)
+        expect(notes).not_to_contain_text("바꿨습니다")
+    # 구분 칸을 병합한 줄은 함께 쓰는 다른 제품이 있으므로 그대로 둔다.
+    cell(0, "type").click()
+    cell(1, "type").click(modifiers=["Shift"])
+    page.get_by_role("button", name="셀 병합").click()
+    write(1, "thickness", "2.0")
+    types("반복")
+
+
+def test_memo_after_product_refresh(page, db):
+    db.execute("UPDATE quote SET memo='원본'")
+    page.reload()
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    memo = page.locator("#memoText")
+    expect(memo).to_have_value("원본")
+    memo.fill("A 작성 중")
+    other.locator("#memoText").fill("B 저장 완료")
+    other.locator("#memo button").click()
+    expect(other.locator("#memo small")).to_contain_text("저장했습니다")
+    for thickness in ("2", "3"):
+        page.locator('[data-open="1"]').click()
+        page.locator("#productDialog [name=thickness]").fill(thickness)
+        page.locator("#productDialog [type=submit]").click()
+        expect(page.locator("#productDialog")).to_be_hidden()
+        expect(memo).to_have_value("A 작성 중")
+    alerts = []
+    page.on("dialog", lambda dialog: (alerts.append(dialog.message), dialog.accept()))
+    with page.expect_response("**/quote-memo") as response:
+        page.locator("#memo button").click()
+    assert response.value.status == 409
+    expect(page.locator("#memo button")).to_be_enabled()
+    assert "다른 화면" in alerts[0]
+    assert db.execute("SELECT memo FROM quote").fetchone() == ("B 저장 완료",)
+    expect(memo).to_have_value("A 작성 중")
+    page.evaluate("location.hash='quotes'")
+    expect(page.locator("#memoText")).to_have_count(0)
+    assert "저장하지 않은" in alerts[-1]
+
+
+def test_mail_note_after_other_screen_removed(page, db, quote):
+    open_sheet(page, db, quote)
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    page.on("dialog", lambda dialog: dialog.accept())
+    note = other.locator(".mailNote input")
+    note.fill("작성 중")
+    page.locator(".mailNote .remove").click()
+    expect(page.locator(".mailNote")).to_have_count(0)
+    with other.expect_response("**/estimate-mails") as response:
+        note.press("Tab")
+    assert response.value.status == 409
+    expect(other.locator("#linkedMails [data-mail]")).to_have_count(0)
+    expect(other.locator(".mailNote")).to_contain_text("미저장")
+    expect(note).to_have_value("작성 중")
+    expect(note).not_to_be_editable()
+    assert not db.execute("SELECT * FROM estimate_mail").fetchall()
+
+
+def test_sheet_dimensions(page, db, quote):
+    db.execute("UPDATE quote_item SET type='반복',array_cols=2,array_rows=3,kit_width=200,kit_height=150")
+    db.execute("UPDATE product SET width=100,height=80,thickness=1.6 WHERE id=1")
+    open_sheet(page, db, quote)
+
+    def cell(key, row=0):
+        return page.locator(f'.grid [data-r="{row}"][data-key="{key}"]')
+
+    for key, value, expected, row in [
+        ("pcs_size", "100.0 x 80", "반복", 0),
+        ("pcs_size", "100.00×80.00", "반복", 0),
+        ("kit_size", "200 X 150.0", "반복", 0),
+        ("array", "2 × 3", "반복", 0),
+        ("thickness", "1.60", "반복", 0),
+        ("pcs_size", "100.1*80", "수정", 0),
+        ("kit_size", "200*151", "수정", 0),
+        ("array", "3*2", "수정", 0),
+        ("pcs_size", "100*80", "수정", 1),
+        ("kit_size", "", "수정", 0),
+        ("pcs_size", "1 00*80", "수정", 0),
+    ]:
+        target = cell(key, row)
+        before = target.inner_text()
+        target.click()
+        if value:
+            page.keyboard.type(value)
+            page.keyboard.press("Enter")
+        else:
+            page.keyboard.press("Delete")
+        expect(target).to_have_text(value)
+        assert cell("type", row).inner_text() == expected, (key, value)
+        page.keyboard.press("Control+z")
+        expect(target).to_have_text(before)
+        expect(cell("type", row)).to_have_text("반복")
+
+
+def test_remove_waits_for_mail_note(page, db, quote):
+    open_sheet(page, db, quote)
+    page.on("dialog", lambda dialog: dialog.accept())
+    calls = []
+
+    def hold(route):
+        calls.append(route)
+        if len(calls) > 1:
+            route.continue_()
+
+    page.route("**/estimate-mails", hold)
+    note = page.locator(".mailNote input")
+    note.fill("바로 빼기")
+    remove = page.locator(".mailNote .remove")
+    remove.click()
+    expect(remove).to_be_disabled(timeout=1000)
+    assert len(calls) == 1
+    calls[0].continue_()
+    expect(note).to_have_count(0)
+    assert [call.request.post_data_json["action"] for call in calls] == ["update", "remove"]
+    assert not db.execute("SELECT * FROM estimate_mail").fetchall()
+    page.locator("#linkedMails header button").click()
+    page.locator("#finder [name=mail]").check()
+    page.locator("#finder [name=note]").fill("다시 연결")
+    page.locator("#finder").get_by_role("button", name="연결", exact=True).click()
+    expect(note).to_have_value("다시 연결")
+    assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("다시 연결",)]
+
+
+def test_mail_failures_preserve_note(page, db, quote):
+    open_sheet(page, db, quote)
+    page.on("dialog", lambda dialog: dialog.accept())
+    note = page.locator(".mailNote input")
+    remove = page.locator(".mailNote .remove")
+    page.route("**/estimate-mails", lambda route: route.fulfill(status=500), times=1)
+    note.fill("남길 메모")
+    remove.click()
+    retry = page.get_by_role("button", name="다시 저장")
+    expect(retry).to_be_visible(timeout=1500)
+    expect(note).to_have_value("남길 메모")
+    assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("",)]
+    messages = []
+    page.on("dialog", lambda dialog: messages.append(dialog.message))
+    remove.click()
+    assert "다시 저장" in messages[-1]
+    retry.click()
+    expect(retry).to_be_hidden()
+    page.route("**/estimate-mails", lambda route: route.fulfill(status=500), times=1)
+    with page.expect_response("**/estimate-mails") as response:
+        remove.click()
+    assert response.value.status == 500
+    expect(remove).to_be_enabled()
+    expect(note).to_have_value("남길 메모")
+    assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("남길 메모",)]
+
+
+def test_memo_save_refresh_and_cancel(page, db):
+    memo = page.locator("#memoText")
+    expect(memo).to_have_value("")
+    db.execute("UPDATE quote SET memo='최신'")
+    page.locator("[data-pick]").first.check()
+    page.locator("[data-pick]").last.check()
+    page.locator(".combine").click()
+    expect(memo).to_have_value("최신")
+    memo.fill("첫 저장")
+    page.locator("[data-release]").click()
+    expect(page.locator("[data-combo]")).to_have_count(0)
+    for value in ("첫 저장", "다음 저장"):
+        expect(memo).to_have_value(value)
+        with page.expect_response("**/quote-memo") as response:
+            page.locator("#memo button").click()
+        assert response.value.status == 204
+        expect(page.locator("#memo button")).to_be_enabled()
+        assert db.execute("SELECT memo FROM quote").fetchone() == (value,)
+        memo.fill("다음 저장")
+    memo.fill("버릴 초안")
+    page.on("dialog", lambda dialog: dialog.accept())
+    # 스크롤로 메뉴가 닫히기 전에 취소를 선택한다.
+    with page.expect_response("**/quote-status") as canceled:
+        page.evaluate("""()=>{
+            document.querySelector('[data-state]').click()
+            document.querySelector('#stateMenu button').click()
+        }""")
+    assert canceled.value.ok
+    expect(memo).not_to_be_editable()
+    expect(memo).to_have_value("다음 저장", timeout=1000)
+    expect(page.locator("#memo button")).to_have_count(0)
+
+
+def test_sheet_dimension_actions(page, db, quote):
+    db.execute("UPDATE quote_item SET type='반복',array_cols=2,array_rows=3,kit_width=200,kit_height=150")
+    db.execute("UPDATE product SET width=100,height=80 WHERE customer_id=1")
+    open_sheet(page, db, quote)
+
+    def cell(key, row=0):
+        return page.locator(f'.grid [data-r="{row}"][data-key="{key}"]')
+
+    def paste(key, text):
+        cell(key).click()
+        page.evaluate("""text=>{
+            const clipboardData=new DataTransfer()
+            clipboardData.setData('text/plain',text)
+            document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true}))
+        }""", text)
+
+    for value, expected in [("100.00×80.00", "반복"), ("100.000000000000001*80", "수정")]:
+        paste("pcs_size", value)
+        expect(cell("pcs_size")).to_have_text(value)
+        expect(cell("type")).to_have_text(expected)
+        cell("pcs_size", 1).click()
+        page.keyboard.press("Control+d")
+        expect(cell("pcs_size", 1)).to_have_text(value)
+        expect(cell("type", 1)).to_have_text(expected)
+        page.keyboard.press("Control+z")
+        expect(cell("type", 1)).to_have_text("반복")
+        expect(cell("pcs_size", 1)).to_have_text("100*80")
+    page.keyboard.press("Control+z")
+    with page.expect_response("**/estimate-sheet") as saved:
+        page.locator("#sheetForm [type=submit]").click()
+    assert saved.value.ok
+    cells = db.execute("SELECT sheet FROM estimate").fetchone()[0]["rows"][0]["cells"]
+    assert (cells["type"], cells["pcs_size"]) == ("반복", "100.00×80.00")
+    paste("type", "반복\t새 재질")
+    expect(cell("material")).to_have_text("새 재질")
+    expect(cell("type")).to_have_text("반복")
+    for kind in ("신규", "수정"):
+        paste("type", kind)
+        paste("pcs_size", "101*80")
+        expect(cell("type")).to_have_text(kind)
+        page.keyboard.press("Control+z")
+        page.keyboard.press("Control+z")
+    cell("model").click()
+    cell("model", 1).click(modifiers=["Shift"])
+    page.locator('[data-act="combine"]').click()
+    for key, value in [("array", "4*5"), ("kit_size", "300*400")]:
+        paste(key, value)
+        expect(cell(key)).to_have_text(value)
+        for row in range(2):
+            expect(cell("type", row)).to_have_text("반복")
+
+
+def test_mail_note_after_other_screen_reconnected(page, db, quote):
+    open_sheet(page, db, quote)
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    draft = page.locator(".mailNote input")
+    draft.fill("A 작성 중")
+    other.on("dialog", lambda dialog: dialog.accept())
+    other.locator(".mailNote .remove").click()
+    expect(other.locator(".mailNote")).to_have_count(0)
+    other.locator("#linkedMails header button").click()
+    other.locator("#finder [name=mail]").check()
+    other.locator("#finder [name=note]").fill("B 재연결")
+    other.locator("#finder").get_by_role("button", name="연결", exact=True).click()
+    note = other.locator(".mailNote input")
+    expect(note).to_have_value("B 재연결")
+    for value in ("B 첫 저장", "B 새 메모"):
+        note.fill(value)
+        with other.expect_response("**/estimate-mails") as saved:
+            note.press("Tab")
+        assert saved.value.status == 204
+        expect(note).to_be_editable()
+    with page.expect_response("**/estimate-mails") as conflict:
+        draft.press("Tab")
+    assert conflict.value.status == 409
+    expect(page.locator("[data-mail] .mailNote input")).to_have_value("B 새 메모")
+    expect(page.locator(".mailNote").filter(has_text="미저장").locator("input")).to_have_value("A 작성 중")
+    assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("B 새 메모",)]

@@ -12,8 +12,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+import preview
 import sheet
-from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming, supplement
+from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming
 from database import check_database, connect
 from sheet import Invalid
 
@@ -31,6 +32,8 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 ITEM_TYPES = ("신규", "반복", "수정")
+MAX_MEMO = 5000
+ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
 
 # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
 ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
@@ -145,22 +148,18 @@ def create_product(db, data, owner, code=None):
 
 
 def update_specs(db, data):
-    """제품의 사양과 특이사항을 저장하고 사양이 바뀌었는지 돌려준다."""
+    """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
-    if type(pid) is not int or not db.execute("UPDATE product SET note=%s WHERE id=%s", (note, pid)).rowcount:
-        raise ValueError
     columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
-    values = [specs[key] for key in PRODUCT_SPECS]
-    return bool(db.execute(f"""UPDATE product SET ({columns})=ROW({marks})
-                               WHERE id=%s AND ({columns}) IS DISTINCT FROM ({marks})""",
-                           (*values, pid, *values)).rowcount)
+    if type(pid) is not int or not db.execute(f"UPDATE product SET note=%s,({columns})=ROW({marks}) WHERE id=%s",
+                                              (note, *(specs[key] for key in PRODUCT_SPECS), pid)).rowcount:
+        raise ValueError
 
 
 def save_size(db, data):
     w, h = dimensions(data)
-    if type(data["product"]) is not int or not db.execute(
-            "UPDATE product SET width=%s,height=%s WHERE id=%s",
-            (w, h, data["product"])).rowcount:
+    pid = data["product"]
+    if type(pid) is not int or not db.execute("UPDATE product SET width=%s,height=%s WHERE id=%s", (w, h, pid)).rowcount:
         raise ValueError
 
 
@@ -216,8 +215,6 @@ def next_number(db, counter, prefix):
 
 def create_quote(db, mid, customer_id):
     lock_incoming(db, mid)
-    if db.execute("SELECT 1 FROM quote_extra WHERE mid=%s", (mid,)).fetchone():
-        raise ValueError
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
         return found[0]
@@ -252,6 +249,18 @@ def set_canceled(db, data):
     db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
 
 
+def save_memo(db, data):
+    qid, memo, before = data["quote"], data["memo"], data["before"]
+    if not isinstance(memo, str) or not isinstance(before, str):
+        raise ValueError
+    memo = memo.replace("\r\n", "\n").strip()
+    if len(memo) > MAX_MEMO:
+        raise Invalid(f"업무 메모는 {MAX_MEMO:,}자 이내로 적어 주세요.")
+    lock_open_quote(db, qid)
+    if not db.execute("UPDATE quote SET memo=%s WHERE id=%s AND memo=%s", (memo, qid, before)).rowcount:
+        raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
+
+
 def item_array(data):
     """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
     none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
@@ -278,23 +287,11 @@ def kit_size(data):
 
 
 def item_type(data):
-    """제품 창에서 직접 고른 구분. 고르지 않았으면 None이다."""
+    """제품 창이 보여 준 구분. 보내지 않았으면 None이다."""
     value = data.get("type")
     if value is not None and value not in ITEM_TYPES:
         raise ValueError
     return value
-
-
-def first_type(db, qid, pid):
-    """새 품목의 구분. 메일에 적어 둔 구분이 먼저이고, 없으면 수주한 적이 있는 제품만 반복이다."""
-    return db.execute("""
-        SELECT coalesce(m.type, CASE WHEN
-            EXISTS (SELECT 1 FROM sales_order
-                    WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %(product)s::bigint)))
-            OR EXISTS (SELECT 1 FROM sales_order_item JOIN kit_product USING(kit_id) WHERE product_id=%(product)s)
-            THEN '반복' ELSE '신규' END)
-        FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%(quote)s
-    """, {"product": pid, "quote": qid}).fetchone()[0]
 
 
 def update_item(db, data):
@@ -302,42 +299,34 @@ def update_item(db, data):
     pid = data.get("product")
     owner = lock_open_quote(db, qid)
     action = data["action"]
-    gone = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
-    if action in ("remove", "edit", "update") and type(data["item"]) is not int:
+    if action in ("remove", "update") and type(data["item"]) is not int:
         raise ValueError
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
-            raise Conflict(gone)
+            raise Conflict(ITEM_GONE)
         # 하나만 남은 조합은 푼다.
         db.execute("""DELETE FROM quote_combo c WHERE quote_id=%s
                       AND (SELECT count(*) FROM quote_item WHERE combo_id=c.id)<2""", (qid,))
         return
-    qty = data["quantity"]
-    if type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
-        raise Invalid("요청 수량은 1 이상의 정수로 입력해 주세요.")
-    if action == "edit":
-        if not db.execute("UPDATE quote_item SET quantity=%s WHERE id=%s AND quote_id=%s",
-                          (qty, data["item"], qid)).rowcount:
-            raise Conflict(gone)
-        return
-    # 등록된 제품을 골라 추가하면 ARRAY는 1×1로 시작한다.
-    array = (False, 1, 1) if action == "add" else item_array(data)
+    # 등록된 제품을 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
+    array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
     kit = kit_size(data)
     if action == "update":
-        # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
-        sized = "kit_width" in data
-        item = db.execute("""UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s,
-                                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
-                                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END
-                             WHERE id=%s AND quote_id=%s RETURNING product_id""",
-                          (qty, *array, sized, kit[0], sized, kit[1], data["item"], qid)).fetchone()
+        item = db.execute("SELECT product_id FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).fetchone()
         if not item:
-            raise Conflict(gone)
-        changed = update_specs(db, dict(data, product=item[0]))
+            raise Conflict(ITEM_GONE)
+        update_specs(db, dict(data, product=item[0]))
         db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
-        # 반복 제품의 사양을 고치면 수정이 된다. 창에서 직접 고른 구분은 그대로 저장한다.
-        db.execute("""UPDATE quote_item SET type=coalesce(%s,CASE WHEN %s AND type='반복' THEN '수정' ELSE type END)
-                      WHERE id=%s""", (item_type(data), changed, data["item"]))
+        # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
+        # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
+        sized = "kit_width" in data
+        db.execute("""
+            UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
+                kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
+                kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
+                type=coalesce(%s,type)
+            WHERE id=%s
+        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"]))
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
@@ -346,10 +335,10 @@ def update_item(db, data):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
-    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows,
-                                         kit_width,kit_height,type)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-               (qid, pid, qty, *array, *kit, item_type(data) or first_type(db, qid, pid)))
+    # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규")))
 
 
 def save_combo(db, data):
@@ -392,10 +381,13 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert_estimate(db, qid, document):
-    """document가 없으면 이전 방식의 키트 견적서다."""
-    return db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(%s,%s,%s) RETURNING id",
-                      (qid, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+def insert_estimate(db, qid, document, customer=None):
+    """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
+    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
+                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+    # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
+    db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
+    return eid
 
 
 # 견적서의 상태는 저장하지 않고 계산한다. 키트 견적서는 리비전이 없고 수주를 등록하면 완료다.
@@ -411,22 +403,28 @@ def lock_estimate(db, eid, version):
     """견적서를 고치거나 상태를 바꾸기 전에 견적요청, 견적서 순서로 잠그고 확인한 버전인지 본다."""
     if type(eid) is not int:
         raise ValueError
-    quote = db.execute("""SELECT q.id,q.customer_id,q.canceled FROM quote q JOIN estimate e ON e.quote_id=q.id
-                          WHERE e.id=%s FOR SHARE OF q""", (eid,)).fetchone()
-    if not quote or not db.execute("SELECT 1 FROM estimate WHERE id=%s FOR UPDATE", (eid,)).fetchone():
+    source = db.execute("SELECT quote_id,customer_id,false FROM estimate WHERE id=%s", (eid,)).fetchone()
+    if source and source[0]:
+        source = db.execute("SELECT id,customer_id,canceled FROM quote WHERE id=%s FOR SHARE", source[:1]).fetchone()
+    if not source or not db.execute("SELECT 1 FROM estimate WHERE id=%s FOR UPDATE", (eid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 견적서입니다. 견적서 목록을 확인해 주세요.")
     with db.cursor(row_factory=dict_row) as cursor:
         estimate = cursor.execute(f"""
             SELECT e.sheet,e.version,r.revision,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION} WHERE e.id=%s
         """, (eid,)).fetchone()
-    estimate.update(quote=quote[0], customer=quote[1], quote_canceled=quote[2], changed=estimate["version"] != version)
+    estimate.update(quote=source[0], customer=source[1], quote_canceled=source[2], changed=estimate["version"] != version)
+    return estimate
+
+
+def lock_editable(db, eid, version=None):
+    estimate = lock_estimate(db, eid, version)
+    if estimate["status"] not in ("접수", "작성중"):
+        raise Conflict(f"{estimate['status']} 상태의 견적서는 고칠 수 없습니다. 새로고침해 확인해 주세요.")
     return estimate
 
 
 def lock_draft(db, eid, version):
-    estimate = lock_estimate(db, eid, version)
-    if estimate["status"] not in ("접수", "작성중"):
-        raise Conflict(f"{estimate['status']} 상태의 견적서는 고칠 수 없습니다. 새로고침해 확인해 주세요.")
+    estimate = lock_editable(db, eid, version)
     if estimate["changed"]:
         raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다.")
     return estimate
@@ -488,32 +486,112 @@ def copy_estimate(db, eid):
     """저장한 내용을 새 번호의 견적서로 복사한다. 작성일은 오늘로 바꾼다."""
     if type(eid) is not int:
         raise ValueError
-    found = db.execute("SELECT quote_id FROM estimate WHERE id=%s", (eid,)).fetchone()
+    found = db.execute("SELECT quote_id,customer_id FROM estimate WHERE id=%s", (eid,)).fetchone()
     if not found:
         raise ValueError
-    lock_open_quote(db, found[0])
+    if found[0]:
+        lock_open_quote(db, found[0])
     source = db.execute("SELECT sheet FROM estimate WHERE id=%s FOR SHARE", (eid,)).fetchone()
     if not source or not source[0]:
         raise ValueError
     document = source[0]
     document["head"]["date"] = today(db)
-    return insert_estimate(db, found[0], document)
+    return insert_estimate(db, found[0], document, found[1])
+
+
+def link_mail(db, data):
+    """견적서에 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
+    eid, mid, action = data["estimate"], data["mail"], data["action"]
+    note = data.get("note", "")
+    if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
+        raise ValueError
+    if len(note.strip()) > sheet.MAX_TEXT:
+        raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
+    estimate = lock_editable(db, eid)
+    if not estimate["sheet"]:
+        raise ValueError
+    # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
+    if action != "link":
+        version = data.get("version")
+        if not isinstance(version, str):
+            raise Conflict("메일 연결을 다시 불러오려면 새로고침해 주세요.")
+        if action == "remove":
+            if not db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s AND xmin::text=%s",
+                              (eid, mid, version)).rowcount:
+                raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
+            return
+        if "note" not in data:
+            raise ValueError
+        updated = db.execute("""UPDATE estimate_mail SET note=%s
+                                WHERE estimate_id=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text""",
+                             (note.strip(), eid, mid, version)).fetchone()
+        if not updated:
+            raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
+        return updated[0]
+    # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
+    if not db.execute("""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
+                         FOR SHARE OF mail, mailbox_entry""", (mid,)).fetchone():
+        raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
+    linked = db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
+                           ON CONFLICT(estimate_id,mid) DO NOTHING RETURNING xmin::text""",
+                        (eid, mid, note.strip())).fetchone()
+    if not linked:
+        raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
+    return linked[0]
+
+
+def product_row(db, eid, pid):
+    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량과 단가는 비워 둔다.
+
+    ARRAY와 KIT 크기는 이 견적서의 견적요청에 든 제품이면 그 값, 아니면 취소하지 않은 가장 최근 견적요청의 값이다.
+    구분은 이 견적요청에 든 제품이면 그 값이고 아니면 반복이다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        product = cursor.execute("""
+            SELECT p.*,i.array_none,i.array_cols,i.array_rows,i.kit_width,i.kit_height,NULL AS combo,
+                   i.quote_id IS NULL AS never,CASE WHEN i.quote_id=e.quote_id THEN i.type ELSE '반복' END AS type
+            FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+            JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id)
+            LEFT JOIN LATERAL (
+                SELECT l.* FROM quote_item l JOIN quote o ON o.id=l.quote_id WHERE l.product_id=p.id AND NOT o.canceled
+                ORDER BY (o.id=e.quote_id) DESC NULLS LAST,o.id DESC LIMIT 1
+            ) i ON true WHERE e.id=%s AND p.id=%s
+        """, (eid, pid)).fetchone()
+    if not product:
+        raise LookupError
+    if product["never"]:
+        # 견적요청에 넣은 적이 없으면 견적요청에서처럼 1×1로 시작한다.
+        product.update(array_none=False, array_cols=1, array_rows=1)
+    return sheet.product_rows([product])[0]
 
 
 def today(db):
     return db.execute("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')").fetchone()[0]
 
 
+def new_document(db, company, person, rows):
+    return {"head": {"date": today(db), "company": company, "person": person, "contact": "",
+                     "valid_days": "3", "valid_off": False, "notice": ""}, "rows": rows}
+
+
 def create_estimate(db, data):
     if "copy" in data:
         return copy_estimate(db, data["copy"])
+    if "customer" in data:
+        # 견적요청 없이 고객사만 정해 빈 견적서를 만든다.
+        customer = data["customer"]
+        if type(customer) is not int:
+            raise ValueError
+        company = db.execute("SELECT name FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone()
+        if not company:
+            raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+        return insert_estimate(db, None, new_document(db, company[0], "", []), customer)
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
     # 업체명과 담당자는 요청의 고객사와 보낸 사람으로 채워 두고 견적서에서 고친다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
-            SELECT p.id,p.name,p.note,i.type,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
+            SELECT p.id,p.name,p.note,i.type,{",".join("p." + key for key in BASIC_SPECS)},
                    i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
                    CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
                    CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height
@@ -521,14 +599,11 @@ def create_estimate(db, data):
             WHERE i.quote_id=%s ORDER BY {ITEM_ORDER}
         """, (qid,)).fetchall()
     if not items:
-        raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
+        raise Invalid("견적요청에 제품을 추가해 주세요.")
     company, person = db.execute("""
         SELECT c.name,coalesce(m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
     """, (qid,)).fetchone()
-    document = {"head": {"date": today(db), "company": company, "person": person, "contact": "",
-                         "valid_days": "3", "valid_off": False, "notice": ""},
-                "rows": sheet.product_rows(items)}
-    return insert_estimate(db, qid, document)
+    return insert_estimate(db, qid, new_document(db, company, person, sheet.product_rows(items)))
 
 
 def save_sheet(db, data):
@@ -591,27 +666,13 @@ def save_lines(db, eid, customer_id, lines):
         db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid],))
 
 
-def shortages(db, eid):
-    needed = dict(db.execute("""SELECT i.product_id,i.quantity FROM quote_item i
-                                JOIN estimate e ON i.quote_id=e.quote_id WHERE e.id=%s""", (eid,)))
-    supplied = [(part["product"], qty * part["quantity"]) for qty, raw in db.execute(
-        "SELECT quantity,parts FROM estimate_item WHERE estimate_id=%s", (eid,)) for part in raw]
-    document = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    if document:
-        supplied = sheet.supplied(document["rows"]).items()
-    for pid, qty in supplied:
-        if pid in needed:
-            needed[pid] -= qty
-    return {str(pid): n for pid,n in needed.items() if n>0}
-
-
 def register_order(db, data):
     eid, due = data["estimate"], data["due_date"]
     due_date = date.fromisoformat(due)
     if type(eid) is not int or due_date.isoformat() != due:
         raise ValueError
     with db.transaction():
-        # 견적서와 요청을 잠근 뒤 확인한 수량·가격·부족분을 같은 트랜잭션에서 복사한다.
+        # 견적서와 요청을 잠근 뒤 확인한 수량과 가격을 같은 트랜잭션에서 복사한다.
         # 키트 견적서는 버전 대신 화면에서 확인한 단가와 수량을 비교한다.
         estimate = lock_estimate(db, eid, data.get("version"))
         document = estimate["sheet"]
@@ -623,8 +684,6 @@ def register_order(db, data):
             raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
         if document:
             check_complete(document["rows"])
-            if shortages(db, eid) != data.get("shortages", {}):
-                raise ValueError
             return db.execute("""INSERT INTO sales_order(estimate_id,due_date,sheet,revision) VALUES(%s,%s,%s,%s)
                                  RETURNING id""", (eid, due_date, Jsonb(document), estimate["revision"])).fetchone()[0]
         lines = db.execute("""
@@ -634,7 +693,7 @@ def register_order(db, data):
         prices = {str(i): price for i, _, price in lines}
         if not prices or None in prices.values() or prices != data["prices"]:
             raise ValueError
-        if quantities != data["quantities"] or shortages(db, eid) != data.get("shortages", {}):
+        if quantities != data["quantities"]:
             raise ValueError
         oid = db.execute("""
             INSERT INTO sales_order(estimate_id,due_date) VALUES(%s,%s) RETURNING id
@@ -651,12 +710,13 @@ def register_order(db, data):
 RECORDS = {
     "mail": ("mail", None, [
         ("quotes", "SELECT id FROM quote WHERE mid=%s"),
-        ("quotes", "SELECT quote_id FROM quote_extra WHERE mid=%s"),
+        ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
         ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
                     WHERE m.id=%s AND m.source='legacy'""")]),
     "customers": ("customer", None, [
         ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
         ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
+        ("estimates", "SELECT id FROM estimate WHERE customer_id=%s"),
         ("products", "SELECT id FROM product WHERE customer_id=%s"),
         ("kits", "SELECT id FROM kit WHERE customer_id=%s")]),
     "products": ("product", None, [
@@ -802,16 +862,25 @@ class App(BaseHTTPRequestHandler):
                     raise ValueError
             with connect() as db:
                 service: Mailbox = PostgresMailbox(db, box)
-                if self.command == "GET" and len(parts) == 3:
+                if self.command == "GET" and (len(parts) == 3 or parts[3:] == ["view"]):
+                    # 첨부는 믿을 수 없는 파일이다. 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
                     file = service.attachment(int(parts[1]), int(parts[2]))
-                    body = file["content"]
+                    if len(parts) == 3:
+                        preview.check(file["filename"])
+                        way, mime, body = "attachment", "application/octet-stream", file["content"]
+                    else:
+                        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/octet-stream")
-                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(file["filename"]))
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Disposition", f"{way}; filename*=UTF-8''" + quote(file["filename"]))
                     self.send_header("X-Content-Type-Options", "nosniff")
+                    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+                        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
                 else:
                     if self.command == "GET" and len(parts) == 1:
                         result = service.messages()
+                    elif self.command == "GET" and parts[1:] == ["bodies"]:
+                        result = service.bodies()
                     elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
                         result = service.detail(int(parts[1]))
                     elif self.command == "POST" and len(parts) == 1:
@@ -829,6 +898,8 @@ class App(BaseHTTPRequestHandler):
                     db.commit()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
+        except preview.Refused as error:
+            return self.fail(403, str(error))
         except RetryConflict:
             return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:
@@ -847,17 +918,15 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/estimate-status", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
-            created = None
+            created = mail_version = None
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with connect() as db:
                 if not isinstance(data, dict):
                     raise TypeError
-                if self.path == "/supplement":
-                    supplement(db, data["id"], data["quote"], data["remove"])
-                elif self.path == "/products":
+                if self.path == "/products":
                     created = create_product(db, data, data["customer_id"])
                 elif self.path == "/product-specs":
                     update_specs(db, data)
@@ -873,12 +942,16 @@ class App(BaseHTTPRequestHandler):
                     save_sheet(db, data)
                 elif self.path == "/estimate-status":
                     change_status(db, data)
+                elif self.path == "/estimate-mails":
+                    mail_version = link_mail(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
                 elif self.path == "/quote-items":
                     update_item(db, data)
                 elif self.path == "/quote-combos":
                     save_combo(db, data)
+                elif self.path == "/quote-memo":
+                    save_memo(db, data)
                 elif self.path == "/quote-status":
                     set_canceled(db, data)
                 else:
@@ -900,6 +973,8 @@ class App(BaseHTTPRequestHandler):
             self.send_header("Location", f"{self.server.prefix}/#{self.path[1:]}/{created}")
         else:
             self.send_response(204)
+            if mail_version is not None:
+                self.send_header("Mail-Version", mail_version)
         self.end_headers()
 
     def do_GET(self):
@@ -919,6 +994,7 @@ class App(BaseHTTPRequestHandler):
                     "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
                                                 ORDER BY e.id DESC""").fetchall(),
                     "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
+                    "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
                     "orders": db.execute("SELECT * FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_items": db.execute("SELECT * FROM sales_order_item ORDER BY id").fetchall(),
@@ -931,6 +1007,14 @@ class App(BaseHTTPRequestHandler):
                 catalog["kits"] = list(kits.values())
             body = json.dumps(catalog, default=json_date).encode()
             mime = "application/json"
+        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/([0-9]{1,18})", self.path):
+            try:
+                with connect() as db:
+                    row = product_row(db, int(found[1]), int(found[2]))
+            except LookupError:
+                return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
+            body = json.dumps(row).encode()
+            mime = "application/json"
         elif self.path == "/data":
             with connect() as db:
                 rows = PostgresMailbox(db, "staff").messages()
@@ -939,7 +1023,7 @@ class App(BaseHTTPRequestHandler):
         elif self.path == "/mail.css":
             body = (root / "mail.css").read_bytes()
             mime = "text/css"
-        elif self.path in ("/mail.js", "/sheet.js"):
+        elif self.path in ("/mail.js", "/related.js", "/search.js", "/sheet.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
         elif self.path == "/guest" and self.server.mail_demo:

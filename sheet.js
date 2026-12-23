@@ -5,6 +5,7 @@ const sheetColumns={model:'모델명',type:'구분',material:'재질',layers:'�
   price:'단가',amount:'공급가액',note:'특이사항'}
 const sheetKeys=Object.keys(sheetColumns)
 const comboKeys=['array','kit_size','kit']
+const specKeys=['material','layers','thickness','cu_inner','cu_outer','psr','silk','finish','array','pcs_size','kit_size']
 const numberKeys=['pcs','kit','price','amount']
 const feeKeys=['model','amount']
 const sheetLimit={rows:300,text:300}
@@ -39,6 +40,8 @@ function blocksOf(rows,key){
   })
   return found
 }
+// 병합으로 덮인 줄에도 맨 위 칸의 글을 채운다.
+const textsOf=(rows,key)=>blocksOf(rows,key).flatMap(([start,end])=>Array(end-start).fill(cellOf(rows[start],key)))
 function combosOf(rows){
   const found=[]
   rows.forEach((row,r)=>{
@@ -98,30 +101,48 @@ function missingOf(rows){
     return name?[`${r+1}번 줄 ${name}`]:[]
   })
 }
-// 제품에서 온 줄의 개수를 제품별로 더한다. PCS가 비었으면 KIT 수와 ARRAY로 센다.
-function suppliedOf(rows){
-  const kits=spreadOf(rows,'kit'),counts=new Map()
-  rows.forEach((row,r)=>{
-    if(!row.product)return
-    const count=toNumber(cellOf(row,'pcs'))??(kits[r]??0n)*(pcsPerKit(arrayOf(row))??0n)
-    counts.set(row.product,(counts.get(row.product)??0n)+count)
-  })
-  return counts
-}
-
 function setMerged(row,key,on){
   row.merged=sheetKeys.filter(k=>k===key?on:isMerged(row,k))
 }
 function setCell(row,key,value){
   value=value.replace(/\r\n?/g,'\n').trim()
   if(numberKeys.includes(key))value=String(toNumber(value)??value)
-  // 모델명을 바꾸면 요청한 제품이 아닐 수 있으므로 부족 수량을 셀 때 빼도록 연결을 끊는다.
+  // 모델명을 바꾸면 그 제품이 아닐 수 있으므로 연결을 끊는다.
   if(key==='model'&&value!==cellOf(row,'model'))delete row.product
+  if(key==='type')delete row.revised
   if(key==='array'&&row.combo&&/^\d+종조합$/.test(value))value=''
   if(value)row.cells[key]=value
   else delete row.cells[key]
   row.manual=(row.manual||[]).filter(k=>k!==key)
   if(value&&isAuto(row,key))row.manual.push(key)
+}
+/* 제품과 연결된 반복 줄의 모델명이나 사양이 달라졌으면 구분을 수정으로 바꾼다. 빈칸을 채워도 달라진 것이다.
+   여러 줄이 함께 쓰는 구분 칸은 다른 제품까지 바뀌므로 그대로 두고, 조합이 함께 쓰는 ARRAY와 KIT SIZE는 보지 않는다. */
+function reviseTypes(rows,old){
+  // 2와 2.0, 100*80과 100 x 80처럼 적은 모양만 다르면 같은 값이다.
+  // 긴 소수도 반올림하지 않고 비교한다. 숫자가 아닌 칸은 원문 그대로 비교한다.
+  const number=text=>{
+    if(!/^\d+(\.\d+)?$/.test(text))return text
+    const [whole,fraction='']=text.split('.')
+    const decimals=fraction.replace(/0+$/,'')
+    return whole.replace(/^0+(?=\d)/,'')+(decimals?'.'+decimals:'')
+  }
+  const plain=(key,text)=>{
+    if(!['array','pcs_size','kit_size'].includes(key))return number(text)
+    const size=text.match(/^\s*(\d+(?:\.\d+)?)\s*[*×xX]\s*(\d+(?:\.\d+)?)\s*$/)
+    return size?number(size[1])+'*'+number(size[2]):text
+  }
+  for(const key of ['model',...specKeys]){
+    const before=textsOf(old,key),now=textsOf(rows,key)
+    before.forEach((text,r)=>{
+      const row=rows[r]
+      // 모델명을 바꾸면 연결이 끊기므로 바꾸기 전의 연결을 본다.
+      if((key==='model'?text===now[r]:plain(key,text)===plain(key,now[r]))||!old[r].product||cellOf(row,'type')!=='반복'||isMerged(rows[r+1],'type'))return
+      if(comboKeys.includes(key)&&(row.combo||old[r].combo))return
+      setCell(row,'type','수정')
+      row.revised=true
+    })
+  }
 }
 // 한 칸의 줄들을 병합 하나로 만들고 버린 값의 수를 돌려준다. 맨 위에 적힌 값 하나만 남긴다.
 function mergeColumn(rows,key,start,end){
@@ -157,7 +178,7 @@ function releaseCombo(rows,start,end){
 function combineRows(rows,start,end){
   const tag=Math.max(0,...rows.map(row=>row.combo||0))+1
   const group=rows.slice(start,end)
-  const arrays=blocksOf(rows,'array').flatMap(([a,b])=>Array(b-a).fill(cellOf(rows[a],'array')))
+  const arrays=textsOf(rows,'array')
   const own=group.map((row,i)=>row.combo?row.own||'':arrays[start+i])
   // 다른 조합에 걸치면 고른 줄만 옮겨 온다. 아래에 남은 줄은 새 조합이 된다.
   const rest=rows[end-1].combo
@@ -476,13 +497,15 @@ function sheetGrid(host,tools,source,onchange){
     say(extend&&(r1!==r2||c1!==c2)?`${r2-r1+1}줄 × ${c2-c1+1}칸 고름`:'')
   }
   // 줄을 바꾸는 일은 모두 여기를 거쳐 한 번에 되돌릴 수 있다. false를 돌려주면 없던 일로 한다.
-  function change(action){
+  // 칸에 값을 넣는 일이면 넣은 칸 이름을 written으로 준다. 구분을 함께 넣었으면 그 값을 둔다.
+  function change(action,written=['type']){
     const before=JSON.stringify(rows)
     if(action()===false){
       rows=JSON.parse(before)
       return false
     }
     settleSheet(rows)
+    if(!written.includes('type'))reviseTypes(rows,JSON.parse(before))
     pad()
     if(JSON.stringify(rows)!==before){
       past.push(before)
@@ -521,7 +544,7 @@ function sheetGrid(host,tools,source,onchange){
     editing=null
     input.value=''
     if(value.replace(/\r\n?/g,'\n').trim()===cellOf(rows[r],key))return paint()
-    change(()=>setCell(rows[r],key,value))
+    change(()=>setCell(rows[r],key,value),[key])
   }
   function cancel(){
     editing=null
@@ -553,7 +576,7 @@ function sheetGrid(host,tools,source,onchange){
   function clear(){
     let count=0
     eachCell((row,key)=>{if(typed(row,key))count++})
-    if(count)change(()=>eachCell((row,key)=>setCell(row,key,'')))
+    if(count)change(()=>eachCell((row,key)=>setCell(row,key,'')),pickedKeys())
     say(count?`${count}칸을 비웠습니다.`:'')
   }
   function fillDown(){
@@ -569,7 +592,7 @@ function sheetGrid(host,tools,source,onchange){
           else setCell(rows[r],key,value)
         }
       }
-    })
+    },pickedKeys())
     if(done!==false)say(covered?`병합한 칸 ${covered}개는 건너뛰었습니다.`:'')
   }
 
@@ -626,7 +649,7 @@ function sheetGrid(host,tools,source,onchange){
           else{setCell(row,key,value(0,0));copyFormat(row,key,0,0)}
         })
         if(locked)return say(feeNote,true)
-      })
+      },pickedKeys())
       return done!==false&&say('붙여넣었습니다.')
     }
     const {r1,c1}=picked(),end=r1+data.cells.length
@@ -667,7 +690,7 @@ function sheetGrid(host,tools,source,onchange){
         const tag=Math.max(0,...rows.map(row=>row.combo||0))+1
         for(let r=start;r<end;r++)Object.assign(rows[r],{combo:tag,own:meta?.[r-r1]?.own||''})
       }
-    })
+    },keys)
     if(done===false)return
     at={r:r1,c:c1}
     to={r:end-1,c:c1+width-1}
@@ -901,6 +924,18 @@ function sheetGrid(host,tools,source,onchange){
       draw()
     },
     all:()=>rows,
-    select(r,c){go(r,c);focus()},
+    select(r,key=sheetKeys[0]){go(r,sheetKeys.indexOf(key));focus()},
+    // 고른 줄이 비었으면 그 줄, 아니면 첫 빈 줄에 넣고 줄 위치를 돌려준다. 자리가 없으면 false다.
+    insert(row){
+      commit()
+      const free=r=>rows[r]&&!rows[r].fee&&isBlank(rows[r],rows[r+1])
+      let r=free(at.r)?at.r:rows.findIndex((_,r)=>free(r))
+      if(r<0){
+        if(rows.length>=sheetLimit.rows)return false
+        r=rows.length
+      }
+      change(()=>{rows[r]={merged:[],manual:[],...row}})
+      return r
+    },
   }
 }

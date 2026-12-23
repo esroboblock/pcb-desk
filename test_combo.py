@@ -10,13 +10,13 @@ def items(db, quote):
     db.execute("DELETE FROM quote_item")
     db.execute("ALTER TABLE quote_item ALTER COLUMN id RESTART")
     size = {"width": 60, "height": 40}
-    for name, quantity, fields in (
-        ("제어 보드", 200, {"array_cols": 2, "array_rows": 1, "kit_width": 130, "kit_height": 50}),
-        ("전원 보드", 10, {"array_none": True, "kit_width": 90, "kit_height": 70}),
-        ("통신 보드", 100, {"array_cols": 1, "array_rows": 1}),
-        ("센서 보드", 5, {}),
+    for name, fields in (
+        ("제어 보드", {"array_cols": 2, "array_rows": 1, "kit_width": 130, "kit_height": 50}),
+        ("전원 보드", {"array_none": True, "kit_width": 90, "kit_height": 70}),
+        ("통신 보드", {"array_cols": 1, "array_rows": 1}),
+        ("센서 보드", {}),
     ):
-        app.update_item(db, {"quote": quote, "action": "create", "name": name, "quantity": quantity, **size, **fields})
+        app.update_item(db, {"quote": quote, "action": "create", "name": name, **size, **fields})
     return quote
 
 
@@ -40,7 +40,7 @@ def test_combine_and_release(db, items):
     assert db.execute(size, (cid,)).fetchone() == (40, 180)
 
     # 조합한 제품을 창에서 고쳐도 원래 적은 KIT 크기는 남는다.
-    change = {"quote": items, "action": "update", "item": 1, "name": "제어 보드", "quantity": 200}
+    change = {"quote": items, "action": "update", "item": 1, "name": "제어 보드"}
     app.update_item(db, dict(change, kit_width=1, kit_height=1))
     app.update_item(db, change)
     app.save_combo(db, {"quote": items, "action": "release", "combo": cid})
@@ -76,7 +76,7 @@ def test_rejected_combos(db, items):
     # 다른 견적요청의 품목이나 조합은 쓸 수 없다.
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
     other = app.create_quote(db, 2, 1)
-    app.update_item(db, {"quote": other, "action": "add", "product": 1, "quantity": 1})
+    app.update_item(db, {"quote": other, "action": "add", "product": 1})
     with pytest.raises(app.Conflict), db.transaction():
         app.save_combo(db, {"quote": items, "action": "create", "items": [3, 5]})
     for action in ("size", "release"):
@@ -115,13 +115,13 @@ def test_combo_estimate(db, items):
     app.create_estimate(db, {"quote": items})
     document = "SELECT sheet->'rows' FROM estimate"
     rows = db.execute(document).fetchone()[0]
-    # 조합한 줄은 붙어 있고 KIT SIZE와 KIT는 첫 줄의 병합한 칸 하나에 들어간다.
+    # 조합한 줄은 붙어 있고 KIT SIZE는 첫 줄의 병합한 칸 하나에 들어간다. 수량은 모두 빈칸이다.
     keys = ("model", "array", "pcs_size", "kit_size", "pcs", "kit")
     assert [tuple(row["cells"].get(key, "") for key in keys) for row in rows] == [
-        ("제어 보드", "2종조합", "60*40", "180*40", "200", "100"),
-        ("통신 보드", "", "60*40", "", "100", ""),
-        ("전원 보드", "무", "", "90*70", "", "10"),
-        ("센서 보드", "", "60*40", "", "5", ""),
+        ("제어 보드", "2종조합", "60*40", "180*40", "", ""),
+        ("통신 보드", "", "60*40", "", "", ""),
+        ("전원 보드", "무", "", "90*70", "", ""),
+        ("센서 보드", "", "60*40", "", "", ""),
     ]
     assert [(row.get("combo"), row.get("own")) for row in rows] == [(cid, "2*1"), (cid, "1*1"), (None, None), (None, None)]
     assert rows[1]["merged"] == ["array", "kit_size", "kit"]

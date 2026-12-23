@@ -37,7 +37,7 @@ def server(path, port):
 def send(page, body, files):
     page.locator("textarea").fill(body)
     upload = page.locator('input[type=file]')
-    if body == "최초 <b>문의</b>":
+    if body == "처음 <b>문의</b>":
         upload.set_input_files({"name": DRAWING, "mimeType": "application/octet-stream", "buffer": bytes(10485761)})
         page.get_by_text("가상 발송", exact=True).click()
         expect(page.locator("[role=alert]")).to_contain_text("초과")
@@ -53,9 +53,45 @@ def check(page, body, content):
     page.reload()
     expect(page.locator("article")).to_have_text(body)
     with page.expect_download() as download:
-        page.locator("a[download]").filter(has_text=DRAWING).click()
+        page.locator(".file").filter(has_text=DRAWING).locator("a[download]").click()
     assert download.value.suggested_filename == DRAWING
     assert download.value.path().read_bytes() == content
+
+
+def preview(page, name, text):
+    """첨부를 창과 새 탭에서 본다. 창을 닫으면 보던 메일이 그대로다."""
+    url = page.url
+    page.locator(".file").filter(has_text=name).get_by_role("button", name="미리보기").click()
+    expect(page.locator("dialog.viewer pre")).to_have_text(text)
+    with page.expect_popup() as popup:
+        page.locator("dialog.viewer").get_by_text("새 탭에서 열기").click()
+    expect(popup.value.locator(".shown pre")).to_have_text(text)
+    popup.value.close()
+    page.locator("dialog.viewer").get_by_role("button", name="닫기").click()
+    expect(page.locator("dialog.viewer")).to_be_hidden()
+    assert page.url == url
+
+
+def open_letter(page, tag, body):
+    """견적요청 상세에서 메일을 펼쳐 본 뒤 메일 화면으로 간다."""
+    url = page.url
+    letter = page.locator(".linked details").filter(has_text=tag)
+    letter.locator("summary").click()
+    expect(letter.locator("article")).to_have_text(body)
+    assert page.url == url
+    letter.get_by_text("메일에서 보기").click()
+
+
+def search(page, body):
+    """보낸 메일을 본문으로 찾고, 새로고침해도 찾은 목록과 열어 둔 메일이 그대로인지 본다."""
+    page.locator(".search input").fill("없는말 " + body)
+    expect(page.locator(".results")).to_have_text(f"'없는말 {body}'가 든 보낸 메일이 없습니다.")
+    page.locator(".search input").fill(body)
+    expect(page.locator(".results .item")).to_have_count(1)
+    page.reload()
+    expect(page.locator(".search input")).to_have_value(body)
+    expect(page.locator(".results .item")).to_have_count(1)
+    expect(page.locator("article")).to_have_text(body)
 
 
 def check_retries(guest):
@@ -110,7 +146,7 @@ def run(browser, path, port):
         page.set_default_timeout(4000)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
     title = "도면 문의 " + uuid4().hex[:8]
-    original, revised = "최초 <b>문의</b>", "수정본입니다."
+    original, revised = "처음 <b>문의</b>", "수정본입니다."
     with server(path, port) as base:
         staff.goto(base)
         staff.locator(".mailbar").wait_for()
@@ -137,27 +173,31 @@ def run(browser, path, port):
         send(guest, revised, {DRAWING: b"v2\xff", "사양서.txt": b"spec"})
         staff.locator(".mailbar a").first.click()
         staff.locator(".item").filter(has_text="Re: Re: " + title).click()
-        staff.locator("#existing").select_option(label=f"{number} · 한빛전자 · {title}")
-        staff.locator("#attach").click()
+        staff.locator("#register").wait_for()
+        expect(quote).to_have_count(0)
+        reply_url = staff.url
+        staff.locator(".item").filter(has=staff.get_by_text(title, exact=True)).click()
         quote.click()
-        staff.locator(".linked a").filter(has_text="보완 메일").wait_for()
+        staff.locator(".linked summary").filter(has_text="연결 메일").wait_for()
         request_url = staff.url
     with server(path, port):
         staff.reload()
-        staff.locator(".linked a").filter(has_text="최초 메일").click()
+        open_letter(staff, "연결 메일", original)
         check(staff, original, b"v1\0")
         quote.click()
         assert staff.url == request_url
-        staff.locator(".linked a").filter(has_text="보완 메일").click()
+        staff.goto(reply_url)
         check(staff, revised, b"v2\xff")
         expect(staff.locator("a[download]")).to_have_count(2)
-        staff.get_by_text("보완 연결 해제").click()
-        staff.locator("#existing").wait_for()
-        check(staff, revised, b"v2\xff")
+        staff.locator("#register").wait_for()
         check(guest, revised, b"v2\xff")
+        for page in (staff, guest):
+            expect(page.locator(".file").filter(has_text=DRAWING).get_by_role("button")).to_have_count(0)
+            preview(page, "사양서.txt", "spec")
+        search(guest, revised)
         staff.goto(request_url)
-        expect(staff.locator(".linked a").filter(has_text="최초 메일")).to_have_count(1)
-        expect(staff.locator(".linked a").filter(has_text="보완 메일")).to_have_count(0)
+        expect(staff.locator(".linked summary")).to_have_count(1)
+        expect(staff.locator(".linked summary").filter(has_text="연결 메일")).to_have_count(1)
         check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")

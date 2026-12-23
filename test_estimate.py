@@ -27,9 +27,9 @@ def request_items(db, quote):
         "height": 80,
         "drill_holes": 98765,
     }
-    app.update_item(db, dict(base, name="단품", quantity=200, array_none=True))
-    app.update_item(db, dict(base, name="배열", quantity=201, array_cols=2, array_rows=3, kit_width=170, kit_height=210))
-    app.update_item(db, dict(base, name="미정", quantity=5))
+    app.update_item(db, dict(base, name="단품", array_none=True))
+    app.update_item(db, dict(base, name="배열", array_cols=2, array_rows=3, kit_width=170, kit_height=210))
+    app.update_item(db, dict(base, name="미정"))
     return quote
 
 
@@ -55,7 +55,7 @@ def values(rows, *keys):
 
 def order_of(db, eid=1, **changes):
     version = db.execute("SELECT version FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    return {"estimate": eid, "due_date": "2027-05-20", "version": version, "shortages": app.shortages(db, eid), **changes}
+    return {"estimate": eid, "due_date": "2027-05-20", "version": version, **changes}
 
 
 def change(db, action, eid=1, **data):
@@ -84,9 +84,9 @@ def test_estimate_copies_products(db, request_items):
     }
     rows = document["rows"]
     assert values(rows, "model", "array", "pcs_size", "kit_size", "pcs", "kit", "price", "amount") == [
-        ("단품", "무", "", "100*80", "", "200", "", ""),
-        ("배열", "2*3", "100*80", "170*210", "201", "34", "", ""),
-        ("미정", "", "100*80", "", "5", "", "", ""),
+        ("단품", "무", "", "100*80", "", "", "", ""),
+        ("배열", "2*3", "100*80", "170*210", "", "", "", ""),
+        ("미정", "", "100*80", "", "", "", "", ""),
     ]
     assert values(rows, "material", "layers", "thickness", "cu_inner", "cu_outer", "silk", "finish") == [
         ("FR-4", "4", "2.0", "1oz", "", "흰색/x", "HASL")
@@ -94,7 +94,7 @@ def test_estimate_copies_products(db, request_items):
     assert "98765" not in json.dumps(document)
     # 만든 뒤 제품과 요청을 고쳐도 그대로다.
     db.execute("UPDATE product SET thickness=1, name='바뀜'")
-    db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9, quantity=1")
+    db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9")
     assert sheet_of(db, eid) == document
     assert app.create_estimate(db, {"quote": request_items}) != eid
     assert db.execute("SELECT count(*) FROM kit").fetchone() == kits
@@ -239,7 +239,8 @@ def priced(**cells):
 
 def test_complete_needs_every_value(db, request_items):
     app.create_estimate(db, {"quote": request_items})
-    with pytest.raises(app.Invalid, match="1번 줄 단가, 2번 줄 단가, 3번 줄 단가"):
+    # 제품만 넣은 견적서에는 수량이 없다.
+    with pytest.raises(app.Invalid, match="1번 줄 수량, 2번 줄 수량, 3번 줄 수량"):
         change(db, "complete")
     rows = [
         row(model="단품", array="무", kit=150, price=1000, manual=["kit"]),
@@ -381,10 +382,6 @@ def test_order_copies_sheet(db, request_items, web):
     with pytest.raises(app.Conflict, match="완료한 견적서만"):
         app.register_order(db, order_of(db))
     change(db, "complete")
-    # 요청 제품 줄을 지우거나 줄이면 부족으로 센다. 제품에서 오지 않은 줄은 세지 않는다.
-    assert app.shortages(db, 1) == {str(ids["단품"]): 50, str(ids["배열"]): 201, str(ids["미정"]): 5}
-    with pytest.raises(ValueError):
-        app.register_order(db, order_of(db, shortages={}))
     with pytest.raises(app.Conflict):
         app.register_order(db, order_of(db, version=1))
     change(db, "revise")

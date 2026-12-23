@@ -7,7 +7,8 @@ const desk='desk@example.test'
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
-  return el.innerHTML
+  // 속성값에도 넣으므로 따옴표까지 바꾼다.
+  return el.innerHTML.replaceAll('"','&quot;')
 }
 async function mailRequest(url,data){
   const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
@@ -27,6 +28,7 @@ function fileData(file){
     reader.readAsDataURL(file)
   })
 }
+const fileSize=size=>size<1024?size+' B':size<1024**2?(size/1024).toFixed(1)+' KB':(size/1024**2).toFixed(1)+' MB'
 function deliveryKey(){
   if(crypto.randomUUID)return crypto.randomUUID()
   // HTTP에서도 사용할 수 있는 UUID v4. 서버는 하이픈 없는 32자리도 받는다.
@@ -51,7 +53,7 @@ function compose(panel,url,identity,parent){
   fields.to.readOnly=!!identity
   if(parent)fields.title.value='Re: '+parent.title
   fields.files.onchange=()=>{
-    form.querySelector('output').textContent=Array.from(fields.files.files,f=>f.name+' · '+f.size+' B').join('\n')
+    form.querySelector('output').textContent=Array.from(fields.files.files,f=>f.name+' · '+fileSize(f.size)).join('\n')
   }
   let key=deliveryKey()
   form.onsubmit=async event=>{
@@ -78,26 +80,153 @@ function compose(panel,url,identity,parent){
     }
   }
 }
+// 첨부의 종류(kind)는 서버가 정한다. 볼 수 없는 종류에는 [다운로드]만, 실행 파일에는 까닭만 둔다.
+const attached=new Map()
+const blocked=f=>f.kind==='blocked'?'<small role="note">실행 파일이라 받거나 볼 수 없습니다.</small>':''
+const downloadLink=f=>`<a download href="${f.url}">다운로드</a>`
+function fileRow(file,url,mid){
+  const f={...file,url:`${url}/${mid}/${file.id}`,page:`#file/${mid}/${file.id}`}
+  attached.set(f.id,f)
+  return `<div class="file"><b>${safe(f.filename)}</b><small>${fileSize(f.size)}</small>${blocked(f)||
+    (f.kind?`<button type="button" data-view="${f.id}">미리보기</button>`:'')+downloadLink(f)}</div>`
+}
+// 지금 화면 위에 창으로 연다. 화면을 다시 그리지 않으므로 견적서에 적던 값과 펼친 메일이 그대로 남는다.
+const viewer=document.body.appendChild(document.createElement('dialog'))
+viewer.className='viewer'
+viewer.setAttribute('aria-labelledby','viewerHeading')
+viewer.onclose=()=>viewer.replaceChildren()
+addEventListener('hashchange',()=>viewer.close())
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-view]')
+  if(!button)return
+  const f=attached.get(Number(button.dataset.view))
+  viewer.innerHTML=`<h2 id="viewerHeading">${safe(f.filename)}</h2><div class="shown"></div>
+    <div class="viewerActions"><small>${fileSize(f.size)}</small>${downloadLink(f)}<a href="${f.page}" target="_blank">새 탭에서 열기 ↗</a>
+      <button type="button">닫기</button></div>`
+  viewer.querySelector('button').onclick=()=>viewer.close()
+  viewer.showModal()
+  showFile(viewer.querySelector('.shown'),f)
+})
+// 첨부에서 온 글자는 모두 textContent로 넣는다.
+function element(tag,text='',attributes={}){
+  const el=document.createElement(tag)
+  el.textContent=text
+  return Object.assign(el,attributes)
+}
+async function showFile(host,f){
+  const fail=message=>host.replaceChildren(element('p',message),element('p','내려받아 확인해 주세요.'))
+  host.setAttribute('role','status')
+  host.textContent='불러오는 중입니다.'
+  try{
+    const response=await fetch(f.url+'/view').catch(()=>{throw Error('서버에 연결하지 못했습니다.')})
+    if(!response.ok)throw Error((await response.json().catch(()=>({}))).message||'첨부를 불러오지 못했습니다.')
+    if(f.kind==='image'){
+      const src=URL.createObjectURL(await response.blob())
+      return host.replaceChildren(element('img','',{src,alt:f.filename,onload:()=>URL.revokeObjectURL(src),
+        onerror:()=>fail('그림이 깨져 볼 수 없습니다.')}))
+    }
+    if(f.kind==='pdf'){
+      await response.blob()
+      if(navigator.pdfViewerEnabled===false)return fail('이 브라우저는 PDF를 바로 보여 주지 못합니다.')
+      return host.replaceChildren(element('iframe','',{src:f.url+'/view',title:f.filename}))
+    }
+    const data=await response.json()
+    host.replaceChildren(...data.notes.map(note=>element('small',note)))
+    if(f.kind==='text')host.append(element('pre',data.text))
+    else showSheets(host,data.sheets)
+  }catch(error){fail(error.message)}
+}
+function showSheets(host,sheets){
+  const tabs=element('div','',{className:'sheetTabs'}),place=element('div')
+  tabs.append(...sheets.map((sheet,i)=>element('button',sheet.name,{type:'button',onclick(){
+    tabs.childNodes.forEach((tab,n)=>tab.setAttribute('aria-pressed',n===i))
+    place.replaceChildren(...sheet.notes.map(note=>element('small',note)),
+      sheet.rows.length?excelTable(sheet):element('p','빈 시트입니다.'))
+    host.scrollTop=0
+  }})))
+  host.append(tabs,place)
+  tabs.firstChild.click()
+}
+function excelTable({rows,merges}){
+  const letter=n=>n<26?String.fromCharCode(65+n):letter(Math.floor(n/26)-1)+letter(n%26)
+  const table=element('table'),head=table.createTHead().insertRow(),body=table.createTBody()
+  head.append(element('th'),...rows[0].map((_,col)=>element('th',letter(col))))
+  const spans=new Map(),covered=new Set()
+  for(const [top,left,rowSpan,colSpan] of merges){
+    spans.set(top+','+left,{rowSpan,colSpan})
+    for(let row=top;row<top+rowSpan;row++)for(let col=left;col<left+colSpan;col++)if(row!==top||col!==left)covered.add(row+','+col)
+  }
+  rows.forEach((cells,row)=>{
+    const line=body.insertRow()
+    line.append(element('th',row+1))
+    cells.forEach((text,col)=>{
+      const at=row+','+col
+      if(!covered.has(at))line.append(element('td',text,spans.get(at)))
+    })
+  })
+  return table
+}
+// [새 탭에서 열기]로 연 화면. 메일의 첨부 목록에서 이름과 종류를 다시 읽는다.
+async function showFilePage(target,url,mid,fid){
+  target.textContent=''
+  try{
+    const m=await mailRequest(url+'/'+Number(mid),{}),file=m.files.find(f=>f.id===Number(fid))
+    if(!file)throw Error('첨부가 없습니다.')
+    document.title=file.filename
+    target.innerHTML=`<section class="viewer"><h2>${safe(file.filename)}</h2>
+      <div class="viewerActions"><small>${fileSize(file.size)}</small><a href="#${m.sent?'sent':'mail'}/${m.id}">메일에서 보기 ↗</a></div><div class="shown"></div></section>`
+    const f={...file,url:`${url}/${m.id}/${file.id}`},actions=target.querySelector('a')
+    if(blocked(f))return target.querySelector('.shown').innerHTML=blocked(f)
+    actions.insertAdjacentHTML('beforebegin',downloadLink(f))
+    await showFile(target.querySelector('.shown'),f)
+  }catch(error){target.innerHTML=`<section class="viewer"><p role="alert">${safe(error.message)}</p></section>`}
+}
+// 메일 원문. reply는 답장 대상 원문의 링크다.
+const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
+      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
+      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
+      ${reply}
+      <article>${safe(m.body)}</article>
+      ${m.files.length?`<div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`:''}`
+// 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사를 모두 본다.
+const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[]]
+// 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
+const bodies=new Map()
+async function readBodies(list,url){
+  if(list.every(m=>bodies.has(m.id)))return false
+  for(const [id,body] of Object.entries(await mailRequest(url+'/bodies')))bodies.set(Number(id),body)
+  return true
+}
+const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
 async function showMailbox(messages,url,identity,actions){
-  const [page,key]=location.hash.slice(1).split('/')
+  const [page,key,file]=route()
+  if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
   const link=id=>{
     const m=messages.find(m=>m.id===id)
     return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
   }
   const target=document.getElementById('app')
-  target.innerHTML=`<div class="mailbar">
+  const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
+  // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
+  if(target.querySelector('.mailbox')?.dataset.box!==box)target.innerHTML=`<div class="mailbar">
     <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
     <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
     <a href="#write">＋ 새 메일</a>
     <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk)}</b><small>가상 발송 전용 · 외부 전송 없음</small>
-    </div><main class="mailbox"><section>
-    ${list.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${sent?'sent':'mail'}/${m.id}">
+    </div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  const kind=sent?'sent':'mail'
+  searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
+    more:()=>readBodies(list,url),failed:noBodies,
+    states:sent||identity?[]:['미등록','등록 완료'],stateOf:m=>m.qid?'등록 완료':'미등록',none:'<p>메일이 없습니다.</p>',
+    draw:found=>found.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
       <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')}</small>
-      </a>`).join('')||'<p>메일이 없습니다.</p>'}
-    </section><section class="detail">메일을 선택하세요.</section></main>`
-  const panel=target.querySelector('.detail')
+      </a>`).join('')})
+  const panel=document.createElement('section')
+  panel.className='detail'
+  panel.textContent='메일을 선택하세요.'
+  target.querySelector('.detail').replaceWith(panel)
   if(page==='write')return compose(panel,url,identity)
   if(!key)return
   try{
@@ -107,12 +236,7 @@ async function showMailbox(messages,url,identity,actions){
     if(!panel.isConnected)return
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
-      <div>보낸 사람　${safe(m.sender)}　${safe(m.sender_address)}<br>
-      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
-      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
-      ${m.reply_to?'원문　'+link(m.reply_to):''}
-      <article>${safe(m.body)}</article>
-      ${m.files.map(f=>`<a download href="${url}/${id}/${f.id}">↓ ${safe(f.filename)} · ${f.size} B · #${f.id}</a>`).join('')}
+      ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       <a href="#reply/${id}">답장</a>
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(!sent&&actions)actions(panel,id)
