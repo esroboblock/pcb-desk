@@ -39,26 +39,21 @@ async function openLetter(details,tab=''){
   }
 }
 // 견적요청 상세가 다시 그려져도 펼친 메일과 읽던 위치를 그대로 둔다. 다른 견적요청에서는 접힌 채로 시작한다.
-let reading={tops:new Map()}
-function keepLetters(host,qid){
-  if(reading.qid!==qid)reading={qid,tops:new Map()}
-  const {tops}=reading,all=[...host.querySelectorAll('details')]
-  for(const details of all){
-    const mid=Number(details.dataset.letter),letter=details.querySelector('.letter')
-    details.ontoggle=()=>{
-      if(!details.isConnected)return
-      if(!details.open)return tops.delete(mid)
-      if(!tops.has(mid))tops.set(mid,0)
-      openLetter(details)
-    }
-    letter.onscroll=()=>{if(tops.has(mid)&&letter.isConnected)tops.set(mid,letter.scrollTop)}
-    if(tops.has(mid)){
-      details.open=true
-      openLetter(details)
-    }
+let reading={}
+function keepLetter(details,qid){
+  if(reading.qid!==qid)reading={qid}
+  const now=reading,letter=details.querySelector('.letter')
+  details.ontoggle=()=>{
+    if(!details.isConnected)return
+    if(!details.open)return delete now.top
+    now.top??=0
+    openLetter(details)
   }
-  // 모두 펼친 뒤에 위치를 맞춰야 화면이 짧아지며 밀리지 않는다.
-  for(const details of all)if(details.open)details.querySelector('.letter').scrollTop=tops.get(Number(details.dataset.letter))
+  letter.onscroll=()=>{if(now.top!==undefined&&letter.isConnected)now.top=letter.scrollTop}
+  if(now.top===undefined)return
+  details.open=true
+  openLetter(details)
+  letter.scrollTop=now.top
 }
 
 const relatedPanel=editable=>`<div id="related">
@@ -164,8 +159,7 @@ function bindMails(e,editable){
   function add(mid,note=''){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
-    const tag=mid===first?'최초':e.request&&m.extra===e.quote_id?'보완':''
-    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m,tag)}
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m,mid===first?'최초':'')}
       ${mid===first?'':editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')

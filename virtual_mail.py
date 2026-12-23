@@ -38,20 +38,6 @@ def lock_incoming(db, mid):
         raise ValueError
 
 
-def supplement(db, mid, qid, remove):
-    lock_incoming(db, mid)
-    if type(qid) is not int or type(remove) is not bool:
-        raise ValueError
-    if remove:
-        db.execute("DELETE FROM quote_extra WHERE mid=%s AND quote_id=%s", (mid, qid))
-    else:
-        if db.execute("SELECT 1 FROM quote WHERE mid=%s", (mid,)).fetchone():
-            raise ValueError
-        db.execute("INSERT INTO quote_extra VALUES (%s,%s) ON CONFLICT DO NOTHING", (mid, qid))
-        if not db.execute("SELECT 1 FROM quote_extra WHERE mid=%s AND quote_id=%s", (mid, qid)).fetchone():
-            raise ValueError
-
-
 def decode_files(draft):
     files = []
     total = 0
@@ -75,14 +61,13 @@ class PostgresMailbox:
     def messages(self):
         fields = joins = ""
         if self.box == "staff":
-            fields = """,m.type,m.sender_company_id,s.name AS company,x.quote_id AS extra,
+            fields = """,m.type,m.sender_company_id,s.name AS company,
                 q.id AS qid,q.customer_id,c.name AS customer,q.created,q.number,q.memo,
                 CASE WHEN q.canceled THEN '취소'
                      WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id AND NOT e.canceled) THEN '완료'
                      WHEN q.id IS NOT NULL THEN '접수' END AS status"""
             joins = """LEFT JOIN customer s ON s.id=m.sender_company_id
-                LEFT JOIN quote q ON q.mid=m.id LEFT JOIN customer c ON c.id=q.customer_id
-                LEFT JOIN quote_extra x ON x.mid=m.id"""
+                LEFT JOIN quote q ON q.mid=m.id LEFT JOIN customer c ON c.id=q.customer_id"""
         with self.db.cursor(row_factory=dict_row) as cur:
             return cur.execute(f"""
                 SELECT m.id,m.sender,m.sender_address,m.title,m.recipients,b.sent,b.is_read,

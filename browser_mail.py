@@ -159,10 +159,12 @@ def run(browser, path, port):
         send(guest, revised, {DRAWING: b"v2\xff", "사양서.txt": b"spec"})
         staff.locator(".mailbar a").first.click()
         staff.locator(".item").filter(has_text="Re: Re: " + title).click()
-        staff.locator("#existing").select_option(label=f"{number} · 한빛전자 · {title}")
-        staff.locator("#attach").click()
+        staff.locator("#register").wait_for()
+        expect(quote).to_have_count(0)
+        reply_url = staff.url
+        staff.locator(".item").filter(has=staff.get_by_text(title, exact=True)).click()
         quote.click()
-        staff.locator(".linked summary").filter(has_text="보완 메일").wait_for()
+        staff.locator(".linked summary").filter(has_text="최초 메일").wait_for()
         request_url = staff.url
     with server(path, port):
         staff.reload()
@@ -170,17 +172,15 @@ def run(browser, path, port):
         check(staff, original, b"v1\0")
         quote.click()
         assert staff.url == request_url
-        open_letter(staff, "보완 메일", revised)
+        staff.goto(reply_url)
         check(staff, revised, b"v2\xff")
         expect(staff.locator("a[download]")).to_have_count(2)
-        staff.get_by_text("보완 연결 해제").click()
-        staff.locator("#existing").wait_for()
-        check(staff, revised, b"v2\xff")
+        staff.locator("#register").wait_for()
         check(guest, revised, b"v2\xff")
         search(guest, revised)
         staff.goto(request_url)
+        expect(staff.locator(".linked summary")).to_have_count(1)
         expect(staff.locator(".linked summary").filter(has_text="최초 메일")).to_have_count(1)
-        expect(staff.locator(".linked summary").filter(has_text="보완 메일")).to_have_count(0)
         check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")

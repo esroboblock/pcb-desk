@@ -743,13 +743,9 @@ async function refresh(){
   })
   return true
 }
-// 보완 메일은 들어온 순서로 보인다.
-const supplementsOf=qid=>rows.filter(r=>r.extra===qid).sort((a,b)=>a.id-b.id)
 function quoteTable(list,control=stateBadge){
-  const extras={}
-  for(const r of rows)if(r.extra)extras[r.extra]=(extras[r.extra]||0)+1
-  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>보완 메일</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td>${extras[r.qid]?extras[r.qid]+'건':''}</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
 }
 const ownerName=p=>customers.find(c=>c.id===p.customer_id).name
 function ownerLink(p){
@@ -965,8 +961,7 @@ function customerLink(id,name){
 function renderCustomers(id,list){
   function relations(c){
     const requests=list.filter(r=>r.customer_id===c.id)
-    const mails=rows.filter(r=>r.sender_company_id===c.id || r.customer_id===c.id ||
-      (r.extra&&requests.some(q=>q.qid===r.extra)))
+    const mails=rows.filter(r=>r.sender_company_id===c.id || r.customer_id===c.id)
     const items=products.filter(p=>p.customer_id===c.id)
     return {mails,requests,items}
   }
@@ -1643,9 +1638,8 @@ function renderPage(){
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions)
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
-  const mails=[m,...supplementsOf(m.qid)].map(r=>`<div>${letterEntry(r,r===m?'최초 메일':'보완 메일')}</div>`).join('')
-  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel(m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters">${mails}</div></section>`
-  keepLetters(app.querySelector('.linked'),m.qid)
+  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel(m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters"><div>${letterEntry(m,'최초 메일')}</div></div></section>`
+  keepLetter(app.querySelector('.linked details'),m.qid)
   bindMemo(m)
   bindProducts(m)
   app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})
@@ -1656,27 +1650,17 @@ function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
   if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
   if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customerLink(m.sender_company_id,m.company))
-  const linked=rows.find(r=>r.qid===(m.qid||m.extra)&&r.qid)
-  if(linked){
-    panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?'최초':'보완'} 메일
-      <a href="#quotes/${linked.qid}">${number(linked)} · ${safe(linked.customer)} ↗</a>
-      ${stateBadge(linked)} ${m.extra?'<button>보완 연결 해제</button>':''}</footer>`)
-    if(m.extra)panel.querySelector('footer button').onclick=()=>changeMail('./supplement',{id,quote:m.extra,remove:true})
+  if(m.qid){
+    panel.insertAdjacentHTML('beforeend',`<footer>최초 메일
+      <a href="#quotes/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</footer>`)
     return
   }
   panel.insertAdjacentHTML('beforeend',`<footer><select id="customer" required aria-label="거래 고객사">
     <option value="">거래 고객사 선택</option>${customers.map(c=>'<option>'+safe(c.name)+'</option>').join('')}
-    </select><button id="register">＋ 견적요청 등록</button></footer>
-    <footer><select id="existing" required aria-label="기존 견적요청"><option value="">기존 견적요청 선택</option>
-    ${rows.filter(r=>r.qid&&r.status!=='취소').map(r=>`<option value="${r.qid}">${r.number} · ${safe(r.customer)} · ${safe(r.title)}</option>`).join('')}
-    </select><button id="attach">보완 메일 연결</button></footer>`)
+    </select><button id="register">＋ 견적요청 등록</button></footer>`)
   panel.querySelector('#register').onclick=()=>{
     const select=panel.querySelector('#customer')
     if(select.reportValidity())changeMail('./quotes',{id,customer:select.value})
-  }
-  panel.querySelector('#attach').onclick=()=>{
-    const select=panel.querySelector('#existing')
-    if(select.reportValidity())changeMail('./supplement',{id,quote:Number(select.value),remove:false})
   }
 }
 async function changeMail(url,data){

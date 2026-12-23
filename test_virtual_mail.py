@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from alembic import command
+from alembic.config import Config
 
 import app
 from test_transactions import post, simultaneous
@@ -82,26 +84,42 @@ def test_delivery(enabled, web, db):
     assert "body" not in read(web + "/data")[0]
 
 
-def test_supplements(enabled, web, db, quote, kit_estimate):
+def test_request_removal_keeps_mail(enabled, web, db, quote, kit_estimate):
     guest = web + "/messages/a@example.test"
     mids = [read(guest, draft()) for _ in range(2)]
-    link = {"id": 1, "quote": quote, "remove": False}
-    url = web + "/supplement"
-    assert post(url, link) == 400
-    for mid in mids:
-        data = dict(link, id=mid)
-        assert simultaneous(url, data, data) == [204, 204]
-        assert app.delete_record(db, "mail", mid, 0)[0] == 409
-        assert post(web + "/quotes", {"id": mid, "customer": "테스트 전자"}) == 400
-    assert post(url, dict(link, id=mids[0], remove=True)) == 204
-    assert db.execute("SELECT * FROM quote_extra").fetchall() == [(mids[1], quote)]
+    assert app.delete_record(db, "mail", 1, 0)[0] == 409
     assert db.execute("SELECT mid,canceled FROM quote").fetchall() == [(1, False)]
     assert read(web + "/data")[-1]["status"] == "완료"
     assert len(read(guest + f"/{mids[0]}", {})["files"]) == 2
     assert app.delete_record(db, "estimates", kit_estimate, 2)[0] == 200
     assert app.delete_record(db, "quotes", quote, 2)[0] == 200
-    assert db.execute("SELECT * FROM quote_extra").fetchall() == []
     assert len(read(guest)) == 2
+
+
+def test_upgrade_drops_supplements(empty_database, migrate):
+    """보완 메일을 잇던 DB를 올려도 메일, 견적요청, 견적서는 그대로이고 그 메일을 다시 쓸 수 있다."""
+    migrate("0011")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("INSERT INTO customer(name) VALUES ('등록 회사')")
+        db.execute("INSERT INTO mail(sender,title,body) SELECT '담당자','메일 '||n,'원문' FROM generate_series(1,4) n")
+        db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(1,1,'Q2601020001')")
+        db.execute("INSERT INTO quote_extra VALUES (2,1),(3,1),(4,1)")
+        db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(1,'E-2601020001','{\"head\":{},\"rows\":[]}')")
+        db.execute("INSERT INTO estimate_mail(estimate_id,mid,note) VALUES (1,2,'도면')")
+        tables = ("mail", "mailbox_entry", "quote", "estimate", "estimate_mail")
+        kept = lambda: [db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall() for table in tables]
+        before = kept()
+        migrate()
+        assert kept() == before
+        assert db.execute("SELECT to_regclass('quote_extra')").fetchone() == (None,)
+        assert [m["qid"] for m in PostgresMailbox(db, "staff").messages()] == [None, None, None, 1]
+        # 견적서에 넣은 메일은 견적서가, 그렇지 않은 메일은 아무것도 붙잡지 않는다.
+        assert app.delete_record(db, "mail", 2, 0)[1]["links"] == [{"kind": "estimates", "id": 1}]
+        assert app.delete_record(db, "mail", 3, 0) == (200, {})
+        assert app.create_quote(db, 4, 1) == 2
+        command.downgrade(Config("alembic.ini"), "0011")
+        assert db.execute("SELECT * FROM quote_extra").fetchall() == []
+        migrate()
 
 
 def test_oversize_rollback(enabled, db, web):

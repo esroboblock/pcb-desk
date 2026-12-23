@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 import sheet
-from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming, supplement
+from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming
 from database import check_database, connect
 from sheet import Invalid
 
@@ -233,8 +233,6 @@ def next_number(db, counter, prefix):
 
 def create_quote(db, mid, customer_id):
     lock_incoming(db, mid)
-    if db.execute("SELECT 1 FROM quote_extra WHERE mid=%s", (mid,)).fetchone():
-        raise ValueError
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
         return found[0]
@@ -451,11 +449,8 @@ def insert_line(db, eid, kid, qty, price=None):
 
 def insert_estimate(db, qid, document, customer=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
-    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
-                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
-    if document:
-        db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote_extra WHERE quote_id=%s", (eid, qid))
-    return eid
+    return db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
+                      (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
 
 
 # 견적서의 상태는 저장하지 않고 계산한다. 키트 견적서는 리비전이 없고 수주를 등록하면 완료다.
@@ -773,7 +768,6 @@ def register_order(db, data):
 RECORDS = {
     "mail": ("mail", None, [
         ("quotes", "SELECT id FROM quote WHERE mid=%s"),
-        ("quotes", "SELECT quote_id FROM quote_extra WHERE mid=%s"),
         ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
         ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
                     WHERE m.id=%s AND m.source='legacy'""")]),
@@ -973,7 +967,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/quote-verdicts", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/quote-verdicts", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -981,11 +975,7 @@ class App(BaseHTTPRequestHandler):
             with connect() as db:
                 if not isinstance(data, dict):
                     raise TypeError
-                if self.path == "/supplement":
-                    if data["remove"] is False:
-                        lock_open_quote(db, data["quote"])
-                    supplement(db, data["id"], data["quote"], data["remove"])
-                elif self.path == "/products":
+                if self.path == "/products":
                     created = create_product(db, data, data["customer_id"])
                 elif self.path == "/product-specs":
                     update_specs(db, data)

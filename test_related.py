@@ -8,15 +8,16 @@ import pytest
 import app
 from database import connect
 from test_transactions import post, simultaneous
-from virtual_mail import supplement
 
 
 @pytest.fixture
 def estimate(db, quote):
-    """메일 2는 보완 메일, 3은 아직 잇지 않은 메일이다."""
+    """메일 1은 최초 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
-    supplement(db, 2, quote, False)
-    return app.create_estimate(db, {"quote": quote})
+    eid = app.create_estimate(db, {"quote": quote})
+    assert links(db, eid) == []
+    app.link_mail(db, {"estimate": eid, "mail": 2})
+    return eid
 
 
 def links(db, eid):
@@ -24,7 +25,7 @@ def links(db, eid):
 
 
 def test_linked_mails(db, quote, estimate):
-    # 최초 메일은 견적요청에서 읽고 보완 메일은 처음부터 들어 있다.
+    # 최초 메일은 견적요청에서 읽으므로 저장하지 않는다.
     assert links(db, estimate) == [(2, "")]
     before = db.execute("SELECT version,sheet FROM estimate").fetchone()
     app.link_mail(db, {"estimate": estimate, "mail": 3, "note": " 납기 확인 "})
@@ -46,9 +47,9 @@ def test_linked_mails(db, quote, estimate):
         with pytest.raises(error), db.transaction():
             app.link_mail(db, {"estimate": estimate, **wrong})
 
-    # 복사한 견적서에는 보완 메일만 다시 들어가고 더 이은 메일은 따라가지 않는다.
+    # 더 이은 메일은 복사한 견적서에 따라가지 않는다.
     copy = app.copy_estimate(db, estimate)
-    assert links(db, copy) == [(2, "")]
+    assert links(db, copy) == []
     # 연결한 메일은 삭제할 수 없고, 견적서를 삭제하면 연결만 사라진다.
     assert app.delete_record(db, "mail", 3, 0)[1]["links"] == [{"kind": "estimates", "id": estimate}]
     count = app.deletion_info(db, "estimates", estimate)["count"]
@@ -106,16 +107,3 @@ def test_product_row(db, quote, estimate, web):
         with pytest.raises(HTTPError) as error:
             row(*wrong)
         assert error.value.code == 404
-
-
-def test_canceled_request_takes_no_supplement(db, quote, web):
-    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('담당자','도면 재추가')")
-    url, link = web + "/supplement", {"id": 2, "quote": quote, "remove": False}
-    assert post(url, link) == 204
-    assert post(web + "/quote-status", {"quote": quote, "canceled": True}) == 204
-    assert post(url, dict(link, id=3)) == 409
-    # 이미 이은 메일은 그대로 두고, 잘못 이은 것은 취소한 뒤에도 풀 수 있다.
-    assert db.execute("SELECT mid FROM quote_extra").fetchall() == [(2,)]
-    assert post(url, dict(link, remove=True)) == 204
-    assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
-    assert post(url, dict(link, id=3)) == 204
