@@ -1304,7 +1304,7 @@ function renderSheet(e){
     const rows=grid.all(),sums=sheetSums(rows)
     showHead(form,head())
     showTotal(form,sums)
-    const wrong=rows.flatMap((row,r)=>numberKeys.filter(key=>cellOf(row,key)&&toNumber(cellOf(row,key))===null).map(key=>`${r+1}번 줄 ${sheetColumns[key]}`))
+    const wrong=rows.flatMap((row,r)=>numberKeys.filter(key=>cellOf(row,key)&&toNumber(cellOf(row,key),key)===null).map(key=>`${r+1}번 줄 ${sheetColumns[key]}`))
     const kits=spreadOf(rows,'kit')
     const mixed=blocksOf(rows,'price').filter(([start,end])=>end-start>1&&!isManual(rows[start],'amount')&&new Set(kits.slice(start,end)).size>1)
       .map(([start,end])=>`${start+1}~${end}번 줄`)

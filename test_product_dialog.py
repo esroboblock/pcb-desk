@@ -667,3 +667,163 @@ def test_order_saved_right_after_mail_note(page, db):
     assert response.value.status == 204
     expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
     assert db.execute("SELECT quantity FROM order_model").fetchone() == (30,)
+
+
+def visit(page, route):
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(f"{base}#{route}")
+
+
+def test_repeat_after_editing_import(page, db, quote):
+    db.execute("UPDATE product SET thickness=1.6,finish='HASL' WHERE id=1")
+    eid = app.create_estimate(db, {"quote": quote})
+    db.execute("UPDATE estimate SET drafting=false")
+    db.execute("UPDATE product SET thickness=2 WHERE id=1")
+    visit(page, f"orders/new?estimate={eid}")
+    first = page.locator('#orderForm [data-act=open]').first
+    dialog = page.locator("#productDialog")
+    for thickness, finish in [("3", "HASL"), ("1.6", "ENIG")]:
+        first.click()
+        dialog.locator("[name=thickness]").fill(thickness)
+        dialog.locator("[name=finish]").fill(finish)
+        dialog.locator("[type=submit]").click()
+    for i in range(2):
+        page.locator("#orderForm [name=quantity]").nth(i).fill("10")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("h1")).to_have_text("발주 상세")
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    visit(page, "orders/new?customer=1")
+    page.locator(".findItem").click()
+    page.locator('#finder [data-add="1"]').click()
+    page.locator("#finder .productActions button").click()
+    first.click()
+    expect(dialog.locator("[name=thickness]")).to_have_value("2")
+    expect(dialog.locator("[name=finish]")).to_have_value("ENIG")
+
+
+def test_quantity_format_in_grid(page, db, quote):
+    open_sheet(page, db, quote)
+    cell = page.locator('.grid [data-r="0"][data-key=pcs]')
+    for raw, shown, kits in [("1,20", "1,20", ""), ("1,200 EA", "1,200", "600"), ("0", "0", ""),
+                             ("9007199254740992", "9007199254740992", "")]:
+        cell.click()
+        page.keyboard.type(raw)
+        page.keyboard.press("Enter")
+        expect(cell).to_have_text(shown)
+        expect(page.locator('.grid [data-r="0"][data-key=kit]')).to_have_text(kits)
+        with page.expect_response("**/estimate-sheet") as saved:
+            page.locator("#sheetForm [type=submit]").click()
+        assert saved.value.ok
+        cells = db.execute("SELECT sheet FROM estimate").fetchone()[0]["rows"][0]["cells"]
+        assert cells["pcs"] == ("1200" if kits else raw)
+        assert cells.get("kit", "") == kits
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_confirm_order_model_once(page, db, web):
+    from test_order import model, new_order, quote_models, sheet_of
+
+    with db.transaction():
+        source = app.create_estimate(db, {"customer": 1})
+        canceled = app.create_estimate(db, {"customer": 1})
+        db.execute("UPDATE estimate SET drafting=false WHERE id=%s", (source,))
+        app.create_order(db, new_order(
+            model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
+            model("취소만", estimate=canceled), model("기존")))
+        made = quote_models(db, 1)
+        discarded = quote_models(db, 1, 2)
+        db.execute("UPDATE estimate SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
+        current = quote_models(db, 3)
+    numbers = dict(db.execute("SELECT id,number FROM estimate"))
+    visit(page, f"estimates/{current}")
+    notice = page.locator("#sheetForm [name=notice]")
+    notice.fill("저장 전 입력")
+    page.locator(".findOrder").click()
+    finder = page.locator("#finder")
+    add = finder.locator('[data-order-model="1"]')
+    expect(finder.locator('[data-order-model="3"]')).to_have_count(0)
+    questions = []
+
+    def answer(dialog):
+        questions.append(dialog.message)
+        if len(questions) == 1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+
+    page.on("dialog", answer)
+    before = sheet_of(db, current)
+    add.click()
+    assert len(questions) == 1
+    assert all(name in questions[0] for name in ("단품", numbers[source], numbers[made]))
+    assert all(numbers[eid] not in questions[0] for eid in (canceled, discarded, current))
+    expect(add).to_be_enabled()
+    expect(notice).to_have_value("저장 전 입력")
+    expect(page.locator('.grid [data-r="1"][data-key=model]')).to_be_empty()
+    assert page.evaluate("unsaved()") and sheet_of(db, current) == before
+    add.click()
+    expect(add).to_have_count(0)
+    assert questions == [questions[0]] * 2
+    finder.locator('[data-order-model="2"]').click()
+    expect(finder.locator('[data-order-model="2"]')).to_have_count(0)
+    finder.locator(".productActions button").click()
+    page.locator(".findRow").click()
+    finder.locator('[data-product="1"]').click()
+    expect(finder.locator("[role=status]")).to_contain_text("넣었습니다")
+    finder.locator(".productActions button").click()
+    assert len(questions) == 2
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'.grid [data-r="1"][data-key={key}]')).to_have_text(text)
+    with page.expect_response("**/estimate-sheet") as saved:
+        page.locator("#sheetForm [type=submit]").click()
+    assert saved.value.ok
+    document = sheet_of(db, current)
+    assert document["head"]["notice"] == "저장 전 입력"
+    assert [row.get("order_model") for row in document["rows"]] == [3, 1, 2, None]
+    visit(page, f"print/{current}")
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'#papers [data-key={key}]').nth(1)).to_have_text(text)
+
+
+def test_current_estimate_alone_needs_no_confirmation(page, db):
+    from test_order import model, new_order, quote_models
+
+    with db.transaction():
+        app.create_order(db, new_order(model("제어", 1)))
+    current = quote_models(db, 1)
+    visit(page, f"estimates/{current}")
+    cell = page.locator('.grid [data-r="0"][data-key=model]')
+    cell.click()
+    page.keyboard.type("temp")
+    page.keyboard.press("Enter")
+    questions = []
+    page.on("dialog", lambda dialog: (questions.append(dialog.message), dialog.accept()))
+    page.locator(".findOrder").click()
+    page.locator('#finder [data-order-model="1"]').click()
+    expect(page.locator('#finder [data-order-model="1"]')).to_have_count(0)
+    expect(page.locator('.grid [data-r="1"][data-key=model]')).to_have_text("제어")
+    assert not questions
+
+
+def test_quote_single_from_order_list(page, db, quote):
+    visit(page, "orders/new?customer=1")
+    page.locator("#orderForm .newProduct").click()
+    dialog = page.locator("#productDialog")
+    dialog.locator("[name=name]").fill("단품")
+    dialog.locator("[name=array_none]").check()
+    dialog.locator("[name=kit_width]").fill("60")
+    dialog.locator("[name=kit_height]").fill("45")
+    dialog.locator("[type=submit]").click()
+    expect(dialog.locator("[role=status]")).to_contain_text("PCS")
+    dialog.locator("[name=width]").fill("50")
+    dialog.locator("[name=height]").fill("40")
+    dialog.locator("[type=submit]").click()
+    page.locator("#orderForm [name=quantity]").fill("10")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("h1")).to_have_text("발주 상세")
+    visit(page, "orders")
+    page.get_by_label("단품 고르기").check()
+    page.locator("#quoteModels").click()
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'.grid [data-r="0"][data-key={key}]')).to_have_text(text)

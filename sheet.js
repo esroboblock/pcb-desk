@@ -14,14 +14,20 @@ const comboNote='조합한 줄은 KIT 사이즈와 수량을 함께 씁니다. �
 const feeNote='별도 비용 행에는 비용명과 공급가액만 적습니다.'
 
 // 숫자로 적은 칸의 값이다. 빈칸이나 숫자가 아닌 글은 null이다.
-function toNumber(text=''){
+function toNumber(text='',key){
+  if(key==='pcs'||key==='kit'){
+    const found=text.trim().match(/^([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\s*(?:개|EA|PCS)?$/i)
+    const n=found&&BigInt(found[1].replaceAll(',',''))
+    return n>0n&&n<=Number.MAX_SAFE_INTEGER?n:null
+  }
   text=text.replace(/[\s,₩원]/g,'')
   return /^[0-9]{1,30}$/.test(text)?BigInt(text):null
 }
 function pcsPerKit(array=''){
   if(array.trim()==='무')return 1n
-  const size=array.match(/^\s*([0-9]{1,6})\s*[*×xX]\s*([0-9]{1,6})\s*$/)
-  return size&&BigInt(size[1])*BigInt(size[2])||null
+  const size=array.trim().match(/^([0-9]+)(?:\.0+)?\s*[*×xX]\s*([0-9]+)(?:\.0+)?$/)
+  const n=size&&BigInt(size[1])*BigInt(size[2])
+  return n>0n&&n<=Number.MAX_SAFE_INTEGER?n:null
 }
 const cellOf=(row,key)=>row.cells[key]||''
 const isMerged=(row,key)=>!!row?.merged?.includes(key)
@@ -52,11 +58,11 @@ function combosOf(rows){
   return found
 }
 function kitsNeeded(row){
-  const pcs=toNumber(cellOf(row,'pcs')),per=pcsPerKit(arrayOf(row))
+  const pcs=toNumber(cellOf(row,'pcs'),'pcs'),per=pcsPerKit(arrayOf(row))
   return pcs===null||!per?null:(pcs+per-1n)/per
 }
 // 병합으로 덮인 줄에도 맨 위 칸의 숫자를 채워 줄마다 돌려준다.
-const spreadOf=(rows,key)=>blocksOf(rows,key).flatMap(([start,end])=>Array(end-start).fill(toNumber(cellOf(rows[start],key))))
+const spreadOf=(rows,key)=>blocksOf(rows,key).flatMap(([start,end])=>Array(end-start).fill(toNumber(cellOf(rows[start],key),key)))
 function fill(row,key,value){
   if(value===null)delete row.cells[key]
   else row.cells[key]=String(value)
@@ -73,7 +79,7 @@ function calculateSheet(rows){
   for(const [start,end] of blocksOf(rows,'price')){
     const price=toNumber(cellOf(rows[start],'price')),pcs=cellOf(rows[start],'pcs')
     // 단가를 병합하면 KIT 수에 한 번만 곱한다. 줄마다 KIT 수가 다르면 어느 수량인지 정할 수 없다.
-    const quantity=end-start>1?(new Set(kits.slice(start,end)).size===1?kits[start]:null):pcs?toNumber(pcs):kits[start]
+    const quantity=end-start>1?(new Set(kits.slice(start,end)).size===1?kits[start]:null):pcs?toNumber(pcs,'pcs'):kits[start]
     sums.set(start,price===null||quantity===null?null:price*quantity)
   }
   for(const [start,end] of blocksOf(rows,'amount')){
@@ -106,7 +112,7 @@ function setMerged(row,key,on){
 }
 function setCell(row,key,value){
   value=value.replace(/\r\n?/g,'\n').trim()
-  if(numberKeys.includes(key))value=String(toNumber(value)??value)
+  if(numberKeys.includes(key))value=String(toNumber(value,key)??value)
   // 모델명을 바꾸면 그 제품과 수주 모델이 아닐 수 있으므로 연결을 끊는다.
   if(key==='model'&&value!==cellOf(row,'model')){
     delete row.product
@@ -224,7 +230,7 @@ function settleSheet(rows){
 function cellText(row,key){
   if(row.fee&&key==='type')return '비용'
   const value=cellOf(row,key)
-  return (numberKeys.includes(key)?toNumber(value)?.toLocaleString('ko-KR'):null)??value
+  return (numberKeys.includes(key)?toNumber(value,key)?.toLocaleString('ko-KR'):null)??value
 }
 function cellHtml(row,key){
   const per=key==='model'&&row.combo&&pcsPerKit(row.own)
@@ -455,7 +461,7 @@ function sheetGrid(host,tools,source,onchange){
         const end=spans[c].get(r)
         if(!end)return ''
         const {size,color,align}=row.format?.[key]||{},value=cellOf(row,key)
-        const wrong=numberKeys.includes(key)&&value&&toNumber(value)===null
+        const wrong=numberKeys.includes(key)&&value&&toNumber(value,key)===null
         const style=(size?`font-size:${size}px;`:'')+(color?`color:${cellColors[color][1]};`:'')+(align?`text-align:${align}`:'')
         return `<td data-key="${key}" data-r="${r}" data-c="${c}" class="${cellClass(key)} ${wrong?'wrong':''} ${isManual(row,key)?'manual':''} ${writable(row,key)?'':'locked'}"
           ${end-r>1?`rowspan="${end-r}"`:''} ${style?`style="${style}"`:''}>${cellHtml(row,key)}</td>`

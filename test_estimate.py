@@ -112,6 +112,8 @@ def test_estimate_copies_products(db, request_items):
         ([row(pcs=12, price=5)], [""], ["60"]),
         ([row(array="0*3", pcs="약 10", price=5)], [""], [""]),
         ([row(array="무", pcs=3, price="별도 협의")], ["3"], [""]),
+        ([row(array="무", pcs="1,20", price=5)], [""], [""]),
+        ([row(array="무", pcs="1,200 EA", price=5)], ["1200"], ["6000"]),
         # 자동인 칸에 보낸 값은 쓰지 않고 직접 적은 공급가액은 지킨다.
         ([row(array="무", pcs=3, kit=99, price=5, amount=1)], ["3"], ["15"]),
         ([row(pcs=201, price=1000, amount=190000, manual=["amount"])], [""], ["190000"]),

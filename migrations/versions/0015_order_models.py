@@ -6,6 +6,15 @@ import re
 from alembic import op
 from sqlalchemy import text
 
+from migrations.order_numbers_0015 import (
+    MAX_INTEGER,
+    counts,
+    layers,
+    millimeters,
+    pair,
+    whole,
+)
+
 revision = "0015"
 down_revision = "0014"
 
@@ -14,22 +23,6 @@ SPECS = ("name", "note", "material", "layers", "thickness", "cu_inner", "cu_oute
          "drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 COLUMNS = ("order_id", "product_id", "type", "spec", "quantity", "due_date", "status", "cancel_reason",
            "estimate_id", "revision", "created")
-MAX_INTEGER = 9007199254740991
-
-
-def pair(value):
-    """100*80처럼 적은 크기나 개수. 읽을 수 없으면 None이다."""
-    found = re.fullmatch(r"\s*([0-9.]+)\s*[*×xX]\s*([0-9.]+)\s*(?:mm)?\s*", value)
-    try:
-        sizes = [float(part) for part in found.groups()] if found else []
-    except ValueError:
-        return None
-    return [int(size) if size.is_integer() else size for size in sizes] if sizes and min(sizes) > 0 else None
-
-
-def whole(value):
-    digits = re.sub(r"[\s,]|(?:층|개|EA|PCS)\s*$", "", value, flags=re.IGNORECASE)
-    return int(digits) if re.fullmatch(r"[0-9]{1,16}", digits) and 0 < int(digits) <= MAX_INTEGER else None
 
 
 def sheet_model(rows, r, products):
@@ -50,10 +43,9 @@ def sheet_model(rows, r, products):
     for key in ("cu_inner", "cu_outer"):
         spec[key] = re.sub(r"\s*oz$", "", cell(key), flags=re.IGNORECASE) or spec[key]
     if cell("layers"):
-        spec["layers"] = whole(cell("layers"))
+        spec["layers"] = layers(cell("layers"))
     if cell("thickness"):
-        found = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:mm|t)?", cell("thickness"), flags=re.IGNORECASE)
-        spec["thickness"] = float(found[1]) or None if found else None
+        spec["thickness"] = millimeters(cell("thickness"))
     for key in ("psr", "silk"):
         top, bottom = spec[key + "_top"], spec[key + "_bottom"]
         shown = f"{top}/{bottom}" if top and bottom and top != bottom else top or bottom or ""
@@ -69,8 +61,7 @@ def sheet_model(rows, r, products):
         size, kit = kit, ""
     if size:
         spec["width"], spec["height"] = pair(size) or (None, None)
-    count = pair(array)
-    cols, lines = count if count and all(type(n) is int for n in count) else (None, None)
+    cols, lines = counts(array) or (None, None)
     kit_width, kit_height = pair(kit) or (None, None)
     spec.update(array_none=single, array_cols=cols, array_rows=lines, kit_width=kit_width, kit_height=kit_height)
     kind = cell("type") if cell("type") in ("신규", "반복", "수정") else "반복" if product else "신규"

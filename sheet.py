@@ -7,6 +7,8 @@
 import re
 from datetime import date
 
+from migrations.order_numbers_0015 import counts, layers, millimeters, pair, whole
+
 
 class Invalid(ValueError):
     """입력값이 잘못된 이유를 화면에 그대로 보여 준다."""
@@ -35,8 +37,8 @@ def pcs_per_kit(array):
     """KIT 하나에 들어가는 개수. ARRAY가 비었거나 개수로 읽을 수 없으면 None이다."""
     if array.strip() == "무":
         return 1
-    size = re.fullmatch(r"\s*([0-9]{1,6})\s*[*×xX]\s*([0-9]{1,6})\s*", array)
-    return int(size[1]) * int(size[2]) or None if size else None
+    size = counts(array)
+    return size[0] * size[1] if size else None
 
 
 def text(row, key):
@@ -74,15 +76,16 @@ def array_of(row):
 
 
 def kits_needed(row):
-    pcs, per = number(text(row, "pcs")), pcs_per_kit(array_of(row))
+    pcs, per = whole(text(row, "pcs")), pcs_per_kit(array_of(row))
     return None if pcs is None or per is None else -(-pcs // per)
 
 
 def spread(rows, key):
     """병합으로 덮인 줄에도 맨 위 칸의 숫자를 채워 줄마다 돌려준다."""
     values = []
+    parse = whole if key in ("pcs", "kit") else number
     for start, end in blocks(rows, key):
-        values += [number(text(rows[start], key))] * (end - start)
+        values += [parse(text(rows[start], key))] * (end - start)
     return values
 
 
@@ -112,7 +115,7 @@ def calculate(rows):
             # 단가를 병합하면 KIT 수에 한 번만 곱한다. 줄마다 KIT 수가 다르면 어느 수량인지 정할 수 없다.
             quantity = kits[start] if len(set(kits[start:end])) == 1 else None
         else:
-            quantity = number(text(rows[start], "pcs")) if text(rows[start], "pcs") else kits[start]
+            quantity = whole(text(rows[start], "pcs")) if text(rows[start], "pcs") else kits[start]
         sums[start] = None if price is None or quantity is None else price * quantity
     for start, end in blocks(rows, "amount"):
         if not is_manual(rows[start], "amount"):
@@ -250,8 +253,10 @@ def product_rows(items):
     for item in items:
         array = "무" if item["array_none"] else size(item["array_cols"], item["array_rows"])
         pcs_size, kit_size = size(item["width"], item["height"]), size(item["kit_width"], item["kit_height"])
-        # 배열하지 않는 단품의 제품 크기는 KIT SIZE에 적는다. 조합 안에서는 PCS SIZE에 적는다.
         single = item["array_none"] and not item["combo"]
+        # 수주 단품에 두 크기가 있으면 각 칸에 적는다. 기존 견적요청과 PCS만 있는 단품은 KIT SIZE를 쓴다.
+        if single and not (item.get("order_model") and kit_size):
+            pcs_size, kit_size = "", kit_size or pcs_size
         cells = {
             "model": item["name"], "type": item["type"], "material": item["material"], "layers": plain_number(item["layers"]),
             "thickness": "" if item["thickness"] is None else str(float(item["thickness"])),
@@ -260,7 +265,7 @@ def product_rows(items):
             "psr": sides(item["psr_top"], item["psr_bottom"]),
             "silk": sides(item["silk_top"], item["silk_bottom"]),
             "finish": item["finish"], "array": "" if item["combo"] else array,
-            "pcs_size": "" if single else pcs_size, "kit_size": kit_size or (pcs_size if single else ""),
+            "pcs_size": pcs_size, "kit_size": kit_size,
             "note": item["note"],
         }
         row = {"cells": {key: value for key, value in cells.items() if value}, "product": item["id"]}
@@ -280,21 +285,6 @@ def product_rows(items):
     return read_rows(rows)
 
 
-def pair(value):
-    """100*80처럼 적은 크기나 개수. 읽을 수 없으면 None이다."""
-    found = re.fullmatch(r"\s*([0-9.]+)\s*[*×xX]\s*([0-9.]+)\s*(?:mm)?\s*", value)
-    try:
-        sizes = [float(part) for part in found.groups()] if found else []
-    except ValueError:
-        return None
-    return [int(size) if size.is_integer() else size for size in sizes] if sizes and min(sizes) > 0 else None
-
-
-def whole(value):
-    digits = re.sub(r"[\s,]|(?:층|개|EA|PCS)\s*$", "", value, flags=re.IGNORECASE)
-    return int(digits) if re.fullmatch(r"[0-9]{1,15}", digits) and int(digits) else None
-
-
 def order_model(rows, r, product):
     """견적서의 한 줄을 발주 모델의 구분, 사양, 수량으로 바꾼다. 읽지 못해 비운 칸의 이름과 값도 돌려준다.
 
@@ -309,17 +299,9 @@ def order_model(rows, r, product):
 
     def read(name, value, reader):
         result = reader(value) if value else None
-        if value and not result:
+        if value and result is None:
             unread.append((name, value))
         return result
-
-    def millimeters(value):
-        found = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:mm|t)?", value, flags=re.IGNORECASE)
-        return float(found[1]) if found else None
-
-    def counts(value):
-        found = pair(value)
-        return found if found and all(type(n) is int for n in found) else None
 
     spec = {**product, "name": cell("model") or product["name"] or ""}
     for key in ("material", "finish", "note"):
@@ -327,7 +309,7 @@ def order_model(rows, r, product):
     for key in ("cu_inner", "cu_outer"):
         spec[key] = re.sub(r"\s*oz$", "", cell(key), flags=re.IGNORECASE) or spec[key]
     if cell("layers"):
-        spec["layers"] = read("층수를", cell("layers"), whole)
+        spec["layers"] = read("층수를", cell("layers"), layers)
     if cell("thickness"):
         spec["thickness"] = read("두께를", cell("thickness"), millimeters)
     for key in ("psr", "silk"):
@@ -341,10 +323,12 @@ def order_model(rows, r, product):
     # 조합의 KIT 크기는 여러 모델이 함께 쓰는 값이라 한 모델에 넣지 않는다.
     pcs_size, kit = cell("pcs_size"), "" if combo else cell("kit_size")
     # 배열하지 않는 단품은 제품 크기를 KIT SIZE에 적는다.
-    if single and not combo and not pcs_size:
+    from_kit = single and not combo and not pcs_size
+    if from_kit:
         pcs_size, kit = kit, ""
     if pcs_size:
-        spec["width"], spec["height"] = read("PCS 크기를", pcs_size, pair) or (None, None)
+        label = "KIT 크기를" if from_kit else "PCS 크기를"
+        spec["width"], spec["height"] = read(label, pcs_size, pair) or (None, None)
     cols, lines = read("ARRAY를", "" if single else array, counts) or (None, None)
     kit_width, kit_height = read("KIT 크기를", kit, pair) or (None, None)
     spec.update(array_none=single, array_cols=cols, array_rows=lines, kit_width=kit_width, kit_height=kit_height)

@@ -35,6 +35,7 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
                "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "width", "height")
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
+MODEL_FIELDS = ("name", "note", *PRODUCT_SPECS)
 ITEM_TYPES = ("신규", "반복", "수정")
 MAX_MEMO = 5000
 ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
@@ -591,8 +592,16 @@ def product_row(db, eid, pid):
     return sheet.product_rows([product])[0]
 
 
+def check_single_size(spec):
+    # KIT SIZE만 있는 단품 견적서는 그 값을 PCS로 읽으므로 두 크기를 구별할 수 있어야 한다.
+    if spec["array_none"] and spec["kit_width"] and not spec["width"]:
+        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
+
+
 def order_rows(models):
     """수주 모델을 사양과 수량이 든 견적서의 줄로 바꾼다. 단가는 비워 둔다."""
+    for model in models:
+        check_single_size(model["spec"])
     return sheet.product_rows([{**model["spec"], "id": model["product_id"], "type": model["type"], "combo": None,
                                 "quantity": model["quantity"], "order_model": model["id"]} for model in models])
 
@@ -645,7 +654,6 @@ def estimate_from_orders(db, ids):
 
 def estimate_models(db, eid):
     """완료한 견적서의 모델을 발주 화면에 넣을 값으로 바꾼다. 별도 비용은 빼고, 읽지 못한 칸은 비우고 알린다."""
-    columns = ("name", "note", *PRODUCT_SPECS)
     with db.cursor(row_factory=dict_row) as cursor:
         estimate = cursor.execute(f"""
             SELECT e.sheet,r.revision,coalesce(q.customer_id,e.customer_id) AS customer,{ESTIMATE_STATUS}
@@ -656,7 +664,7 @@ def estimate_models(db, eid):
         if estimate["status"] == "취소" or estimate["sheet"] and estimate["status"] not in ("완료", "발신"):
             raise Conflict("완료하거나 발신한 견적서만 불러올 수 있습니다. 새로고침해 확인해 주세요.")
         products = {row.pop("id"): row for row in cursor.execute(
-            f"SELECT id,{','.join(columns)} FROM product WHERE customer_id=%s", (estimate["customer"],)).fetchall()}
+            f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE customer_id=%s", (estimate["customer"],)).fetchall()}
         kits = [] if estimate["sheet"] else cursor.execute(
             "SELECT name,quantity,composition FROM estimate_item WHERE estimate_id=%s ORDER BY id", (eid,)).fetchall()
     # 이전 키트 견적서의 구성은 특이사항에 적는다.
@@ -671,7 +679,7 @@ def estimate_models(db, eid):
             # 제품이 이어지지 않은 줄은 같은 이름의 제품이 하나일 때만 잇는다.
             same = [key for key, product in products.items() if product["name"] == sheet.text(row, "model").strip()]
             pid = same[0] if len(same) == 1 else None
-        kind, spec, quantity, unread = sheet.order_model(rows, i, products.get(pid) or dict.fromkeys(columns))
+        kind, spec, quantity, unread = sheet.order_model(rows, i, products.get(pid) or dict.fromkeys(MODEL_FIELDS))
         models.append({"product_id": pid, "type": kind if kind in ITEM_TYPES else "반복" if pid else "신규", "spec": spec,
                        "quantity": quantity, "estimate_id": eid, "revision": estimate["revision"]})
         notices += [f"{i + 1}번 줄의 {name} 읽지 못해 비웠습니다: {value}" for name, value in unread]
@@ -813,10 +821,17 @@ def read_model(raw):
     """발주 모델 한 줄. 사양(spec)은 제품과 같은 이름의 값에 ARRAY와 KIT 크기를 더한 것이다."""
     values, kind, pid, due = raw["spec"], item_type(raw), raw["product"], raw["due_date"]
     estimate, revision = raw.get("estimate"), raw.get("revision")
-    if not kind or type(raw["changed"]) is not bool or any(n is not None and type(n) is not int for n in (pid, estimate, revision)):
+    if not kind or any(n is not None and type(n) is not int for n in (raw.get("id"), pid, estimate, revision)):
+        raise ValueError
+    initial = raw.get("initial")
+    if initial is not None and not isinstance(initial, dict):
+        raise ValueError
+    if type(raw.get("changed", False)) is not bool:
         raise ValueError
     if due is not None and date.fromisoformat(due).isoformat() != due:
         raise ValueError
+    if pid and raw.get("id") is None and initial is None and raw.get("changed"):
+        raise Invalid("처음 불러온 사양이 없습니다. 화면을 새로고침한 뒤 다시 수정해 주세요.")
     name = product_name(values)
     quantity = raw["quantity"]
     try:
@@ -827,8 +842,39 @@ def read_model(raw):
                 **dict(zip(("kit_width", "kit_height"), kit_size(values)))}
     except Invalid as error:
         raise Invalid(f"‘{name}’ {error}") from None
+    check_single_size(spec)
     return {"id": raw.get("id"), "product": pid, "type": kind, "spec": spec, "quantity": quantity, "due": due,
-            "changed": raw["changed"], "estimate": estimate, "revision": revision}
+            "initial": initial, "estimate": estimate, "revision": revision}
+
+
+def apply_model_edits(db, product, before, spec):
+    """잠근 제품에 이 발주에서 바꾼 항목만 반영한다. 같은 제품의 다음 줄도 이 결과에서 시작한다."""
+    # 예전 자료의 공백이나 단위가 저장 형식에 맞춰 정리된 것은 수정으로 세지 않는다.
+    edits = {}
+    for key in MODEL_FIELDS:
+        old = before.get(key)
+        if isinstance(old, str):
+            old = old.replace("\r\n", "\n").strip()
+            if key in ("cu_inner", "cu_outer"):
+                old = re.sub(r"\s*oz$", "", old, flags=re.IGNORECASE)
+            old = old or None
+        if spec[key] != old:
+            edits[key] = spec[key]
+    # 2층 이하에서 입력이 막힌 내층 동박은 직접 지운 값이 아니다.
+    if spec["layers"] is not None and spec["layers"] <= 2:
+        edits.pop("cu_inner", None)
+    if not edits:
+        return
+    merged = {**product, **edits}
+    checked = {"name": product_name(merged), "note": product_note(merged), **product_specs(merged)}
+    # 층수가 바뀌면 내층 동박도 최종 층수에 맞춘다.
+    if "layers" in edits and checked["layers"] in (1, 2):
+        edits["cu_inner"] = None
+    fields = [key for key in edits if checked[key] != product[key]]
+    if fields:
+        assignments = ",".join(f"{key}=%s" for key in fields)
+        db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(checked[key] for key in fields), product["id"]))
+        product.update({key: checked[key] for key in fields})
 
 
 def save_models(db, order, raws):
@@ -841,9 +887,11 @@ def save_models(db, order, raws):
     oid, owner = order["id"], order["customer_id"]
     # 같은 제품을 고치는 다른 발주와 서로 기다리지 않도록 번호 순서로 잠근다.
     products = {model["product"] for model in models} - {None}
-    found = db.execute("SELECT id FROM product WHERE id=ANY(%s) AND customer_id=%s ORDER BY id FOR UPDATE",
-                       (list(products), owner)).fetchall()
-    if len(found) != len(products):
+    with db.cursor(row_factory=dict_row) as cursor:
+        current = {row["id"]: row for row in cursor.execute(
+            f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE id=ANY(%s) AND customer_id=%s ORDER BY id FOR UPDATE",
+            (list(products), owner))}
+    if len(current) != len(products):
         raise Conflict(ITEM_GONE)
     estimates = {model["estimate"] for model in models} - {None}
     found = db.execute("""SELECT e.id FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
@@ -851,19 +899,24 @@ def save_models(db, order, raws):
                        (list(estimates), owner)).fetchall()
     if len(found) != len(estimates):
         raise Conflict("다른 화면에서 삭제한 견적서의 모델이 있습니다. 새로고침해 확인해 주세요.")
-    waiting = {row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s AND status='대기'", (oid,))}
+    waiting = {mid: (pid, spec) for mid, pid, spec in db.execute(
+        "SELECT id,product_id,spec FROM order_model WHERE order_id=%s AND status='대기'", (oid,))}
     kept = [model["id"] for model in models if model["id"] is not None]
-    if len(set(kept)) != len(kept) or set(kept) - waiting:
+    if len(set(kept)) != len(kept) or set(kept) - waiting.keys():
         raise ValueError
-    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (list(waiting - set(kept)),))
+    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (list(waiting.keys() - set(kept)),))
     for model in models:
         spec, pid = model["spec"], model["product"]
+        # 기존 줄은 잠근 발주의 사양, 새 줄은 화면에 처음 담은 사양이 비교 기준이다.
+        before = model["initial"]
+        if model["id"] is not None:
+            old_pid, before = waiting[model["id"]]
+            if old_pid != pid:
+                raise ValueError
         if pid is None:
             pid = insert_product(db, owner, spec["name"], spec, spec["note"])
-        elif model["changed"]:
-            columns = ("name", "note", *PRODUCT_SPECS)
-            db.execute(f"UPDATE product SET ({','.join(columns)})=ROW({','.join(['%s'] * len(columns))}) WHERE id=%s",
-                       (*(spec[key] for key in columns), pid))
+        elif before is not None:
+            apply_model_edits(db, current[pid], before, spec)
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
         if model["id"] is None:
             db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
@@ -1272,6 +1325,8 @@ class App(BaseHTTPRequestHandler):
             try:
                 with connect() as db:
                     body = json.dumps(order_model_row(db, int(found[1]), int(found[2]))).encode()
+            except Invalid as error:
+                return self.fail(400, str(error))
             except LookupError:
                 return self.fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
             mime = "application/json"

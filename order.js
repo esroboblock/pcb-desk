@@ -21,7 +21,15 @@ function toSpec(data){
 const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${productFacts(spec)||'미입력'}</button>`
 const specRow=(cells,detail)=>`<tr class="specRow"><td colspan="${cells}"><div class="specs">${detail}</div></td></tr>`
 // 모델을 불러온 견적서와 이 모델로 만든 견적서다. 만든 견적서(made)는 견적서의 줄이 기억하는 모델 번호로 찾는다.
-const estimatesOf=m=>[...new Set([estimates.find(e=>e.id===m.estimate_id),...m.made||[]])].filter(Boolean)
+const estimatesOf=(m,except)=>[...new Set([estimates.find(e=>e.id===m.estimate_id),...m.made||[]])]
+  .filter(e=>e&&e.status!=='취소'&&e.id!==except)
+function confirmQuoted(models,current){
+  const quoted=models.flatMap(m=>{
+    const numbers=estimatesOf(m,current).map(estimateNo)
+    return numbers.length?[`${m.spec.name} · ${numbers.join(', ')}`]:[]
+  })
+  return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
+}
 const ordersOf=e=>orders.flatMap(o=>{
   const models=o.models.filter(m=>estimatesOf(m).some(other=>other.id===e.id))
   return models.length?[[o,models]]:[]
@@ -80,8 +88,7 @@ function renderOrders(id){
     choose()
   }
   quoteModels.onclick=async()=>{
-    const quoted=[...chosen].map(findModel).filter(m=>m&&estimatesOf(m).length)
-    if(quoted.length&&!confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.map(m=>`${m.spec.name} · ${estimatesOf(m).map(estimateNo).join(', ')}`).join('\n')}\n\n견적서를 새로 만들까요?`))return
+    if(!confirmQuoted([...chosen].map(findModel).filter(Boolean)))return
     quoteModels.disabled=true
     try{
       const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:[...chosen]})})
@@ -107,7 +114,7 @@ function renderOrder(o){
   const first=o?null:estimates.find(e=>e.id===Number(query.get('estimate')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
   let owner=o?o.customer_id:customers.find(c=>c.id===(first?.customer_id||Number(query.get('customer'))||from?.customer_id))?.id
-  let lines=(o?.models||[]).map(m=>({...m,changed:false}))
+  let lines=(o?.models||[]).map(m=>({...m}))
   let notices=[]
   const mails=new Map(from?[[from.id,'']]:[])
   // 모델을 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
@@ -125,7 +132,7 @@ function renderOrder(o){
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
   const waiting=()=>lines.filter(line=>line.status==='대기')
-  const toModel=({id,product_id,type,spec,quantity,due_date,changed,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,changed,estimate:estimate_id,revision})
+  const toModel=({id,product_id,type,spec,quantity,due_date,initial,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,estimate:estimate_id,revision})
   const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],waiting().map(toModel)])
   let saved=content()
   const dirty=()=>content()!==saved
@@ -151,7 +158,7 @@ function renderOrder(o){
     status.textContent=o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
   }
   function push(...added){
-    lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,changed:false,...line})))
+    lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,...line,initial:line.product_id?line.spec:undefined})))
     draw()
   }
   // 견적서의 모델을 그대로 넣는다. 넣지 못하면 그 까닭을 돌려준다.
@@ -191,8 +198,8 @@ function renderOrder(o){
     create:name=>openProductDialog({order:screen,name}),
     keep(data,line){
       const spec=toSpec(data)
+      if(spec.array_none&&spec.kit_width&&!spec.width)throw Error('ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.')
       if(!line)return push({type:data.type,spec})
-      if(line.product_id&&productKeys.some(key=>spec[key]!==line.spec[key]))line.changed=true
       Object.assign(line,{type:data.type,spec})
       draw()
     },

@@ -107,7 +107,8 @@ def test_specs_are_copied(db, quote):
     # 사양을 고친 줄만 제품에 반영하고 앞선 발주는 그대로 둔다. ARRAY와 KIT 크기는 제품에 없다.
     with db.transaction():
         app.create_order(db, new_order(
-            model("제어 B", product=1, thickness=2, layers=2, cu_inner="1", array_none=True, type="수정", changed=True, note="무전해"),
+            {**model("제어 B", product=1, thickness=2, layers=2, cu_inner="1", array_none=True, type="수정", changed=True, note="무전해"),
+             "initial": {"name": "제어", "thickness": 1.6, "layers": 4, "cu_inner": "1"}},
             model("전원", product=3, thickness=3.2)))
     assert specs(db, "name", "thickness", "cu_inner", "array_none") == [
         ("제어", 1.6, "1", False), ("제어 B", 2, None, True), ("전원", 3.2, None, False)]
@@ -510,3 +511,165 @@ def test_downgrade_keeps_changed_models(before_models, migrate, change):
     with pytest.raises(RuntimeError, match="되돌릴 수 없습니다"):
         back()
     assert db.execute("SELECT * FROM order_model ORDER BY id").fetchall() == kept
+
+
+def test_update_only_edited_specs(db, quote):
+    db.execute("UPDATE product SET thickness=1.6,finish='HASL',layers=4,cu_inner='1' WHERE id=1")
+    a = model("제어", 1, thickness=1.6, finish="HASL", layers=4, cu_inner="1")
+    b = {**a, "initial": a["spec"], "spec": {**a["spec"], "thickness": 2}, "changed": True}
+    with db.transaction():
+        first = app.create_order(db, new_order(a))
+        second = app.create_order(db, new_order(b))
+    # 기존 줄은 요청에 든 기준값에 의존하지 않는다.
+    edited = {**a, "id": models_of(db, first)[0][0], "initial": {}, "changed": True,
+              "spec": {**a["spec"], "finish": "ENIG"}}
+    save(db, first, edited)
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    assert db.execute("SELECT order_id,spec->'thickness',spec->>'finish' FROM order_model ORDER BY id").fetchall() == [
+        (first, 1.6, "ENIG"), (second, 2, "HASL")]
+    # 수량과 납기만 바꾸거나 이전 값으로 되돌렸으면 제품은 그대로다.
+    save(db, first, {**edited, "quantity": 20, "due_date": "2027-01-01"})
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    # 명시적으로 지운 표면처리와 층수 변경을 반영한다.
+    save(db, first, {**edited, "spec": {**a["spec"], "finish": None, "layers": 2}})
+    assert db.execute("SELECT thickness,finish,layers,cu_inner FROM product WHERE id=1").fetchone() == (2, None, 2, None)
+
+
+def test_new_line_compares_with_imported_values(db, sheet_estimate):
+    line = app.estimate_models(db, sheet_estimate)["models"][0]
+    original = line["spec"]
+    db.execute("UPDATE product SET thickness=2,layers=2,finish='OSP' WHERE id=1")
+    with db.transaction():
+        app.create_order(db, new_order(
+            {**model("가", 1, changed=True, estimate=1), "initial": original, "spec": original},
+            {**model("가", 1, changed=True, estimate=1), "initial": original,
+             "spec": {**original, "note": None, "cu_inner": "2"}}))
+    assert db.execute("SELECT name,thickness,finish,note,layers,cu_inner FROM product WHERE id=1").fetchone() == (
+        "제어", 2, "OSP", None, 2, None)
+    assert specs(db, "name", "thickness", "finish", "cu_inner") == [("가", 1.6, "HASL", "1"), ("가", 1.6, "HASL", "2")]
+
+
+@pytest.mark.parametrize("from_list", [True, False])
+def test_single_sizes_round_trip(db, quote, from_list):
+    with db.transaction():
+        app.create_order(db, new_order(model("단품", array_none=True, width=50, height=40, kit_width=60, kit_height=45)))
+    eid = quote_models(db, 1) if from_list else app.create_estimate(db, {"customer": 1})
+    doc = sheet_of(db, eid)
+    if not from_list:
+        doc["rows"].append(app.order_model_row(db, eid, 1))
+    row, = doc["rows"]
+    assert row["cells"] == {"model": "단품", "type": "신규", "array": "무", "pcs_size": "50*40", "kit_size": "60*45", "kit": "10"}
+    row["cells"]["price"] = "5"
+    app.save_sheet(db, {"estimate": eid, "version": 1, **doc})
+    with db.transaction():
+        app.change_status(db, {"estimate": eid, "version": 2, "action": "complete"})
+    result = app.estimate_models(db, eid)
+    line, = result["models"]
+    assert not result["notices"] and line["quantity"] == 10
+    order_from(db, eid, {**line, "product": line["product_id"], "due_date": None, "changed": False})
+    assert specs(db, "width", "height", "kit_width", "kit_height") == [(50, 40, 60, 45)] * 2
+
+
+def test_single_kit_needs_pcs(db, quote):
+    with pytest.raises(app.Invalid, match="PCS"), db.transaction():
+        app.create_order(db, new_order(model("단품", array_none=True, kit_width=60, kit_height=45)))
+
+
+def numeric_rows():
+    return [{"product": 1, "cells": {"model": "제어", **fields}} for fields in [
+        {"layers": "4,6", "thickness": "0T", "pcs_size": "?", "kit_size": "0x8", "array": "1.5*2", "pcs": "1,20"},
+        {"layers": "4층", "thickness": "1.6T", "pcs_size": "100×80", "kit_size": "110 x 90 mm", "array": "2X3", "pcs": "1,200"},
+        {"layers": "9007199254740992", "thickness": "0", "array": "9007199254740991*2", "pcs": "9007199254740992"},
+        {"layers": "4개", "pcs": "4층", "array": "1*2mm", "pcs_size": "1..2*4"},
+        {"pcs": "9,007,199,254,740,991 EA"},
+    ]]
+
+
+def test_bad_numbers_are_blank_with_original_text(db, sheet_estimate):
+    db.execute("UPDATE product SET layers=6,thickness=2 WHERE id=1")
+    db.execute("UPDATE estimate SET sheet=%s", (json.dumps({"rows": numeric_rows()}),))
+    result = app.estimate_models(db, 1)
+    assert [line["quantity"] for line in result["models"]] == [None, 1200, None, None, 9007199254740991]
+    fields = ("layers", "thickness", "width", "height", "kit_width", "kit_height", "array_cols", "array_rows")
+    assert [tuple(line["spec"][k] for k in fields) for line in result["models"]] == [
+        (None,) * 8, (4, 1.6, 100, 80, 110, 90, 2, 3), (None, None, 10, 10, None, None, None, None),
+        (None, 2, None, None, None, None, None, None), (6, 2, 10, 10, None, None, None, None)]
+    assert result["notices"] == [f"{r}번 줄의 {field} 읽지 못해 비웠습니다: {raw}" for r, field, raw in [
+        (1, "층수를", "4,6"), (1, "두께를", "0T"), (1, "PCS 크기를", "?"), (1, "ARRAY를", "1.5*2"),
+        (1, "KIT 크기를", "0x8"), (1, "수량을", "1,20"), (3, "층수를", "9007199254740992"), (3, "두께를", "0"),
+        (3, "ARRAY를", "9007199254740991*2"), (3, "수량을", "9007199254740992"),
+        (4, "층수를", "4개"), (4, "PCS 크기를", "1..2*4"), (4, "ARRAY를", "1*2mm"), (4, "수량을", "4층")]]
+
+
+def test_numeric_migration(before_models, migrate):
+    db = before_models
+    original = {"rows": numeric_rows()}
+    db.execute("UPDATE sales_order SET sheet=%s WHERE id=1", (json.dumps(original),))
+    for _ in range(2):
+        migrate("0015")
+        assert specs(db, "layers", "thickness", "width", "array_cols")[:5] == [
+            (None, None, None, None), (4, 1.6, 100, 2), (None, None, 10, None), (None, None, None, None), (None, None, 10, None)]
+        assert [m[3] for m in models_of(db)] == [None, 1200, None, None, 9007199254740991]
+        with pytest.raises(app.Invalid, match="수량"), db.transaction():
+            change(db, models_of(db)[0][0], "투입")
+        back()
+        assert db.execute("SELECT sheet FROM sales_order WHERE id=1").fetchone()[0] == original
+    migrate("0015")
+    # 이미 이전한 DB는 원문과 값이 달라도 임의로 덮어쓰지 않는다.
+    db.execute("""UPDATE order_model SET spec=jsonb_set(spec,'{layers}','46'),quantity=120 WHERE id=1""")
+    migrate()
+    assert db.execute("SELECT spec->'layers',quantity FROM order_model WHERE id=1").fetchone() == (46, 120)
+    assert db.execute("SELECT sheet FROM sales_order WHERE id=1").fetchone()[0] == original
+
+
+def test_unchanged_two_layer_import_keeps_product_copper(db, sheet_estimate):
+    db.execute("UPDATE product SET layers=4,cu_inner='2' WHERE id=1")
+    db.execute("""UPDATE estimate SET sheet=jsonb_set(sheet,'{rows,0,cells,layers}','"2층"')""")
+    line = app.estimate_models(db, 1)["models"][0]
+    order_from(db, 1, {**line, "product": 1, "initial": line["spec"], "due_date": None})
+    assert specs(db, "layers", "cu_inner") == [(2, None)]
+    assert db.execute("SELECT layers,cu_inner FROM product WHERE id=1").fetchone() == (4, "2")
+
+
+def test_legacy_single_kit_not_reinterpreted(db, quote, web):
+    with db.transaction():
+        app.create_order(db, new_order(model("단품", array_none=True)))
+    db.execute("""UPDATE order_model SET spec=spec||'{"kit_width":60,"kit_height":45}'::jsonb""")
+    with pytest.raises(app.Invalid, match="PCS"):
+        quote_models(db, 1)
+    eid = app.create_estimate(db, {"customer": 1})
+    with pytest.raises(HTTPError) as error:
+        urlopen(f"{web}/estimate-rows/{eid}/orders/1", timeout=5)
+    assert error.value.code == 400 and "PCS" in error.value.read().decode()
+    assert specs(db, "width", "kit_width") == [(None, 60)]
+
+
+def test_validate_final_product_after_partial_edit(db, quote):
+    # 발주에서 가로만 바꿨는데 그 사이 제품에서 크기를 비워 최종 세로가 없으면 저장할 수 없다.
+    a = model("제어", 1, width=50, height=40)
+    with db.transaction():
+        order = app.create_order(db, new_order(a))
+    with pytest.raises(app.Invalid, match="세로"):
+        save(db, order, model("제어", 1, id=1, width=55, height=40))
+    assert specs(db, "width", "height") == [(50, 40)]
+    assert db.execute("SELECT width,height FROM product WHERE id=1").fetchone() == (None, None)
+
+
+def test_unread_single_kit_reports_source_column(db, sheet_estimate):
+    rows = [{"product": 1, "cells": {"model": "제어", "array": "무", "kit_size": "60×?", "kit": "0"}}]
+    db.execute("UPDATE estimate SET sheet=%s", (json.dumps({"rows": rows}),))
+    result = app.estimate_models(db, 1)
+    line, = result["models"]
+    assert line["spec"]["width"] is None and line["spec"]["height"] is None and line["quantity"] is None
+    assert result["notices"] == ["1번 줄의 KIT 크기를 읽지 못해 비웠습니다: 60×?", "1번 줄의 수량을 읽지 못해 비웠습니다: 0"]
+
+
+def test_two_lines_edit_separate_product_fields(db, quote):
+    # 과거에 저장한 메모는 정규화해 다시 쓰지 않는다.
+    db.execute("UPDATE product SET thickness=1.6,finish='HASL',note=' 기존 ' WHERE id=1")
+    base = model("제어", 1, thickness=1.6, finish="HASL", note=" 과거 메모 ")
+    with db.transaction():
+        app.create_order(db, new_order(
+            {**base, "initial": base["spec"], "spec": {**base["spec"], "thickness": 2}},
+            {**base, "initial": base["spec"], "spec": {**base["spec"], "finish": "ENIG"}}))
+    assert db.execute("SELECT thickness,finish,note FROM product WHERE id=1").fetchone() == (2, "ENIG", " 기존 ")

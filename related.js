@@ -148,25 +148,27 @@ function findOrdered(e,lines,insert,show){
     const used=new Set(lines().map(row=>row.order_model))
     const list=models.filter(m=>hasWords(words,modelTexts(m)))
     return list.slice(0,foundLimit).map(m=>{
-      const made=estimatesOf(m).filter(other=>other.id!==e.id)
+      const made=estimatesOf(m,e.id)
       return `<div class="hit"><div><b>${safe(m.spec.name)}</b><small>${productFacts(m.spec)}</small>
         <small>${[orderNo(m.order),m.created.slice(0,10),m.type,m.status,'수량 '+quantityText(m.quantity)].join(' · ')}</small>
-        ${made.length?`<small>이어진 견적서　${made.map(estimateNo).join(', ')}</small>`:''}</div>
+        ${made.length?`<small>이어진 견적서　${safe(made.map(estimateNo).join(', '))}</small>`:''}</div>
         ${used.has(m.id)?'<em>이미 들어 있음</em>':`<button type="button" data-order-model="${m.id}">넣기</button>`}</div>`
     }).join('')+moreFound(list.length)||`<small>${words.trim()?`${safe(having(words.trim()))}모델이 이 고객사의 수주에 없습니다.`:'이 고객사에 불러올 수주 모델이 없습니다.'}</small>`
   },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 수량을 넣습니다. 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
   bindRows(form,e,'orderModel','orders/',insert,row=>show(row,'price'),()=>{
     finder.redraw()
     form.elements.words.focus()
-  })
+  },id=>!lines().some(row=>row.order_model===id)&&confirmQuoted([findModel(id)],e.id))
 }
 // 찾은 제품이나 모델(key)을 서버에서 견적서의 줄로 받아 넣는다. 닫으면 마지막에 넣은 줄로 간다.
-function bindRows(form,e,key,path,insert,show,added=()=>{}){
+function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
+  const pending=new Set()
   let last
   const status=form.querySelector('[role=status]')
   form.querySelector('.found').onclick=async event=>{
     const button=event.target.closest('button'),id=button?.dataset[key]
-    if(!id)return
+    if(!id||pending.has(id)||!allow(Number(id)))return
+    pending.add(id)
     button.disabled=true
     try{
       const result=await fetch(`./estimate-rows/${e.id}/${path}${id}`)
@@ -174,14 +176,16 @@ function bindRows(form,e,key,path,insert,show,added=()=>{}){
         status.textContent=await reason(result,'넣지 못했습니다. 새로고침해 확인해 주세요.')
         return
       }
-      const row=await result.json(),line=insert(row)
+      const row=await result.json()
+      if(!form.isConnected)return
+      const line=insert(row)
       status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
       if(line!==false){
         last=line
         added()
       }
     }catch{status.textContent='서버 연결을 확인해 주세요.'}
-    finally{button.disabled=false}
+    finally{pending.delete(id);button.disabled=false}
   }
   finder.onclose=()=>{if(last!==undefined)show(last)}
 }
