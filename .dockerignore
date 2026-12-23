@@ -14,6 +14,8 @@
 !search.js
 **/__pycache__
 !virtual_mail.py
+!mail_store.py
+!mail_sync.py
 !mail.js
 !guest.html
 !mail.css

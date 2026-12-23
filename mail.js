@@ -3,7 +3,13 @@ delivery.onmessage=()=>{
   if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
      !document.querySelector('.mailbox select:valid'))window.onhashchange()
 }
-const desk='desk@example.test'
+const mailSettings=document.querySelector('meta[name=delivery]')
+const mailMode=mailSettings?.content||'off'
+const channel=mailSettings?.dataset.channel||undefined
+const desk=mailSettings?.dataset.address||''
+const sendLabel={virtual:'가상 발송',external:'외부 발송 요청',off:'발송 불가'}[mailMode]
+const canSend=mailMode!=='off'
+const stateLabels={pending:'발송 대기',processing:'처리 중',failed:'실패',unknown:'결과 미확인'}
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -38,6 +44,7 @@ function deliveryKey(){
   return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
 }
 function compose(panel,url,identity,parent){
+  if(!canSend)return panel.textContent=sendLabel
   panel.innerHTML=`<form class="draft">
     <h2>${parent?'답장':'새 메일'}</h2>
     <label>받는 사람<input type="email" name="to" required></label>
@@ -46,7 +53,7 @@ function compose(panel,url,identity,parent){
     <label>본문<textarea name="body" rows="8"></textarea></label>
     <label>첨부 · 합계 10 MiB 이하<input type="file" name="files" multiple></label>
     <output></output><b role="alert"></b>
-    <button>가상 발송</button>
+    <button>${sendLabel}</button>
   </form>`
   const form=panel.querySelector('form'), fields=form.elements
   fields.to.value=identity?desk:parent?.sent?parent.recipients[0]:parent?.sender_address||''
@@ -60,18 +67,18 @@ function compose(panel,url,identity,parent){
     event.preventDefault()
     const button=form.querySelector('button')
     button.disabled=true
-    button.textContent='가상 발송'
+    button.textContent=sendLabel
     form.querySelector('[role=alert]').textContent=''
     try{
       const files=[...fields.files.files]
       if(files.reduce((sum,f)=>sum+f.size,0)>10*1024*1024)throw Error('첨부 합계가 10 MiB를 초과했습니다.')
-      const draft={key,name:identity?.name,to:fields.to.value,cc:fields.cc.value,
+      const draft={key,mode:mailMode,channel,name:identity?.name,to:fields.to.value,cc:fields.cc.value,
         title:fields.title.value,body:fields.body.value,reply_to:parent?.id,files:await Promise.all(files.map(fileData))}
       const id=await mailRequest(url,draft)
       delivery.postMessage('refresh')
-      if(form.isConnected)location.hash='sent/'+id
+      if(form.isConnected)location.hash=id.request_id?'sent':'sent/'+id
     }catch(error){
-      if(error.status===409){
+      if(error.status===409&&mailMode==='virtual'){
         key=deliveryKey()
         button.textContent='새 메일로 발송'
       }
@@ -198,7 +205,7 @@ async function readBodies(list,url){
   return true
 }
 const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-async function showMailbox(messages,url,identity,actions){
+async function showMailbox(messages,url,identity,actions,requests){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
@@ -212,9 +219,10 @@ async function showMailbox(messages,url,identity,actions){
   if(target.querySelector('.mailbox')?.dataset.box!==box)target.innerHTML=`<div class="mailbar">
     <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
     <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
-    <a href="#write">＋ 새 메일</a>
-    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk)}</b><small>가상 발송 전용 · 외부 전송 없음</small>
-    </div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+    ${canSend?'<a href="#write">＋ 새 메일</a>':''}
+    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>
+    </div><div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,requests)
   const kind=sent?'sent':'mail'
   searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,
@@ -237,8 +245,35 @@ async function showMailbox(messages,url,identity,actions){
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
-      <a href="#reply/${id}">답장</a>
+      ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
+      ${m.provider?`<small>${safe(m.provider)} · ${safe(m.account)} · ${safe(m.folder)} · ${safe(m.uid)}
+        ${m.request_id?'외부 발송 성공 · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
+      ${canSend?`<a href="#reply/${id}">답장</a>`:''}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(!sent&&actions)actions(panel,id)
   }catch(error){panel.textContent=error.message}
+}
+
+function showRequests(host,url,requests){
+  const list=element('div')
+  host.replaceChildren(list)
+  for(const r of requests){
+    const row=element('p')
+    row.append(element('b',stateLabels[r.state]+' · '+r.title),
+      element('small',r.sender_address+' → '+r.recipients.join(', ')+' · '+r.updated+' · '+r.request_id),
+      element('span',r.result))
+    if(r.state==='unknown')row.append('외부 접수 여부를 확인하세요. 자동으로 다시 보내지 않습니다.')
+    if(r.can_retry){
+      const button=element('button','다시 발송')
+      button.onclick=async()=>{
+        button.disabled=true
+        try{
+          await mailRequest(url,{mode:mailMode,channel,retry:r.request_id,attempt:r.attempt})
+          await load()
+        }catch(error){row.append(error.message)}
+      }
+      row.append(button)
+    }
+    list.append(row)
+  }
 }
