@@ -1,0 +1,69 @@
+import os
+from pathlib import Path
+from threading import Thread
+from uuid import uuid4
+
+import psycopg
+import pytest
+from alembic import command
+from alembic.config import Config
+from psycopg.conninfo import make_conninfo
+
+
+@pytest.fixture
+def empty_database(monkeypatch):
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.fail("별도 PostgreSQL 18 테스트 DB의 TEST_DATABASE_URL을 설정하세요.")
+    schema = "test_" + uuid4().hex
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(f"CREATE SCHEMA {schema}")
+        try:
+            dsn = make_conninfo(url, options=f"-csearch_path={schema}")
+            monkeypatch.setenv("DATABASE_URL", dsn)
+            yield dsn
+        finally:
+            admin.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+@pytest.fixture
+def migrate():
+    config = Config(str(Path(__file__).with_name("alembic.ini")))
+    return lambda: command.upgrade(config, "head")
+
+
+@pytest.fixture
+def db(empty_database, migrate):
+    migrate()
+    with psycopg.connect(empty_database, autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
+def quote(db):
+    with db.transaction():
+        db.execute("INSERT INTO customer(name) VALUES ('테스트 전자'), ('다른 고객')")
+        db.execute("""INSERT INTO mail(sender, sender_company_id, title, body, time)
+                      VALUES ('담당자', 1, '견적 요청', '제어 120개, 전원 30개', '10:30')""")
+        db.execute("INSERT INTO quote(mid, customer_id) VALUES (1, 1)")
+        db.execute("""INSERT INTO product(customer_id, code, name) VALUES
+                      (1, 'CTRL', '제어'), (2, 'OTHER', '타사 제품'), (1, 'PWR', '전원')""")
+        db.execute("INSERT INTO quote_item(quote_id, product_id, quantity) VALUES (1, 1, 120), (1, 3, 30)")
+        db.execute("INSERT INTO kit(customer_id, name, cols, rows) VALUES (2, '타사 키트', 1, 1)")
+        db.execute("INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (2, 1, 2, 1)")
+    return 1
+
+
+@pytest.fixture
+def web(db, request):
+    import app
+
+    path = getattr(request, "param", "/")
+    with app.create_server(port=0, base_path=path) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}{server.prefix}"
+        finally:
+            server.shutdown()
+            thread.join()

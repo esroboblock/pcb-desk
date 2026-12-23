@@ -1,0 +1,58 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql://pcb_demo@/pcb_demo?host=/var/run/postgresql
+    PGTZ: Asia/Seoul
+  volumes:
+    - socket:/var/run/postgresql:ro
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: pcb_demo
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    command: ["postgres", "-c", "listen_addresses="]
+    volumes:
+      - demo-data:/var/lib/postgresql
+      - socket:/var/run/postgresql
+      - ./demo-init.sql:/docker-entrypoint-initdb.d/01-demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test $$(cat /proc/1/comm) = postgres && psql -U pcb_demo -d pcb_demo -c 'SELECT seeded FROM demo_state'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+
+  seed:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "demo.py", "seed"]
+
+  serve:
+    init: true
+    <<: *app
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    command: ["python", "app.py", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/products', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  demo-data:
+  socket:
