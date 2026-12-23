@@ -1166,8 +1166,8 @@ def mailbox(view):
     return handle
 
 
-@web.get("/messages/<box>/<mid>/<string(minlength=0):fid>")
-@web.get("/messages/<box>/<mid>/<fid>/view", defaults={"inline": True})
+@web.get("/messages/<box>/<string(minlength=0):mid>/<string(minlength=0):fid>")
+@web.get("/messages/<box>/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
 @mailbox
 def mail_file(db, box, service, mid, fid, inline=False):
     file = service.attachment(int(mid), int(fid))

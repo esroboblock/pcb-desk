@@ -76,6 +76,9 @@ def test_incomplete_routes(db, base):
     assert client.get(base + "/records/unknown/1").status_code == 404
     assert client.post(base + "/records/products/1").status_code == 404
     assert client.get(base + "/messages/staff/1").status_code == 404
-    assert client.get(base + "/messages/staff/1/").json == {"message": "이름과 주소, 제목, 첨부파일을 확인하세요."}
+    for path in ("1/", "/1", "1//view", "/1/view"):
+        error = client.get(base + "/messages/staff/" + path)
+        assert error.status_code == 400
+        assert error.json == {"message": "이름과 주소, 제목, 첨부파일을 확인하세요."}
     if base:
         assert client.delete("/records/products/").status_code == 404
