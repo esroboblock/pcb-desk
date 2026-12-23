@@ -684,12 +684,15 @@ def test_recent_requests_and_on_demand_history(external, web, db):
     assert len(overview["requests"]) == 25 and overview["more_requests"]
     assert overview["requests"][0]["request_id"] == key
     assert read(url + "/requests") == {"requests": overview["requests"], "more_requests": True}
+    progress = read(url + "/progress")
+    assert progress == [[r["request_id"], r["version"], r["retry_blocked"]] for r in overview["requests"]]
     history = read(url + "/history")
     assert not history["more_requests"] and len(history["requests"]) == 31
     with claim(*CHANNEL):
         finish(key, 1, "success")
     assert read(url + "/requests")["requests"][0]["state"] == "success"
-    for endpoint in ("requests", "history"):
+    assert read(url + "/progress") != progress
+    for endpoint in ("requests", "history", "progress"):
         with pytest.raises(HTTPError) as error:
             read(web + "/messages/guest@example.test/" + endpoint)
         assert error.value.code == 404

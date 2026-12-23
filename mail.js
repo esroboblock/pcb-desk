@@ -355,9 +355,13 @@ function showRequests(host,url,{requests,more_requests,all},showHistory){
   // 최근 요청 목록만 갱신한다. 이전 화면에서 시작한 응답은 버린다.
   const active=()=>list.isConnected&&route()[0]==='sent'&&!route()[1]&&!host.querySelector('button:disabled')
   if(!all&&active()&&requests.some(r=>['pending','processing'].includes(r.state))){
-    setTimeout(async()=>{
+    const versions=JSON.stringify(requests.map(r=>[r.request_id,r.version,r.retry_blocked]))
+    setTimeout(async function poll(){
       if(!active())return
       try{
+        const progress=await mailRequest(url+'/progress')
+        if(!active())return
+        if(JSON.stringify(progress)===versions)return setTimeout(poll,2000)
         const next=await mailRequest(url+'/requests')
         if(active()){
           const top=list.scrollTop

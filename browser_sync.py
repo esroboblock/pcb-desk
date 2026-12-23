@@ -67,6 +67,8 @@ def test_roundtrip(db, empty_database, path):
             expect(page.locator(".dispatch")).to_contain_text("발송 대기")
             refreshed = []
             page.on("request", lambda req: refreshed.append(req.url))
+            page.wait_for_event("response", predicate=lambda res: res.url.endswith("/staff/progress"), timeout=5000)
+            assert not any(url.endswith("/staff/requests") for url in refreshed)
             job = accept(parent)
             expect(page.locator(".dispatch")).to_contain_text("SMTP 접수 완료 · 원본 수집 대기", timeout=8000)
             expect(page.locator(".item")).to_have_count(0)
@@ -218,5 +220,5 @@ def test_open_history_stays_visible_with_pending_request(db, empty_database):
         page.on("request", lambda req: polls.append(req.url))
         page.clock.fast_forward(2500)
         expect(page.locator(".dispatch p")).to_have_count(31)
-        assert not any(url.endswith("/staff/requests") for url in polls)
+        assert not any(url.endswith(("/staff/requests", "/staff/progress")) for url in polls)
         browser.close()

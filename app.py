@@ -1163,6 +1163,9 @@ class App(BaseHTTPRequestHandler):
                         result["can_reply"] = self.server.deliver is not None and reply_allowed(
                             result["source"], result["provider"], result["account"], self.server.channel
                         )
+                    elif self.command == "GET" and box == "staff" and parts[1:] == ["progress"]:
+                        mail_sync.recover(db)
+                        result = mail_sync.progress(db, RECENT_REQUESTS)
                     elif (self.command == "GET" and box == "staff" and len(parts) == 2
                           and parts[1] in ("overview", "requests", "history")):
                         mail_sync.recover(db)

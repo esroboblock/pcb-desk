@@ -374,13 +374,24 @@ def retry(db, source, account, sender, key, attempt):
     return {"request_id": key}
 
 
+_RETRY_BLOCKED = f"(state='failed' AND (mid IS NOT NULL OR {_SENT_CANDIDATE}))"
+
+
+def progress(db, limit):
+    """첨부가 큰 요청도 폴링할 때는 payload를 읽지 않는다."""
+    return db.execute(f"""
+        SELECT request_id::text,xmin::text,{_RETRY_BLOCKED}
+        FROM mail_dispatch ORDER BY updated DESC,mail_dispatch.request_id LIMIT %s
+    """, (limit,)).fetchall()
+
+
 def requests(db, *, limit=None):
     with db.cursor(row_factory=dict_row) as cur:
         return cur.execute(f"""
-            SELECT request_id::text,requester,source,account,state,attempt,updated,result,
+            SELECT request_id::text,xmin::text AS version,requester,source,account,state,attempt,updated,result,
                    parent,mid,link_method,quote_id,estimate_id,order_id,
                    {_MATCHING_PARENT} AS matching_parent,
-                   (state='failed' AND (mid IS NOT NULL OR {_SENT_CANDIDATE})) AS retry_blocked,
+                   {_RETRY_BLOCKED} AS retry_blocked,
                    (parent IS NULL OR EXISTS (
                        SELECT 1 FROM mailbox_entry b WHERE b.mailbox='staff' AND b.mid=parent
                    )) AS visible_parent,
