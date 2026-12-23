@@ -112,7 +112,7 @@ async function showMailbox(messages,url,identity,actions){
     <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk)}</b><small>가상 발송 전용 · 외부 전송 없음</small>
     </div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
   const kind=sent?'sent':'mail'
-  searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:'보낸 사람, 고객사, 제목, 본문',list,texts:mailTexts,
+  searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,
     states:sent||identity?[]:['미등록','등록 완료','보완'],stateOf:m=>m.qid?'등록 완료':m.extra?'보완':'미등록',none:'<p>메일이 없습니다.</p>',
     draw:found=>found.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
