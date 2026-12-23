@@ -16,7 +16,7 @@ def estimate(db, quote):
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
     eid = app.create_estimate(db, {"quote": quote})
     assert links(db, eid) == [(1, "")]
-    app.link_mail(db, {"estimate": eid, "mail": 2})
+    app.link_mail(db, {"estimate": eid, "action": "link", "mail": 2})
     return eid
 
 
@@ -26,14 +26,14 @@ def links(db, eid):
 
 def test_linked_mails(db, quote, estimate):
     before = db.execute("SELECT version,sheet FROM estimate").fetchone()
-    app.link_mail(db, {"estimate": estimate, "mail": 3, "note": " 납기 확인 "})
-    app.link_mail(db, {"estimate": estimate, "mail": 2, "note": "도면"})
+    app.link_mail(db, {"estimate": estimate, "action": "link", "mail": 3, "note": " 납기 확인 "})
+    app.link_mail(db, {"estimate": estimate, "mail": 2, "action": "update", "note": "도면"})
     assert links(db, estimate) == [(1, ""), (2, "도면"), (3, "납기 확인")]
     # 견적요청의 메일도 다른 메일처럼 메모를 적고, 빼고, 다시 잇는다.
-    app.link_mail(db, {"estimate": estimate, "mail": 1, "note": "처음 문의"})
+    app.link_mail(db, {"estimate": estimate, "mail": 1, "action": "update", "note": "처음 문의"})
     assert links(db, estimate)[0] == (1, "처음 문의")
     for mid in (1, 2):
-        app.link_mail(db, {"estimate": estimate, "mail": mid, "remove": True})
+        app.link_mail(db, {"estimate": estimate, "mail": mid, "action": "remove"})
     assert links(db, estimate) == [(3, "납기 확인")]
     # 견적서 내용이 아니므로 버전이 그대로여서 다른 화면에서 고치던 견적서를 저장할 수 있다.
     assert db.execute("SELECT version,sheet FROM estimate").fetchone() == before
@@ -45,7 +45,7 @@ def test_linked_mails(db, quote, estimate):
         ({"estimate": 99, "mail": 3}, app.Conflict),
     ):
         with pytest.raises(error), db.transaction():
-            app.link_mail(db, {"estimate": estimate, **wrong})
+            app.link_mail(db, {"estimate": estimate, "action": "link", **wrong})
 
     # 복사한 견적서에는 견적요청의 메일만 이어지고 더 이은 메일은 따라가지 않는다.
     copy = app.copy_estimate(db, estimate)
@@ -63,12 +63,12 @@ def test_linked_mails(db, quote, estimate):
 def test_links_need_a_draft(db, estimate):
     db.execute("UPDATE estimate SET canceled=true")
     with pytest.raises(app.Conflict, match="취소"), db.transaction():
-        app.link_mail(db, {"estimate": estimate, "mail": 3})
+        app.link_mail(db, {"estimate": estimate, "action": "link", "mail": 3})
     db.execute("""UPDATE estimate SET canceled=false,drafting=false""")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,completed) SELECT id,1,sheet,now() FROM estimate")
-    for change in ({"mail": 3}, {"mail": 1, "remove": True}):
+    for change in ({"mail": 3}, {"mail": 1, "action": "remove"}, {"mail": 1, "action": "update", "note": "변경"}):
         with pytest.raises(app.Conflict, match="완료"), db.transaction():
-            app.link_mail(db, {"estimate": estimate, **change})
+            app.link_mail(db, {"estimate": estimate, "action": "link", **change})
     assert links(db, estimate) == [(1, ""), (2, "")]
 
 
@@ -80,9 +80,9 @@ def test_link_and_delete_together(db, estimate, web):
         with connect() as blocked:
             blocked.execute("SET lock_timeout='200ms'")
             with pytest.raises(psycopg.errors.LockNotAvailable):
-                app.link_mail(blocked, {"estimate": estimate, "mail": 3})
-    assert post(web + "/estimate-mails", {"estimate": estimate, "mail": 3}) == 409
-    payload = {"estimate": estimate, "mail": 2, "note": "같은 메모"}
+                app.link_mail(blocked, {"estimate": estimate, "action": "link", "mail": 3})
+    assert post(web + "/estimate-mails", {"estimate": estimate, "action": "link", "mail": 3}) == 409
+    payload = {"estimate": estimate, "mail": 2, "action": "update", "note": "같은 메모"}
     assert simultaneous(web + "/estimate-mails", payload, payload) == [204, 204]
     assert links(db, estimate) == [(1, ""), (2, "같은 메모")]
 
@@ -124,3 +124,16 @@ def test_product_row(db, quote, estimate, web):
         with pytest.raises(HTTPError) as error:
             row(*wrong)
         assert error.value.code == 404
+
+
+@pytest.mark.parametrize("mid", [1, 2])
+def test_delayed_note_cannot_relink(db, estimate, web, mid):
+    url = web + "/estimate-mails"
+    link = dict(estimate=estimate, mail=mid)
+    delayed = dict(link, action="update", note="늦은 메모")
+    assert post(url, dict(link, action="remove")) == 204
+    assert post(url, delayed) == 409
+    assert mid not in dict(links(db, estimate))
+    assert post(url, dict(link, action="link", note="재연결")) == 204
+    assert post(url, dict(link, action="link", note="중복")) == 409
+    assert dict(links(db, estimate))[mid] == "재연결"

@@ -120,8 +120,18 @@ function setCell(row,key,value){
    여러 줄이 함께 쓰는 구분 칸은 다른 제품까지 바뀌므로 그대로 두고, 조합이 함께 쓰는 ARRAY와 KIT SIZE는 보지 않는다. */
 function reviseTypes(rows,old){
   // 2와 2.0, 100*80과 100 x 80처럼 적은 모양만 다르면 같은 값이다.
-  const number=text=>/^\d+(\.\d+)?$/.test(text)?String(Number(text)):text
-  const plain=(key,text)=>['array','pcs_size','kit_size'].includes(key)?crossed(text).replace(/\s+/g,'').split('*').map(number).join('*'):number(text)
+  // 긴 소수도 반올림하지 않고 비교한다. 숫자가 아닌 칸은 원문 그대로 비교한다.
+  const number=text=>{
+    if(!/^\d+(\.\d+)?$/.test(text))return text
+    const [whole,fraction='']=text.split('.')
+    const decimals=fraction.replace(/0+$/,'')
+    return whole.replace(/^0+(?=\d)/,'')+(decimals?'.'+decimals:'')
+  }
+  const plain=(key,text)=>{
+    if(!['array','pcs_size','kit_size'].includes(key))return number(text)
+    const size=text.match(/^\s*(\d+(?:\.\d+)?)\s*[*×xX]\s*(\d+(?:\.\d+)?)\s*$/)
+    return size?number(size[1])+'*'+number(size[2]):text
+  }
   for(const key of ['model',...specKeys]){
     const before=textsOf(old,key),now=textsOf(rows,key)
     before.forEach((text,r)=>{

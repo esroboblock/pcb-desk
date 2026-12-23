@@ -66,10 +66,10 @@ def test_fill_from_products_and_mail(db, blank, web):
 
     # 처음에는 이어진 메일이 없다.
     assert links(db, blank) == []
-    link = {"estimate": blank, "mail": 1, "note": "전화 문의 뒤 받은 메일"}
+    link = {"action": "link", "estimate": blank, "mail": 1, "note": "전화 문의 뒤 받은 메일"}
     assert post(web + "/estimate-mails", link) == 204
     assert links(db, blank) == [(1, "전화 문의 뒤 받은 메일")]
-    assert post(web + "/estimate-mails", dict(link, remove=True)) == 204
+    assert post(web + "/estimate-mails", dict(link, action="remove")) == 204
     assert links(db, blank) == []
 
 

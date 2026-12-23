@@ -501,23 +501,32 @@ def copy_estimate(db, eid):
 
 def link_mail(db, data):
     """견적서에 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
-    eid, mid, note, remove = data["estimate"], data["mail"], data.get("note", ""), data.get("remove", False)
-    if type(mid) is not int or type(remove) is not bool or not isinstance(note, str):
+    eid, mid, action = data["estimate"], data["mail"], data["action"]
+    note = data.get("note", "")
+    if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
         raise ValueError
     if len(note.strip()) > sheet.MAX_TEXT:
         raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
     estimate = lock_editable(db, eid)
     if not estimate["sheet"]:
         raise ValueError
-    if remove:
+    if action == "remove":
         db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s", (eid, mid))
+        return
+    if action == "update":
+        if "note" not in data:
+            raise ValueError
+        if not db.execute("UPDATE estimate_mail SET note=%s WHERE estimate_id=%s AND mid=%s",
+                          (note.strip(), eid, mid)).rowcount:
+            raise Conflict("다른 화면에서 뺀 메일입니다. 메모를 따로 복사해 주세요.")
         return
     # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
     if not db.execute("""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
                          FOR SHARE OF mail, mailbox_entry""", (mid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
-    db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
-                  ON CONFLICT(estimate_id,mid) DO UPDATE SET note=excluded.note""", (eid, mid, note.strip()))
+    if not db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
+                         ON CONFLICT(estimate_id,mid) DO NOTHING""", (eid, mid, note.strip())).rowcount:
+        raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
 
 
 def product_row(db, eid, pid):
