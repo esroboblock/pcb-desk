@@ -61,4 +61,21 @@ def test_cli(db, monkeypatch, args, port, path):
     ((host, bound_port, application), options), = calls
     assert (host, bound_port) == ("127.0.0.1", port)
     assert not options.get("use_debugger") and not options.get("use_reloader")
+    assert options["request_handler"].timeout == 15
     assert application.test_client().get(path + "products").status_code == 200
+
+
+@pytest.mark.parametrize("base", ["", "/next"])
+def test_incomplete_routes(db, base):
+    client = app.create_app(base_path=base + "/").test_client()
+    for path in ("/records/", "/records/products", "/records/products/", "/records/products/1/"):
+        assert client.get(base + path).status_code == 400
+        assert client.delete(base + path).status_code == 400
+    assert client.delete(base + "/products").status_code == 400
+    assert client.delete(base + "/records/unknown/1").status_code == 404
+    assert client.get(base + "/records/unknown/1").status_code == 404
+    assert client.post(base + "/records/products/1").status_code == 404
+    assert client.get(base + "/messages/staff/1").status_code == 404
+    assert client.get(base + "/messages/staff/1/").json == {"message": "이름과 주소, 제목, 첨부파일을 확인하세요."}
+    if base:
+        assert client.delete("/records/products/").status_code == 404

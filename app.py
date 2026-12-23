@@ -15,7 +15,7 @@ from flask import Blueprint, Flask, Response, abort, current_app, request, url_f
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from werkzeug.routing import IntegerConverter
-from werkzeug.serving import run_simple
+from werkzeug.serving import WSGIRequestHandler, run_simple
 
 import preview
 import sheet
@@ -1107,7 +1107,7 @@ def disable_cache(response):
     return response
 
 
-@web.route("/records/<kind>/<raw_id>", methods=["GET", "DELETE"])
+@web.route("/records/<kind>/<string(minlength=0):raw_id>", methods=["GET", "DELETE"])
 def record_action(kind, raw_id):
     if kind not in RECORDS:
         abort(404)
@@ -1166,7 +1166,7 @@ def mailbox(view):
     return handle
 
 
-@web.get("/messages/<box>/<mid>/<fid>")
+@web.get("/messages/<box>/<mid>/<string(minlength=0):fid>")
 @web.get("/messages/<box>/<mid>/<fid>/view", defaults={"inline": True})
 @mailbox
 def mail_file(db, box, service, mid, fid, inline=False):
@@ -1481,11 +1481,21 @@ def create_app(base_path="/"):
     @app.errorhandler(501)
     def http_error(error):
         code = 404 if error.code == 405 else error.code
+        # 삭제 주소의 구간 수가 틀리면 400, 모르는 종류나 접두사 밖의 주소는 404다.
+        if code == 404 and request.path.startswith(prefix + "/"):
+            path = request.path[len(prefix):]
+            deletion = request.method == "DELETE" or (request.method == "GET" and path.startswith("/records/"))
+            if deletion and path.count("/") != 3:
+                code = 400
         title = f"{code} {HTTPStatus(code).phrase}"
         return Response(f"<!doctype html><title>{title}</title><h1>{title}</h1>",
                         status=code, content_type="text/html;charset=utf-8")
 
     return app
+
+
+class StandaloneRequestHandler(WSGIRequestHandler):
+    timeout = 15
 
 
 def main(argv=None):
@@ -1498,7 +1508,7 @@ def main(argv=None):
         app = create_app(args.base_path)
     except StartupError as error:
         raise SystemExit(str(error)) from None
-    run_simple(args.host, args.port, app, threaded=True)
+    run_simple(args.host, args.port, app, threaded=True, request_handler=StandaloneRequestHandler)
 
 
 if __name__ == "__main__":
