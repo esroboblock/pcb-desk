@@ -24,6 +24,49 @@ function openFinder(title,label,draw,rest){
 const mailFrom=m=>[m.sent?'받는 사람 '+m.recipients.join(', '):m.sender,m.company,m.time].filter(Boolean).join(' · ')
 const mailFacts=m=>`<b>${safe(m.title)}</b><small>${m.sent?'보낸 메일　':''}${safe(mailFrom(m))}${m.attached?'　📎 첨부':''}</small>`
 
+// 누르면 그 자리에서 메일의 본문과 첨부를 펼친다. 한 번 읽은 원문은 바뀌지 않으므로 다시 요청하지 않는다.
+const letters=new Map()
+const letterEntry=(m,tag='')=>`<details data-letter="${m.id}"><summary>${tag?`<em>${tag}</em>`:''}<span>${mailFacts(m)}</span></summary><div class="letter"></div></details>`
+async function openLetter(details,tab=''){
+  const mid=Number(details.dataset.letter),host=details.querySelector('.letter'),m=messages.find(m=>m.id===mid)
+  if(host.dataset.shown)return
+  host.dataset.shown='1'
+  try{
+    if(!letters.has(mid)){
+      host.textContent='불러오는 중입니다.'
+      letters.set(mid,await mailRequest('./messages/staff/'+mid,{}))
+    }
+    host.innerHTML=`${letterHtml({...letters.get(mid),company:m.company,type:m.type},'./messages/staff')}
+      <a href="#${m.sent?'sent':'mail'}/${mid}" ${tab}>메일에서 보기 ↗</a>`
+  }catch(error){
+    delete host.dataset.shown
+    host.innerHTML=`<p role="alert">${error.status?safe(error.message):'메일을 불러오지 못했습니다. 서버 연결을 확인해 주세요.'}</p><button type="button" class="quiet">다시 시도</button>`
+    host.querySelector('button').onclick=()=>openLetter(details,tab)
+  }
+}
+// 견적요청 상세가 다시 그려져도 펼친 메일과 읽던 위치를 그대로 둔다. 다른 견적요청에서는 접힌 채로 시작한다.
+let reading={tops:new Map()}
+function keepLetters(host,qid){
+  if(reading.qid!==qid)reading={qid,tops:new Map()}
+  const {tops}=reading,all=[...host.querySelectorAll('details')]
+  for(const details of all){
+    const mid=Number(details.dataset.letter),letter=details.querySelector('.letter')
+    details.ontoggle=()=>{
+      if(!details.isConnected)return
+      if(!details.open)return tops.delete(mid)
+      if(!tops.has(mid))tops.set(mid,0)
+      openLetter(details)
+    }
+    letter.onscroll=()=>{if(tops.has(mid)&&letter.isConnected)tops.set(mid,letter.scrollTop)}
+    if(tops.has(mid)){
+      details.open=true
+      openLetter(details)
+    }
+  }
+  // 모두 펼친 뒤에 위치를 맞춰야 화면이 짧아지며 밀리지 않는다.
+  for(const details of all)if(details.open)details.querySelector('.letter').scrollTop=tops.get(Number(details.dataset.letter))
+}
+
 const relatedPanel=editable=>`<div id="related">
     <div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
       <div class="letters"></div><small role="status"></small></div>
@@ -128,11 +171,11 @@ function bindMails(e,editable){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
     const tag=mid===first?'최초':m.extra===e.quote_id?'보완':''
-    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}"><details><summary>${tag?`<em>${tag}</em>`:''}<span>${mailFacts(m)}</span></summary><div class="letter"></div></details>
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m,tag)}
       ${mid===first?'':editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
-    entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(entry.querySelector('.letter'),mid)}
+    entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(event.target,'target="_blank"')}
     if(input){
       input.value=note
       input.onchange=()=>save({mail:mid,note:input.value},'메모를 저장했습니다.')
@@ -181,15 +224,5 @@ function bindMails(e,editable){
       }
       button.disabled=false
     }
-  }
-}
-async function openLetter(host,mid){
-  if(host.dataset.shown)return
-  host.dataset.shown='1'
-  host.textContent='불러오는 중입니다.'
-  try{host.innerHTML=letterHtml(await mailRequest('./messages/staff/'+mid,{}),'./messages/staff')}
-  catch(error){
-    host.textContent=error.message
-    delete host.dataset.shown
   }
 }

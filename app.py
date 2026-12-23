@@ -905,6 +905,8 @@ class App(BaseHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise TypeError
                 if self.path == "/supplement":
+                    if data["remove"] is False:
+                        lock_open_quote(db, data["quote"])
                     supplement(db, data["id"], data["quote"], data["remove"])
                 elif self.path == "/products":
                     created = create_product(db, data, data["customer_id"])

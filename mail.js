@@ -79,7 +79,7 @@ function compose(panel,url,identity,parent){
   }
 }
 // 메일 원문. reply는 답장 대상 원문의 링크다.
-const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe(m.sender)}　${safe(m.sender_address)}<br>
+const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
       받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
       <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
       ${reply}

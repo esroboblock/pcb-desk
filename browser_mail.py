@@ -58,6 +58,16 @@ def check(page, body, content):
     assert download.value.path().read_bytes() == content
 
 
+def open_letter(page, tag, body):
+    """견적요청 상세에서 메일을 펼쳐 본 뒤 메일 화면으로 간다."""
+    url = page.url
+    letter = page.locator(".linked details").filter(has_text=tag)
+    letter.locator("summary").click()
+    expect(letter.locator("article")).to_have_text(body)
+    assert page.url == url
+    letter.get_by_text("메일에서 보기").click()
+
+
 def check_retries(guest):
     # 일반 HTTP 환경에서 제공되지 않는 API 없이 작성한다.
     guest.evaluate("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
@@ -140,15 +150,15 @@ def run(browser, path, port):
         staff.locator("#existing").select_option(label=f"{number} · 한빛전자 · {title}")
         staff.locator("#attach").click()
         quote.click()
-        staff.locator(".linked a").filter(has_text="보완 메일").wait_for()
+        staff.locator(".linked summary").filter(has_text="보완 메일").wait_for()
         request_url = staff.url
     with server(path, port):
         staff.reload()
-        staff.locator(".linked a").filter(has_text="최초 메일").click()
+        open_letter(staff, "최초 메일", original)
         check(staff, original, b"v1\0")
         quote.click()
         assert staff.url == request_url
-        staff.locator(".linked a").filter(has_text="보완 메일").click()
+        open_letter(staff, "보완 메일", revised)
         check(staff, revised, b"v2\xff")
         expect(staff.locator("a[download]")).to_have_count(2)
         staff.get_by_text("보완 연결 해제").click()
@@ -156,8 +166,8 @@ def run(browser, path, port):
         check(staff, revised, b"v2\xff")
         check(guest, revised, b"v2\xff")
         staff.goto(request_url)
-        expect(staff.locator(".linked a").filter(has_text="최초 메일")).to_have_count(1)
-        expect(staff.locator(".linked a").filter(has_text="보완 메일")).to_have_count(0)
+        expect(staff.locator(".linked summary").filter(has_text="최초 메일")).to_have_count(1)
+        expect(staff.locator(".linked summary").filter(has_text="보완 메일")).to_have_count(0)
         check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")

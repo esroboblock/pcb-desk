@@ -106,3 +106,16 @@ def test_product_row(db, quote, estimate, web):
         with pytest.raises(HTTPError) as error:
             row(*wrong)
         assert error.value.code == 404
+
+
+def test_canceled_request_takes_no_supplement(db, quote, web):
+    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('담당자','도면 재추가')")
+    url, link = web + "/supplement", {"id": 2, "quote": quote, "remove": False}
+    assert post(url, link) == 204
+    assert post(web + "/quote-status", {"quote": quote, "canceled": True}) == 204
+    assert post(url, dict(link, id=3)) == 409
+    # 이미 이은 메일은 그대로 두고, 잘못 이은 것은 취소한 뒤에도 풀 수 있다.
+    assert db.execute("SELECT mid FROM quote_extra").fetchall() == [(2,)]
+    assert post(url, dict(link, remove=True)) == 204
+    assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
+    assert post(url, dict(link, id=3)) == 204
