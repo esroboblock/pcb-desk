@@ -1,16 +1,19 @@
 import argparse
 import json
+import os
 import re
 from datetime import date, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 import sheet
+from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming, supplement
 from database import check_database, connect
 from sheet import Invalid
 
@@ -203,7 +206,8 @@ def next_number(db, counter, prefix):
 
 
 def create_quote(db, mid, customer_id):
-    if type(mid) is not int or not db.execute("SELECT 1 FROM mail WHERE id=%s FOR UPDATE", (mid,)).fetchone():
+    lock_incoming(db, mid)
+    if db.execute("SELECT 1 FROM quote_extra WHERE mid=%s", (mid,)).fetchone():
         raise ValueError
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
@@ -519,7 +523,10 @@ def register_order(db, data):
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
 RECORDS = {
     "mail": ("mail", None, [
-        ("quotes", "SELECT id FROM quote WHERE mid=%s")]),
+        ("quotes", "SELECT id FROM quote WHERE mid=%s"),
+        ("quotes", "SELECT quote_id FROM quote_extra WHERE mid=%s"),
+        ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
+                    WHERE m.id=%s AND m.source='legacy'""")]),
     "customers": ("customer", None, [
         ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
         ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
@@ -548,6 +555,10 @@ def deletion_info(db, kind, rid, *, lock=False):
     clause = " FOR UPDATE" if lock else ""
     if not db.execute(f"SELECT 1 FROM {table} WHERE id=%s{clause}", (rid,)).fetchone():
         return None
+    if kind == "mail" and not db.execute(
+        "SELECT 1 FROM mailbox_entry WHERE mailbox='staff' AND NOT sent AND mid=%s", (rid,)
+    ).fetchone():
+        return None
     links = [{"kind": target, "id": row[0]} for target, sql in checks
              for row in db.execute(sql, (rid,))]
     count = 0
@@ -568,6 +579,11 @@ def delete_record(db, kind, rid, count):
         if info["links"] or info["count"] != count:
             return 409, info
         table, child, _ = RECORDS[kind]
+        if kind == "mail" and db.execute(
+            "SELECT 1 FROM mail WHERE id=%s AND source!='legacy'", (rid,)
+        ).fetchone():
+            db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff' AND mid=%s", (rid,))
+            return 200, {}
         if child:
             child_table, key = child
             db.execute(f"DELETE FROM {child_table} WHERE {key}=%s", (rid,))
@@ -639,8 +655,64 @@ class App(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def mail_action(self):
+        parts = self.path.split("/")[2:]
+        box = unquote(parts[0])
+        if box != "staff" and not self.server.mail_demo:
+            return self.send_error(404)
+        try:
+            if box != "staff":
+                box = address(box)
+                if box == STAFF:
+                    raise ValueError
+            with connect() as db:
+                service: Mailbox = PostgresMailbox(db, box)
+                if self.command == "GET" and len(parts) == 3:
+                    file = service.attachment(int(parts[1]), int(parts[2]))
+                    body = file["content"]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(file["filename"]))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                else:
+                    if self.command == "GET" and len(parts) == 1:
+                        result = service.messages()
+                    elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
+                        result = service.detail(int(parts[1]))
+                    elif self.command == "POST" and len(parts) == 1:
+                        size = int(self.headers["Content-Length"])
+                        if size < 0 or size > 15 * 1024 * 1024:
+                            raise OverflowError
+                        draft = json.loads(self.rfile.read(size))
+                        if "reply_to" in draft:
+                            result = service.reply(draft["reply_to"], draft)
+                        else:
+                            result = service.send(draft)
+                    else:
+                        return self.send_error(404)
+                    body = json.dumps(result, default=json_date).encode()
+                    db.commit()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+        except RetryConflict:
+            return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
+        except OverflowError:
+            return self.fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
+        except (KeyError, TypeError, ValueError, AttributeError, psycopg.DataError):
+            return self.fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
+        except LookupError:
+            return self.send_error(404)
+        except psycopg.Error:
+            return self.fail(500, "메일을 저장하거나 불러오지 못했습니다.")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path.startswith("/messages/"):
+            return self.mail_action()
+        if self.path not in ("/supplement", "/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/estimate-sheet", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -648,7 +720,9 @@ class App(BaseHTTPRequestHandler):
             with connect() as db:
                 if not isinstance(data, dict):
                     raise TypeError
-                if self.path == "/products":
+                if self.path == "/supplement":
+                    supplement(db, data["id"], data["quote"], data["remove"])
+                elif self.path == "/products":
                     created = create_product(db, data, data["customer_id"])
                 elif self.path == "/product-specs":
                     update_specs(db, data)
@@ -692,6 +766,8 @@ class App(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path.startswith("/messages/"):
+            return self.mail_action()
         if self.path.startswith("/records/"):
             return self.record_action(False)
         if self.path == "/products":
@@ -718,22 +794,23 @@ class App(BaseHTTPRequestHandler):
             mime = "application/json"
         elif self.path == "/data":
             with connect() as db:
-                db.row_factory = dict_row
-                rows = db.execute("""
-                    SELECT m.*,s.name AS company,q.id AS qid,q.customer_id,c.name AS customer,q.created,
-                           q.number,CASE WHEN q.canceled THEN '취소'
-                               WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id) THEN '완료'
-                               WHEN q.id IS NOT NULL THEN '접수' END AS status
-                    FROM mail m JOIN customer s ON s.id=m.sender_company_id
-                    LEFT JOIN quote q ON q.mid=m.id
-                    LEFT JOIN customer c ON c.id=q.customer_id ORDER BY m.id DESC
-                """).fetchall()
-            body = json.dumps(rows, default=json_date).encode()
+                rows = PostgresMailbox(db, "staff").messages()
+            body = json.dumps([r for r in rows if not r["sent"]], default=json_date).encode()
             mime = "application/json"
-        elif self.path in ("/", "/sheet.js"):
-            name = self.path[1:] or "index.html"
-            body = (root / name).read_bytes()
-            mime = "text/javascript" if name.endswith(".js") else "text/html"
+        elif self.path == "/mail.css":
+            body = (root / "mail.css").read_bytes()
+            mime = "text/css"
+        elif self.path in ("/mail.js", "/sheet.js"):
+            body = (root / self.path[1:]).read_bytes()
+            mime = "text/javascript"
+        elif self.path == "/guest" and self.server.mail_demo:
+            body = (root / "guest.html").read_bytes()
+            mime = "text/html"
+        elif self.path == "/":
+            body = (root / "index.html").read_bytes()
+            if self.server.mail_demo:
+                body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
+            mime = "text/html"
         else:
             return self.send_error(404)
         self.send_response(200)
@@ -750,6 +827,7 @@ def create_server(port=8765, host="127.0.0.1", base_path="/"):
     prefix = base_path.rstrip("/")
     check_database(allow_demo=not prefix)
     server = ThreadingHTTPServer((host, port), App)
+    server.mail_demo = os.environ.get("MAIL_DEMO") == "1"
     server.prefix = prefix
     return server
 

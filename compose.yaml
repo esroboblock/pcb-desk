@@ -3,6 +3,7 @@ x-app: &app
   environment:
     DATABASE_URL: postgresql://pcb_demo@/pcb_demo?host=/var/run/postgresql
     PGTZ: Asia/Seoul
+    MAIL_DEMO: ${MAIL_DEMO:-0}
   volumes:
     - socket:/var/run/postgresql:ro
 
