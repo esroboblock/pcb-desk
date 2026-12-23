@@ -1,4 +1,5 @@
 import app
+from test_order import model, order_from
 
 
 def test_deletion(db, quote, kit_estimate):
@@ -10,29 +11,25 @@ def test_deletion(db, quote, kit_estimate):
     eid = kit_estimate
     assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}, {"kind": "estimates", "id": eid}]
     assert remove("customers", 1, expected=409)
-    with db.transaction():
-        db.execute("UPDATE estimate_item SET price=15")
-        lines = db.execute("SELECT id,quantity,kit_id FROM estimate_item").fetchall()
-        kid = lines[0][2]
-        oid = app.register_order(
-            db,
-            {
-                "estimate": eid,
-                "due_date": "2027-04-01",
-                "prices": {str(i): 15 for i, _, _ in lines},
-                "quantities": {str(i): n for i, n, _ in lines},
-            },
-        )
+    kid = db.execute("SELECT kit_id FROM estimate_item").fetchone()[0]
+    oid = order_from(db, eid, model("제어", product=1), model("전원", product=3))
+    db.execute("""INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
+                  VALUES (%s,%s,'K','키트','1×1',1,0)""", (oid, kid))
     assert remove("quotes", quote, 2, 409) == [{"kind": "estimates", "id": eid}]
     assert remove("estimates", eid, 2, 409) == [{"kind": "orders", "id": oid}]
     assert len(remove("kits", kid, 1, 409)) == 2
     assert {"kind": "estimates", "id": eid} in remove("products", 1, expected=409)
+    assert {"kind": "orders", "id": oid} in remove("products", 3, expected=409)
+    # 투입한 모델이 있으면 대기로 되돌린 뒤에만 지운다.
+    db.execute("UPDATE order_model SET status='투입' WHERE product_id=1")
+    remove("orders", oid, 2, 409)
+    db.execute("UPDATE order_model SET status='대기'")
     remove("orders", oid, 1, 409)
     remove("orders", oid, 2)
     remove("orders", oid, expected=404)
     remove("estimates", eid, 2)
     remove("quotes", quote, 2)
-    for table in ("quote_item", "estimate_item", "sales_order_item"):
+    for table in ("quote_item", "estimate_item", "sales_order_item", "order_model"):
         assert not db.execute(f"SELECT * FROM {table}").fetchall()
     new_id = app.create_quote(db, 1, 1)
     assert new_id > quote

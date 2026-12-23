@@ -94,6 +94,24 @@ def test_link_and_delete_together(db, estimate, web):
     assert links(db, estimate) == [(1, ""), (2, "같은 메모")]
 
 
+def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
+    # 예전 요청이거나 나중에 제품 크기를 지웠다면 잘못된 단품 견적서를 만들지 않는다.
+    db.execute("UPDATE quote_item SET array_none=true,kit_width=60,kit_height=45 WHERE product_id=1")
+    with pytest.raises(app.Invalid, match="PCS 크기"):
+        app.create_estimate(db, {"quote": quote})
+    with pytest.raises(HTTPError) as error:
+        urlopen(f"{web}/estimate-rows/{estimate}/1", timeout=5)
+    assert error.value.code == 400 and "PCS 크기" in json.load(error.value)["message"]
+    assert db.execute("SELECT count(*) FROM estimate").fetchone() == (1,)
+    # 조합의 공유 KIT는 개별 제품의 PCS가 없어도 허용한다.
+    app.save_combo(db, {"quote": quote, "action": "create", "items": [1, 2]})
+    app.save_combo(db, {"quote": quote, "action": "size", "combo": 1, "kit_width": 90, "kit_height": 70})
+    app.update_item(db, {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True})
+    eid = app.create_estimate(db, {"quote": quote})
+    rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
+    assert rows[0]["cells"]["kit_size"] == "90*70" and "kit_size" in rows[1]["merged"]
+
+
 def test_product_row(db, quote, estimate, web):
     db.execute("""UPDATE product SET material='FR-4',layers=4,thickness=2,cu_inner='1',psr_top='파랑',psr_bottom='x',
                   finish='HASL',width=80,height=100,note='주의',drill_holes=9 WHERE id=3""")

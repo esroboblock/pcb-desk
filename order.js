@@ -1,0 +1,308 @@
+// 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
+const productKeys=['name','note','material','layers','thickness','cu_inner','cu_outer','psr_top','psr_bottom','silk_top','silk_bottom','finish','width','height',
+  'drill_holes','min_drill','min_line','min_gap','vcut','via','silk_method']
+const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
+const modelStates=['대기','투입','취소']
+const orderNo=o=>o.number||'번호 없음'
+const modelCounts=models=>modelStates.flatMap(status=>{
+  const n=models.filter(m=>m.status===status).length
+  return n?[`<em class="${{투입:'done',취소:'canceled'}[status]||''}">${status} ${n}</em>`]:[]
+}).join(' ')
+const orderLine=(o,models=o.models,about=' · '+safe(o.customer))=>`<div><a href="#orders/${o.id}">${orderNo(o)}${about} ↗</a> ${modelCounts(models)}</div>`
+const findModel=id=>orders.flatMap(o=>o.models).find(m=>m.id===Number(id))
+const quantityText=n=>n===null?'미정':n.toLocaleString('ko-KR')
+// 제품 창의 입력을 저장할 때와 같은 모양으로 바꾼다.
+function toSpec(data){
+  const spec=Object.fromEntries([...productKeys,...setKeys].map(key=>[key,typeof data[key]==='string'?data[key].trim()||null:data[key]??null]))
+  for(const key of ['cu_inner','cu_outer'])spec[key]=spec[key]?.replace(/\s*oz$/i,'')||null
+  spec.array_none=!!spec.array_none
+  return spec
+}
+const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${productFacts(spec)||'미입력'}</button>`
+const specRow=(cells,detail)=>`<tr class="specRow"><td colspan="${cells}"><div class="specs">${detail}</div></td></tr>`
+// 모델을 불러온 견적서와 이 모델로 만든 견적서다. 만든 견적서(made)는 견적서의 줄이 기억하는 모델 번호로 찾는다.
+const estimatesOf=(m,except)=>[...new Set([estimates.find(e=>e.id===m.estimate_id),...m.made||[]])]
+  .filter(e=>e&&e.status!=='취소'&&e.id!==except)
+function confirmQuoted(models,current){
+  const quoted=models.flatMap(m=>{
+    const numbers=estimatesOf(m,current).map(estimateNo)
+    return numbers.length?[`${m.spec.name} · ${numbers.join(', ')}`]:[]
+  })
+  return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
+}
+const ordersOf=e=>orders.flatMap(o=>{
+  const models=o.models.filter(m=>estimatesOf(m).some(other=>other.id===e.id))
+  return models.length?[[o,models]]:[]
+})
+const sourceLink=m=>estimatesOf(m).map(e=>{
+  const revision=e.id===m.estimate_id?m.revision:null
+  return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimateNo(e))}${revisionName(revision)} ↗</a>`
+}).join('　')
+const modelTexts=({spec,order,...m})=>[spec.name,order.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
+  spec.finish,spec.width&&sizeText(spec),spec.note,order.memo]
+// 완료하거나 보낸 견적서만 발주로 불러온다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
+const orderable=e=>e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
+// 사양을 누르면 그 줄 아래를 펼치거나 접고, 펼쳤는지 돌려준다.
+function toggleSpec(button,detail){
+  const row=button.closest('tr'),open=button.getAttribute('aria-expanded')!=='true'
+  button.setAttribute('aria-expanded',open)
+  if(open)row.insertAdjacentHTML('afterend',specRow(row.cells.length,detail))
+  else row.nextElementSibling.remove()
+  return open
+}
+
+function renderOrders(id){
+  if(id==='new')return renderOrder()
+  const order=id&&orders.find(o=>o.id===Number(id))
+  if(order)return renderOrder(order)
+  if(id){location.hash='orders';return}
+  const chosen=new Set()
+  const models=orders.flatMap(o=>o.models),empty=orders.filter(o=>!o.models.length),titles=new Map(messages.map(m=>[m.id,m.title]))
+  app.innerHTML=`<div class="productTitle"><h1>수주 목록 <span>${models.length}</span></h1><div><button type="button" class="quiet" id="quoteModels" title="고른 모델의 사양과 수량으로 견적서를 만듭니다." disabled>견적서 작성</button>
+      <button type="button" id="newOrder">＋ 발주 모델 추가</button></div></div>
+    ${empty.length?`<p class="note">모델을 적지 않은 이전 발주가 ${empty.length}건 있습니다.　${empty.map(o=>
+      `<a href="#orders/${o.id}">${o.number||safe(titles.get(o.mails[0]?.mid)||'번호 없음')} · ${safe(o.customer)}</a>`).join('　')}</p>`:''}<div id="list"></div>`
+  newOrder.onclick=()=>{location.hash='orders/new'}
+  const host=app.querySelector('#list')
+  searchList(host,{page:'orders',name:'모델',hint:'모델명, 고객사, 발주 번호, 사양, 메모, 메일 제목',list:models,
+    texts:m=>[...modelTexts(m),m.order.customer,...m.order.mails.map(l=>titles.get(l.mid))],
+    states:modelStates,stateOf:m=>m.status,
+    none:'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
+    draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
+      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
+        <td>${m.type}</td><td>${specButton(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.created.slice(0,10)}</td><td>${modelControl(m)}</td></tr>`).join('')}</table></section>`})
+  const boxes=()=>[...host.querySelectorAll('.pick input[value]')]
+  function choose(){
+    const all=host.querySelector('th input')
+    if(all)all.checked=boxes().every(box=>box.checked)
+    quoteModels.disabled=!chosen.size
+    quoteModels.textContent=chosen.size?`견적서 작성 (${chosen.size})`:'견적서 작성'
+  }
+  host.onchange=event=>{
+    const box=event.target
+    if(!box.closest('.pick'))return
+    for(const one of box.closest('th')?boxes():[box]){
+      one.checked=box.checked
+      chosen[box.checked?'add':'delete'](Number(one.value))
+    }
+    choose()
+  }
+  quoteModels.onclick=async()=>{
+    if(!confirmQuoted([...chosen].map(findModel).filter(Boolean)))return
+    quoteModels.disabled=true
+    try{
+      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:[...chosen]})})
+      if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
+      await refresh()
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+    }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
+    finally{if(host.isConnected)choose()}
+  }
+  host.onclick=event=>{
+    const button=event.target.closest('.specToggle')
+    if(!button)return
+    const m=findModel(button.closest('tr').dataset.id)
+    toggleSpec(button,`${specTable(m.spec)}<h4>발주</h4><dl><div><dt>발주 번호</dt><dd><a href="#orders/${m.order.id}">${orderNo(m.order)}</a></dd></div>
+      <div><dt>납기</dt><dd>${m.due_date||'미정'}</dd></div><div><dt>견적서</dt><dd>${sourceLink(m)||'없음'}</dd></div>
+      ${m.cancel_reason?`<div><dt>취소 사유</dt><dd>${safe(m.cancel_reason)}</dd></div>`:''}</dl>`)
+  }
+}
+
+// o가 없으면 새 발주다. 올리거나 저장하기 전에는 적은 값을 이 화면에만 둔다.
+function renderOrder(o){
+  const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:rows.find(r=>r.id===Number(query.get('mail')))
+  const first=o?null:estimates.find(e=>e.id===Number(query.get('estimate')))
+  const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
+  let owner=o?o.customer_id:customers.find(c=>c.id===(first?.customer_id||Number(query.get('customer'))||from?.customer_id))?.id
+  let lines=(o?.models||[]).map(m=>({...m}))
+  let notices=[]
+  const mails=new Map(from?[[from.id,'']]:[])
+  // 모델을 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
+  const previousMemo=o&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
+  app.innerHTML=`<h1>${o?'발주 상세':'발주 모델 추가'}</h1><section class="detail">${backLink('orders')}
+    ${o?`<div><h2>${orderNo(o)}　${customerLink(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
+    ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
+    ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
+    <div id="products"><b>발주 모델　<span></span></b>
+      <form id="orderForm"><div class="itemTable"><table class="models"><thead><tr><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>납기</th>${o?'<th>상태</th>':''}<th>관리</th></tr></thead><tbody></tbody></table></div>
+        <div id="orderNotes"></div>
+        <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="quiet" id="findEstimate">견적서 불러오기</button><button type="button" class="newProduct">＋ 제품 등록</button></div>
+        <footer><small role="status"></small><button>${o?'저장':'수주 대기로 올리기'}</button></footer></form></div>
+    <div id="related">${mailPanel(true)}</div></section>`
+  const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
+  const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
+  const waiting=()=>lines.filter(line=>line.status==='대기')
+  const toModel=({id,product_id,type,spec,quantity,due_date,initial,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,estimate:estimate_id,revision})
+  const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],waiting().map(toModel)])
+  let saved=content()
+  const dirty=()=>content()!==saved
+  const cells=o?7:6
+  const detail=line=>specTable(line.spec)+(line.cancel_reason?`<h4>취소 사유</h4><p>${safe(line.cancel_reason)}</p>`:'')
+  function draw(){
+    app.querySelector('#products>b span').textContent=lines.length
+    body.innerHTML=lines.map((line,i)=>{
+      const fixed=line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=sourceLink(line)
+      return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${source?`<small>${source}</small>`:''}</td>
+        <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
+        <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>
+        <td>${fixed?line.due_date||'미정':`<input type="date" name="due_date" max="9999-12-31" aria-label="${name} 납기" value="${line.due_date||''}">`}</td>
+        ${o?`<td>${line.id?modelControl(line):'<small>저장 전</small>'}</td>`:''}
+        <td><button type="button" class="copy" data-act="copy">복사</button>${fixed?'':' <button type="button" class="remove" data-act="remove">삭제</button>'}</td></tr>${line.open?specRow(cells,detail(line)):''}`
+    }).join('')||`<tr><td colspan="${cells}">${owner?'[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.':'고객사를 고르면 모델을 추가할 수 있습니다.'}</td></tr>`
+    form.querySelector('#orderNotes').innerHTML=notices.length?`<div class="note">${notices.map(note=>`<div>${safe(note)}</div>`).join('')}</div>`:''
+    form.querySelectorAll('.tableActions button').forEach(button=>button.disabled=!owner)
+    update()
+  }
+  function update(){
+    submit.disabled=o?!dirty():!owner||!lines.length
+    status.textContent=o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
+  }
+  function push(...added){
+    lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,...line,initial:line.product_id?line.spec:undefined})))
+    draw()
+  }
+  // 견적서의 모델을 그대로 넣는다. 넣지 못하면 그 까닭을 돌려준다.
+  async function bring(e){
+    const result=await fetch('./estimate-models/'+e.id)
+    if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
+    const read=await result.json()
+    if(!form.isConnected||owner!==e.customer_id)return
+    notices.push(...read.notices.map(note=>`${estimateNo(e)}　${note}`))
+    push(...read.models)
+  }
+  function findEstimates(){
+    const list=estimates.filter(e=>e.customer_id===owner&&orderable(e))
+    const finding=openFinder('견적서 불러오기','견적서 번호, 건명, 모델명',words=>{
+      const hits=list.filter(e=>hasWords(words,[estimateNo(e),...modelsOf(e)]))
+      return hits.slice(0,foundLimit).map(e=>{
+        const used=ordersOf(e).map(([o])=>orderNo(o))
+        return `<div class="hit"><div><b>${safe(estimateNo(e))}　${safe(subject(e))}</b><small>${[e.status,e.created.slice(0,10),itemCount(e),
+          e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}</div>
+          <button type="button" data-estimate-id="${e.id}">불러오기</button></div>`
+      }).join('')+moreFound(hits.length)||`<small>${words.trim()?`${safe(having(words.trim()))}견적서가 없습니다.`:'이 고객사에 완료하거나 발신한 견적서가 없습니다.'}</small>`
+    },'<div role="status"></div><div class="productActions"><small>별도 비용을 뺀 모델을 모두 넣습니다. 필요 없는 줄은 지워 주세요.</small><button type="button">닫기</button></div>')
+    const found=finding.querySelector('.found')
+    found.onclick=async event=>{
+      const id=Number(event.target.dataset.estimateId)
+      if(!id||found.inert)return
+      found.inert=true
+      const message=await bring(list.find(e=>e.id===id)).catch(()=>'서버 연결을 확인해 주세요.')
+      found.inert=false
+      if(message)finding.querySelector('[role=status]').textContent=message
+      else if(finding.isConnected)finder.close()
+    }
+    finder.onclose=()=>(body.querySelector('[name=quantity]:invalid')||form.querySelector('#findEstimate')).focus({preventScroll:true})
+  }
+  // 제품 창과 제품 찾기가 모델을 넣을 곳이다.
+  const screen={place:'발주',order:o?.id,repeat:true,get customer_id(){return owner},used:()=>new Set(lines.map(line=>line.product_id)),
+    create:name=>openProductDialog({order:screen,name}),
+    keep(data,line){
+      const spec=toSpec(data)
+      if(!line)return push({type:data.type,spec})
+      Object.assign(line,{type:data.type,spec})
+      draw()
+    },
+    add(p,array){
+      push({product_id:p.id,type:'반복',spec:toSpec({...p,...array})})
+      finder.redraw()
+    }}
+  form.querySelector('.findItem').onclick=()=>findItem(screen)
+  form.querySelector('.newProduct').onclick=()=>screen.create('')
+  form.querySelector('#findEstimate').onclick=findEstimates
+  body.oninput=event=>{
+    const input=event.target,line=lines[input.closest('tr').dataset.line]
+    line[input.name]=input.value===''?null:input.name==='quantity'?Number(input.value):input.value
+    update()
+  }
+  body.onclick=event=>{
+    const button=event.target.closest('button'),row=button?.closest('[data-line]')
+    if(!row)return
+    const line=lines[row.dataset.line],{act}=button.dataset
+    if(button.matches('.specToggle'))line.open=toggleSpec(button,detail(line))
+    else if(act==='remove'&&confirm(`‘${line.spec.name}’ 모델을 뺄까요?`)){
+      lines=lines.filter(other=>other!==line)
+      draw()
+    }else if(act==='open'||act==='copy')openProductDialog({order:screen,item:line,copy:act==='copy'})
+  }
+  function pickOwner(id){
+    owner=id
+    drawOwner()
+    draw()
+    form.querySelector('.findItem').focus()
+  }
+  function drawOwner(){
+    const c=customers.find(c=>c.id===owner)
+    if(c){
+      host.innerHTML=`<div><b>고객사　${safe(c.name)}</b><button type="button" class="quiet">바꾸기</button></div>`
+      host.querySelector('button').onclick=()=>{
+        if(lines.length&&!confirm('고객사를 바꾸면 적은 모델을 모두 비웁니다. 바꿀까요?'))return
+        lines=[]
+        notices=[]
+        owner=undefined
+        drawOwner()
+        draw()
+        host.querySelector('input').focus()
+      }
+      return
+    }
+    host.innerHTML='<label>고객사 (필수)<input type="search" autocomplete="off" placeholder="고객사 이름을 적고 골라 주세요."></label><div class="found" hidden></div>'
+    const input=host.querySelector('input'),found=host.querySelector('.found')
+    const hits=()=>input.value.trim()?customers.filter(c=>hasWords(input.value,[c.name])):[]
+    input.oninput=()=>{
+      const list=hits()
+      found.hidden=!input.value.trim()
+      found.innerHTML=list.slice(0,foundLimit).map(c=>`<div class="hit"><div><b>${safe(c.name)}</b></div><button type="button" data-customer="${c.id}">선택</button></div>`).join('')+moreFound(list.length)
+        ||`<small>${safe(having(input.value.trim()))}고객사가 없습니다.</small>`
+    }
+    // 한글을 이어 치는 중의 Enter는 글자를 정하는 것이라 고르지 않는다.
+    input.onkeydown=event=>{
+      if(event.key!=='Enter'||event.isComposing)return
+      event.preventDefault()
+      const [first,...rest]=hits()
+      if(first&&!rest.length)pickOwner(first.id)
+    }
+    found.onclick=event=>{
+      const {customer}=event.target.dataset
+      if(customer)pickOwner(Number(customer))
+    }
+  }
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const models=waiting().map(toModel),nameless=lines.findIndex(line=>line.status==='대기'&&!line.spec.name)
+    if(nameless>=0){
+      status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
+      return
+    }
+    const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models}
+    form.inert=true
+    try{
+      const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
+      if(!result.ok){
+        status.textContent=await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.')
+        return
+      }
+      if(!o){
+        unsaved=()=>false
+        location.hash=new URL(result.headers.get('Location'),location.href).hash
+        return
+      }
+      await load()
+      app.querySelector('#orderForm [role=status]').textContent='저장했습니다.'
+    }catch{status.textContent='저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
+    finally{form.inert=false}
+  }
+  if(host)drawOwner()
+  draw()
+  const memoDirty=o?bindMemo('order',o.id,()=>orders.find(now=>now.id===o.id),previousMemo):()=>false
+  unsaved=()=>dirty()||memoDirty()
+  bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},true,'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
+    if(action==='remove')mails.delete(mail)
+    else mails.set(mail,note)
+  }})
+  // 메일에서 왔으면 발주 내용을 보면서 적을 수 있게 펼쳐 둔다.
+  if(from)app.querySelector('#linkedMails details').open=true
+  if(first)return bring(first).then(message=>{
+    if(message)status.textContent=message
+    saved=content()
+  },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
+}

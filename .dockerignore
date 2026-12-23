@@ -11,6 +11,7 @@
 !index.html
 !sheet.js
 !related.js
+!order.js
 !search.js
 **/__pycache__
 !virtual_mail.py

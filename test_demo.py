@@ -16,21 +16,58 @@ def test_seed_once_and_reset(demo_db):
 
     db = demo_db
     demo.populate(db)
-    count = db.execute("SELECT count(*) FROM mail").fetchone()
+    count = db.execute("SELECT count(*) FROM mail").fetchone()[0]
     assert db.execute("SELECT count(*) FROM mail WHERE body LIKE '%제품 크기%배열%요청 수량%'").fetchone() == (6,)
     assert db.execute("SELECT count(*) FROM mail WHERE title LIKE '[혼합 키트]%'").fetchone() == (1,)
-    assert db.execute("SELECT count(*) FROM quote").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM quote").fetchone() == (2,)
     assert db.execute("SELECT sum(quantity) FROM kit_product GROUP BY kit_id HAVING count(*)=2").fetchall() == [
         (3,)
     ]
-    db.execute("DELETE FROM mail WHERE id NOT IN (SELECT mid FROM quote)")
+    db.execute("DELETE FROM mail WHERE id=1")
     db.execute("UPDATE product SET layers=8")
     demo.populate(db)
-    assert db.execute("SELECT count(*) FROM mail").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
     demo.populate(db, reset=True)
-    assert db.execute("SELECT count(*) FROM mail").fetchone() == count
+    assert db.execute("SELECT count(*) FROM mail").fetchone() == (count,)
     assert db.execute("SELECT min(id) FROM mail").fetchone() == (1,)
+
+
+def test_order_examples_added_once(db):
+    import samples
+
+    def state():
+        return [db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+                for table in ("customer", "product", "mail", "quote", "estimate", "sales_order", "order_model", "order_mail")]
+
+    db.execute("INSERT INTO customer(name) VALUES ('다온시스템')")
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'DS-CM03','직접 등록한 제품')")
+    assert samples.insert_orders(db)
+    rows = db.execute("""
+        SELECT c.name,m.spec->>'name',m.type,m.quantity,m.status,m.estimate_id IS NOT NULL,
+               (SELECT count(*) FROM order_mail WHERE order_id=o.id),
+               (SELECT count(*) FROM estimate e, jsonb_array_elements(e.sheet->'rows') r WHERE (r->>'order_model')::int=m.id)
+        FROM order_model m JOIN sales_order o ON o.id=m.order_id JOIN customer c ON c.id=o.customer_id ORDER BY m.id""").fetchall()
+    assert rows == [
+        ("한빛전자", "HB-PD05 전원 분배 보드", "신규", 200, "대기", True, 1, 0), ("한빛전자", "HB-DP01 표시 보드", "반복", 500, "대기", True, 1, 0),
+        ("다온시스템", "DS-CM03 통신 모듈 보드", "반복", 1000, "대기", False, 1, 0), ("다온시스템", "DS-IO08 입출력 보드", "신규", 60, "대기", False, 1, 0),
+        ("세림테크", "SR-HM01 습도 센서 보드", "반복", 900, "대기", False, 1, 1), ("세림테크", "SR-HM02 습도 센서 연결 보드", "신규", 300, "대기", False, 1, 1),
+        ("모아로보틱스", "MR-DV06 구동 보드", "반복", 240, "대기", False, 2, 0), ("모아로보틱스", "MR-SW02 스위치 보드", "신규", 480, "대기", False, 2, 0)]
+    # 견적서는 단가가 있고, 발주로 늘린 수량은 견적서에 적은 수량과 다르다.
+    assert db.execute("""SELECT drafting,(SELECT count(sent) FROM estimate_revision WHERE estimate_id=e.id),
+                                jsonb_path_query_array(sheet,'$.rows[*].cells.pcs'),jsonb_path_query_array(sheet,'$.rows[*].cells.amount')
+                         FROM estimate e ORDER BY id""").fetchall() == [
+        (False, 1, ["200", "300"], ["840000", "285000"]), (True, 0, ["900", "300"], ["387000", "234000"])]
+    # 메일에 적은 값과 화면의 값이 같다.
+    for name, quantity, due, body in db.execute("""
+            SELECT m.spec->>'name',m.quantity,m.due_date::text,(SELECT string_agg(body,' ') FROM order_mail l JOIN mail ON id=l.mid WHERE order_id=m.order_id)
+            FROM order_model m""").fetchall():
+        assert name in body and f"수량 {quantity:,}개 · 납기 {due}" in body
+    # 이미 있던 고객사와 제품은 그대로고 두 번째에는 아무것도 바뀌지 않는다.
+    assert db.execute("SELECT code,name FROM product WHERE id=1").fetchone() == ("DS-CM03", "직접 등록한 제품")
+    before = state()
+    assert not samples.insert_orders(db)
+    assert state() == before
 
 
 def test_seed_retry(demo_db):

@@ -66,6 +66,30 @@ def test_edit_item(page, db, quote):
     dialog.get_by_text("취소", exact=True).click()
 
 
+def test_quote_single_kit_requires_pcs_in_dialog(page, db):
+    sent = []
+    page.on("request", lambda request: sent.append(request) if request.url.endswith("/quote-items") else None)
+    page.locator("#products .newProduct").click()
+    dialog = page.locator("#productDialog")
+    dialog.locator("[name=name]").fill("단품")
+    dialog.locator("[name=array_none]").check()
+    dialog.locator("[name=kit_width]").fill("60")
+    dialog.locator("[name=kit_height]").fill("45")
+    submit = dialog.locator("[type=submit]")
+    submit.click()
+    expect(dialog.locator("[role=status]")).to_contain_text("PCS 크기")
+    expect(dialog.locator("[name=kit_width]")).to_have_value("60")
+    expect(dialog.locator("[name=kit_height]")).to_have_value("45")
+    assert not sent
+    dialog.locator("[name=width]").fill("50")
+    dialog.locator("[name=height]").fill("40")
+    submit.click()
+    expect(dialog).to_be_hidden()
+    assert len(sent) == 1
+    assert db.execute("""SELECT width,height,kit_width,kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
+                         WHERE p.name='단품'""").fetchone() == (50, 40, 60, 45)
+
+
 def test_copy_combo(page):
     dialog = page.locator("#productDialog")
     width = dialog.locator("[name=kit_width]")
@@ -466,3 +490,364 @@ def test_mail_note_after_other_screen_reconnected(page, db, quote):
     expect(page.locator("[data-mail] .mailNote input")).to_have_value("B 새 메모")
     expect(page.locator(".mailNote").filter(has_text="미저장").locator("input")).to_have_value("A 작성 중")
     assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("B 새 메모",)]
+
+
+def open_order(page, db):
+    """메일 1을 이은 고객사 1의 발주를 연다. 모델은 하나다."""
+    with db.transaction():
+        app.create_order(db, {"customer": 1, "memo": "원본", "mails": [{"mail": 1, "note": ""}], "models": [
+            {"id": None, "product": 1, "type": "반복", "spec": {"name": "제어"}, "quantity": 10, "due_date": None, "changed": False}]})
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(f"{base}#orders/1")
+    expect(page.locator("#linkedMails")).to_be_visible()
+
+
+def hold_first(page, url):
+    """첫 요청만 붙잡아 두고 나머지는 그대로 보낸다."""
+    held = []
+
+    def handle(route):
+        held.append(route)
+        if len(held) > 1:
+            route.continue_()
+
+    page.route(url, handle)
+    return held
+
+
+def test_order_memo_keeps_its_base(page, db):
+    """모델을 저장해 다시 그려도 적던 메모와 편집을 시작한 값이 남고, 메모를 저장해도 적던 모델 값이 남는다."""
+    open_order(page, db)
+    memo, quantity = page.locator("#memoText"), page.locator("#orderForm [name=quantity]")
+    status = page.locator("#orderForm footer [role=status]")
+    memo.fill("A 작성 중")
+    db.execute("UPDATE sales_order SET memo='B 저장 완료'")
+    for value in ("20", "30"):
+        quantity.fill(value)
+        page.locator("#orderForm footer button").click()
+        expect(status).to_have_text("저장했습니다.")
+        expect(memo).to_have_value("A 작성 중")
+    alerts = []
+    page.on("dialog", lambda dialog: (alerts.append(dialog.message), dialog.accept()))
+    with page.expect_response("**/order-memo") as response:
+        page.locator("#memo button").click()
+    assert response.value.status == 409
+    expect(page.locator("#memo button")).to_be_enabled()
+    assert "다른 화면" in alerts[0]
+    assert db.execute("SELECT memo FROM sales_order").fetchone() == ("B 저장 완료",)
+    expect(memo).to_have_value("A 작성 중")
+    page.reload()
+    expect(memo).to_have_value("B 저장 완료")
+    quantity.fill("45")
+    for value in ("첫 저장", "다음 저장"):
+        memo.fill(value + "  ")
+        with page.expect_response("**/order-memo") as response:
+            page.locator("#memo button").click()
+        assert response.value.status == 204
+        expect(page.locator("#memo small")).to_contain_text("저장했습니다")
+        expect(page.locator("#memo button")).to_be_enabled()
+        expect(memo).to_have_value(value)
+        expect(quantity).to_have_value("45")
+    assert db.execute("SELECT memo,(SELECT quantity FROM order_model) FROM sales_order").fetchone() == ("다음 저장", 30)
+
+
+@pytest.mark.parametrize("kind", ["quote", "order"])
+def test_memo_typed_while_saving(page, db, kind):
+    """메모를 저장하는 동안 화면을 다시 그려도 그 사이 새로 적은 값이 남고 이어서 저장된다."""
+    if kind == "order":
+        open_order(page, db)
+    memo = page.locator("#memoText")
+    held = hold_first(page, f"**/{kind}-memo")
+    memo.fill("먼저 저장")
+    page.locator("#memo button").click()
+    expect(memo).not_to_be_editable()
+    page.evaluate("load()")
+    expect(memo).to_be_editable()
+    expect(memo).to_have_value("먼저 저장")
+    memo.fill("이어서 적은 값")
+    with page.expect_response(f"**/{kind}-memo") as response:
+        held[0].continue_()
+    assert response.value.status == 204
+    expect(page.locator("#memo small")).to_contain_text("저장했습니다")
+    expect(memo).to_have_value("이어서 적은 값")
+    assert page.evaluate("unsaved()")
+    with page.expect_response(f"**/{kind}-memo") as response:
+        page.locator("#memo button").click()
+    assert response.value.status == 204
+    table = {"quote": "quote", "order": "sales_order"}[kind]
+    assert db.execute(f"SELECT memo FROM {table}").fetchone() == ("이어서 적은 값",)
+
+
+def test_order_mail_note_retry(page, db):
+    """저장하지 못한 메일 메모는 모델을 저장해 화면을 다시 그려도 남고 [다시 저장]으로 저장한다."""
+    open_order(page, db)
+    messages = []
+    page.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    note, remove, retry = page.locator(".mailNote input"), page.locator(".mailNote .remove"), page.locator(".mailNote .retry")
+    page.route("**/order-mails", lambda route: route.fulfill(status=500), times=1)
+    note.fill("남길 메모")
+    note.press("Tab")
+    expect(retry).to_be_visible()
+    page.locator("#orderForm [name=quantity]").fill("20")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(note).to_have_value("남길 메모")
+    remove.click()
+    assert "다시 저장" in messages[-1]
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("",)]
+    retry.click()
+    expect(retry).to_be_hidden()
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("남길 메모",)]
+    # 응답을 잃었어도 서버에서 뺐으면 화면에서도 뺀다.
+    page.route("**/order-mails", lambda route: (route.fetch(), route.abort()), times=1)
+    remove.click()
+    assert "수주에서 메일을 뺄까요" in messages[-1]
+    expect(note).to_have_count(0)
+    assert db.execute("SELECT * FROM order_mail").fetchall() == []
+
+
+def test_order_mail_on_two_screens(page, db):
+    open_order(page, db)
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    messages = []
+    for tab in (page, other):
+        tab.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    note = other.locator(".mailNote input")
+    note.fill("작성 중")
+    page.locator(".mailNote .remove").click()
+    expect(page.locator(".mailNote")).to_have_count(0)
+    with other.expect_response("**/order-mails") as response:
+        note.press("Tab")
+    assert response.value.status == 409
+    expect(other.locator("#linkedMails [data-mail]")).to_have_count(0)
+    # 저장하지 못한 메모는 모델을 저장해 다시 그려도 남는다.
+    other.locator("#orderForm [name=quantity]").fill("20")
+    other.locator("#orderForm footer button").click()
+    expect(other.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(other.locator(".mailNote")).to_contain_text("미저장")
+    expect(note).to_have_value("작성 중")
+    expect(note).not_to_be_editable()
+    # 한 화면에서 다시 이은 뒤 다른 화면에서 또 이으면 먼저 적은 메모가 남는다.
+    for tab, text in ((page, "먼저"), (other, "나중")):
+        tab.locator("#linkedMails header button").click()
+        tab.locator("#finder [name=mail][value='1']").check()
+        tab.locator("#finder [name=note]").fill(text)
+        with tab.expect_response("**/order-mails") as response:
+            tab.locator("#finder").get_by_role("button", name="연결", exact=True).click()
+        assert response.value.status == {"먼저": 204, "나중": 409}[text]
+        expect(tab.locator("#linkedMails [data-mail] input")).to_have_value("먼저")
+    assert "이미 연결한 메일" in messages[-1]
+    # 이미 연결한 메일을 다시 이으려던 화면도 최신 버전을 받아 이어서 고칠 수 있고, 먼저 읽은 화면은 덮어쓰지 못한다.
+    linked = "#linkedMails [data-mail] input"
+    other.locator("#finder").get_by_role("button", name="닫기").click()
+    for tab, text, status in ((other, "고친 메모", 204), (page, "예전 화면", 409)):
+        tab.locator(linked).fill(text)
+        with tab.expect_response("**/order-mails") as response:
+            tab.locator(linked).press("Tab")
+        assert response.value.status == status
+    expect(page.locator(linked)).to_have_value("고친 메모")
+    expect(page.locator(".mailNote").filter(has_text="메모 변경").locator("input")).to_have_value("예전 화면")
+    assert db.execute("SELECT mid,note FROM order_mail").fetchall() == [(1, "고친 메모")]
+
+
+def test_order_note_keeps_its_version(page, db):
+    """저장하지 못한 메모를 둔 채 모델을 저장해 다시 그려도, 그 사이 다른 화면에서 고친 메모를 덮어쓰지 않는다."""
+    open_order(page, db)
+    page.on("dialog", lambda dialog: dialog.accept())
+    note = page.locator("[data-mail] .mailNote input")
+    page.route("**/order-mails", lambda route: route.fulfill(status=500), times=1)
+    note.fill("적던 메모")
+    note.press("Tab")
+    expect(page.locator(".mailNote .retry")).to_be_visible()
+    db.execute("UPDATE order_mail SET note='다른 화면'")
+    page.locator("#orderForm [name=quantity]").fill("20")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(note).to_have_value("다른 화면")
+    expect(page.locator(".mailNote").filter(has_text="메모 변경").locator("input")).to_have_value("적던 메모")
+
+
+def test_order_saved_right_after_mail_note(page, db):
+    """메일 메모를 적고 바로 모델을 저장해도 화면이 저장한 내용으로 바뀌어 이어서 저장할 수 있다."""
+    open_order(page, db)
+    quantity, save = page.locator("#orderForm [name=quantity]"), page.locator("#orderForm footer button")
+    notes, reads = hold_first(page, "**/order-mails"), hold_first(page, "**/products")
+    quantity.fill("20")
+    page.locator(".mailNote input").fill("발주서")
+    # 모델을 저장한 뒤 화면을 새로 읽는 동안 메일 메모의 저장이 끝난다.
+    with page.expect_request("**/products"):
+        save.click()
+    with page.expect_response("**/products"):
+        notes[0].continue_()
+    reads[0].continue_()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(page.locator(".mailNote input")).to_have_value("발주서")
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("발주서",)]
+    quantity.fill("30")
+    with page.expect_response("**/order-models") as response:
+        save.click()
+    assert response.value.status == 204
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    assert db.execute("SELECT quantity FROM order_model").fetchone() == (30,)
+
+
+def visit(page, route):
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(f"{base}#{route}")
+
+
+def test_repeat_after_editing_import(page, db, quote):
+    db.execute("UPDATE product SET thickness=1.6,finish='HASL' WHERE id=1")
+    eid = app.create_estimate(db, {"quote": quote})
+    db.execute("UPDATE estimate SET drafting=false")
+    db.execute("UPDATE product SET thickness=2 WHERE id=1")
+    visit(page, f"orders/new?estimate={eid}")
+    first = page.locator('#orderForm [data-act=open]').first
+    dialog = page.locator("#productDialog")
+    for thickness, finish in [("3", "HASL"), ("1.6", "ENIG")]:
+        first.click()
+        dialog.locator("[name=thickness]").fill(thickness)
+        dialog.locator("[name=finish]").fill(finish)
+        dialog.locator("[type=submit]").click()
+    for i in range(2):
+        page.locator("#orderForm [name=quantity]").nth(i).fill("10")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("h1")).to_have_text("발주 상세")
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    visit(page, "orders/new?customer=1")
+    page.locator(".findItem").click()
+    page.locator('#finder [data-add="1"]').click()
+    page.locator("#finder .productActions button").click()
+    first.click()
+    expect(dialog.locator("[name=thickness]")).to_have_value("2")
+    expect(dialog.locator("[name=finish]")).to_have_value("ENIG")
+
+
+def test_quantity_format_in_grid(page, db, quote):
+    open_sheet(page, db, quote)
+    cell = page.locator('.grid [data-r="0"][data-key=pcs]')
+    for raw, shown, kits in [("1,20", "1,20", ""), ("1,200 EA", "1,200", "600"), ("0", "0", ""),
+                             ("9007199254740992", "9007199254740992", "")]:
+        cell.click()
+        page.keyboard.type(raw)
+        page.keyboard.press("Enter")
+        expect(cell).to_have_text(shown)
+        expect(page.locator('.grid [data-r="0"][data-key=kit]')).to_have_text(kits)
+        with page.expect_response("**/estimate-sheet") as saved:
+            page.locator("#sheetForm [type=submit]").click()
+        assert saved.value.ok
+        cells = db.execute("SELECT sheet FROM estimate").fetchone()[0]["rows"][0]["cells"]
+        assert cells["pcs"] == ("1200" if kits else raw)
+        assert cells.get("kit", "") == kits
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_confirm_order_model_once(page, db, web):
+    from test_order import model, new_order, quote_models, sheet_of
+
+    with db.transaction():
+        source = app.create_estimate(db, {"customer": 1})
+        canceled = app.create_estimate(db, {"customer": 1})
+        db.execute("UPDATE estimate SET drafting=false WHERE id=%s", (source,))
+        app.create_order(db, new_order(
+            model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
+            model("취소만", estimate=canceled), model("기존")))
+        made = quote_models(db, 1)
+        discarded = quote_models(db, 1, 2)
+        db.execute("UPDATE estimate SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
+        current = quote_models(db, 3)
+    numbers = dict(db.execute("SELECT id,number FROM estimate"))
+    visit(page, f"estimates/{current}")
+    notice = page.locator("#sheetForm [name=notice]")
+    notice.fill("저장 전 입력")
+    page.locator(".findOrder").click()
+    finder = page.locator("#finder")
+    add = finder.locator('[data-order-model="1"]')
+    expect(finder.locator('[data-order-model="3"]')).to_have_count(0)
+    questions = []
+
+    def answer(dialog):
+        questions.append(dialog.message)
+        if len(questions) == 1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+
+    page.on("dialog", answer)
+    before = sheet_of(db, current)
+    add.click()
+    assert len(questions) == 1
+    assert all(name in questions[0] for name in ("단품", numbers[source], numbers[made]))
+    assert all(numbers[eid] not in questions[0] for eid in (canceled, discarded, current))
+    expect(add).to_be_enabled()
+    expect(notice).to_have_value("저장 전 입력")
+    expect(page.locator('.grid [data-r="1"][data-key=model]')).to_be_empty()
+    assert page.evaluate("unsaved()") and sheet_of(db, current) == before
+    add.click()
+    expect(add).to_have_count(0)
+    assert questions == [questions[0]] * 2
+    finder.locator('[data-order-model="2"]').click()
+    expect(finder.locator('[data-order-model="2"]')).to_have_count(0)
+    finder.locator(".productActions button").click()
+    page.locator(".findRow").click()
+    finder.locator('[data-product="1"]').click()
+    expect(finder.locator("[role=status]")).to_contain_text("넣었습니다")
+    finder.locator(".productActions button").click()
+    assert len(questions) == 2
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'.grid [data-r="1"][data-key={key}]')).to_have_text(text)
+    with page.expect_response("**/estimate-sheet") as saved:
+        page.locator("#sheetForm [type=submit]").click()
+    assert saved.value.ok
+    document = sheet_of(db, current)
+    assert document["head"]["notice"] == "저장 전 입력"
+    assert [row.get("order_model") for row in document["rows"]] == [3, 1, 2, None]
+    visit(page, f"print/{current}")
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'#papers [data-key={key}]').nth(1)).to_have_text(text)
+
+
+def test_current_estimate_alone_needs_no_confirmation(page, db):
+    from test_order import model, new_order, quote_models
+
+    with db.transaction():
+        app.create_order(db, new_order(model("제어", 1)))
+    current = quote_models(db, 1)
+    visit(page, f"estimates/{current}")
+    cell = page.locator('.grid [data-r="0"][data-key=model]')
+    cell.click()
+    page.keyboard.type("temp")
+    page.keyboard.press("Enter")
+    questions = []
+    page.on("dialog", lambda dialog: (questions.append(dialog.message), dialog.accept()))
+    page.locator(".findOrder").click()
+    page.locator('#finder [data-order-model="1"]').click()
+    expect(page.locator('#finder [data-order-model="1"]')).to_have_count(0)
+    expect(page.locator('.grid [data-r="1"][data-key=model]')).to_have_text("제어")
+    assert not questions
+
+
+def test_quote_single_from_order_list(page, db, quote):
+    visit(page, "orders/new?customer=1")
+    page.locator("#orderForm .newProduct").click()
+    dialog = page.locator("#productDialog")
+    dialog.locator("[name=name]").fill("단품")
+    dialog.locator("[name=array_none]").check()
+    dialog.locator("[name=kit_width]").fill("60")
+    dialog.locator("[name=kit_height]").fill("45")
+    dialog.locator("[type=submit]").click()
+    expect(dialog.locator("[role=status]")).to_contain_text("PCS")
+    dialog.locator("[name=width]").fill("50")
+    dialog.locator("[name=height]").fill("40")
+    dialog.locator("[type=submit]").click()
+    page.locator("#orderForm [name=quantity]").fill("10")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("h1")).to_have_text("발주 상세")
+    visit(page, "orders")
+    page.get_by_label("단품 고르기").check()
+    page.locator("#quoteModels").click()
+    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
+        expect(page.locator(f'.grid [data-r="0"][data-key={key}]')).to_have_text(text)

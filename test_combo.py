@@ -120,7 +120,7 @@ def test_combo_estimate(db, items):
     assert [tuple(row["cells"].get(key, "") for key in keys) for row in rows] == [
         ("제어 보드", "2종조합", "60*40", "180*40", "", ""),
         ("통신 보드", "", "60*40", "", "", ""),
-        ("전원 보드", "무", "", "90*70", "", ""),
+        ("전원 보드", "무", "60*40", "90*70", "", ""),
         ("센서 보드", "", "60*40", "", "", ""),
     ]
     assert [(row.get("combo"), row.get("own")) for row in rows] == [(cid, "2*1"), (cid, "1*1"), (None, None), (None, None)]

@@ -6,7 +6,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
-from test_estimate import change, order_of, row, save, sheet_of, status
+from test_estimate import change, row, save, sheet_of, status
 from test_related import current_link, links
 from test_transactions import post, simultaneous
 
@@ -53,9 +53,6 @@ def test_same_flow_without_a_request(db, blank):
     copy = app.create_estimate(db, {"copy": blank})
     assert db.execute("SELECT quote_id,customer_id FROM estimate WHERE id=%s", (copy,)).fetchone() == (None, 1)
     assert sheet_of(db, copy)["rows"] == sheet_of(db)["rows"]
-    oid = app.register_order(db, order_of(db))
-    assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'amount' FROM sales_order WHERE id=%s",
-                      (oid,)).fetchone() == (1, "5000")
 
 
 def test_fill_from_products_and_mail(db, blank, web):

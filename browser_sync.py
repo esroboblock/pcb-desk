@@ -58,7 +58,7 @@ def test_roundtrip(db, empty_database, path):
             page.locator("#register").click()
             page.locator('footer a[href^="#quotes/"]').wait_for()
             page.get_by_text("답장", exact=True).click()
-            page.locator("textarea").fill("확인했습니다.")
+            page.locator(".draft textarea").fill("확인했습니다.")
             page.locator('input[type=file]').set_input_files(
                 {"name": "답장.txt", "mimeType": "text/plain", "buffer": b"reply"})
             page.locator(".draft button").click()

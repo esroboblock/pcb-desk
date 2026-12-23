@@ -219,7 +219,7 @@ def test_upgrade_preserves_attachments(empty_database, migrate):
         box = VirtualMailbox(db, "visitor@example.test")
         mid = box.send(draft())
         db.execute("INSERT INTO customer(name) VALUES ('합성')")
-        qid = app.create_quote(db, mid, 1)
+        qid = db.execute("INSERT INTO quote(number,mid,customer_id) VALUES ('Q2601020001',%s,1) RETURNING id", (mid,)).fetchone()[0]
         db.execute("INSERT INTO estimate(quote_id,number) VALUES (%s,'E-2601020001')", (qid,))
         db.execute("INSERT INTO estimate_mail VALUES (1,%s,'메모')", (mid,))
         migrate()
