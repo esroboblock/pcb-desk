@@ -13,11 +13,11 @@ DRAWING = "도면.bin"
 
 
 @contextmanager
-def server(path, port):
+def server(path, port, **settings):
     base = f"http://127.0.0.1:{port}{path}"
     proc = subprocess.Popen(
         [sys.executable, "app.py", "--port", str(port), "--base-path", path],
-        env=dict(os.environ, MAIL_DEMO="1", DATABASE_URL=os.environ["TEST_DATABASE_URL"]),
+        env=dict(os.environ, MAIL_DEMO="1", MAIL_MODE="virtual", DATABASE_URL=os.environ["TEST_DATABASE_URL"]) | settings,
     )
     try:
         for _ in range(100):

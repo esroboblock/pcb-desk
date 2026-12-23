@@ -1,0 +1,101 @@
+"""합성 외부 수집·발송 프로그램과 별도 Desk 프로세스의 인수 검사."""
+import os
+from datetime import datetime, timezone
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+from browser_mail import preview, server
+from database import connect
+from mail_sync import claim, finish, register
+
+CHANNEL = dict(source="sample", account="sales")
+FROM = "sales@example.test"
+
+
+def collect():
+    with connect() as db:
+        return register(db, **CHANNEL, folder="Inbox", uid="received-1", sent=False,
+                        sender="미등록 발신자", sender_address="buyer@example.test", recipients=[FROM],
+                        title="합성 도면 문의", body="견적 부탁드립니다.", original_id="<sample-1>",
+                        received_at=datetime.now(timezone.utc), files=[("도면.txt", b"drawing")])
+
+
+def send_and_collect(parent):
+    with claim(**CHANNEL) as job:
+        assert job["parent"] == parent and job["reply"]["original_id"] == "<sample-1>"
+        assert job["body"] == "확인했습니다." and job["recipients"] == ["buyer@example.test"]
+        assert job["files"] == [("답장.txt", b"reply")]
+        # 합성 서비스가 접수를 확인하고 보낸 메일 키를 돌려준다.
+        identity = dict(folder="Sent", uid="sent-1")
+        mid = finish(job["request_id"], job["attempt"], "success", **identity, result="합성 접수")
+    with connect() as db:
+        content = {k: job[k] for k in ("sender", "sender_address", "recipients", "cc", "title", "body", "files")}
+        assert register(db, **CHANNEL, **identity, **content, sent=True, original_id="<sample-2>",
+                        sent_at=datetime.now(timezone.utc), in_reply_to="<sample-1>", refs=["<sample-1>"]) == mid
+    return mid
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_roundtrip(db, empty_database, path):
+    db.execute("INSERT INTO customer(name) VALUES ('합성 고객')")
+    parent = collect()
+    settings = dict(DATABASE_URL=empty_database, MAIL_MODE="external", MAIL_SOURCE="sample",
+                    MAIL_ACCOUNT="sales", MAIL_FROM=FROM)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page()
+        page.set_default_timeout(15000)
+        with server(path, 18783, **settings) as base:
+            page.goto(base)
+            page.locator(".item").filter(has_text="합성 도면 문의").click()
+            expect(page.locator("article")).to_have_text("견적 부탁드립니다.")
+            preview(page, "도면.txt", "drawing")
+            with page.expect_download() as file:
+                page.locator(".file a[download]").click()
+            assert file.value.path().read_bytes() == b"drawing"
+            page.locator("#customer").select_option(label="합성 고객")
+            page.locator("#register").click()
+            page.locator('footer a[href^="#quotes/"]').wait_for()
+            page.get_by_text("답장", exact=True).click()
+            page.locator("textarea").fill("확인했습니다.")
+            page.locator('input[type=file]').set_input_files(
+                {"name": "답장.txt", "mimeType": "text/plain", "buffer": b"reply"})
+            page.locator(".draft button").click()
+            expect(page.locator(".dispatch")).to_contain_text("발송 대기")
+        mid = send_and_collect(parent)
+        with server(path, 18783, **dict(settings, MAIL_MODE="off")):
+            page.reload()
+            page.locator(f'.item[href="#sent/{mid}"]').click()
+            expect(page.locator(".item")).to_have_count(1)
+            expect(page.locator(".detail")).to_contain_text("외부 발송 성공 · 합성 접수")
+            expect(page.locator(".mailbar")).to_contain_text("발송 불가")
+            expect(page.locator('a[href="#write"]')).to_have_count(0)
+            page.locator(f'.detail a[href="#mail/{parent}"]').click()
+            page.locator('footer a[href^="#quotes/"]').wait_for()
+            preview(page, "도면.txt", "drawing")
+        browser.close()
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_reply_after_switch(db, empty_database, path):
+    from virtual_mail import PostgresMailbox, STAFF
+
+    external = collect()
+    virtual = PostgresMailbox(db, "visitor@example.test").send(
+        dict(key="00000000-0000-4000-8000-000000000001", name="합성", to=STAFF, title="가상 문의", body="문의"))
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page()
+        for mode, account, mid in [("external", "sales", virtual), ("external", "other", external),
+                                   ("virtual", "sales", external)]:
+            with server(path, 18783, DATABASE_URL=empty_database, MAIL_MODE=mode, MAIL_SOURCE="sample",
+                        MAIL_ACCOUNT=account, MAIL_FROM=FROM) as base:
+                page.goto("about:blank")
+                page.goto(base + f"#mail/{mid}")
+                expect(page.locator(".detail")).to_contain_text("답장할 수 없습니다")
+                expect(page.locator('a[href^="#reply/"]')).to_have_count(0)
+                page.goto(base + f"#reply/{mid}")
+                expect(page.locator(".detail")).to_have_text("현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
+                expect(page.locator(".draft")).to_have_count(0)
+        browser.close()

@@ -4,6 +4,8 @@ import os
 import re
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -14,7 +16,9 @@ from psycopg.types.json import Jsonb
 
 import preview
 import sheet
-from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming
+import mail_sync
+import virtual_mail
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from database import check_database, connect
 from sheet import Invalid
 
@@ -775,7 +779,8 @@ def delete_record(db, kind, rid, count):
             return 409, info
         table, child, _ = RECORDS[kind]
         if kind == "mail" and db.execute(
-            "SELECT 1 FROM mail WHERE id=%s AND source!='legacy'", (rid,)
+            """SELECT 1 FROM mail WHERE id=%s AND
+               (source!='legacy' OR EXISTS(SELECT 1 FROM mail_dispatch WHERE parent=mail.id))""", (rid,)
         ).fetchone():
             db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff' AND mid=%s", (rid,))
             return 200, {}
@@ -857,11 +862,11 @@ class App(BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             if box != "staff":
-                box = address(box)
-                if box == STAFF:
+                box = address(box).lower()
+                if box == virtual_mail.STAFF:
                     raise ValueError
             with connect() as db:
-                service: Mailbox = PostgresMailbox(db, box)
+                service: Mailbox = PostgresMailbox(db, box, self.server.deliver)
                 if self.command == "GET" and (len(parts) == 3 or parts[3:] == ["view"]):
                     # 첨부는 믿을 수 없는 파일이다. 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
                     file = service.attachment(int(parts[1]), int(parts[2]))
@@ -883,12 +888,33 @@ class App(BaseHTTPRequestHandler):
                         result = service.bodies()
                     elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
                         result = service.detail(int(parts[1]))
+                        result["can_reply"] = self.server.deliver is not None and reply_allowed(
+                            result["source"], result["provider"], result["account"], self.server.channel
+                        )
+                    elif self.command == "GET" and box == "staff" and parts[1:] == ["overview"]:
+                        mail_sync.recover(db)
+                        db.commit()
+                        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                        result = mail_sync.requests(db)
+                        for item in result:
+                            item["can_retry"] = (item.pop("matching_parent") and item["state"] == "failed" and
+                                                 item["sender_address"] == self.server.sender and
+                                                 (item["source"], item["account"]) == self.server.channel)
+                        result = {"requests": result, "messages": service.messages()}
                     elif self.command == "POST" and len(parts) == 1:
+                        if not self.server.deliver:
+                            return self.fail(503, "메일 발송 불가")
                         size = int(self.headers["Content-Length"])
                         if size < 0 or size > 15 * 1024 * 1024:
                             raise OverflowError
                         draft = json.loads(self.rfile.read(size))
-                        if "reply_to" in draft:
+                        if (draft.get("mode", "virtual") != self.server.mode or
+                                draft.get("channel") != self.server.channel_id):
+                            return self.fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
+                        if "retry" in draft and self.server.channel:
+                            result = mail_sync.retry(db, *self.server.channel, self.server.sender,
+                                                     draft["retry"], draft["attempt"])
+                        elif "reply_to" in draft:
                             result = service.reply(draft["reply_to"], draft)
                         else:
                             result = service.send(draft)
@@ -900,7 +926,11 @@ class App(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", "application/json")
         except preview.Refused as error:
             return self.fail(403, str(error))
+        except ReplyBlocked:
+            return self.fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
         except RetryConflict:
+            if self.server.channel:
+                return self.fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
             return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:
             return self.fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
@@ -1026,11 +1056,13 @@ class App(BaseHTTPRequestHandler):
         elif self.path in ("/mail.js", "/related.js", "/search.js", "/sheet.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
-        elif self.path == "/guest" and self.server.mail_demo:
-            body = (root / "guest.html").read_bytes()
-            mime = "text/html"
-        elif self.path == "/":
-            body = (root / "index.html").read_bytes()
+        elif self.path == "/" or (self.path == "/guest" and self.server.mail_demo):
+            page = "guest.html" if self.path == "/guest" else "index.html"
+            body = (root / page).read_bytes()
+            body = body.replace(b"<!--mail-settings-->", (
+                f'<meta name="delivery" content="{self.server.mode}" data-address="{escape(self.server.sender)}" '
+                f'data-channel="{escape(self.server.channel_id or "")}">'
+            ).encode())
             if self.server.mail_demo:
                 body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
             mime = "text/html"
@@ -1049,8 +1081,25 @@ def create_server(port=8765, host="127.0.0.1", base_path="/"):
         raise SystemExit("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
     prefix = base_path.rstrip("/")
     check_database(allow_demo=not prefix)
+    mode = os.getenv("MAIL_MODE", "virtual")
+    sender, deliver, channel = "", None, None
+    if mode == "virtual":
+        sender, deliver = virtual_mail.STAFF, virtual_mail.deliver
+    elif mode == "external":
+        try:
+            sender = mail_sync.external_address(os.getenv("MAIL_FROM", ""))
+            source, account = (os.getenv(k, "").strip() for k in ("MAIL_SOURCE", "MAIL_ACCOUNT"))
+            if source and account:
+                channel = (source, account)
+                deliver = partial(mail_sync.enqueue, source=source, account=account, sender_address=sender)
+        except ValueError:
+            pass
+    if not deliver:
+        mode, sender = "off", ""
     server = ThreadingHTTPServer((host, port), App)
-    server.mail_demo = os.environ.get("MAIL_DEMO") == "1"
+    server.mode, server.sender, server.deliver, server.channel = mode, sender, deliver, channel
+    server.channel_id = json.dumps([*channel, sender]) if channel else None
+    server.mail_demo = mode == "virtual" and os.environ.get("MAIL_DEMO") == "1"
     server.prefix = prefix
     return server
 

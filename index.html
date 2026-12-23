@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <meta charset="utf-8">
+<!--mail-settings-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
@@ -217,7 +218,7 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 #stateMenu button{width:auto;min-width:92px;padding:9px 13px;background:white;color:inherit;font-weight:400;font-size:14px;text-align:left;border-radius:6px}
 #stateMenu button:hover,#stateMenu button:focus-visible{background:#eff4fc}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--><small>가상 메일</small></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="orderDialog" aria-labelledby="orderHeading"><form><h2 id="orderHeading">수주 등록</h2>
@@ -228,7 +229,6 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
-  document.querySelector('nav small').remove()
   document.querySelector('nav strong').insertAdjacentHTML('beforeend',' <em>신규 버전</em>')
   document.title='QuoteDesk · 신규 버전'
 }
@@ -769,17 +769,18 @@ async function changeEstimate(e,action,version){
     return result.ok
   }catch{alert('새로고침해 견적서 상태를 확인해 주세요.')}
 }
-let messages=[],loadVersion=0
+let messages=[],dispatches=[],loadVersion=0
 async function load(){
   if(await refresh())await render()
 }
 // 다른 갱신이 먼저 시작됐으면 늦게 온 응답을 버리고 false를 돌려준다.
 async function refresh(){
   const version=++loadVersion
-  const [mails,catalog]=await Promise.all(['./messages/staff','./products'].map(async url=>(await fetch(url)).json()))
+  const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products'].map(async url=>(await fetch(url)).json()))
   if(version!==loadVersion)return false
-  messages=mails
-  rows=mails.filter(m=>!m.sent)
+  messages=overview.messages
+  dispatches=overview.requests
+  rows=messages.filter(m=>!m.sent)
   products=catalog.products
   kits=catalog.kits
   combos=catalog.combos
@@ -1572,7 +1573,7 @@ async function render(){
       const revisions=info.revisions||0,items=info.count-revisions
       const message=info.links.length?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':info.blocked||
         (info.count?`소속 ${[items?`${kind==='kits'?'구성 제품 연결':'아이템'} ${items}건`:'',revisions?`리비전 ${revisions}건`:''].filter(Boolean).join(', ')}도 함께 삭제됩니다. `:'')+
-        ({mail:'가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'원본 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
+        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'원본 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
         '삭제 후에는 되돌릴 수 없습니다.'
       modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${blocked?' 불가':' 확인'}</h2>
         <p><b>${safe(title)}</b></p><p>${message}</p>
@@ -1631,7 +1632,7 @@ function renderPage(){
       none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
     return
   }
-  if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions)
+  if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=app.querySelector(`#memoText[data-quote="${m.qid}"]`)

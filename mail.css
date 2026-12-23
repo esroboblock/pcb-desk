@@ -49,3 +49,5 @@ section.viewer{display:grid;gap:14px;padding:22px;margin:24px 0}
 section.viewer .shown{min-height:75vh}
 section.viewer .shown iframe{height:85vh}
 section.viewer .shown img{max-width:none}
+.dispatch p{display:grid;gap:6px;justify-items:start;padding:16px;background:white;border-left:4px solid #255acb;overflow-wrap:anywhere}
+.dispatch button{width:auto;padding:8px 12px}

@@ -4,6 +4,7 @@ x-app: &app
     DATABASE_URL: postgresql://pcb_demo@/pcb_demo?host=/var/run/postgresql
     PGTZ: Asia/Seoul
     MAIL_DEMO: ${MAIL_DEMO:-0}
+    MAIL_MODE: ${MAIL_MODE:-virtual}
   volumes:
     - socket:/var/run/postgresql:ro
 
