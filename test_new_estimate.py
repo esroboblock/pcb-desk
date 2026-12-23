@@ -61,14 +61,10 @@ def test_same_flow_without_a_request(db, blank):
 
 
 def test_fill_from_products_and_mail(db, blank, web):
-    # 고른 고객사의 제품만 넣고, 구분은 수주한 적이 있으면 반복이다.
-    assert app.product_row(db, blank, 1)["cells"] == {"model": "제어", "type": "신규"}
+    # 고른 고객사의 제품만 넣는다. 이미 있던 모델이므로 구분은 반복이다.
+    assert app.product_row(db, blank, 1)["cells"] == {"model": "제어", "type": "반복"}
     with pytest.raises(LookupError):
         app.product_row(db, blank, 2)
-    save(db, [app.product_row(db, blank, 1)])
-    db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate;
-                  INSERT INTO sales_order(estimate_id,due_date,sheet,revision) SELECT id,'2027-01-20',sheet,1 FROM estimate""")
-    assert app.product_row(db, blank, 1)["cells"]["type"] == "반복"
 
     # 최초 메일이 없으므로 모든 메일을 잇고 뺄 수 있다.
     link = {"estimate": blank, "mail": 1, "note": "전화 문의 뒤 받은 메일"}

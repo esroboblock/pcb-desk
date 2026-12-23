@@ -96,12 +96,13 @@ def test_product_row(db, quote, estimate, web):
     expected = {"model": "전원", "type": "신규", "material": "FR-4", "layers": "4", "thickness": "2.0", "cu_inner": "1oz",
                 "psr": "파랑/x", "finish": "HASL", "pcs_size": "80*100", "note": "주의"}
     assert row(3) == {"cells": expected, "product": 3}
-    # 견적요청에서 정한 구분을 쓰고, 요청에 없는 제품은 새 품목과 같은 규칙을 따른다.
+    # 구분은 견적요청에서 정한 값, 메일에 적은 값 순서로 쓰고 둘 다 없으면 반복이다.
     db.execute("UPDATE quote_item SET type='수정' WHERE product_id=3")
     assert row(3)["cells"]["type"] == "수정"
     db.execute("DELETE FROM quote_item WHERE product_id=3")
-    db.execute("UPDATE mail SET type='반복' WHERE id=1")
     assert row(3)["cells"]["type"] == "반복"
+    db.execute("UPDATE mail SET type='신규' WHERE id=1")
+    assert row(3)["cells"]["type"] == "신규"
     # 다른 고객사의 제품이나 없는 견적서에는 넣을 수 없다.
     for wrong in ((2, estimate), (99, estimate), (3, 99)):
         with pytest.raises(HTTPError) as error:

@@ -414,21 +414,29 @@ async function submitProduct(form,url,extra){
   finally{button.disabled=false}
 }
 const itemTypes=['신규','반복','수정']
-// 이 견적요청에만 저장하는 값과 제품명, 특이사항은 고쳐도 사양을 고친 것으로 보지 않는다.
-const plainFields=['name','note','type','quantity','array_none','array_cols','array_rows','kit_width','kit_height']
-const specText=form=>JSON.stringify([...form.elements].filter(el=>el.name?!plainFields.includes(el.name):'plating' in el.dataset)
-  .map(el=>el.type==='checkbox'?el.checked:el.value.trim()))
-// 반복 제품의 사양을 고치면 구분이 수정으로 바뀌는 것을 미리 보여 준다. 직접 고르면 그 값을 둔다.
-function bindType(form,type,follows){
-  const field=form.elements.type
+// 고치면 다른 모델이 되는 값들이다. 1.60과 1.6처럼 적은 모양만 다르면 같은 값이 되게 읽는다.
+function modelValues(form){
+  const {array_none,array_cols,array_rows}=form.elements,plated=form.querySelector('[data-plating]').checked
+  const number=text=>text&&String(Number(text.replaceAll(',','')))
+  const values=[...form.querySelectorAll('.combo input,[name$=width],[name$=height]')].map(({name,type,value})=>{
+    value=value.trim()
+    if(type==='number'||name==='drill_holes')return number(value)
+    if(name==='finish')return value+(plated?plating:'')
+    return name.startsWith('cu_')?value.replace(/\s*oz$/i,''):value
+  })
+  return [...values,array_none.checked?'없음':array_cols.value+array_rows.value&&`${number(array_cols.value)}x${number(array_rows.value)}`]
+}
+// 반복 제품에 적혀 있던 값을 바꾸거나 지우면 구분을 수정으로, 되돌리면 반복으로 바꿔 보여 준다. 빈칸을 채우는 것은
+// 고친 것이 아니다. 직접 고르면 그 값을 둔다. 저장할 때는 보이는 구분을 그대로 보낸다.
+function followType(form,firstArray){
+  const field=form.elements.type,before=modelValues(form)
+  // 지난 요청이 없는 제품의 1×1은 적은 값이 아니라 처음 값이다.
+  if(firstArray&&before.at(-1)==='1x1')before[before.length-1]=''
   let picked=false
-  field.value=type
-  const before=specText(form)
   form.addEventListener('input',event=>{
     if(event.target===field)picked=true
-    else if(follows&&!picked)field.value=specText(form)===before?type:'수정'
+    else if(!picked)field.value=modelValues(form).some((value,i)=>before[i]&&value!==before[i])?'수정':'반복'
   })
-  return ()=>picked?field.value:undefined
 }
 // request가 있으면 견적요청의 품목을, 없으면 제품 목록에 제품을 등록한다. item과 copy로 수정과 복사를 구분한다.
 function openProductDialog({customer,request,item,copy=false,name=''}={}){
@@ -441,7 +449,7 @@ function openProductDialog({customer,request,item,copy=false,name=''}={}){
     copy?`‘${product.name}’의 값을 복사했습니다. 저장하면 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
     locked?'취소한 견적요청이라 고칠 수 없습니다.':'',
     others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
-    editing&&item.type==='반복'&&!locked?'사양을 고치면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
+    editing&&item.type==='반복'&&!locked?'적혀 있던 사양이나 크기, ARRAY를 고치면 구분이 반복에서 수정으로 바뀝니다. 빈칸을 채우는 것은 그대로입니다. 다르게 하려면 구분을 직접 고르세요.':'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
     editing&&!locked&&judged(product)?'사양이나 크기, ARRAY를 고치면 생산 판정이 미판정으로 돌아갑니다.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
@@ -481,7 +489,11 @@ function openProductDialog({customer,request,item,copy=false,name=''}={}){
   bindSpecs(form,values)
   // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
   if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
-  const pickedType=request&&bindType(form,editing?item.type:request.type||'신규',editing&&item.type==='반복')
+  if(request)form.elements.type.value=editing?item.type:request.type||'신규'
+  if(editing&&item.type==='반복'){
+    const past=i=>i.product_id===product.id&&i.id<item.id&&rows.some(r=>r.qid===i.quote_id&&r.status!=='취소')
+    followType(form,!quoteItems.some(past))
+  }
   function previewKit(){
     const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
@@ -508,8 +520,8 @@ function openProductDialog({customer,request,item,copy=false,name=''}={}){
     event.preventDefault()
     if(locked)return
     submitProduct(form,request?'./quote-items':'./products',
-      editing?{action:'update',quote:request.qid,item:item.id,type:pickedType()}:
-      request?{action:'create',quote:request.qid,type:pickedType()}:
+      editing?{action:'update',quote:request.qid,item:item.id}:
+      request?{action:'create',quote:request.qid}:
       customer?{customer_id:customer}:{})
   }
   dialog.showModal()
@@ -1380,12 +1392,13 @@ function renderSheet(e){
     const kits=spreadOf(rows,'kit')
     const mixed=blocksOf(rows,'price').filter(([start,end])=>end-start>1&&!isManual(rows[start],'amount')&&new Set(kits.slice(start,end)).size>1)
       .map(([start,end])=>`${start+1}~${end}번 줄`)
-    const short=lacking()
+    const short=lacking(),revised=rows.flatMap((row,r)=>row.revised?r+1+'번 줄':[])
     // 작성 중인 상태는 견적서 양식 밖에 알린다.
     form.querySelector('#sheetNotes').innerHTML=[
       sums.missing===sums.count?'단가 입력 전':sums.missing?`입력분 소계 (단가 미입력 ${sums.missing}줄)`:'',
       wrong.length?'숫자가 아니어서 계산하지 않았습니다.　'+wrong.join(', '):'',
       mixed.length?`단가를 병합했는데 KIT 수량이 줄마다 달라 공급가액을 계산하지 않았습니다. 공급가액을 직접 적어 주세요.　${mixed.join(', ')}`:'',
+      revised.length?`적혀 있던 사양을 고쳐 구분을 반복에서 수정으로 바꿨습니다.　${revised.slice(0,5).join(', ')}${revised.length>5?` 외 ${revised.length-5}줄`:''}`:'',
       Object.keys(short).length?'요청 수량보다 부족합니다.　'+shortageText(short):'',
     ].filter(Boolean).map(note=>`<small class="note">${note}</small>`).join('')
     status.textContent=dirty()?'저장되지 않은 변경사항이 있습니다.':''

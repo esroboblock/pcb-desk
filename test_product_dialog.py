@@ -142,3 +142,92 @@ def test_copy_combo(page):
     page.locator("#issue").click()
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")
+
+
+def test_repeat_turns_into_change(page, db, quote):
+    """반복 제품에 적혀 있던 값을 고치면 구분이 수정으로 바뀌고, 보인 구분이 그대로 저장된다."""
+    dialog = page.locator("#productDialog")
+    kind = dialog.locator("[name=type]")
+
+    def field(name):
+        return dialog.locator(f"[name={name}]")
+
+    def saved():
+        return db.execute("SELECT type FROM quote_item WHERE id=1").fetchone()[0]
+
+    def edit(expected, *values, array=(2, 1), kit=(80, 40), pick=None):
+        db.execute("UPDATE product SET name='제어', note=NULL, thickness=1.6, layers=NULL, finish='HASL', width=50, height=40 WHERE id=1")
+        db.execute("UPDATE quote_item SET type='반복',array_none=false,array_cols=%s,array_rows=%s,kit_width=%s,kit_height=%s WHERE id=1",
+                   (*array, *kit))
+        page.reload()
+        page.locator('[data-open="1"]').click()
+        if pick:
+            kind.select_option(pick)
+        for name, value in values:
+            if value is True:
+                dialog.locator(name).check()
+            else:
+                field(name).fill(value)
+        expect(kind).to_have_value(expected)
+        dialog.locator("[type=submit]").click()
+        expect(dialog).to_be_hidden()
+        assert saved() == expected, values
+
+    for change in (("thickness", "2"), ("thickness", ""), ("finish", "OSP"), ("[data-plating]", True), ("width", "51"),
+                   ("array_cols", "3"), ("[name=array_none]", True), ("kit_width", "90")):
+        edit("수정", change)
+    edit("수정", ("kit_width", ""), ("kit_height", ""))
+    edit("반복", ("name", "새 이름"), ("quantity", "7"), ("note", "주의"))
+    # 되돌리거나 모양만 다르게 적은 값, 빈칸을 채운 값은 고친 것이 아니다.
+    edit("반복", ("thickness", "2"), ("thickness", "1.60"))
+    edit("반복", ("layers", "4"), ("cu_inner", "1"), ("kit_width", "90"), ("kit_height", "50"), kit=(None, None))
+    edit("반복", ("thickness", "2"), pick="반복")
+    edit("신규", ("thickness", "2"), pick="신규")
+    # 지난 요청이 없는 제품의 1×1은 처음 값이다. 지난 요청이 있으면 그때 정한 값이다.
+    edit("반복", ("array_cols", "3"), array=(1, 1))
+    db.execute("INSERT INTO mail(sender) VALUES ('지난 담당')")
+    db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (2,1,'지난 요청')")
+    db.execute("""INSERT INTO quote_item(id,quote_id,product_id,quantity) OVERRIDING SYSTEM VALUE
+                  SELECT -1,id,1,1 FROM quote WHERE number='지난 요청'""")
+    edit("수정", ("array_cols", "3"), array=(1, 1))
+    db.execute("UPDATE quote SET canceled=true WHERE number='지난 요청'")
+    edit("반복", ("array_cols", "3"), array=(1, 1))
+
+
+def test_repeat_in_sheet(page, db, quote):
+    """견적서 표에서 반복 줄에 적혀 있던 사양을 고치면 구분도 수정으로 바뀌고 함께 되돌아온다."""
+    db.execute("UPDATE quote_item SET type='반복', quantity=100, array_cols=2, array_rows=1")
+    db.execute("UPDATE product SET thickness=1.6 WHERE customer_id=1")
+    eid = app.create_estimate(db, {"quote": quote})
+    page.goto(f"{page.url.split('#')[0]}#estimates/{eid}")
+    page.reload()
+    notes = page.locator("#sheetNotes")
+
+    def cell(row, key):
+        return page.locator(f'.grid [data-r="{row}"][data-key="{key}"]')
+
+    def write(row, key, text):
+        cell(row, key).click()
+        page.keyboard.type(text)
+        page.keyboard.press("Enter")
+
+    def types(*expected):
+        for row, value in enumerate(expected):
+            expect(cell(row, "type")).to_have_text(value)
+
+    for key, text in (("price", "500"), ("pcs", "70"), ("note", "주의"), ("finish", "HASL"), ("thickness", "1.60")):
+        write(0, key, text)
+    types("반복", "반복")
+    write(0, "thickness", "2.0")
+    types("수정", "반복")
+    expect(notes).to_contain_text("구분을 반복에서 수정으로 바꿨습니다.　1번 줄")
+    page.keyboard.press("Control+z")
+    types("반복", "반복")
+    expect(cell(0, "thickness")).to_have_text("1.60")
+    expect(notes).not_to_contain_text("바꿨습니다")
+    # 구분 칸을 병합한 줄은 함께 쓰는 다른 제품이 있으므로 그대로 둔다.
+    cell(0, "type").click()
+    cell(1, "type").click(modifiers=["Shift"])
+    page.get_by_role("button", name="셀 병합").click()
+    write(1, "thickness", "2.0")
+    types("반복")

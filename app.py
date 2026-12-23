@@ -153,7 +153,7 @@ def unjudge(db, column, key):
 
 
 def update_specs(db, data):
-    """제품의 사양과 특이사항을 저장하고 사양이 바뀌었는지 돌려준다."""
+    """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
     if type(pid) is not int or not db.execute("UPDATE product SET note=%s WHERE id=%s", (note, pid)).rowcount:
         raise ValueError
@@ -165,7 +165,6 @@ def update_specs(db, data):
     if changed:
         # 이 제품이 든 모든 견적요청에서 새 사양으로 다시 판정한다.
         unjudge(db, "product_id", pid)
-    return changed
 
 
 def save_size(db, data):
@@ -326,23 +325,11 @@ def kit_size(data):
 
 
 def item_type(data):
-    """제품 창에서 직접 고른 구분. 고르지 않았으면 None이다."""
+    """제품 창이 보여 준 구분. 보내지 않았으면 None이다."""
     value = data.get("type")
     if value is not None and value not in ITEM_TYPES:
         raise ValueError
     return value
-
-
-def first_type(db, qid, pid):
-    """새 품목의 구분. 메일에 적어 둔 구분이 먼저이고, 없으면 수주한 적이 있는 제품만 반복이다."""
-    return db.execute("""
-        SELECT coalesce(m.type, CASE WHEN
-            EXISTS (SELECT 1 FROM sales_order
-                    WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %(product)s::bigint)))
-            OR EXISTS (SELECT 1 FROM sales_order_item JOIN kit_product USING(kit_id) WHERE product_id=%(product)s)
-            THEN '반복' ELSE '신규' END)
-        FROM (SELECT 1) item LEFT JOIN quote q ON q.id=%(quote)s::bigint LEFT JOIN mail m ON m.id=q.mid
-    """, {"product": pid, "quote": qid}).fetchone()[0]
 
 
 def update_item(db, data):
@@ -375,19 +362,19 @@ def update_item(db, data):
         if not item:
             raise Conflict(ITEM_GONE)
         # 같은 제품을 고치는 다른 견적요청과 서로 기다리지 않도록 품목보다 제품을 먼저 고친다.
-        changed = update_specs(db, dict(data, product=item[0]))
+        update_specs(db, dict(data, product=item[0]))
         db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
-        # 반복 제품의 사양을 고치면 수정이 된다. 창에서 직접 고른 구분은 그대로 저장한다.
+        # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
         resized = db.execute("""
             UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s,
                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
-                type=coalesce(%s,CASE WHEN %s AND type='반복' THEN '수정' ELSE type END)
+                type=coalesce(%s,type)
             WHERE id=%s RETURNING (old.array_none,old.array_cols,old.array_rows,old.kit_width,old.kit_height)
                 IS DISTINCT FROM (new.array_none,new.array_cols,new.array_rows,new.kit_width,new.kit_height)
-        """, (qty, *array, sized, kit[0], sized, kit[1], item_type(data), changed, data["item"])).fetchone()[0]
+        """, (qty, *array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()[0]
         if resized:
             unjudge(db, "id", data["item"])
         return
@@ -398,10 +385,12 @@ def update_item(db, data):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
+    # 구분은 제품 창에서 고른 값, 메일에 적은 값 순서로 쓴다. 둘 다 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다.
     db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows,
                                          kit_width,kit_height,type)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-               (qid, pid, qty, *array, *kit, item_type(data) or first_type(db, qid, pid)))
+                  SELECT %s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s,m.type,%s)
+                  FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%s""",
+               (qid, pid, qty, *array, *kit, item_type(data), "반복" if action == "add" else "신규", qid))
 
 
 def save_combo(db, data):
@@ -586,20 +575,20 @@ def link_mail(db, data):
 
 
 def product_row(db, eid, pid):
-    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량, 단가, ARRAY는 비워 둔다."""
+    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량, 단가, ARRAY는 비워 둔다.
+
+    구분은 견적요청에서 정한 값, 메일에 적은 값 순서로 쓰고 둘 다 없으면 반복이다."""
     with db.cursor(row_factory=dict_row) as cursor:
         product = cursor.execute("""
-            SELECT p.*,e.quote_id AS quote FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
-            JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id) WHERE e.id=%s AND p.id=%s
+            SELECT p.*,coalesce(i.type,m.type,'반복') AS type
+            FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id LEFT JOIN mail m ON m.id=q.mid
+            JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id)
+            LEFT JOIN quote_item i ON i.quote_id=q.id AND i.product_id=p.id WHERE e.id=%s AND p.id=%s
         """, (eid, pid)).fetchone()
     if not product:
         raise LookupError
-    # 견적요청에 있는 제품이면 거기서 정한 구분을 쓴다.
-    requested = db.execute("SELECT type FROM quote_item WHERE quote_id=%s AND product_id=%s",
-                           (product["quote"], pid)).fetchone()
     empty = dict.fromkeys(("quantity", "array_cols", "array_rows", "kit_width", "kit_height", "combo"))
-    return sheet.product_rows([{**product, **empty, "array_none": False,
-                                "type": requested[0] if requested else first_type(db, product["quote"], pid)}])[0]
+    return sheet.product_rows([{**product, **empty, "array_none": False}])[0]
 
 
 def today(db):

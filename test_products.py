@@ -162,9 +162,9 @@ def test_add_with_the_last_values(db, quote):
         return db.execute("""SELECT quantity,array_none,array_cols,array_rows,kit_width,kit_height,verdict,type
                              FROM quote_item WHERE product_id=1""").fetchone()
 
-    assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (5, False, 3, 2, 310, 170.5, "미판정", "신규")
-    assert add(array_none=True, array_cols=None, array_rows=None) == (5, True, None, None, None, None, "미판정", "신규")
-    assert add(array_cols=None, array_rows=None) == (5, False, None, None, None, None, "미판정", "신규")
+    assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (5, False, 3, 2, 310, 170.5, "미판정", "반복")
+    assert add(array_none=True, array_cols=None, array_rows=None) == (5, True, None, None, None, None, "미판정", "반복")
+    assert add(array_cols=None, array_rows=None) == (5, False, None, None, None, None, "미판정", "반복")
     for kind in ("반복", "수정"):
         db.execute("UPDATE mail SET type=%s WHERE id=1", (kind,))
         assert add(array_cols=1, array_rows=1)[-1] == kind
@@ -224,38 +224,23 @@ def test_item_types(db, quote):
         app.update_item(db, {"quote": quote, "action": "add", "product": pid, "quantity": 3, **data})
         return kind(pid)
 
-    assert readd(1) == "신규"
-    # 제품 견적서로 수주한 제품과 예전 키트 견적서로 수주한 제품은 반복이다.
-    approve(db)
-    eid = app.create_estimate(db, {"quote": quote})
-    db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet,completed)
-                  SELECT id,1,jsonb_build_object('head', '{}'::jsonb, 'rows', '[{"cells": {}, "product": 1}]'::jsonb),now()
-                  FROM estimate WHERE id=%s""", (eid,))
-    db.execute("""INSERT INTO sales_order(estimate_id,due_date,sheet,revision)
-                  SELECT estimate_id,'2027-01-20',sheet,1 FROM estimate_revision""")
-    assert (readd(1), readd(3)) == ("반복", "신규")
-    kid = app.save_kit(db, {"cols": 1, "rows": 1, "width": 1, "height": 1, "items": [{"product": 3, "quantity": 1}]})
-    db.execute("""INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
-                  VALUES (1,%s,'K','키트','1×1',1,0)""", (kid,))
-    assert readd(3) == "반복"
+    # 찾아 넣은 제품은 이미 있던 모델이므로 반복이고, 새로 등록한 제품은 신규다.
+    assert (readd(1), readd(3)) == ("반복", "반복")
+    app.update_item(db, {"quote": quote, "action": "create", "name": "처음 제품", "quantity": 1})
+    assert kind(db.execute("SELECT max(id) FROM product").fetchone()[0]) == "신규"
 
+    # 값을 고쳤는지는 제품 창이 판단한다. 서버는 창이 보여 준 구분을 저장하고, 받지 않았으면 그대로 둔다.
     item = db.execute("SELECT id FROM quote_item WHERE product_id=3").fetchone()[0]
     same = {"quote": quote, "action": "update", "item": item, "name": "전원", "quantity": 3}
-    for change in ({"quantity": 9}, {"note": "메모"}, {"array_none": True}, {"kit_width": 9, "kit_height": 9}, {"name": "새 이름"}):
-        app.update_item(db, dict(same, **change))
-        assert kind(3) == "반복"
-    # 직접 고른 구분은 사양을 함께 고쳐도 그대로 저장한다.
-    app.update_item(db, dict(same, thickness=1.6, type="반복"))
+    for value in ("수정", "신규", "반복"):
+        app.update_item(db, dict(same, thickness=1.6, type=value))
+        assert kind(3) == value
+    app.update_item(db, dict(same, thickness=2))
     assert kind(3) == "반복"
-    app.update_item(db, dict(same, thickness=1.6, min_drill=0.3))
-    assert kind(3) == "수정"
-    app.update_item(db, dict(same, thickness=1.6, min_drill=0.3, type="신규"))
-    app.update_item(db, dict(same, width=10, height=20))
-    assert kind(3) == "신규"
     with pytest.raises(ValueError):
         app.update_item(db, dict(same, type="기타"))
 
-    # 메일에 적은 구분이 수주 여부보다 먼저이고, 제품 창에서 고른 값이 가장 먼저다.
+    # 메일에 적은 구분이 있으면 그 값이고, 제품 창에서 고른 값이 가장 먼저다.
     db.execute("UPDATE mail SET type='수정'")
     assert (readd(1), readd(3), readd(3, type="신규")) == ("수정", "수정", "신규")
     app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품", "quantity": 1})
@@ -264,7 +249,7 @@ def test_item_types(db, quote):
     approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    assert [row["cells"]["type"] for row in rows] == ["수정", "신규", "수정"]
+    assert [row["cells"]["type"] for row in rows] == ["신규", "수정", "신규", "수정"]
 
 
 def test_existing_items_get_types(empty_database, migrate):
