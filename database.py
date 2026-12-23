@@ -27,7 +27,7 @@ def check_database(*, allow_demo=True):
             missing = db.execute("""
                 SELECT name FROM unnest(ARRAY[
                     'customer', 'mail', 'quote', 'quote_counter', 'quote_combo', 'quote_item',
-                    'product', 'kit', 'kit_product', 'estimate', 'estimate_item', 'sales_order', 'sales_order_item'
+                    'product', 'kit', 'kit_product', 'estimate_counter', 'estimate', 'estimate_item', 'sales_order', 'sales_order_item'
                 ]) AS tables(name) WHERE to_regclass(name) IS NULL
             """).fetchall()
             if missing:

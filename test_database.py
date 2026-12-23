@@ -57,6 +57,7 @@ def test_empty_migrations_and_restarts(db, migrate):
         "kit",
         "kit_product",
         "quote_item",
+        "estimate_counter",
         "estimate",
         "estimate_item",
         "sales_order",
@@ -100,6 +101,26 @@ def test_existing_quotes_get_numbers(empty_database, migrate):
         ]
         assert db.execute("SELECT array_none, array_cols FROM quote_item").fetchall() == [(False, None)]
         assert db.execute("SELECT kit_id, specs FROM estimate_item").fetchall() == [(1, None)]
+
+
+def test_existing_estimates_get_numbers(empty_database, migrate):
+    migrate("0003")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("INSERT INTO customer(name) VALUES ('기존 고객')")
+        db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
+        db.execute("INSERT INTO quote(mid, customer_id, number) VALUES (1, 1, 'Q2612220001')")
+        for created in ("2026-12-23 09:00+09", "2026-12-22 15:00+00", "2026-12-22 14:59+00"):
+            db.execute("INSERT INTO estimate(quote_id, created) VALUES (1, %s)", (created,))
+        migrate()
+        assert db.execute("SELECT number FROM estimate ORDER BY id").fetchall() == [
+            ("E-2612230002",),
+            ("E-2612230001",),
+            ("E-2612220001",),
+        ]
+        assert db.execute("SELECT day::text, last FROM estimate_counter ORDER BY day").fetchall() == [
+            ("2026-12-22", 1),
+            ("2026-12-23", 2),
+        ]
 
 
 def test_incomplete_schema(db):

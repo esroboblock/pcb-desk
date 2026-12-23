@@ -360,9 +360,9 @@ function openProductDialog({customer,request,item,copy=false}={}){
   dialog.innerHTML=`<form class="measure">
     <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
     ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
-    <label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
+    ${request?'':`<label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
       <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customer?'selected':''}>${safe(c.name)}</option>`).join('')}
-    </select></label>
+    </select></label>`}
     <label>제품명 (필수)<input name="name" maxlength="100" required></label>
     ${specFields(!!request)}
     ${request?`<b>ARRAY</b>
@@ -496,7 +496,7 @@ function bindProducts(request){
   }
   panel.onclick=e=>{
     const {open,copy}=e.target.dataset
-    if(open||copy)openProductDialog({customer:request.customer_id,request,copy:!!copy,
+    if(open||copy)openProductDialog({request,copy:!!copy,
       item:quoteItems.find(i=>i.id===Number(open||copy))})
     if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)},'아이템을 삭제했습니다.')
     if(e.target.dataset.release)saveCombo({action:'release',combo:Number(e.target.dataset.release)},'조합을 해제했습니다.')
@@ -791,7 +791,7 @@ function renderCustomers(id,list){
     <h3>보유 키트</h3>${kits.some(k=>k.customer_id===c.id)?kitTable(kits.filter(k=>k.customer_id===c.id)):'<section class="empty">등록된 키트가 없습니다.</section>'}`
   app.querySelector('.newProduct').onclick=()=>openProductDialog({customer:c.id})
 }
-const estimateNo=e=>'E-'+String(e.id).padStart(4,'0')
+const estimateNo=e=>e.number
 const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
 function estimateLinks({qid,status}){
@@ -1211,7 +1211,7 @@ function recordTitle(kind,id){
     }
     case 'kits': return kitNo({id})
     case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
-    case 'estimates': return estimateNo({id})
+    case 'estimates': return find(estimates)?.number||'견적서 '+id
     case 'orders': return orderNo({id})
   }
 }
@@ -1310,9 +1310,9 @@ function renderPage(){
   if(!m){location.hash='quotes';return}
   const letter=`<h2>${m.title}</h2><b>보낸 사람　${m.sender} · ${customerLink(m.sender_company_id,m.company)}</b><article>${greeting(m)}\n\n${m.body}\n\n감사합니다.</article>`
   if(!inbox){
-    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　${stateControl(m)}</h2><footer><b>고객사　${customerLink(m.customer_id,m.customer)}</b>등록　${m.created}</footer>${productPanel(m)}${estimateLinks(m)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
+    app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${productPanel(m)}${estimateLinks(m)}${letter}<a href="#mail/${m.id}">원본 메일 보기 ↗</a></section>`
     bindProducts(m)
-    app.querySelector(".newProduct").onclick=()=>openProductDialog({customer:m.customer_id,request:m})
+    app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})
     const issue=document.querySelector("#issue")
     if(issue)issue.onclick=()=>issueEstimate(m.qid,issue)
     return

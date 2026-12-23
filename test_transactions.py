@@ -163,6 +163,25 @@ def test_concurrent_quote_numbers(db, quote, web):
     assert db.execute("SELECT number FROM quote WHERE mid=5").fetchone() == (f"Q{day}0005",)
 
 
+def test_concurrent_estimate_numbers(db, quote, web):
+    day = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')").fetchone()[0]
+    db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
+    other = app.create_quote(db, 2, 1)
+    app.update_item(db, {"quote": other, "action": "add", "product": 1, "quantity": 1})
+    requests = [{"quote": quote}, {"quote": other}, {"quote": quote}]
+    assert simultaneous(web + "/estimates", *requests) == [201] * 3
+    numbers = "SELECT number FROM estimate ORDER BY number"
+    assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (1, 2, 3)]
+    # 실패한 생성은 번호를 쓰지 않고 삭제한 번호는 다시 쓰지 않는다.
+    last = db.execute("SELECT id FROM estimate WHERE number=%s", (f"E-{day}0003",)).fetchone()[0]
+    db.execute("DELETE FROM estimate_item WHERE estimate_id=%s", (last,))
+    assert app.delete_record(db, "estimates", last, 0)[0] == 200
+    db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
+    assert post(web + "/estimates", {"quote": app.create_quote(db, 3, 1)}) == 400
+    assert post(web + "/estimates", {"quote": quote}) == 201
+    assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (1, 2, 4)]
+
+
 def test_quote_status(db, quote, web):
     def status():
         with urlopen(web + "/data", timeout=5) as response:

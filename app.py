@@ -194,19 +194,24 @@ def save_kit(db, data):
     return kid
 
 
+def next_number(db, counter, prefix):
+    """한국 시간 날짜와 그날의 순번으로 번호를 만든다. counter는 날짜별 마지막 순번을 둔 테이블이다."""
+    # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다. 삭제한 번호도 다시 쓰지 않는다.
+    day, last = db.execute(f"""
+        INSERT INTO {counter}(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
+        ON CONFLICT(day) DO UPDATE SET last={counter}.last+1 RETURNING day,last
+    """).fetchone()
+    return f"{prefix}{day:%y%m%d}{last:04}"
+
+
 def create_quote(db, mid, customer_id):
     if type(mid) is not int or not db.execute("SELECT 1 FROM mail WHERE id=%s FOR UPDATE", (mid,)).fetchone():
         raise ValueError
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
         return found[0]
-    # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다.
-    day, last = db.execute("""
-        INSERT INTO quote_counter(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
-        ON CONFLICT(day) DO UPDATE SET last=quote_counter.last+1 RETURNING day,last
-    """).fetchone()
     return db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
-                      (mid, customer_id, f"Q{day:%y%m%d}{last:04}")).fetchone()[0]
+                      (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
 
 
 def lock_quote(db, qid):
@@ -352,10 +357,14 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
+def insert_estimate(db, qid):
+    return db.execute("INSERT INTO estimate(quote_id,number) VALUES(%s,%s) RETURNING id",
+                      (qid, next_number(db, "estimate_counter", "E-"))).fetchone()[0]
+
+
 def create_estimate(db, data):
     qid = data["quote"]
     lock_open_quote(db, qid)
-    eid = db.execute("INSERT INTO estimate(quote_id) VALUES(%s) RETURNING id", (qid,)).fetchone()[0]
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
@@ -368,6 +377,7 @@ def create_estimate(db, data):
         """, (qid,)).fetchall()
     if not items:
         raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
+    eid = insert_estimate(db, qid)
     for item in items:
         pid, code, name, qty = (item.pop(key) for key in ("id", "code", "name", "quantity"))
         db.execute("""INSERT INTO estimate_item(estimate_id,quantity,code,name,parts,specs)
