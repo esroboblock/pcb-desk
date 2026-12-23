@@ -25,7 +25,7 @@ def request_items(db, quote):
         "drill_holes": 8000,
     }
     app.update_item(db, dict(base, name="단품", quantity=200, array_none=True))
-    app.update_item(db, dict(base, name="배열", quantity=201, array_cols=2, array_rows=3))
+    app.update_item(db, dict(base, name="배열", quantity=201, array_cols=2, array_rows=3, kit_width=170, kit_height=210))
     app.update_item(db, dict(base, name="미정", quantity=5))
     return quote
 
@@ -50,9 +50,10 @@ def test_estimate_copies_products(db, request_items):
     specs = lines[0][4]
     assert (specs["thickness"], specs["cu_inner"], specs["silk_bottom"], specs["width"]) == (2, "1", "x", 100)
     assert not specs.keys() & set(app.DETAIL_SPECS)
+    assert [(line[4]["kit_width"], line[4]["kit_height"]) for line in lines] == [(None, None), (170, 210), (None, None)]
     # 만든 뒤 제품과 요청을 고쳐도 그대로다.
     db.execute("UPDATE product SET thickness=1, name='바뀜'")
-    db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9, quantity=1")
+    db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9, quantity=1, kit_width=1, kit_height=1")
     assert db.execute("SELECT kit_id,name,quantity,price,specs FROM estimate_item ORDER BY id").fetchall() == lines
     assert app.create_estimate(db, {"quote": request_items}) != eid
     assert db.execute("SELECT count(*) FROM kit").fetchone() == kits

@@ -52,6 +52,7 @@ def test_empty_migrations_and_restarts(db, migrate):
         "mail",
         "quote",
         "quote_counter",
+        "quote_combo",
         "product",
         "kit",
         "kit_product",

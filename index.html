@@ -116,6 +116,7 @@ input:disabled{background:#eef1f6;color:#5d6b80}
 .pair{display:flex;gap:14px;align-items:end}.pair>label{flex:1;display:grid;gap:7px;font-size:14px;min-width:0}
 #productDialog .pair .check,.pair .check{flex:0 0 116px;display:flex;align-items:center;gap:7px;padding:12px 0;font-size:14px;white-space:nowrap}
 .check input{width:auto}
+.pair>b{flex:0 0 72px;padding-bottom:13px;font-size:14px}
 @media(max-width:520px){.pair{flex-wrap:wrap;gap:8px 14px}.pair>label{flex:1 1 110px}#productDialog .pair .check,.pair .check{flex-basis:100%;padding:0}}
 input[type=number]{appearance:textfield}
 .moreSpecs summary{margin:0;list-style:none;width:fit-content}.moreSpecs summary::-webkit-details-marker{display:none}
@@ -181,14 +182,17 @@ function quantityInput(label,value=''){
 }
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
-  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',silk_method:'잉크젯'}
+  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',silk_method:'잉크젯',array_cols:1,array_rows:1}
 const plating='+단자금'
 function specInput(label,name,{list='',attrs='maxlength="100"',unit=''}={}){
   return `<label>${label}<span class="combo"><input name="${name}" ${attrs}>${unit?`<i>${unit}</i>`:''}
     ${list?`<select data-fill="${name}" tabindex="-1" aria-label="${label} 목록"><option value="" hidden></option>
       ${list.split('|').map(v=>`<option>${v}</option>`).join('')}</select>`:''}</span></label>`
 }
-function specFields(){
+function specFields(kit=false){
+  const size=(label,prefix='')=>`<div class="pair"><b>${label}</b>
+    <label>가로 (mm)<input name="${prefix}width" type="number" min="0" step="any"></label>
+    <label>세로 (mm)<input name="${prefix}height" type="number" min="0" step="any"></label></div>`
   const pair=(label,name,list)=>`<div class="pair">${specInput(label+' TOP',name+'_top',{list})}
     ${specInput(label+' BOT',name+'_bottom',{list})}
     <label class="check"><input type="checkbox" data-same="${name}">같음</label></div>`
@@ -207,10 +211,8 @@ function specFields(){
   <div class="pair">${specInput('표면처리','finish',{list:'HASL|무연납|금도금|OSP|TIN'})}
     <label class="check"><input type="checkbox" data-plating>${plating}</label></div>
   <b>크기</b>
-  <div class="specFields">
-    <label>가로 (mm)<input name="width" type="number" min="0" step="any"></label>
-    <label>세로 (mm)<input name="height" type="number" min="0" step="any"></label>
-  </div><small>가로와 세로를 함께 입력하세요. 긴 변을 가로로 저장합니다.</small>`
+  ${size('PCS 크기')}${kit?size('KIT 크기','kit_'):''}
+  <small>가로와 세로를 함께 입력하세요. PCS 크기는 긴 변을 가로로 저장합니다.${kit?' KIT 크기는 적은 순서대로 저장합니다.':''}</small>`
 }
 function detailFields(){
   return `<details class="moreSpecs"><summary>세부 사양 <i aria-hidden="true">v</i></summary><div class="specFields">
@@ -223,17 +225,17 @@ function detailFields(){
     ${specInput('SILK 방식','silk_method',{list:'잉크젯|노광'})}
   </div></details>`
 }
-// 막은 칸은 비우고, 다시 풀면 막기 전에 적은 값을 돌려준다.
-function block(input,blocked){
+// 막은 칸은 비운다. 다시 풀면 정한 처음 값이나 막기 전에 적은 값을 넣는다.
+function block(input,blocked,initial){
   if(blocked===input.disabled)return
-  if(blocked)input.dataset.kept=input.value
+  if(blocked)input.dataset.kept=initial??input.value
   input.value=blocked?'':input.dataset.kept||''
   input.disabled=blocked
 }
 function syncSpecs(form){
   const {layers,cu_inner,array_none,array_cols,array_rows}=form.elements
   block(cu_inner,layers.value!==''&&Number(layers.value)<=2)
-  if(array_none)for(const input of [array_cols,array_rows])block(input,array_none.checked)
+  if(array_none)for(const input of [array_cols,array_rows])block(input,array_none.checked,'1')
   for(const same of form.querySelectorAll('[data-same]')){
     const bottom=form.elements[same.dataset.same+'_bottom']
     bottom.disabled=same.checked
@@ -242,7 +244,7 @@ function syncSpecs(form){
   for(const list of form.querySelectorAll('[data-fill]'))list.disabled=form.elements[list.dataset.fill].disabled
 }
 function bindSpecs(form,values){
-  for(const name of ['name','width','height','quantity','array_cols','array_rows',
+  for(const name of ['name','width','height','kit_width','kit_height','quantity','array_cols','array_rows',
     ...[...form.querySelectorAll('.combo input')].map(input=>input.name)]){
     if(form.elements[name])form.elements[name].value=values[name]??''
   }
@@ -276,7 +278,7 @@ function readSpecs(form){
   const data=Object.fromEntries(new FormData(form))
   data.drill_holes=data.drill_holes.replaceAll(',','').trim()
   for(const key of ['width','height','thickness','layers','quantity','customer_id','cols','rows',
-    'array_cols','array_rows','drill_holes','min_drill']){
+    'array_cols','array_rows','kit_width','kit_height','drill_holes','min_drill']){
     if(key in data)data[key]=data[key]===''?null:Number(data[key])
   }
   for(const same of form.querySelectorAll('[data-same]')){
@@ -284,8 +286,9 @@ function readSpecs(form){
   }
   if(form.querySelector('[data-plating]').checked)data.finish=data.finish.trim().replace(/\+단자금$/,'')+plating
   if(form.elements.array_none)data.array_none=form.elements.array_none.checked
-  if((data.width===null)!==(data.height===null))throw Error('가로와 세로를 모두 입력해 주세요.')
-  if(['width','height','thickness'].some(k=>data[k]!==null&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
+  if((data.width===null)!==(data.height===null))throw Error('PCS 크기는 가로와 세로를 모두 입력해 주세요.')
+  if((data.kit_width===null)!==(data.kit_height===null))throw Error('KIT 크기는 가로와 세로를 모두 입력해 주세요.')
+  if(['width','height','thickness','kit_width','kit_height'].some(k=>typeof data[k]==='number'&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
   if('array_cols' in data&&(data.array_cols===null)!==(data.array_rows===null))throw Error('ARRAY는 가로와 세로 개수를 모두 입력해 주세요.')
   if('cols' in data&&!Number.isSafeInteger(data.cols*data.rows))throw Error('키트 구성 수량을 확인해 주세요.')
   if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
@@ -331,7 +334,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
   const notes=[
     copy?`‘${product.name}’의 값을 복사했습니다. 저장하면 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
     locked?'취소한 견적요청이라 고칠 수 없습니다.':'',
-    others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. ARRAY와 요청 수량은 이 요청에만 저장됩니다.`:'',
+    others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
   ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
@@ -341,7 +344,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
       <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customer?'selected':''}>${safe(c.name)}</option>`).join('')}
     </select></label>
     <label>제품명 (필수)<input name="name" maxlength="100" required></label>
-    ${specFields()}
+    ${specFields(!!request)}
     ${request?`<b>ARRAY</b>
     <div class="pair">
       <label>가로 개수<input type="number" name="array_cols" min="1"></label>
@@ -892,9 +895,10 @@ function koreanAmount(value){
 // 견적서 한 줄의 수량 칸이다. ARRAY가 없으면 KIT로, 나머지는 PCS로 세고 KIT 수는 배열로 올림한다.
 function sheetCounts({specs,quantity}){
   const size=specs.width?`${specs.width}*${specs.height}`:''
-  if(specs.array_none)return {array:'무',pcsSize:'',kitSize:size,unit:'KIT',kit:quantity}
+  const kitSize=specs.kit_width?`${specs.kit_width}*${specs.kit_height}`:''
+  if(specs.array_none)return {array:'무',pcsSize:'',kitSize:kitSize||size,unit:'KIT',kit:quantity}
   const per=specs.array_cols&&BigInt(specs.array_cols)*BigInt(specs.array_rows)
-  return {array:per?`${specs.array_cols}*${specs.array_rows}`:'',pcsSize:size,kitSize:'',unit:'PCS',pcs:quantity,
+  return {array:per?`${specs.array_cols}*${specs.array_rows}`:'',pcsSize:size,kitSize,unit:'PCS',pcs:quantity,
     kit:per&&quantity?(BigInt(quantity)+per-1n)/per:''}
 }
 function sheetTable(lines,{editable=false,rows=0}={}){

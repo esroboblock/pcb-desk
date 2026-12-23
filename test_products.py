@@ -94,6 +94,11 @@ def test_request_product(db, quote):
 
     saved = tuple(dict(SPECS, cu_inner="1", via=None).values())
     data = dict(SPECS, quote=quote, name=" 제어 보드 ", quantity=201, array_cols=2, array_rows=3)
+    data |= {"kit_width": 170, "kit_height": 210.5}
+
+    def kit(item):
+        return db.execute("SELECT kit_width,kit_height FROM quote_item WHERE id=%s", (item,)).fetchone()
+
     kits = db.execute("SELECT count(*) FROM kit").fetchone()
     # 자동으로 만들 코드를 이미 쓰고 있어도 등록할 수 있다.
     db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'p-0005','예전 제품')")
@@ -105,8 +110,10 @@ def test_request_product(db, quote):
     assert db.execute("SELECT count(*) FROM kit").fetchone() == kits
 
     item = db.execute("SELECT id FROM quote_item WHERE product_id=5").fetchone()[0]
+    assert kit(item) == (170, 210.5)
     change = dict(data, action="update", item=item, name="제어 보드 B", layers=2, thickness=2, quantity=10)
-    app.update_item(db, dict(change, array_cols=None, array_rows=None))
+    app.update_item(db, dict(change, array_cols=None, array_rows=None, kit_width=None, kit_height=None))
+    assert kit(item) == (None, None)
     # 2층 이하는 내층 동박을 비운다. 다른 제품은 바뀌지 않는다.
     assert row(5) == (
         "P-0005-2",
@@ -131,6 +138,8 @@ def test_request_product(db, quote):
         {"min_drill": 0.1234},
         {"finish": 3},
         {"height": None},
+        {"kit_height": None},
+        {"kit_width": 0},
     ):
         with pytest.raises(app.Invalid), db.transaction():
             app.update_item(db, dict(change, **wrong))
@@ -139,3 +148,6 @@ def test_request_product(db, quote):
     app.update_item(db, {"quote": quote, "action": "remove", "item": item})
     with pytest.raises(app.Conflict), db.transaction():
         app.update_item(db, change)
+    # 등록된 제품을 골라 추가하면 1×1로 시작한다.
+    app.update_item(db, {"quote": quote, "action": "add", "product": 5, "quantity": 3})
+    assert row(5)[-4:] == (3, False, 1, 1)

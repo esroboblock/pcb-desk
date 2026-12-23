@@ -248,6 +248,16 @@ def item_array(data):
     return False, cols, rows
 
 
+def kit_size(data):
+    """KIT 크기는 적은 가로·세로 순서 그대로 저장한다. 둘 다 비우면 미입력이다."""
+    w, h = data.get("kit_width"), data.get("kit_height")
+    if w is None and h is None:
+        return None, None
+    if any(type(v) not in (float, int) or not 0 < v < float("inf") for v in (w, h)):
+        raise Invalid("KIT 크기는 가로와 세로를 모두 0보다 크게 입력해 주세요.")
+    return w, h
+
+
 def update_item(db, data):
     qid = data["quote"]
     pid = data.get("product")
@@ -268,12 +278,14 @@ def update_item(db, data):
                           (qty, data["item"], qid)).rowcount:
             raise Conflict(gone)
         return
-    # 요청에 바로 추가한 기존 제품은 ARRAY를 미입력으로 둔다.
-    array = (False, None, None) if action == "add" else item_array(data)
+    # 등록된 제품을 골라 추가하면 ARRAY는 1×1로 시작한다.
+    array = (False, 1, 1) if action == "add" else item_array(data)
+    kit = kit_size(data)
     if action == "update":
-        item = db.execute("""UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s
+        item = db.execute("""UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s,
+                                 kit_width=%s,kit_height=%s
                              WHERE id=%s AND quote_id=%s RETURNING product_id""",
-                          (qty, *array, data["item"], qid)).fetchone()
+                          (qty, *array, *kit, data["item"], qid)).fetchone()
         if not item:
             raise Conflict(gone)
         update_specs(db, dict(data, product=item[0]))
@@ -286,8 +298,9 @@ def update_item(db, data):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
-    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows)
-                  VALUES(%s,%s,%s,%s,%s,%s)""", (qid, pid, qty, *array))
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows,
+                                         kit_width,kit_height)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (qid, pid, qty, *array, *kit))
 
 
 def insert_line(db, eid, kid, qty, price=None):
@@ -304,7 +317,7 @@ def create_estimate(db, data):
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT p.id,p.code,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
-                   i.array_none,i.array_cols,i.array_rows
+                   i.array_none,i.array_cols,i.array_rows,i.kit_width,i.kit_height
             FROM quote_item i JOIN product p ON p.id=i.product_id WHERE i.quote_id=%s ORDER BY i.id
         """, (qid,)).fetchall()
     if not items:

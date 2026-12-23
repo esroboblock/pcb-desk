@@ -26,8 +26,8 @@ def check_database(*, allow_demo=True):
                 raise SystemExit("DB 버전을 확인하고 alembic upgrade head 를 실행하세요.")
             missing = db.execute("""
                 SELECT name FROM unnest(ARRAY[
-                    'customer', 'mail', 'quote', 'quote_counter', 'quote_item', 'product', 'kit', 'kit_product',
-                    'estimate', 'estimate_item', 'sales_order', 'sales_order_item'
+                    'customer', 'mail', 'quote', 'quote_counter', 'quote_combo', 'quote_item',
+                    'product', 'kit', 'kit_product', 'estimate', 'estimate_item', 'sales_order', 'sales_order_item'
                 ]) AS tables(name) WHERE to_regclass(name) IS NULL
             """).fetchall()
             if missing:
