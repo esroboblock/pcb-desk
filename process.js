@@ -170,9 +170,9 @@ function renderProcess(){
       <div class="detailActions"><button type="button" autofocus>취소</button><button type="button" class="confirmDelete">빼기</button></div>`
     const [close,confirmButton]=deleteDialog.querySelectorAll('button')
     close.onclick=()=>deleteDialog.close()
-    // 묻는 중에 찍으면 어느 단추에 초점이 있든 빼지도 기록하지도 않고 닫은 뒤 크게 알린다.
+    // 묻는 중에 찍으면 초점이 단추에 있든 창 밖에 있든 빼지도 기록하지도 않고 닫은 뒤 크게 알린다.
     let typed=''
-    deleteDialog.onkeydown=event=>{
+    const catchScan=event=>{
       const letter=event.key==='Process'?event.code.replace(/^(Key|Digit)/,''):event.key
       if(event.key==='Enter'&&typed){
         event.preventDefault()
@@ -184,8 +184,9 @@ function renderProcess(){
         typed+=letter
       }
     }
+    document.addEventListener('keydown',catchScan,true)
     deleteDialog.addEventListener('close',()=>{
-      deleteDialog.onkeydown=null
+      document.removeEventListener('keydown',catchScan,true)
       box.focus()
     },{once:true})
     deleteDialog.showModal()

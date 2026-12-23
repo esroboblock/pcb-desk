@@ -7,7 +7,7 @@ HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", 
 ROW = ("name", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
 
 
-# 공정에서 찍은 뒤에는 바꾸지 않는 줄의 칸
+# 공정에 들어간 뒤에는 바꾸지 않는 줄의 칸
 AMOUNTS = ("quantity", "kit")
 
 

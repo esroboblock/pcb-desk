@@ -115,9 +115,18 @@ def recorded(db, sheet):
     return db.execute("SELECT EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=%s)", (sheet,)).fetchone()[0]
 
 
+# 빼지 않은 기록이 하나라도 있으면 모델과 수량을 잠근다. 잘못 찍은 것을 모두 빼면 풀리고, 한 공정이라도 지나갔으면 마지막에 빼도 잠긴 채다.
+LOCKED = """EXISTS(SELECT 1 FROM process_scan WHERE sheet_id={} AND NOT EXISTS(SELECT 1 FROM process_removal WHERE scan_id=process_scan.id))"""
+
+
+def locked(db, sheet):
+    return db.execute(f"SELECT {LOCKED.format('%s')}", (sheet,)).fetchone()[0]
+
+
 def with_places(db):
-    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지를 붙인다."""
-    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded
+    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지, 모델과 수량이 잠겼는지를 붙인다."""
+    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded,
+                                 {LOCKED.format('s.id')} AS locked
                           FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id ORDER BY id DESC""").fetchall()
 
 

@@ -150,10 +150,12 @@ def test_take_out(tab, db, sheets, web):  # noqa: F811
         expect(dialog).to_be_hidden()
         expect(box).to_be_focused()
     expect(result(tab)).to_have_count(0)
-    # 묻는 중에 찍히면 [빼기]에 초점이 있어도 빼지도 기록하지도 않고 크게 알린다.
-    for reach in ("Shift", "Tab"):
+    # 묻는 중에 찍히면 초점이 [취소], [빼기], 창 밖 어디에 있어도 빼지도 기록하지도 않고 크게 알린다.
+    for moves, focused in ((0, "취소"), (1, "빼기"), (2, "")):
         tab.locator(".takeOut").click()
-        tab.keyboard.press(reach)
+        for _ in range(moves):
+            tab.keyboard.press("Tab")
+        assert tab.evaluate("document.activeElement === document.body ? '' : document.activeElement.textContent") == focused
         type_in(tab, sheets[1])
         expect(dialog).to_be_hidden()
         expect(box).to_be_focused()
@@ -267,3 +269,14 @@ def test_other_screens(tab, db, sheets, web):  # noqa: F811
     tab.goto(f"{web}/#process")
     tab.reload()
     expect(column(tab, "P2").locator("small")).to_have_text("01-01 00:05")
+    # 잘못 찍은 것을 빼면 모델을 다시 바꿀 수 있고 삭제는 그대로 막는다.
+    choose(tab, "P2")
+    tab.locator(".takeOut").click()
+    tab.locator("#deleteDialog .confirmDelete").click()
+    expect(result(tab)).to_contain_text("도금에서 뺐습니다.")
+    tab.goto(f"{web}/#specs/1")
+    expect(place).to_contain_text("공정에서 뺐습니다")
+    expect(tab.locator(".bring")).to_be_enabled()
+    expect(tab.locator(".specModels .drop")).to_have_count(2)
+    tab.locator(".deleteRecord").click()
+    expect(tab.locator("#deleteDialog")).to_contain_text("공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다.")

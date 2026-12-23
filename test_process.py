@@ -200,16 +200,16 @@ def test_board_version(db, sheets, web):
 
 
 def test_other_screens(db, sheets, web):
-    read = lambda: {s["id"]: (s["process"], s["entered"], s["recorded"]) for s in send(web + "/products")[1]["specs"]}  # noqa: E731
+    read = lambda: {s["id"]: (s["process"], s["entered"], s["recorded"], s["locked"]) for s in send(web + "/products")[1]["specs"]}  # noqa: E731
     scan(web, sheets[0], "P2")
     scan(web, sheets[1], "P1")
     send(web + "/process-removal", {"scan": 2})
     db.execute("UPDATE process_place SET entered='2026-12-31T15:05:00Z'")
-    assert read() == {1: ("P2", "2027-01-01 00:05", True), 2: (None, None, True), 3: (None, None, False)}
+    assert read() == {1: ("P2", "2027-01-01 00:05", True, True), 2: (None, None, True, False), 3: (None, None, False, False)}
 
 
-def test_recorded_sheet_keeps_models(db, models, sheets, web):  # noqa: F811
-    """공정에서 찍은 뒤에는 모델과 수량을 바꾸지 못하고 다른 칸은 고친다."""
+def test_locked_sheet_keeps_models(db, models, sheets, web):  # noqa: F811
+    """공정에 들어간 뒤에는 모델과 수량을 바꾸지 못하고 다른 칸은 고친다."""
     url, spare = web + "/specs", models[3]
     app.delete_record(db, "specs", 3, 0)
     scan(web, sheets[0], "P1")
@@ -227,10 +227,24 @@ def test_recorded_sheet_keeps_models(db, models, sheets, web):  # noqa: F811
     assert db.execute("SELECT version FROM spec_sheet WHERE id=1").fetchone() == (1,)
     assert save(first, second, quantity="100", finish="금도금")[0] == 204
     assert db.execute("SELECT rows->0->'cells'->>'finish',version FROM spec_sheet WHERE id=1").fetchone() == ("금도금", 2)
-    # 빼도 기록은 남으므로 그대로 잠겨 있다. 찍지 않은 사양서는 바꿀 수 있다.
-    send(web + "/process-removal", {"scan": 1})
-    assert save(first, version=2)[0] == 409
+    # 한 공정이라도 지나갔으면 마지막에 빼도 잠긴 채다. 찍지 않은 사양서는 바꿀 수 있다.
+    scan(web, sheets[0], "P2")
+    assert send(web + "/process-removal", {"scan": 2})[0] == 204
+    assert places(db) == [] and save(first, version=2)[0] == 409
     assert send(url, body(db, spare, sheet=2, version=1))[0] == 204
+
+
+def test_mistaken_scan_unlocks(db, models, sheets, web):  # noqa: F811
+    """잘못 찍은 것을 모두 빼면 모델을 바꿀 수 있고, 삭제는 그대로 막는다. 다시 들어가면 다시 잠긴다."""
+    save = lambda version, *chosen: send(web + "/specs", body(db, *chosen, sheet=1, version=version))[0]  # noqa: E731
+    for turn in (1, 2):
+        scan(web, sheets[0], "P1")
+        assert save(1, models[0]) == 409
+        send(web + "/process-removal", {"scan": turn})
+    assert save(1, models[0]) == 204
+    assert "공정에서 찍은 기록" in app.deletion_info(db, "specs", 1)["blocked"]
+    scan(web, sheets[0], "P1")
+    assert save(2, models[0], models[1]) == 409
 
 
 def test_scan_and_save_together(db, models, sheets, web):  # noqa: F811
@@ -241,6 +255,38 @@ def test_scan_and_save_together(db, models, sheets, web):  # noqa: F811
         left = 1 if saved.result()[0] == 204 else 2
     assert len(scanned.result()[1]["models"]) == left
     assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id=1").fetchone() == (left,)
+
+
+def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
+    """찍기, 빼기, 저장이 뒤섞여도 멈추지 않고, 빼지 않은 기록이 있으면 찍을 때의 모델이 그대로다."""
+    def save(*chosen):
+        version = send(web + "/products")[1]["specs"][-1]["version"]
+        return send(web + "/specs", body(db, *chosen, sheet=1, version=version))[0]
+
+    def take_out():
+        seen = send(web + "/process-board")[1]["places"]
+        return send(web + "/process-removal", {"scan": seen[0]["scan"]})[0] if seen else 204
+
+    kept = freed = 0
+    with ThreadPoolExecutor(6) as pool:
+        for turn in range(20):
+            inside = db.execute("SELECT count(*) FROM order_model WHERE sheet_id=1").fetchone()[0]
+            other = models[:1] if inside == 2 else models[:2]
+            jobs = [pool.submit(save, *other), pool.submit(scan, web, sheets[0], "P1"), *[pool.submit(take_out)] * (turn % 2)]
+            saved, scanned, *_ = [job.result() for job in jobs]
+            assert scanned[0] == 200 and saved in (204, 409)
+            # 들어 있는 모델은 늘 사양서의 줄과 같다.
+            rows = db.execute("SELECT jsonb_path_query_array(rows,'$[*].model') FROM spec_sheet WHERE id=1").fetchone()[0]
+            assert rows == [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=1 ORDER BY id")]
+            if places(db):
+                kept += 1
+                assert len(scanned[1]["models"]) == len(rows)
+                assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 409
+                assert take_out() == 204
+            else:
+                freed += 1
+            assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 204
+    assert kept and kept + freed == 20
 
 
 def test_migration(db, sheets, migrate):

@@ -1019,9 +1019,9 @@ def save_spec(db, data):
         if found[0] != data["version"]:
             raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
         before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
-        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 첫 기록이 생기지 않는다.
-        if process.recorded(db, sid) and spec_form.amounts(rows) != spec_form.amounts(found[1]):
-            raise Conflict("공정에서 찍은 기록이 있는 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
+        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 잠기지 않는다. 빼기는 겹쳐도 풀기만 한다.
+        if process.locked(db, sid) and spec_form.amounts(rows) != spec_form.amounts(found[1]):
+            raise Conflict("공정에 들어간 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
     added, removed = wanted - before, before - wanted
     # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
     lock_model_orders(db, added | removed)
