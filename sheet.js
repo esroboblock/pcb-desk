@@ -204,7 +204,9 @@ function cellText(row,key){
 }
 function cellHtml(row,key){
   const per=key==='model'&&row.combo&&pcsPerKit(row.own)
-  return safe(cellText(row,key))+(per?`<small>(KIT당 ${per.toLocaleString('ko-KR')} PCS)</small>`:'')
+  const text=safe(cellText(row,key))
+  // 크기가 길면 숫자 중간이 아니라 * 뒤에서 줄을 바꾼다.
+  return (key==='pcs_size'||key==='kit_size'?text.replaceAll('*','*<wbr>'):text)+(per?`<small>(KIT당 ${per.toLocaleString('ko-KR')} PCS)</small>`:'')
 }
 const cellClass=key=>key==='model'||key==='note'?'words':numberKeys.includes(key)?'count':''
 // 조합은 한 번만 센다.
@@ -220,15 +222,20 @@ function sheetHeader(corner=''){
     <tr>${inner.map(key=>leaf(key)).join('')}</tr></thead>`
 }
 // 견적서와 수주에 찍는 표다. 견적 메모와 꾸밈은 넣지 않는다.
-function sheetTable(rows,{least=0}={}){
-  const spans=Object.fromEntries(sheetKeys.map(key=>[key,new Map(blocksOf(rows,key))]))
+// from부터 to 앞까지만 그린다. 앞쪽에서 이어진 병합 칸은 값을 다시 적지 않고 비워 둔다.
+function sheetTable(rows,{least=0,from=0,to=rows.length,columns=''}={}){
+  const spans=Object.fromEntries(sheetKeys.map(key=>[key,blocksOf(rows,key)]))
   const numbers=sheetNumbers(rows)
-  return `<table class="sheetItems">${sheetHeader()}<tbody>${rows.map((row,r)=>`<tr data-line="${r}"><td>${numbers[r]}</td>
-    ${sheetKeys.map(key=>{
-      const end=spans[key].get(r)
-      return end?`<td data-key="${key}" class="${cellClass(key)}" ${end-r>1?`rowspan="${end-r}"`:''}>${cellHtml(row,key)}</td>`:''
-    }).join('')}</tr>`).join('')}
-    ${`<tr>${'<td></td>'.repeat(sheetKeys.length+1)}</tr>`.repeat(Math.max(0,least-rows.length))}</tbody></table>`
+  return `<table class="sheetItems">${columns}${sheetHeader()}<tbody>${rows.slice(from,to).map((row,i)=>{
+    const r=from+i
+    return `<tr data-line="${r}"><td>${numbers[r]}</td>${sheetKeys.map(key=>{
+      const [start,end]=spans[key].find(([start,end])=>start<=r&&r<end)
+      if(r!==Math.max(start,from))return ''
+      const height=Math.min(end,to)-r
+      return `<td data-key="${key}" class="${cellClass(key)}" ${height>1?`rowspan="${height}"`:''}>${start===r?cellHtml(row,key):''}</td>`
+    }).join('')}</tr>`
+  }).join('')}
+    ${`<tr>${'<td></td>'.repeat(sheetKeys.length+1)}</tr>`.repeat(Math.max(0,least-(to-from)))}</tbody></table>`
 }
 
 // 공개 저장소이므로 공급자는 가상 값만 쓴다. 한 줄에 두 쌍까지 놓는다.
@@ -250,7 +257,7 @@ function sheetFrame(items,editable=false){
   const party=(title,rows)=>`<table>${rows.map((pairs,index)=>`<tr>${index?'':`<th class="party" rowspan="${rows.length}">${title}</th>`}
     ${pairs.map(([name,value])=>`<th>${name}</th><td ${pairs.length===1?'colspan="3"':''}>${value}</td>`).join('')}</tr>`).join('')}</table>`
   const field=(key,name)=>[[name,editable?`<input name="${key}" aria-label="${name}" maxlength="200">`:`<output data-head="${key}"></output>`]]
-  return `<div class="sheet"><h3>見積書</h3>
+  return `<div class="sheet"><h3>見積書<small>(QUOTATION)</small></h3>
     <div class="sheetHead">
       <div><p>작성일자　<output data-head="date"></output></p>${party('수신',[field('company','업체명'),field('person','담당자'),field('contact','연락처')])}</div>
       <output class="sheetNotice" data-head="notice"></output>
@@ -262,8 +269,13 @@ function sheetFrame(items,editable=false){
     <table class="sheetTerms"><tr><th>결재조건</th><td>익월말 현금결재</td><th>유효기간</th><td><output data-head="valid"></output></td><td>귀사 지정장소</td></tr></table>
   </div>`
 }
+// 숫자만 적은 연락처는 끊어 적는다.
+function phoneText(value){
+  const parts=/^(02|0\d\d)(\d{3,4})(\d{4})$/.exec(value)||/^(1\d{3})(\d{4})$/.exec(value)
+  return parts?parts.slice(1).join('-'):value
+}
 function showHead(frame,head){
-  const values={...head,valid:head.valid_off||!head.valid_days?'':`작성일로부터 ${head.valid_days}일`}
+  const values={...head,contact:phoneText(head.contact),valid:head.valid_off||!head.valid_days?'':`작성일로부터 ${head.valid_days}일`}
   frame.querySelectorAll('[data-head]').forEach(el=>el.textContent=values[el.dataset.head])
 }
 function showTotal(frame,{total,missing,count}){
@@ -271,6 +283,67 @@ function showTotal(frame,{total,missing,count}){
   const empty=missing===count
   korean.textContent=empty?'':koreanAmount(total)
   sum.textContent='₩'+(empty?'':total.toLocaleString('ko-KR'))
+}
+
+// 견적서를 A4 가로 쪽으로 나누어 host에 그린다. 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다.
+const printWidths=[3,12,3.5,4.5,3.5,3.5,3.5,3.5,4,4.5,5.5,5.5,7,7,4.5,4.5,5.5,7,7.5]
+function sheetPages(host,{head,rows}){
+  const columns=`<colgroup>${printWidths.map(width=>`<col style="width:${width}%">`).join('')}</colgroup>`
+  const height=el=>el.getBoundingClientRect().height
+  host.innerHTML='<div class="sheet paper"></div>'
+  const {paddingTop,paddingBottom}=getComputedStyle(host.firstElementChild),padding=parseFloat(paddingTop)
+  const room=height(host.firstElementChild)-padding-parseFloat(paddingBottom)
+  host.innerHTML=sheetFrame(sheetTable(rows,{least:leastRows,columns}))
+  const sheet=host.firstElementChild,table=sheet.querySelector('.sheetItems'),terms=sheet.querySelector('.sheetTerms')
+  sheet.classList.add('paper')
+  showHead(sheet,head)
+  showTotal(sheet,sheetSums(rows))
+  const top=sheet.getBoundingClientRect().top+padding
+  const before=table.getBoundingClientRect().top-top,title=height(table.tHead)
+  const after=terms.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom
+  const lines=[...table.tBodies[0].rows],heights=lines.map(height)
+  const sum=(start,end)=>heights.slice(start,end).reduce((total,n)=>total+n,0)
+  // 넘치면 빈 줄부터 덜어 내고, 한 장에 들어가면 남은 높이를 줄에 나누어 꽉 채운다.
+  let count=lines.length
+  while(count>rows.length&&before+title+sum(0,count)+after>room)lines[--count].remove()
+  const spare=room-before-title-sum(0,count)-after
+  if(spare>=0){
+    if(count)lines.slice(0,count).forEach((line,r)=>line.style.height=heights[r]+Math.floor(spare/count*10)/10+'px')
+    return 1
+  }
+  // 조합과 병합한 줄은 한 쪽에 둔다. 한 쪽보다 크면 줄마다 나눈다.
+  let units=[]
+  rows.forEach((row,r)=>{
+    if(r&&(row.merged?.length||row.combo&&row.combo===rows[r-1].combo))units.at(-1)[1]=r+1
+    else units.push([r,r+1])
+  })
+  units=units.flatMap(([start,end])=>sum(start,end)<=room-title?[[start,end]]:Array.from({length:end-start},(_,i)=>[start+i,start+i+1]))
+  const pages=[[]]
+  let used=before+title
+  for(const unit of units){
+    if(used+sum(...unit)>room&&(pages.at(-1).length||pages.length===1)){
+      pages.push([])
+      used=title
+    }
+    pages.at(-1).push(unit)
+    used+=sum(...unit)
+  }
+  // 마지막 쪽에 조건 표가 들어가지 않으면 마지막 줄과 함께 다음 쪽으로 넘긴다.
+  if(used+after>room){
+    const last=pages.at(-1)
+    pages.push(last.length>1&&title+sum(...last.at(-1))+after<=room?[last.pop()]:[])
+  }
+  table.remove()
+  terms.remove()
+  pages.forEach((page,n)=>{
+    const paper=n?document.createElement('div'):sheet
+    paper.className='sheet paper'
+    if(n)host.append(paper)
+    if(page.length)paper.insertAdjacentHTML('beforeend',sheetTable(rows,{from:page[0][0],to:page.at(-1)[1],columns}))
+    if(n===pages.length-1)paper.append(terms)
+    paper.insertAdjacentHTML('beforeend',`<p class="pageNo">${n+1} / ${pages.length}</p>`)
+  })
+  return pages.length
 }
 
 // 엑셀은 탭으로 나눈 글과 HTML 표를 함께 복사한다. 병합은 HTML 표에만 있다.
