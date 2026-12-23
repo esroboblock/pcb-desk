@@ -1,5 +1,7 @@
 """사양 탭 화면 검사. 수주 대기 모델을 찾고 걸러 사양서 양식에 넣는다."""
 
+import re
+
 import pytest
 
 import app
@@ -273,6 +275,48 @@ def test_refused_save_keeps_values(sheet, web, db):
     save.click()
     expect(sheet.locator("h1")).to_contain_text("0002")
     expect(field(sheet, "panels")).to_have_text("12")
+
+
+def test_print(sheet, db):
+    """고친 것을 저장한 뒤 새 탭에 A4 세로로 연다. 모델 30개는 한 장이고 더 많으면 잘리지 않고 이어진다."""
+    view = sheet.locator(".view")
+    expect(view).to_be_disabled()
+    pick(sheet, "제어 보드", "<b>긴</b>")
+    field(sheet, "special").fill("한 줄\n<i>둘째</i> 줄")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    field(sheet, "name", 0).fill("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
+    with sheet.expect_popup() as opened:
+        view.click()
+    paper = opened.value
+    expect(paper.locator(".specHead")).to_contain_text("<i>둘째</i>")
+    expect(paper.locator('.specModels td').first).to_have_text("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
+    expect(paper.locator(".specPaper").locator("[contenteditable],select,button")).to_have_count(0)
+    assert paper.title() == f"사양서_{db.execute('SELECT number FROM spec_sheet').fetchone()[0]}_테스트 전자"
+
+    def pages():
+        data = paper.pdf(prefer_css_page_size=True)
+        assert re.findall(rb"/MediaBox \[0 0 (\d+)[.\d]* (\d+)", data)[0] == (b"594", b"841")
+        assert not paper.evaluate("""() => [...document.querySelectorAll('.specPaper :is(td,th)')]
+            .filter(cell => cell.scrollWidth > cell.clientWidth + 1 || cell.scrollHeight > cell.clientHeight + 1).map(cell => cell.textContent)""")
+        return len(re.findall(rb"/Type\s*/Page\b", data))
+
+    assert pages() == 1
+    for count, expected in ((30, 1), (70, 2)):
+        db.execute("""UPDATE spec_sheet SET head='{"cells":{},"manual":[]}',
+                      rows=(SELECT jsonb_agg(jsonb_build_object('model',1,'cells',jsonb_build_object('name','보드 '||n))) FROM generate_series(1,%s) n)""", (count,))
+        paper.reload()
+        expect(paper.locator(".specModels tbody tr")).to_have_count(count)
+        assert pages() == expected
+    # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
+    db.execute("UPDATE spec_sheet SET version=9")
+    field(sheet, "panels").fill("3")
+    with sheet.expect_popup() as opened:
+        view.click()
+    expect(sheet.locator(".specTools [role=status]")).to_contain_text("먼저 저장했습니다")
+    expect(field(sheet, "panels")).to_have_text("3")
+    if not opened.value.is_closed():
+        opened.value.wait_for_event("close")
 
 
 def test_long_names_wrap(sheet, db):

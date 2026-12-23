@@ -196,6 +196,21 @@ function specPaper({number,made,cells,lines},edit){
       ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.length)}</tr>`).join('')}</table>`
 }
 
+// 저장한 사양서만 새 탭에 연다.
+function printSpec(id){
+  const s=specs.find(s=>s.id===Number(id))
+  if(!s){
+    app.innerHTML='<h1>사양서 보기</h1><section class="empty">사양서를 찾을 수 없습니다. <a href="#orders">수주 목록 →</a></section>'
+    return
+  }
+  const {number,made,head:{cells}}=s
+  document.title=['사양서',number,cells.company].filter(Boolean).join('_')
+  app.innerHTML=`<style>@page{size:A4 portrait;margin:0}</style>
+    <div class="printBar"><b>사양서 ${safe(number)}</b><small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
+      <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${specPaper({number,made,cells,lines:s.rows})}</section></div>`
+  app.querySelector('.printBar button').onclick=()=>print()
+}
+
 // s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderSpecs(id){
   const s=id&&specs.find(s=>s.id===Number(id))
@@ -203,12 +218,13 @@ function renderSpecs(id){
   // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
   const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
     {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
-  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring">수주 대기 모델 불러오기</button><button type="button" class="save">사양서 저장</button></div>`
+  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring">수주 대기 모델 불러오기</button>
+    <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
   app.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
     ${s?`<section class="detail"><a href="#specs">＋ 새 사양서</a><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
       orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
     ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
-  const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring'),save=app.querySelector('.save')
+  const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring'),save=app.querySelector('.save'),view=app.querySelector('.view')
   const status=app.querySelector('.specTools [role=status]')
   const models=()=>sheet.lines.map(line=>line.m)
   // 빈칸은 저장하지 않으므로 빼고 비교한다.
@@ -240,7 +256,7 @@ function renderSpecs(id){
   async function submit(){
     const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
       rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
-    paper.inert=bring.disabled=save.disabled=true
+    paper.inert=bring.disabled=save.disabled=view.disabled=true
     try{
       const result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
       if(!result.ok){
@@ -259,11 +275,22 @@ function renderSpecs(id){
     }catch{return '저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
     finally{
       paper.inert=bring.disabled=save.disabled=false
+      view.disabled=!s
     }
   }
   save.onclick=async()=>{
     const message=await submit()
     if(message)status.textContent=message
+  }
+  // 견적서처럼 누른 즉시 새 탭을 열고, 고친 것이 있으면 저장한 뒤 보여 준다.
+  view.onclick=async()=>{
+    const tab=open('about:blank')
+    if(!tab)return alert('새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요.')
+    const message=dirty()&&await submit()
+    if(message){
+      tab.close()
+      status.textContent=message
+    }else tab.location=new URL(`#specs/${s.id}/print`,location.href)
   }
   paper.oninput=event=>{
     const box=event.target.closest('[data-key]'),{key}=box.dataset,line=sheet.lines[box.closest('[data-line]')?.dataset.line]

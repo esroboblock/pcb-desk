@@ -1627,7 +1627,7 @@ function renderPage(){
   specNav.className=page==='specs'?'on':''
   if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
-  if(page==='specs')return renderSpecs(id)
+  if(page==='specs')return mode==='print'?printSpec(id):renderSpecs(id)
   if(page==='print')return renderPrint(id,mode)
   if(page==='estimates')return renderEstimates(id,mode)
   if(page==='customers')return renderCustomers(id,list)
