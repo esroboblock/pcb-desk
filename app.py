@@ -1013,12 +1013,15 @@ def save_spec(db, data):
     if sid is not None:
         if type(sid) is not int:
             raise ValueError
-        found = db.execute("SELECT version FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
+        found = db.execute("SELECT version,rows FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
         if not found:
             raise Conflict("다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
         if found[0] != data["version"]:
             raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
         before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
+        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 첫 기록이 생기지 않는다.
+        if process.recorded(db, sid) and spec_form.amounts(rows) != spec_form.amounts(found[1]):
+            raise Conflict("공정에서 찍은 기록이 있는 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
     added, removed = wanted - before, before - wanted
     # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
     lock_model_orders(db, added | removed)
@@ -1105,7 +1108,7 @@ def deletion_info(db, kind, rid, *, lock=False):
             info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
     if kind == "orders" and db.execute("SELECT 1 FROM order_model WHERE order_id=%s AND status='투입'", (rid,)).fetchone():
         info["blocked"] = "투입한 모델이 있는 수주는 삭제할 수 없습니다. 대기로 되돌린 뒤 삭제해 주세요."
-    if kind == "specs" and db.execute("SELECT 1 FROM process_scan WHERE sheet_id=%s", (rid,)).fetchone():
+    if kind == "specs" and process.recorded(db, rid):
         info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info
 
@@ -1391,7 +1394,7 @@ class App(BaseHTTPRequestHandler):
                     "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
                     "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
-                    "specs": db.execute("SELECT * FROM spec_sheet ORDER BY id DESC").fetchall(),
+                    "specs": process.with_places(db),
                     "processes": [{"code": code, "name": name} for code, name in process.PROCESSES.items()],
                 }
                 kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
@@ -1430,10 +1433,14 @@ class App(BaseHTTPRequestHandler):
             except Conflict as error:
                 return self.fail(409, str(error))
             mime = "application/json"
-        elif self.path == "/process-board":
+        elif found := re.fullmatch(r"/process-board(?:/([0-9]{1,18}))?", self.path):
             with connect() as db:
                 db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                body = json.dumps(process.board(db)).encode()
+                places = process.board(db, found[1] and int(found[1]))
+            if places is None:
+                self.send_response(204)
+                return self.end_headers()
+            body = json.dumps(places).encode()
             mime = "application/json"
         elif self.path.startswith("/process-find/"):
             try:

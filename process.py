@@ -110,9 +110,22 @@ def remove(db, data):
     return f"빼지 않았습니다. 그사이 다른 공정으로 옮겨져 지금은 {name}에 있습니다. ({entered})"
 
 
-def board(db):
-    """공정마다 지금 있는 사양서를 들어온 순서로 준다."""
+def recorded(db, sheet):
+    """공정에서 찍은 적이 있는 사양서인지. 뺀 뒤에도 참이다."""
+    return db.execute("SELECT EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=%s)", (sheet,)).fetchone()[0]
+
+
+def with_places(db):
+    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지를 붙인다."""
+    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded
+                          FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id ORDER BY id DESC""").fetchall()
+
+
+def board(db, seen=None):
+    """공정마다 지금 있는 사양서를 들어온 순서로 준다. 화면이 이미 본 번호와 같으면 None이다."""
     version = db.execute("SELECT version FROM process_board").fetchone()[0]
+    if version == seen:
+        return None
     places = db.execute(f"""SELECT sheet_id,number,process,{korean('entered')},scan_id
                             FROM process_place JOIN spec_sheet ON id=sheet_id ORDER BY scan_id""").fetchall()
     return {"version": version, "places": [dict(zip(("sheet", "number", "process", "entered", "scan"), row)) for row in places]}

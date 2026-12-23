@@ -186,6 +186,63 @@ def test_delete(db, sheets, web):
     assert send(web + "/process-find/" + sheets[1])[0] == 400
 
 
+def test_board_version(db, sheets, web):
+    """화면이 본 번호와 같으면 내용 없이 답한다."""
+    assert send(web + "/process-board/0") == (204, None)
+    scan(web, sheets[0], "P1")
+    code, board = send(web + "/process-board/0")
+    assert (code, board["version"], len(board["places"])) == (200, 1, 1)
+    scan(web, sheets[0], "P1")
+    assert send(web + "/process-board/1") == (204, None)
+    # 초기화해 번호가 달라졌으면 작아졌어도 다시 받는다.
+    assert send(web + "/process-board/9")[0] == 200
+    assert send(web + "/process-board/x")[0] == 404
+
+
+def test_other_screens(db, sheets, web):
+    read = lambda: {s["id"]: (s["process"], s["entered"], s["recorded"]) for s in send(web + "/products")[1]["specs"]}  # noqa: E731
+    scan(web, sheets[0], "P2")
+    scan(web, sheets[1], "P1")
+    send(web + "/process-removal", {"scan": 2})
+    db.execute("UPDATE process_place SET entered='2026-12-31T15:05:00Z'")
+    assert read() == {1: ("P2", "2027-01-01 00:05", True), 2: (None, None, True), 3: (None, None, False)}
+
+
+def test_recorded_sheet_keeps_models(db, models, sheets, web):  # noqa: F811
+    """공정에서 찍은 뒤에는 모델과 수량을 바꾸지 못하고 다른 칸은 고친다."""
+    url, spare = web + "/specs", models[3]
+    app.delete_record(db, "specs", 3, 0)
+    scan(web, sheets[0], "P1")
+    db.execute("UPDATE spec_sheet SET rows=jsonb_set(rows,'{0,cells,quantity}','\"100\"') WHERE id=1")
+
+    def save(*chosen, version=1, **cells):
+        data = body(db, *chosen, sheet=1, version=version)
+        data["rows"][0]["cells"].update(cells)
+        return send(url, data)
+
+    first, second = models[:2]
+    for code, answer in (save(first, quantity="100"), save(first, second, spare, quantity="100"), save(first, second, quantity="99"), save(first, second),
+                         save(first, second, quantity="100", kit="17")):
+        assert code == 409 and "모델을 더하거나 빼거나 수량을 바꿀 수 없습니다" in answer["message"]
+    assert db.execute("SELECT version FROM spec_sheet WHERE id=1").fetchone() == (1,)
+    assert save(first, second, quantity="100", finish="금도금")[0] == 204
+    assert db.execute("SELECT rows->0->'cells'->>'finish',version FROM spec_sheet WHERE id=1").fetchone() == ("금도금", 2)
+    # 빼도 기록은 남으므로 그대로 잠겨 있다. 찍지 않은 사양서는 바꿀 수 있다.
+    send(web + "/process-removal", {"scan": 1})
+    assert save(first, version=2)[0] == 409
+    assert send(url, body(db, spare, sheet=2, version=1))[0] == 204
+
+
+def test_scan_and_save_together(db, models, sheets, web):  # noqa: F811
+    """모델을 빼는 저장과 처음 찍기가 겹치면 하나씩 처리한다. 찍힌 뒤에는 모델이 빠지지 않는다."""
+    with ThreadPoolExecutor(2) as pool:
+        saved, scanned = pool.submit(send, web + "/specs", body(db, models[0], sheet=1, version=1)), pool.submit(scan, web, sheets[0], "P1")
+        assert scanned.result()[0] == 200
+        left = 1 if saved.result()[0] == 204 else 2
+    assert len(scanned.result()[1]["models"]) == left
+    assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id=1").fetchone() == (left,)
+
+
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
     names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename<>'alembic_version'")]

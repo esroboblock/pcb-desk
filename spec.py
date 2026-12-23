@@ -7,6 +7,15 @@ HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", 
 ROW = ("name", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
 
 
+# 공정에서 찍은 뒤에는 바꾸지 않는 줄의 칸
+AMOUNTS = ("quantity", "kit")
+
+
+def amounts(rows):
+    """모델마다의 수량. 줄의 차례는 가리지 않는다."""
+    return {row["model"]: [row["cells"].get(key, "") for key in AMOUNTS] for row in rows}
+
+
 def read_cells(raw, keys):
     if not isinstance(raw, dict) or raw.keys() - set(keys):
         raise ValueError

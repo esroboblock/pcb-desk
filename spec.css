@@ -7,7 +7,7 @@
 .waitingModels select.on{border-color:#265ddb;background:#e4edff}.waitingModels input{width:18px;height:18px;margin:0;vertical-align:middle}
 .specTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0;padding:10px 0;background:#f5f7fb}
 .specTools small{flex:1 1 260px;white-space:pre-line}.specTools button{width:auto}
-.specOrders{display:grid;gap:9px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
+.specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
 .specPaper{width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .specPaper table{width:100%;table-layout:fixed;border-collapse:collapse;font:11px/1.3 "Malgun Gothic",sans-serif}.specPaper table+table{margin-top:-1px}
 .specPaper :is(td,th){height:21px;padding:2px;border:1px solid black;text-align:center;vertical-align:middle;overflow-wrap:anywhere;font-size:inherit}.specPaper td{white-space:pre-wrap}

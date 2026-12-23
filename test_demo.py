@@ -23,12 +23,21 @@ def test_seed_once_and_reset(demo_db):
     assert db.execute("SELECT sum(quantity) FROM kit_product GROUP BY kit_id HAVING count(*)=2").fetchall() == [
         (3,)
     ]
+    # 공정에 든 사양서가 세 장 있고, 화면에서 저장한 것처럼 수주의 값과 같다.
+    assert db.execute("""SELECT number LIKE 'W-%',p.process,(SELECT count(*) FROM process_scan WHERE sheet_id=s.id),jsonb_array_length(rows)
+                         FROM spec_sheet s JOIN process_place p ON p.sheet_id=s.id ORDER BY id""").fetchall() == [
+        (True, "P3", 3, 2), (True, "P2", 2, 1), (True, "P1", 1, 1)]
+    assert db.execute("""SELECT bool_and(m.sheet_id=s.id AND m.status='투입' AND r->'cells'->>'name'=m.spec->>'name' AND r->'cells'->>'quantity'=m.quantity::text)
+                         FROM spec_sheet s, jsonb_array_elements(rows) r JOIN order_model m ON m.id=(r->>'model')::int""").fetchone() == (True,)
+    board = db.execute("SELECT version FROM process_board").fetchone()[0]
     db.execute("DELETE FROM mail WHERE id=1")
     db.execute("UPDATE product SET layers=8")
     demo.populate(db)
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
     demo.populate(db, reset=True)
+    assert db.execute("SELECT count(*) FROM process_place").fetchone() == (3,)
+    assert db.execute("SELECT version FROM process_board").fetchone()[0] > board
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count,)
     assert db.execute("SELECT min(id) FROM mail").fetchone() == (1,)
 

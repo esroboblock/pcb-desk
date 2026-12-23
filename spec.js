@@ -31,7 +31,7 @@ const amountOf=key=>{
 const compareKeys=(a,b)=>!a-!b||(amountOf(a)<amountOf(b)?-1:amountOf(a)>amountOf(b)?1:a.localeCompare(b,'ko'))
 
 const sheetOf=m=>specs.find(s=>s.id===m.sheet_id)
-const sheetLink=m=>sheetOf(m)?`<a href="#specs/${m.sheet_id}">사양서 ${safe(sheetOf(m).number)} ↗</a>`:''
+const sheetLink=m=>sheetOf(m)?`<a href="#specs/${m.sheet_id}">사양서 ${safe(sheetOf(m).number)} ↗</a>${sheetOf(m).process?` ${placeText(sheetOf(m))}`:''}`:''
 /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델을 넣는 함수다.
    own은 고치고 있는 사양서다. 뺐지만 아직 저장하지 않은 모델은 투입이어도 다시 넣을 수 있다.
    칸의 필터에는 찾는 말과 다른 칸의 필터에 맞는 모델이 가진 값만 보인다. */
@@ -164,8 +164,8 @@ const headNames={print:'인쇄 종류',kind:'생산 구분',cut:'원판당 재�
   link:'내층 연결',special:'특이사항',gap:'제품 간격',loss_width:'판넬 여백 가로',loss_height:'판넬 여백 세로',panels:'판넬 수량',due:'납기',method:'도금 종류'}
 const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_outer:['외층 동박',9],psr_top:['PSR TOP',9],psr_bottom:['PSR BOT',9],
   silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
-/* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. */
-function specPaper({number,made,cells,lines},edit){
+/* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */
+function specPaper({number,made,cells,lines,fixed},edit){
   const field=(key,name,text='')=>edit?`<div role="textbox" contenteditable="plaintext-only" data-key="${key}" aria-label="${safe(name)}" ${key==='special'?'aria-multiline="true"':''}>${safe(text)}</div>`:safe(text)
   const cell=(span,key,look='',rows=1)=>`<td colspan="${span}" rowspan="${rows}" class="${look}">${field(key,headNames[key],cells[key])}</td>`
   const label=(span,text,look='',rows=1)=>`<th colspan="${span}" rowspan="${rows}" class="${look}">${text}</th>`
@@ -188,8 +188,8 @@ function specPaper({number,made,cells,lines},edit){
       ${label(3,'도금 종류','yellow')}${cell(4,'method','red')}</tr></table>
     <table class="specModels"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
       <thead><tr>${Object.values(rowNames).map(([name])=>`<th>${name}</th>`).join('')}</tr></thead><tbody>
-      ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
-        edit&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
+      ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${fixed&&['quantity','kit'].includes(key)?safe(line.cells[key]||''):field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
+        edit&&!fixed&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
         ||`<tr><td colspan="10">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
     <table class="specSteps"><tr><th>NO</th>${processes.map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.map(p=>`<th>${safe(p.name)}</th>`).join('')}</tr>
       ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.length)}</tr>`).join('')}</table>`
@@ -215,12 +215,12 @@ function renderSpecs(id){
   const s=id&&specs.find(s=>s.id===Number(id))
   if(id&&!s){location.hash='specs';return}
   // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
-  const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
+  const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.recorded,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
     {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
-  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring">수주 대기 모델 불러오기</button>
+  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring" ${sheet.fixed?'disabled title="공정에서 찍은 뒤에는 모델을 더할 수 없습니다."':''}>수주 대기 모델 불러오기</button>
     <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
   app.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
-    ${s?`<section class="detail"><a href="#specs">＋ 새 사양서</a><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
+    ${s?`<section class="detail"><a href="#specs">＋ 새 사양서</a><div class="specPlace"><b>지금 공정</b> ${s.process?placeText(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}</div><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
       orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
     ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
   const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring'),save=app.querySelector('.save'),view=app.querySelector('.view')
@@ -237,7 +237,7 @@ function renderSpecs(id){
     status.textContent=!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
   }
   function draw(){
-    const mixed=mixedSpecs(models())
+    const mixed=[...mixedSpecs(models()),...sheet.fixed?['공정에서 찍은 기록이 있어 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
     notes.innerHTML=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
     paper.innerHTML=specPaper(sheet,true)
     update()
@@ -273,7 +273,8 @@ function renderSpecs(id){
       app.querySelector('.specTools [role=status]').textContent='저장했습니다.'
     }catch{return '저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
     finally{
-      paper.inert=bring.disabled=save.disabled=false
+      paper.inert=save.disabled=false
+      bring.disabled=!!sheet.fixed
       view.disabled=!s
     }
   }

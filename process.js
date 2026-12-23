@@ -1,9 +1,11 @@
 // 공정 탭. 사양서의 QR을 찍거나 작지번호를 입력해 지금 있는 공정을 기록하고, 공정마다 있는 사양서를 보인다.
 const processName=code=>processes.find(p=>p.code===code)?.name||code
 const shortTime=text=>text.slice(5)
+// 사양서가 지금 있는 공정과 들어온 시각
+const placeText=s=>`<em class="placeText">${safe(processName(s.process))}</em> ${s.entered}`
 const deviceKey='pcb-desk-process'
 const notRecorded={look:'no',title:'기록하지 못했습니다. 다시 찍어 주세요.',note:'서버의 답을 받지 못했습니다.'}
-const scanLimit=8000
+const scanLimit=8000,boardGap=2000,boardLimit=4000
 
 // 스캐너는 글자를 치는 키보드다. 다른 곳을 눌러 커서가 찍는 칸을 떠났어도 찍은 글자를 그 칸으로 보낸다.
 document.addEventListener('keydown',event=>{
@@ -11,6 +13,10 @@ document.addEventListener('keydown',event=>{
   const typing=event.key.length===1&&event.key!==' '||event.key==='Process'
   if(box&&typing&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!document.querySelector('dialog[open]')&&!event.target.closest('input,textarea'))box.focus()
 })
+
+// 보이지 않는 탭에서는 현황을 묻지 않다가 돌아오면 바로 묻는다.
+let watchBoard=()=>{}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)watchBoard()})
 
 function renderProcess(){
   app.innerHTML=`<h1>공정</h1><section class="scanPanel">
@@ -23,7 +29,7 @@ function renderProcess(){
   const here=app.querySelector('.scanPanel select'),switched=app.querySelector('.switched'),form=app.querySelector('.scanForm')
   const box=form.querySelector('input'),record=form.querySelector('.record'),shown=app.querySelector('.scanResult')
   const host=app.querySelector('.board'),note=app.querySelector('.boardNote')
-  let places=[],latest,composing=false,drawing=0,sending=Promise.resolve()
+  let places,version,latest,composing=false,sending=Promise.resolve(),watching=0,timer
   // 맨 앞이 지금 크게 보이는 결과다. 잇달아 찍어 밀려난 결과는 아래에 작게 남긴다.
   let results=[]
   const oldest=(...looks)=>results.findLastIndex((r,i)=>i>0&&looks.includes(r.look))
@@ -99,7 +105,7 @@ function renderProcess(){
       drawResults()
       if(process&&entry.sheet){
         latest=entry.sheet.sheet
-        await loadBoard()
+        await watch(true)
       }
     })
   }
@@ -116,34 +122,43 @@ function renderProcess(){
     box.focus()
   }
 
-  function drawBoard(){
+  function drawBoard(scanned){
+    // 다시 그려도 현황의 스크롤과 초점은 그대로 둔다.
+    const at=document.activeElement.closest('.board li'),kept=at&&`[data-sheet="${at.dataset.sheet}"] ${document.activeElement.localName}`
     const lists=()=>[...host.querySelectorAll('ol')],tops=lists().map(list=>list.scrollTop)
-    const known=processes.map(p=>p.code),groups=Map.groupBy(places,p=>p.process)
+    const known=processes.map(p=>p.code),groups=Map.groupBy(places||[],p=>p.process)
     // 목록에서 빠진 공정에 남은 사양서도 보인다.
     host.innerHTML=[...known,...[...groups.keys()].filter(code=>!known.includes(code))].map(code=>{
       const own=code===here.value,list=groups.get(code)||[]
-      return `<section class="${own?'own':''}" data-process="${safe(code)}"><h2>${safe(processName(code))} <span>${list.length}</span></h2><ol>${list.map(p=>`<li class="${p.sheet===latest?'latest':''}"><a href="#specs/${p.sheet}">${safe(p.number)}</a><small>${shortTime(p.entered)}</small>${
+      return `<section class="${own?'own':''}" data-process="${safe(code)}"><h2>${safe(processName(code))} <span>${places?list.length:'…'}</span></h2><ol>${list.map(p=>`<li data-sheet="${p.sheet}" class="${p.sheet===latest?'latest':''}"><a href="#specs/${p.sheet}">${safe(p.number)}</a><small>${shortTime(p.entered)}</small>${
         own?`<button type="button" class="takeOut" data-scan="${p.scan}" aria-label="${safe(p.number)} 빼기">×</button>`:''}</li>`).join('')}</ol></section>`
     }).join('')
     lists().forEach((list,i)=>list.scrollTop=tops[i]||0)
+    const row=scanned&&host.querySelector('.latest'),list=row&&row.parentElement
+    if(row&&(row.offsetTop<list.scrollTop||row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight))list.scrollTop=row.offsetTop
+    if(kept)(host.querySelector(kept)||box).focus({preventScroll:true})
   }
-  async function loadBoard(){
-    const turn=++drawing
+  // 번호만 물어 바뀌었을 때만 현황을 받는다. 답이 없으면 멈춘 화면임을 알리고 계속 묻는다.
+  async function watch(scanned){
+    if(!host.isConnected)return
+    const turn=++watching,current=()=>turn===watching&&host.isConnected
+    clearTimeout(timer)
     try{
-      const result=await fetch('./process-board',{signal:AbortSignal.timeout(scanLimit)})
+      const result=await fetch('./process-board'+(version===undefined?'':'/'+version),{signal:AbortSignal.timeout(boardLimit)})
       if(!result.ok)throw Error()
-      const board=await result.json()
-      if(turn!==drawing||!host.isConnected)return
-      places=board.places
+      const board=result.status===204?null:await result.json()
+      if(!current())return
+      if(board)({places,version}=board)
+      if(board||scanned)drawBoard(scanned)
       note.textContent=''
-      drawBoard()
-      const row=host.querySelector('.latest')
-      if(row){
-        const list=row.parentElement
-        if(row.offsetTop<list.scrollTop||row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=row.offsetTop
-      }
-    }catch{if(turn===drawing)note.textContent='공정 현황을 불러오지 못했습니다. 새로고침해 확인해 주세요.'}
+    }catch{
+      if(!current())return
+      note.textContent='연결이 끊겨 멈춘 화면입니다. 이어지면 저절로 바뀝니다.'
+    }
+    host.classList.toggle('stopped',!!note.textContent)
+    if(!document.hidden)timer=setTimeout(watch,boardGap)
   }
+  watchBoard=()=>watch()
   host.onclick=event=>{
     const button=event.target.closest('.takeOut')
     if(button)takeOut(places.find(p=>p.scan===Number(button.dataset.scan)))
@@ -155,7 +170,24 @@ function renderProcess(){
       <div class="detailActions"><button type="button" autofocus>취소</button><button type="button" class="confirmDelete">빼기</button></div>`
     const [close,confirmButton]=deleteDialog.querySelectorAll('button')
     close.onclick=()=>deleteDialog.close()
-    deleteDialog.addEventListener('close',()=>box.focus(),{once:true})
+    // 묻는 중에 찍으면 어느 단추에 초점이 있든 빼지도 기록하지도 않고 닫은 뒤 크게 알린다.
+    let typed=''
+    deleteDialog.onkeydown=event=>{
+      const letter=event.key==='Process'?event.code.replace(/^(Key|Digit)/,''):event.key
+      if(event.key==='Enter'&&typed){
+        event.preventDefault()
+        results.unshift({typed:typed.slice(0,40),look:'no',title:'기록하지 않았습니다. 다시 찍어 주세요.',note:'빼기를 묻는 창이 열려 있어 받지 못했습니다. 빼지도 않았습니다.'})
+        drawResults()
+        deleteDialog.close()
+      }else if(letter.length===1&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(typed||letter!==' ')){
+        event.preventDefault()
+        typed+=letter
+      }
+    }
+    deleteDialog.addEventListener('close',()=>{
+      deleteDialog.onkeydown=null
+      box.focus()
+    },{once:true})
     deleteDialog.showModal()
     confirmButton.onclick=async()=>{
       confirmButton.disabled=true
@@ -168,11 +200,11 @@ function renderProcess(){
       deleteDialog.close()
       results.unshift({typed:taken.number,...answer})
       drawResults()
-      await loadBoard()
+      await watch()
     }
   }
   choose()
   drawBoard()
-  loadBoard()
+  watch()
   box.focus()
 }

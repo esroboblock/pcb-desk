@@ -17,4 +17,5 @@
 .board h2{padding:12px 14px;font-size:17px;border-bottom:1px solid #e6ebf2}.board ol{position:relative;margin:0;padding:0;list-style:none;min-height:80px;max-height:52vh;overflow:auto}
 .board li{display:flex;align-items:center;gap:4px;padding:8px 6px 8px 14px;border-bottom:1px solid #edf0f5;font-size:14px;white-space:nowrap}.board li small{margin-left:auto;font-size:11px}
 .board .own{border:2px solid #265ddb}.board .own h2{background:#e4edff}.board .latest{background:#fff4d6;box-shadow:inset 4px 0 #e0a100}
+.board.stopped{opacity:.45}.placeText{background:#e4edff;color:#143fa9;font-size:13px}
 .board .takeOut{width:auto;padding:2px 6px;background:none;color:#8a3337;font-size:18px;line-height:1.2}.board .takeOut:hover,.board .takeOut:focus-visible{background:#fde7e9}
