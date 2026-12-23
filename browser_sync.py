@@ -21,19 +21,21 @@ def collect():
                         received_at=datetime.now(timezone.utc), files=[("도면.txt", b"drawing")])
 
 
-def send_and_collect(parent):
+def accept(parent):
     with claim(**CHANNEL) as job:
         assert job["parent"] == parent and job["reply"]["original_id"] == "<sample-1>"
         assert job["body"] == "확인했습니다." and job["recipients"] == ["buyer@example.test"]
         assert job["files"] == [("답장.txt", b"reply")]
-        # 합성 서비스가 접수를 확인하고 보낸 메일 키를 돌려준다.
-        identity = dict(folder="Sent", uid="sent-1")
-        mid = finish(job["request_id"], job["attempt"], "success", **identity, result="합성 접수")
+        assert finish(job["request_id"], job["attempt"], "success", result="합성 접수") is None
+        return job
+
+
+def collect_sent(job, original_id):
     with connect() as db:
         content = {k: job[k] for k in ("sender", "sender_address", "recipients", "cc", "title", "body", "files")}
-        assert register(db, **CHANNEL, **identity, **content, sent=True, original_id="<sample-2>",
-                        sent_at=datetime.now(timezone.utc), in_reply_to="<sample-1>", refs=["<sample-1>"]) == mid
-    return mid
+        return register(db, **CHANNEL, folder="Sent", uid="1", uidvalidity="44", **content,
+                        sent=True, original_id=original_id, sent_at=datetime.now(timezone.utc),
+                        in_reply_to="<sample-1>", refs=["<sample-1>"])
 
 
 @pytest.mark.parametrize("path", ["/", "/next/"])
@@ -63,12 +65,17 @@ def test_roundtrip(db, empty_database, path):
                 {"name": "답장.txt", "mimeType": "text/plain", "buffer": b"reply"})
             page.locator(".draft button").click()
             expect(page.locator(".dispatch")).to_contain_text("발송 대기")
-        mid = send_and_collect(parent)
+            job = accept(parent)
+            expect(page.locator(".dispatch")).to_contain_text("SMTP 접수 완료 · 원본 수집 대기", timeout=8000)
+            expect(page.locator(".item")).to_have_count(0)
+        mid = collect_sent(job, job["message_id"])
         with server(path, 18783, **dict(settings, MAIL_MODE="off")):
             page.reload()
-            page.locator(f'.item[href="#sent/{mid}"]').click()
+            expect(page.locator(".dispatch")).to_contain_text("원본 연결 완료")
+            expect(page.locator('.dispatch a[href^="#quotes/"]')).to_have_count(1)
+            page.locator(f'.dispatch a[href="#sent/{mid}"]').click()
             expect(page.locator(".item")).to_have_count(1)
-            expect(page.locator(".detail")).to_contain_text("외부 발송 성공 · 합성 접수")
+            expect(page.locator(".detail")).to_contain_text("SMTP 접수 완료 · 합성 접수")
             expect(page.locator(".mailbar")).to_contain_text("발송 불가")
             expect(page.locator('a[href="#write"]')).to_have_count(0)
             page.locator(f'.detail a[href="#mail/{parent}"]').click()
@@ -98,4 +105,32 @@ def test_reply_after_switch(db, empty_database, path):
                 page.goto(base + f"#reply/{mid}")
                 expect(page.locator(".detail")).to_have_text("현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
                 expect(page.locator(".draft")).to_have_count(0)
+        browser.close()
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_manual_link(db, empty_database, path):
+    settings = dict(DATABASE_URL=empty_database, MAIL_MODE="external", MAIL_SOURCE="sample",
+                    MAIL_ACCOUNT="sales", MAIL_FROM=FROM)
+    with sync_playwright() as pw, server(path, 18783, **settings) as base:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page()
+        page.goto(base + "#write")
+        page.locator('[name="to"]').fill("buyer@example.test")
+        page.locator('[name="title"]').fill("합성 발신")
+        page.locator(".draft textarea").fill("확인")
+        page.locator(".draft button").click()
+        expect(page.locator(".dispatch")).to_contain_text("발송 대기")
+        with claim(**CHANNEL) as job:
+            finish(job["request_id"], 1, "unknown")
+        mid = collect_sent(job, None)
+        page.goto(base + f"#sent/{mid}")
+        expect(page.locator(".detail article")).to_have_text("확인")
+        page.get_by_label("발송 요청 선택").select_option(value=job["request_id"])
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="원본 연결", exact=True).click()
+        expect(page.locator(".dispatch")).to_contain_text("결과 미확인 · 원본 연결 완료")
+        expect(page.locator(".detail")).to_contain_text("결과 미확인")
+        expect(page.locator(".detail")).not_to_contain_text("SMTP 접수 완료")
+        expect(page.locator(".item")).to_have_count(1)
         browser.close()

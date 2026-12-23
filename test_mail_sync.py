@@ -94,7 +94,7 @@ def submit(web, **changes):
 def sent_letter(job):
     return dict({k: job[k] for k in ("source", "account", "sender", "sender_address", "recipients",
                                      "cc", "title", "body", "files")},
-                folder="Sent", uid="42", original_id="<out>", sent=True, sent_at=NOW)
+                folder="Sent", uid="42", original_id=job["message_id"], sent=True, sent_at=NOW)
 
 
 @pytest.mark.parametrize("first", [True, False])
@@ -112,13 +112,16 @@ def test_delivery(external, web, db, first, kit_estimate):
         letter = sent_letter(job)
         if first:
             register(db, **letter)
-        mid = finish(key, 1, "success", folder="Sent", uid="42", result="접수")
+        assert finish(key, 1, "success", result="접수") is None
+        if not first:
+            assert not any(m["sent"] for m in read(url))
+        mid = register(db, **letter)
     assert mid == register(db, **letter) == register(db, **letter)
     assert len([m for m in read(url) if m["sent"]]) == 1
     m = read(f"{url}/{mid}", {})
     assert m["reply_to"] == parent and m["request_id"] == key and m["result"] == "접수"
-    assert m["original_id"] == "<out>" and m["uid"] == "42"
-    assert read(url + "/overview")["requests"] == []
+    assert m["original_id"] == job["message_id"] and m["uid"] == "42"
+    assert read(url + "/overview")["requests"][0]["mid"] == mid
     assert db.execute("SELECT count(*) FROM estimate_revision").fetchone() == (0,)
     assert read(web+"/messages/staff")[0]["source"] == "external"
     with pytest.raises(HTTPError) as error:
@@ -129,7 +132,7 @@ def test_delivery(external, web, db, first, kit_estimate):
 def test_failed_retry(external, web, db):
     url = web + "/messages/staff"
     key = submit(web)
-    with claim(*CHANNEL):
+    with claim(*CHANNEL) as old:
         finish(key, 1, "failed", result="거절")
     assert read(url + "/overview")["requests"][0]["can_retry"]
     with claim(*CHANNEL) as empty:
@@ -137,10 +140,16 @@ def test_failed_retry(external, web, db):
     retry = dict(mode="external", channel=CONFIG, retry=key, attempt=1)
     assert simultaneous(url, retry, retry) == [200, 409]
     with claim(*CHANNEL) as job:
-        assert job["attempt"] == 2
+        assert job["attempt"] == 2 and job["message_id"] != old["message_id"]
+        register(db, **sent_letter(old))
+        assert read(url + "/overview")["requests"][0]["mid"] is None
         with pytest.raises(RetryConflict):
             finish(key, 1, "failed")
-        finish(key, 2, "success", folder="Sent", uid="42")
+        finish(key, 2, "success")
+    mid = register(db, **dict(sent_letter(job), uid="43"))
+    with pytest.raises(RetryConflict):
+        finish(key, 1, "success")
+    assert read(url + "/overview")["requests"][0]["mid"] == mid
     assert post(url, retry) == 409
 
 
@@ -165,8 +174,8 @@ with claim('sample','staff-1') as job:
         assert not empty
     assert read(url + "/overview")["requests"][0]["state"] == "unknown"
     assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 409
-    finish(key, 1, "success", folder="Sent", uid="42")
-    assert len(read(url)) == 1
+    finish(key, 1, "success")
+    assert len(read(url)) == (0 if crash else 1)
 
 
 @pytest.fixture
@@ -234,7 +243,7 @@ def test_competing_workers(external, web, db):
     def worker(_):
         with claim(*CHANNEL) as job:
             if job:
-                finish(job["request_id"], job["attempt"], "success", folder="Sent", uid="42")
+                finish(job["request_id"], job["attempt"], "success")
                 return job["request_id"]
 
     with ThreadPoolExecutor(5) as pool:
@@ -298,3 +307,253 @@ def test_old_mismatched_dispatch_is_not_sent(external, web, db):
     item = read(url + "/overview")["requests"][0]
     assert item["state"] == "failed" and not item["can_retry"]
     assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=item["attempt"])) == 409
+
+
+@pytest.mark.parametrize("reply", [False, True])
+def test_acceptance_without_uid(external, web, db, quote, reply):
+    url = web + "/messages/staff"
+    parent = register(db, **LETTER)
+    eid = app.create_estimate(db, {"quote": quote})
+    key = submit(web, estimate_id=eid, **({"reply_to": parent} if reply else {}))
+    with claim(*CHANNEL) as job:
+        assert finish(key, 1, "success") is None
+    assert db.execute("SELECT count(*) FROM external_mail WHERE sent").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM mail_file WHERE mid<>%s", (parent,)).fetchone() == (0,)
+    assert not any(m["sent"] for m in read(url))
+    request, = read(url + "/overview")["requests"]
+    assert request["state"] == "success" and request["mid"] is None
+    assert request["requester"] == "staff" and request["estimate_id"] == eid
+    assert "payload" not in request and "body" not in request
+    assert job["message_id"] not in ("<test>", "<prior>", "<first>")
+    mid = register(db, **sent_letter(job))
+    assert register(db, **sent_letter(job)) == mid
+    item = read(f"{url}/{mid}", {})
+    assert item["request_id"] == key and item["reply_to"] == (parent if reply else None)
+    assert db.execute("SELECT content FROM mail_file WHERE mid=%s ORDER BY id", (mid,)).fetchall() == [
+        (b"\0\1",), (b"\2\3",)]
+    assert db.execute("SELECT mid,estimate_id FROM mail_dispatch").fetchall() == [(mid, eid)]
+    assert db.execute("SELECT count(*) FROM estimate_revision").fetchone() == (0,)
+    assert len([m for m in read(url) if m["sent"]]) == 1
+
+
+def test_racing_collection_and_result(external, web, db):
+    from threading import Barrier
+
+    parent = register(db, **LETTER)
+    db.execute("INSERT INTO customer(name) VALUES ('합성')")
+    qid = app.create_quote(db, parent, 1)
+    key = submit(web, reply_to=parent)
+    ready = Barrier(4)
+
+    def worker(i):
+        with connect() as conn:
+            ready.wait(timeout=5)
+            if i == 0:
+                return finish(key, 1, "success")
+            return register(conn, **sent_letter(job))
+
+    with claim(*CHANNEL) as job, ThreadPoolExecutor(4) as pool:
+        assert db.execute("SELECT message_id FROM dispatch_key WHERE request_id=%s AND attempt=1",
+                          (key,)).fetchone() == (job["message_id"],)
+        _, a, b, c = pool.map(worker, range(4))
+    assert a == b == c
+    assert db.execute("SELECT state,mid,quote_id FROM mail_dispatch").fetchall() == [("success", a, qid)]
+    assert db.execute("SELECT id FROM mail WHERE reply_to=%s", (parent,)).fetchall() == [(a,)]
+
+
+def test_unknown_then_collected(external, web, db):
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "unknown")
+    mid = register(db, **sent_letter(job))
+    assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("unknown", mid)
+    with claim(*CHANNEL) as empty:
+        assert not empty
+    finish(key, 1, "success")
+    assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("success", mid)
+
+
+@pytest.mark.parametrize("change", [
+    dict(source="other"), dict(account="other"), dict(sent=False), dict(original_id=None),
+    dict(original_id="<direct@example.test>"), dict(original_id="<test>"),
+    dict(sender_address="other@example.test"), dict(recipients=["other@example.test"]),
+    dict(cc=["other@example.test"]), dict(title="수정"), dict(body="수정"), dict(files=[]),
+    dict(in_reply_to="<other@example.test>"),
+])
+def test_no_guess_or_loss(external, web, db, change):
+    parent = register(db, **LETTER)
+    key = submit(web, reply_to=parent)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    mid = register(db, **dict(sent_letter(job), **change))
+    item = PostgresMailbox(db, "staff").detail(mid)
+    assert item["request_id"] is None and item["reply_to"] is None
+    assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
+
+
+def test_concurrent_uid_collision(external, web, db):
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+
+    def collect(uid):
+        with connect() as conn:
+            return register(conn, **dict(sent_letter(job), uid=uid))
+
+    with ThreadPoolExecutor(2) as pool:
+        left, right = pool.map(collect, ("7", "8"))
+    assert left != right
+    assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
+    assert len(read(web + "/messages/staff")) == 2
+
+
+def test_collision_and_manual_confirmation(external, web, db):
+    url = web + "/messages/staff"
+    parent = register(db, **LETTER)
+    key = submit(web, reply_to=parent)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "unknown")
+    letter = sent_letter(job)
+    first = register(db, **letter, uidvalidity="12")
+    second = register(db, **letter, uidvalidity="13")
+    assert first != second
+    assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
+    assert db.execute("SELECT id FROM mail WHERE reply_to IS NOT NULL").fetchall() == []
+    link = dict(mode="external", channel=CONFIG, link=key, attempt=1, mid=second)
+    assert post(url, link) == 200
+    assert post(url, dict(link, mid=first)) == 409
+    register(db, **letter, uidvalidity="12")
+    finish(key, 1, "success")
+    assert db.execute("SELECT state,mid FROM mail_dispatch").fetchone() == ("success", second)
+    assert db.execute("SELECT id FROM mail WHERE reply_to=%s", (parent,)).fetchall() == [(second,)]
+
+
+def test_manual_permissions_and_race(external, web, db):
+    url = web + "/messages/staff"
+    keys = []
+    for _ in range(2):
+        key = submit(web)
+        keys.append(key)
+        with claim(*CHANNEL) as job:
+            finish(key, 1, "success")
+    letter = dict(sent_letter(job), original_id=None)
+    link = dict(mode="external", channel=CONFIG, link=key, attempt=1)
+    for change in [dict(account="other"), dict(source="other"), dict(sent=False, folder="Inbox")]:
+        mid = register(db, **dict(letter, **change))
+        assert post(url, dict(link, mid=mid)) == 403
+    mid = register(db, **letter)
+    link["mid"] = mid
+    assert post(web + "/messages/guest@example.test", link) == 404
+    assert post(url, dict(link, attempt=2)) == 409
+    db.execute("DELETE FROM mailbox_entry WHERE mid=%s", (mid,))
+    assert post(url, link) == 403
+    mid = register(db, **dict(letter, uid="43"))
+    assert simultaneous(url, *(dict(link, mid=mid, link=k) for k in keys)) == [200, 409]
+    assert db.execute("SELECT mid FROM mail_dispatch WHERE mid IS NOT NULL").fetchall() == [(mid,)]
+
+
+def test_matching_error_isolated(external, web, db):
+    key = submit(web)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    db.execute("ALTER TABLE mail_dispatch ADD CONSTRAINT reject_match CHECK(mid IS NULL)")
+    mid = register(db, **sent_letter(job))
+    assert register(db, **LETTER) != mid
+    db.execute("ALTER TABLE mail_dispatch DROP CONSTRAINT reject_match")
+    assert register(db, **sent_letter(job)) == mid
+    assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (mid,)
+
+
+def test_upgrade_legacy_dispatch(empty_database, migrate):
+    migrate("0016")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        # 이전 판의 네 문자열 키와 접수 시 생성한 원본을 그대로 구성한다.
+        db.execute("""INSERT INTO mail(source,message_id,sender,title,body) VALUES
+                      ('external','["sample","staff-1","Inbox","1"]','합성','문의','문의')""")
+        parent = 1
+        db.execute("""INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent)
+                      VALUES ('sample','staff-1','Inbox','1',1,true,false)""")
+        db.execute("INSERT INTO mailbox_entry(mailbox,mid,sent) VALUES('staff',1,false)")
+        db.execute("INSERT INTO customer(name) VALUES ('합성')")
+        qid = app.create_quote(db, parent, 1)
+        eid = app.insert_estimate(db, qid, None)
+        letter = dict(LETTER, sent=True, folder="Sent", uid="7", sender_address="sales@example.test",
+                      recipients=["buyer@example.test"], original_id=None)
+        mid = db.execute("""INSERT INTO mail(source,message_id,sender,sender_address,recipients,cc,title,body,reply_to)
+                            VALUES ('external','["sample","staff-1","Sent","7"]','합성','sales@example.test',
+                                    '{buyer@example.test}','{team@example.test}','등록','본문',1) RETURNING id""").fetchone()[0]
+        db.execute("""INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent)
+                      VALUES ('sample','staff-1','Sent','7',2,false,true)""")
+        db.execute("INSERT INTO mailbox_entry(mailbox,mid,sent) VALUES('staff',2,true)")
+        db.execute("INSERT INTO mail_file(mid,filename,content) VALUES(2,'도면.txt','a'),(2,'도면.txt','b')")
+        db.execute("INSERT INTO estimate_mail VALUES (%s,%s,'보존')", (eid, mid))
+        key = draft()["key"]
+        db.execute("""INSERT INTO mail_dispatch(request_id,source,account,payload,parent,state,attempt,result,mid)
+                      VALUES(%s,'sample','staff-1','{}',%s,'success',2,'기존 접수',%s)""", (key, parent, mid))
+        db.execute("""INSERT INTO mail_dispatch(request_id,source,account,payload,state,attempt,result)
+                      VALUES(gen_random_uuid(),'sample','staff-1','{}','failed',1,'거절')""")
+        before = db.execute("SELECT * FROM mail_dispatch ORDER BY request_id").fetchall()
+        migrate()
+        assert db.execute("""SELECT request_id,source,account,payload,parent,state,attempt,updated,result,mid
+                             FROM mail_dispatch ORDER BY request_id""").fetchall() == before
+        assert db.execute("SELECT quote_id FROM mail_dispatch WHERE mid=%s", (mid,)).fetchone() == (qid,)
+        assert register(db, **dict(letter, original_id="<legacy>")) == mid
+        assert db.execute("SELECT note FROM estimate_mail WHERE mid=%s", (mid,)).fetchone() == ("보존",)
+        assert db.execute("SELECT content FROM mail_file WHERE mid=%s ORDER BY id", (mid,)).fetchall() == [
+            (b"a",), (b"b",)]
+        item = PostgresMailbox(db, "staff").detail(mid)
+        assert item["request_id"] == key and item["reply_to"] == parent and item["original_id"] == "<legacy>"
+
+
+def test_manual_cannot_reuse_earlier_attempt_or_own_parent(external, web, db):
+    url = web + "/messages/staff"
+    parent = register(db, **dict(LETTER, sent=True, folder="Sent"))
+    key = submit(web, reply_to=parent)
+    with claim(*CHANNEL) as first:
+        finish(key, 1, "failed")
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=1)) == 200
+    with claim(*CHANNEL):
+        finish(key, 2, "success")
+    old_mid = register(db, **sent_letter(first))
+    link = dict(mode="external", channel=CONFIG, link=key, attempt=2)
+    assert post(url, dict(link, mid=old_mid)) == 409
+    assert post(url, dict(link, mid=parent)) == 409
+    assert db.execute("SELECT mid FROM mail_dispatch").fetchone() == (None,)
+
+
+def test_work_is_part_of_dispatch_identity(external, web, db, quote):
+    url = web + "/messages/staff"
+    payload = draft("visitor@example.test", mode="external", channel=CONFIG)
+    assert post(url, dict(payload, quote_id=quote)) == 200
+    assert post(url, payload) == 409
+    assert post(url, dict(payload, key=draft()["key"], estimate_id=999)) == 404
+
+
+def test_completed_estimate_requires_manual_send_record(external, web, db, quote):
+    from test_estimate import change, priced, save, status
+
+    eid = app.create_estimate(db, {"quote": quote})
+    save(db, priced())
+    change(db, "complete")
+    key = submit(web, estimate_id=eid)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    register(db, **sent_letter(job))
+    assert status(db) == "완료"
+    change(db, "send")
+    assert status(db) == "발신"
+
+
+def test_order_reference_is_read_only(external, web, db, quote):
+    from test_order import model, new_order
+
+    with db.transaction():
+        oid = app.create_order(db, new_order(model("합성 보드")))
+    key = submit(web, order_id=oid)
+    with claim(*CHANNEL) as job:
+        finish(key, 1, "success")
+    mid = register(db, **sent_letter(job))
+    item, = read(web + "/messages/staff/overview")["requests"]
+    assert item["order_id"] == oid and item["mid"] == mid
+    assert db.execute("SELECT status FROM order_model WHERE order_id=%s", (oid,)).fetchall() == [("대기",)]
+    assert not db.execute("SELECT 1 FROM order_mail").fetchone()

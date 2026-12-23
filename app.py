@@ -1168,9 +1168,11 @@ class App(BaseHTTPRequestHandler):
                         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                         result = mail_sync.requests(db)
                         for item in result:
-                            item["can_retry"] = (item.pop("matching_parent") and item["state"] == "failed" and
-                                                 item["sender_address"] == self.server.sender and
-                                                 (item["source"], item["account"]) == self.server.channel)
+                            allowed = (item.pop("matching_parent") and item["requester"] == box and
+                                       item["sender_address"] == self.server.sender and not item["mid"] and
+                                       (item["source"], item["account"]) == self.server.channel)
+                            item["can_retry"] = allowed and item["state"] == "failed"
+                            item["can_link"] = allowed and item["state"] in ("success", "unknown")
                         result = {"requests": result, "messages": service.messages()}
                     elif self.command == "POST" and len(parts) == 1:
                         if not self.server.deliver:
@@ -1182,7 +1184,12 @@ class App(BaseHTTPRequestHandler):
                         if (draft.get("mode", "virtual") != self.server.mode or
                                 draft.get("channel") != self.server.channel_id):
                             return self.fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
-                        if "retry" in draft and self.server.channel:
+                        if "link" in draft:
+                            if not self.server.channel or box != "staff":
+                                raise PermissionError
+                            result = mail_sync.link_original(db, box, *self.server.channel, self.server.sender,
+                                                             draft["link"], draft["attempt"], draft["mid"])
+                        elif "retry" in draft and self.server.channel:
                             result = mail_sync.retry(db, *self.server.channel, self.server.sender,
                                                      draft["retry"], draft["attempt"])
                         elif "reply_to" in draft:
@@ -1197,6 +1204,8 @@ class App(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", "application/json")
         except preview.Refused as error:
             return self.fail(403, str(error))
+        except PermissionError:
+            return self.fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
         except ReplyBlocked:
             return self.fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
         except RetryConflict:
