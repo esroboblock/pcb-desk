@@ -18,7 +18,7 @@ import preview
 import sheet
 import mail_sync
 import virtual_mail
-from mail_store import Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from database import check_database, connect
 from sheet import Invalid
 
@@ -888,13 +888,16 @@ class App(BaseHTTPRequestHandler):
                         result = service.bodies()
                     elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
                         result = service.detail(int(parts[1]))
+                        result["can_reply"] = self.server.deliver is not None and reply_allowed(
+                            result["source"], result["provider"], result["account"], self.server.channel
+                        )
                     elif self.command == "GET" and box == "staff" and parts[1:] == ["overview"]:
                         mail_sync.recover(db)
                         db.commit()
                         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                         result = mail_sync.requests(db)
                         for item in result:
-                            item["can_retry"] = (item["state"] == "failed" and
+                            item["can_retry"] = (item.pop("matching_parent") and item["state"] == "failed" and
                                                  item["sender_address"] == self.server.sender and
                                                  (item["source"], item["account"]) == self.server.channel)
                         result = {"requests": result, "messages": service.messages()}
@@ -923,6 +926,8 @@ class App(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", "application/json")
         except preview.Refused as error:
             return self.fail(403, str(error))
+        except ReplyBlocked:
+            return self.fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
         except RetryConflict:
             if self.server.channel:
                 return self.fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
@@ -1082,7 +1087,7 @@ def create_server(port=8765, host="127.0.0.1", base_path="/"):
         sender, deliver = virtual_mail.STAFF, virtual_mail.deliver
     elif mode == "external":
         try:
-            sender = address(os.getenv("MAIL_FROM", ""))
+            sender = mail_sync.external_address(os.getenv("MAIL_FROM", ""))
             source, account = (os.getenv(k, "").strip() for k in ("MAIL_SOURCE", "MAIL_ACCOUNT"))
             if source and account:
                 channel = (source, account)

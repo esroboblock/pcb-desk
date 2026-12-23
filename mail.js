@@ -242,13 +242,15 @@ async function showMailbox(messages,url,identity,actions,requests){
     if(!messages.some(m=>m.id===id&&(page==='reply'||m.sent===sent)))throw Error('메일이 없습니다.')
     const m=await mailRequest(url+'/'+id,{})
     if(!panel.isConnected)return
+    const replyNotice=canSend?'현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.':sendLabel
+    if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
       ${m.provider?`<small>${safe(m.provider)} · ${safe(m.account)} · ${safe(m.folder)} · ${safe(m.uid)}
         ${m.request_id?'외부 발송 성공 · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
-      ${canSend?`<a href="#reply/${id}">답장</a>`:''}
+      ${m.can_reply?`<a href="#reply/${id}">답장</a>`:`<small>${replyNotice}</small>`}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(!sent&&actions)actions(panel,id)
   }catch(error){panel.textContent=error.message}

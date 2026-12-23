@@ -75,3 +75,27 @@ def test_roundtrip(db, empty_database, path):
             page.locator('footer a[href^="#quotes/"]').wait_for()
             preview(page, "도면.txt", "drawing")
         browser.close()
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_reply_after_switch(db, empty_database, path):
+    from virtual_mail import PostgresMailbox, STAFF
+
+    external = collect()
+    virtual = PostgresMailbox(db, "visitor@example.test").send(
+        dict(key="00000000-0000-4000-8000-000000000001", name="합성", to=STAFF, title="가상 문의", body="문의"))
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page()
+        for mode, account, mid in [("external", "sales", virtual), ("external", "other", external),
+                                   ("virtual", "sales", external)]:
+            with server(path, 18783, DATABASE_URL=empty_database, MAIL_MODE=mode, MAIL_SOURCE="sample",
+                        MAIL_ACCOUNT=account, MAIL_FROM=FROM) as base:
+                page.goto("about:blank")
+                page.goto(base + f"#mail/{mid}")
+                expect(page.locator(".detail")).to_contain_text("답장할 수 없습니다")
+                expect(page.locator('a[href^="#reply/"]')).to_have_count(0)
+                page.goto(base + f"#reply/{mid}")
+                expect(page.locator(".detail")).to_have_text("현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
+                expect(page.locator(".draft")).to_have_count(0)
+        browser.close()

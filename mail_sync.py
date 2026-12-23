@@ -1,5 +1,6 @@
 """외부 프로그램이 호출하는 등록·발송 인터페이스. 네트워크 I/O는 호출자가 맡는다."""
 import json
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import UUID
@@ -8,17 +9,46 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from database import connect
-from mail_store import RetryConflict, add_entry, address, decode_files, save_files, stored_files, validate_files
+from mail_store import RetryConflict, add_entry, check_reply, decode_files, save_files, stored_files, validate_files
+
+
+def external_address(value):
+    """표시 이름을 뺀 일반 ASCII 주소. 가상 메일함 키와 달리 대소문자를 보존한다."""
+    value = value.strip()
+    local, _, domain = value.partition("@")
+    if (len(value) > 254 or len(local) > 64 or
+            not all(re.fullmatch(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+", part) for part in local.split(".")) or
+            not all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                    for label in domain.split("."))):
+        raise ValueError("이메일 주소를 확인하세요.")
+    return value
+
+
+def _strings(field, values):
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{field}에는 문자열 목록(list 또는 tuple)이 필요합니다.")
+    for i, value in enumerate(values):
+        if not isinstance(value, str) or not value or any(c.isspace() or not c.isprintable() for c in value):
+            raise ValueError(f"{field}[{i}]에는 공백과 제어 문자가 없는 문자열이 필요합니다.")
+        if field != "refs":
+            try:
+                external_address(value)
+            except ValueError:
+                raise ValueError(f"{field}[{i}]의 이메일 주소를 확인하세요.") from None
+    return list(values)
 
 
 def register(db, *, source, account, folder, uid, sender, sender_address, recipients,
              title, body, sent, sent_at=None, received_at=None, cc=(), original_id=None,
              in_reply_to=None, refs=(), files=()):
     """정규화한 외부 원문과 (파일명, bytes) 목록을 저장하고 내부 ID를 반환한다."""
+    recipients = _strings("recipients", recipients)
+    cc = _strings("cc", cc)
+    refs = _strings("refs", refs)
     with db.transaction():
         return _store(db, (source, account, folder, uid), sent,
-                      (sender, sender_address, list(recipients), list(cc), title, body),
-                      list(files), sent_at, received_at, original_id, in_reply_to, list(refs))
+                      (sender, sender_address, recipients, cc, title, body),
+                      list(files), sent_at, received_at, original_id, in_reply_to, refs)
 
 
 def _store(db, identity, sent, envelope, files, sent_at, received_at, original_id,
@@ -76,10 +106,11 @@ def enqueue(db, box, draft, parent, *, source, account, sender_address):
         raise ValueError
     key = str(UUID(draft["key"]))
     decode_files(draft)
-    payload = dict(sender="PCB Desk", sender_address=sender_address, recipients=[address(draft["to"])],
-                   cc=[address(v) for v in draft.get("cc", "").split(",") if v.strip()],
+    payload = dict(sender="PCB Desk", sender_address=sender_address, recipients=[external_address(draft["to"])],
+                   cc=[external_address(v) for v in draft.get("cc", "").split(",") if v.strip()],
                    title=draft["title"], body=draft["body"], files=draft.get("files", []))
     with db.transaction():
+        check_reply(db, box, parent, (source, account))
         inserted = db.execute("""
             INSERT INTO mail_dispatch(request_id,source,account,payload,parent) VALUES (%s,%s,%s,%s,%s)
             ON CONFLICT DO NOTHING RETURNING request_id
@@ -89,6 +120,13 @@ def enqueue(db, box, draft, parent, *, source, account, sender_address):
         """, (key,)).fetchone() != (source, account, payload, parent):
             raise RetryConflict
     return {"request_id": key}
+
+
+# 이전 버전에서 이미 저장된 답장에도 동일한 외부 계정 규칙을 적용한다.
+_MATCHING_PARENT = """(parent IS NULL OR EXISTS (
+    SELECT 1 FROM external_mail x WHERE x.mid=mail_dispatch.parent
+    AND x.source=mail_dispatch.source AND x.account=mail_dispatch.account
+))"""
 
 
 def recover(db):
@@ -104,11 +142,15 @@ def claim(source, account):
     """대기 요청 하나를 선점하고 커밋한 뒤 반환한다. 세션 잠금만 유지한다."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         recover(db)
-        job = cur.execute("""
+        db.execute(f"""
+            UPDATE mail_dispatch SET state='failed',updated=now(),result='원문과 발송 계정이 달라 차단했습니다.'
+            WHERE source=%s AND account=%s AND state='pending' AND NOT {_MATCHING_PARENT}
+        """, (source, account))
+        job = cur.execute(f"""
             UPDATE mail_dispatch SET state='processing',attempt=attempt+1,updated=now()
             WHERE request_id=(
                 SELECT request_id FROM mail_dispatch
-                WHERE source=%s AND account=%s AND state='pending'
+                WHERE source=%s AND account=%s AND state='pending' AND {_MATCHING_PARENT}
                 ORDER BY updated FOR UPDATE SKIP LOCKED LIMIT 1
             ) RETURNING request_id::text,source,account,attempt,payload,parent
         """, (source, account)).fetchone()
@@ -158,10 +200,10 @@ def finish(request_id, attempt, state, *, result="", folder=None, uid=None):
 
 def retry(db, source, account, sender, key, attempt):
     # 이전 시도의 재시도 버튼을 늦게 다시 눌러도 새 시도를 시작하지 않는다.
-    if not db.execute("""
+    if not db.execute(f"""
         UPDATE mail_dispatch SET state='pending',updated=now(),result=''
         WHERE source=%s AND account=%s AND payload->>'sender_address'=%s
-          AND request_id=%s AND attempt=%s AND state='failed'
+          AND request_id=%s AND attempt=%s AND state='failed' AND {_MATCHING_PARENT}
         RETURNING request_id
     """, (source, account, sender, UUID(key), attempt)).fetchone():
         raise RetryConflict
@@ -170,8 +212,9 @@ def retry(db, source, account, sender, key, attempt):
 
 def requests(db):
     with db.cursor(row_factory=dict_row) as cur:
-        return cur.execute("""
+        return cur.execute(f"""
             SELECT request_id::text,source,account,state,attempt,updated,result,
+                   {_MATCHING_PARENT} AS matching_parent,
                    payload->>'sender_address' AS sender_address,payload->>'title' AS title,payload->'recipients' AS recipients
             FROM mail_dispatch WHERE state!='success' ORDER BY updated DESC
         """).fetchall()

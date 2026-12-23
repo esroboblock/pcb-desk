@@ -229,3 +229,62 @@ def test_competing_workers(external, web, db):
 
     with ThreadPoolExecutor(5) as pool:
         assert [k for k in pool.map(worker, range(5)) if k] == [key]
+
+
+@pytest.mark.parametrize("field", ["recipients", "cc", "refs"])
+@pytest.mark.parametrize("invalid", [
+    "abc@example.test", b"bytes", None, {"key": "value"}, {"unordered"},
+    [None], [" "], ["ok\nnext"], [42],
+])
+def test_invalid_lists(db, field, invalid):
+    with pytest.raises(ValueError, match=field):
+        register(db, **dict(LETTER, **{field: invalid}))
+    assert db.execute("SELECT count(*) FROM mail").fetchone() == (0,)
+
+
+def test_invalid_address_and_valid_tuple(db):
+    for field in ("cc", "recipients"):
+        for invalid in ("not an address", "buyer", "buyer@.", "x..y@example.test"):
+            with pytest.raises(ValueError, match=field):
+                register(db, **dict(LETTER, **{field: ["buyer@example.test", invalid]}))
+    mid = register(db, **dict(LETTER, recipients=("O'Neil@example.test",), cc=(), refs=("<test>",)))
+    item = PostgresMailbox(db, "staff").detail(mid)
+    assert item["recipients"] == ["O'Neil@example.test"] and item["cc"] == [] and item["refs"] == ["<test>"]
+
+
+def test_external_reply_bound_to_original(external, web, db, quote):
+    from virtual_mail import PostgresMailbox as VirtualMailbox
+
+    url = web + "/messages/staff"
+    virtual = VirtualMailbox(db, "buyer@example.test").send(draft())
+    other = register(db, **dict(LETTER, account="other"))
+    provider = register(db, **dict(LETTER, source="other"))
+    for mid in (1, virtual, other, provider):
+        assert not read(f"{url}/{mid}", {})["can_reply"]
+        assert post(url, draft("buyer@example.test", reply_to=mid, mode="external", channel=CONFIG)) == 403
+    assert not read(url + "/overview")["requests"]
+    own = register(db, **LETTER)
+    assert read(f"{url}/{own}", {})["can_reply"]
+    submit(web, reply_to=own)
+
+
+def test_virtual_reply_blocks_external(web, db, quote):
+    url = web + "/messages/staff"
+    mid = register(db, **LETTER)
+    assert not read(f"{url}/{mid}", {})["can_reply"]
+    assert post(url, draft("buyer@example.test", reply_to=mid)) == 403
+    assert not any(m["sent"] for m in read(url))
+    assert read(url + "/1", {})["can_reply"]
+    assert post(url, draft("buyer@example.test", reply_to=1)) == 200
+
+
+def test_old_mismatched_dispatch_is_not_sent(external, web, db):
+    other = register(db, **dict(LETTER, account="other"))
+    key = submit(web)
+    db.execute("UPDATE mail_dispatch SET parent=%s WHERE request_id=%s", (other, key))
+    with claim(*CHANNEL) as job:
+        assert job is None
+    url = web + "/messages/staff"
+    item = read(url + "/overview")["requests"][0]
+    assert item["state"] == "failed" and not item["can_retry"]
+    assert post(url, dict(mode="external", channel=CONFIG, retry=key, attempt=item["attempt"])) == 409

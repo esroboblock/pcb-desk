@@ -1,7 +1,7 @@
 """데모 전용 로컬 배달."""
 from uuid import UUID
 
-from mail_store import (PostgresMailbox as StoredMailbox, RetryConflict, address, add_entry,
+from mail_store import (PostgresMailbox as StoredMailbox, RetryConflict, address, add_entry, check_reply,
                         decode_files, save_files, stored_files, MAX_BYTES as MAX_BYTES)
 
 STAFF = "desk@example.test"
@@ -28,6 +28,7 @@ def deliver(db, box, draft, parent):
     files = decode_files(draft)
     envelope = (name, sender, [to], cc, draft["title"], draft["body"])
     with db.transaction():
+        check_reply(db, box, parent, None)
         row = db.execute("""
             INSERT INTO mail(sender,sender_address,recipients,cc,title,body,sent_at,received_at,
                              source,message_id,reply_to)

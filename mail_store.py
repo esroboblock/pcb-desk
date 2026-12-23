@@ -15,6 +15,31 @@ class RetryConflict(Exception):
     """이미 저장한 발송 키로 다른 원문을 보냈다."""
 
 
+class ReplyBlocked(Exception):
+    """원문과 발송 경로가 달라 답장할 수 없다."""
+
+
+def reply_allowed(source, provider, account, channel):
+    if channel is None:
+        return source in ("virtual", "legacy")
+    return source == "external" and (provider, account) == channel
+
+
+def check_reply(db, box, parent, channel):
+    if parent is None:
+        return
+    row = db.execute("""
+        SELECT m.source,x.source,x.account
+        FROM mailbox_entry b JOIN mail m ON m.id=b.mid
+        LEFT JOIN external_mail x ON x.mid=m.id
+        WHERE b.mid=%s AND b.mailbox=%s FOR SHARE OF b,m
+    """, (parent, box)).fetchone()
+    if not row:
+        raise LookupError
+    if not reply_allowed(*row, channel):
+        raise ReplyBlocked
+
+
 class Mailbox(Protocol):
     def messages(self) -> list[dict]: ...
     def bodies(self) -> dict[int, str]: ...
@@ -133,11 +158,6 @@ class PostgresMailbox:
     def reply(self, mid, draft):
         if type(mid) is not int:
             raise ValueError
-        parent = self.db.execute("""
-            SELECT 1 FROM mailbox_entry WHERE mid=%s AND mailbox=%s FOR SHARE
-        """, (mid, self.box)).fetchone()
-        if not parent:
-            raise LookupError
         return self.deliver(self.db, self.box, draft, mid)
 
 
