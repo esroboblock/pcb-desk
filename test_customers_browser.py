@@ -99,7 +99,10 @@ def test_customers_relations_refresh_and_consumers(web, db, quote):
             assert page.evaluate("customers.search('갱신')[0].name") == '갱신 고객사'
             for _ in range(2):
                 page.locator('nav a[href="#products"]').click()
+                # 같은 고객사 제목은 이전 DOM에도 남는다. 서로 다른 화면의 완료를 기다린다.
+                page.wait_for_function("shownHash === '#products' && location.hash === '#products'")
                 page.locator('#app a[href="#customers/1"]').first.click()
+                page.wait_for_function("shownHash === '#customers/1' && location.hash === '#customers/1'")
                 expect(page.locator('#app h2')).to_have_text('갱신 고객사')
             before = len(requests)
             page.evaluate("import('./frontend/app.js')")
