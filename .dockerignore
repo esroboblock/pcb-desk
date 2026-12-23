@@ -6,6 +6,7 @@
 !app.py
 !sheet.py
 !spec.py
+!process.py
 !preview.py
 !demo.py
 !samples.py
@@ -15,6 +16,8 @@
 !order.js
 !spec.js
 !spec.css
+!process.js
+!process.css
 !search.js
 **/__pycache__
 !virtual_mail.py

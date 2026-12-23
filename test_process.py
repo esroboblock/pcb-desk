@@ -1,0 +1,202 @@
+"""공정 이동: 찍은 글자 읽기, 들어옴과 옮김, 겹친 요청, 빼기, 삭제, 이전 버전으로 되돌리기."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import quote as encode
+from urllib.request import Request, urlopen
+
+import pytest
+from alembic import command
+from alembic.config import Config
+
+import app
+import process
+from test_spec_sheet import body, models  # noqa: F401
+from test_transactions import post
+
+
+@pytest.fixture
+def sheets(db, models):  # noqa: F811
+    """모델 둘을 넣은 사양서 1과 모델 하나씩 넣은 사양서 2, 3."""
+    for chosen in (models[:2], models[2:3], models[3:]):
+        with db.transaction():
+            app.save_spec(db, body(db, *chosen))
+    return [row[0] for row in db.execute("SELECT number FROM spec_sheet ORDER BY id")]
+
+
+def send(url, data=None):
+    """상태 코드와 받은 내용."""
+    try:
+        with urlopen(Request(url, data=None if data is None else json.dumps(data).encode()), timeout=10) as response:
+            return response.status, json.loads(response.read() or "null")
+    except HTTPError as error:
+        text = error.read()
+        return error.code, json.loads(text) if error.headers["Content-Type"] == "application/json" else None
+
+
+def scan(web, text, code):
+    return send(web + "/process-scan", {"text": text, "process": code})
+
+
+def places(db):
+    return db.execute("SELECT sheet_id,process FROM process_place ORDER BY sheet_id").fetchall()
+
+
+def records(db):
+    return db.execute("SELECT sheet_id,came_from,process FROM process_scan ORDER BY id").fetchall()
+
+
+def version(db):
+    return db.execute("SELECT version FROM process_board").fetchone()[0]
+
+
+# 자판에서 같은 자리에 있는 글자. 홀로 쓴 낱자와 한 글자로 맺힌 것을 모두 읽는다.
+@pytest.mark.parametrize("typed,read", [
+    ("  w-2612230001\r\n", "W-2612230001"), ("ㅈ-2612230001", "W-2612230001"), ("ㅉ-2612230001", "W-2612230001"), ("Ｗ－２６１２２３０００１", "W-2612230001"),
+    ("\u3000ㅈ－2612230001", "W-2612230001"), ("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ", "QWERTYUIOPASDFGHJKLZXCVBNM"),
+    ("ㅃㅉㄸㄲㅆㅒㅖ", "QWERTOP"), ("ㅘㅙㅚㅝㅞㅟㅢ", "HKHOHLNJNPNLML"), ("ㄳㄵㄶㄺㄻㄼㄽㄾㄿㅀㅄ", "RTSWSGFRFAFQFTFXFVFGQT"),
+    ("가나", "RKSK"), ("닭값", "EKFRRKQT"), ("쬐뼳", "WHLQPFG"), ("ㅁ가1", "ARK1"), ("한-1", "GKS-1"), (" \t", ""), ("", ""),
+])
+def test_read_number(typed, read):
+    assert process.read_number(typed) == read
+
+
+def test_move(db, sheets, web):
+    code, first = scan(web, sheets[0], "P1")
+    assert code == 200 and {**first, "entered": ""} == {
+        "sheet": 1, "number": sheets[0], "company": "고객", "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
+        "models": [{"name": "가", "quantity": "", "due": ""}, {"name": "나", "quantity": "", "due": ""}]}
+    # 화면의 시각은 접속의 시간대와 관계없이 한국 시각이다.
+    now, zone = db.execute("SELECT now() AT TIME ZONE 'Asia/Seoul',current_setting('timezone')").fetchone()
+    assert abs((datetime.strptime(first["entered"], "%Y-%m-%d %H:%M") - now).total_seconds()) < 120, zone
+    db.execute("UPDATE process_place SET entered='2026-12-22T15:30:00Z'")
+    # 다시 찍으면 기록도 들어온 시각도 그대로다. 손으로 적은 것과 한글 입력 상태에서 찍힌 것도 같은 사양서다.
+    before = version(db)
+    for text in (sheets[0], sheets[0].lower() + "\n", sheets[0].replace("W", "ㅈ")):
+        code, again = scan(web, text, "P1")
+        assert (code, again["result"], again["entered"]) == (200, "이미 있음", "2026-12-23 00:30")
+    assert records(db) == [(1, None, "P1")] and version(db) == before
+    # 순서를 건너뛰거나 되돌아가도 옮긴다.
+    for code, came in (("P4", "P1"), ("P2", "P4")):
+        answer = scan(web, sheets[0], code)[1]
+        assert (answer["result"], answer["came_from"], answer["process"]) == ("옮김", came, code)
+    assert records(db) == [(1, None, "P1"), (1, "P1", "P4"), (1, "P4", "P2")] and places(db) == [(1, "P2")]
+    assert version(db) == before + 2
+
+
+def test_refused(db, sheets, web):
+    for text, code, why in ((sheets[0] + "9", "P1", "저장한 사양서가 없습니다"), ("8801234567893", "P1", "8801234567893"), ("없는 글자" * 30, "P1", "…’ 번호"),
+                            ("", "P1", "비어"), (" \n", "P1", "비어"), (sheets[0], "P9", "모르는 공정"), (sheets[0], "", "모르는 공정"), (sheets[0], None, "모르는 공정")):
+        status, answer = scan(web, text, code)
+        assert status == 400 and why in answer["message"], text
+    for wrong in ({"text": 3, "process": "P1"}, {"text": None, "process": "P1"}, {"process": "P1"}, {"text": sheets[0]}, {"text": sheets[0], "process": ["P1"]},
+                  {"text": "W\u0000", "process": "P1"}):
+        assert send(web + "/process-scan", wrong)[0] == 400, wrong
+    assert records(db) == [] and version(db) == 0
+
+
+def test_only_scanning_records(db, sheets, web):
+    find = lambda text: send(web + "/process-find/" + encode(text, safe=""))  # noqa: E731
+    code, found = find(sheets[1].replace("W", "ㅈ"))
+    assert (code, found["number"], found["process"], found["entered"]) == (200, sheets[1], None, None)
+    scan(web, sheets[1], "P3")
+    before = records(db), places(db), version(db)
+    assert find(" " + sheets[1])[1]["process"] == "P3"
+    assert find("없음")[0] == find("")[0] == 400
+    board = send(web + "/process-board")[1]
+    assert board["version"] == 1 and [(p["sheet"], p["number"], p["process"]) for p in board["places"]] == [(2, sheets[1], "P3")]
+    assert send(web + "/products")[1]["processes"][0] == {"code": "P1", "name": process.PROCESSES["P1"]}
+    assert (records(db), places(db), version(db)) == before
+
+
+def test_board_order(db, sheets, web):
+    for text in (sheets[2], sheets[0], sheets[1]):
+        scan(web, text, "P1")
+    # 옮겼다가 돌아오면 뒤에 선다.
+    scan(web, sheets[2], "P2")
+    scan(web, sheets[2], "P1")
+    assert [p["sheet"] for p in send(web + "/process-board")[1]["places"]] == [1, 2, 3]
+
+
+def test_at_the_same_time(db, sheets, web):
+    """여러 기기가 섞어 보내도 사양서마다 한 곳에만 있고 마지막 기록과 같다. 기록은 앞 공정에서 이어진다."""
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(lambda n: scan(web, sheets[n % 3], f"P{n * 7 % 5 + 1}"), range(120)))
+        assert {code for code, _ in answers} == {200}
+        moved = sum(answer["result"] != "이미 있음" for _, answer in answers)
+        # 같은 QR을 두 기기에서 함께 찍으면 한 번만 기록한다.
+        db.execute("DELETE FROM process_place")
+        twice = [answer["result"] for _, answer in pool.map(lambda _: scan(web, sheets[0], "P1"), range(8))]
+    assert sorted(twice) == ["들어옴"] + ["이미 있음"] * 7
+    rows = records(db)
+    assert len(rows) == moved + 1 == version(db)
+    for sheet in (1, 2, 3):
+        steps = [(came, code) for sid, came, code in rows[:moved] if sid == sheet]
+        assert steps[0][0] is None and all(came == before[1] for before, (came, _) in zip(steps, steps[1:]))
+    # 기록의 번호와 시각의 순서가 같다.
+    assert db.execute("SELECT bool_and(scanned>=before) FROM (SELECT scanned,lag(scanned) OVER (ORDER BY id) AS before FROM process_scan) s").fetchone() == (True,)
+    assert db.execute("SELECT s.process=p.process AND s.scanned=p.entered FROM process_place p JOIN process_scan s ON s.id=p.scan_id").fetchall() == [(True,)]
+
+
+def test_remove(db, sheets, web):
+    url = web + "/process-removal"
+    seen = lambda: send(web + "/process-board")[1]["places"][0]["scan"]  # noqa: E731
+    scan(web, sheets[0], "P1")
+    old = seen()
+    scan(web, sheets[0], "P3")
+    code, answer = send(url, {"scan": old})
+    assert code == 409 and f"지금은 {process.PROCESSES['P3']}에 있습니다" in answer["message"]
+    assert places(db) == [(1, "P3")]
+    assert send(url, {"scan": seen()}) == (204, None)
+    assert places(db) == [] and version(db) == 3
+    assert db.execute("SELECT sheet_id,process,scan_id FROM process_removal").fetchall() == [(1, "P3", 2)]
+    # 이미 뺀 것, 빼는 사이 같은 공정에 다시 들어온 것은 빼지 않는다.
+    code, answer = send(url, {"scan": 2})
+    assert code == 409 and "이미 뺀" in answer["message"]
+    assert scan(web, sheets[0], "P3")[1]["result"] == "들어옴"
+    code, answer = send(url, {"scan": 2})
+    assert code == 409 and "다시 들어왔습니다" in answer["message"]
+    for wrong in ({"scan": 99}, {"scan": "3"}, {}):
+        assert send(url, wrong)[0] == 400
+    assert places(db) == [(1, "P3")] and records(db) == [(1, None, "P1"), (1, "P1", "P3"), (1, None, "P3")] and version(db) == 4
+
+
+def test_remove_while_moving(db, sheets, web):
+    """빼기와 옮기기가 겹치면 하나씩 처리되어 옮긴 자리는 남는다."""
+    with ThreadPoolExecutor(2) as pool:
+        for turn in range(20):
+            scan(web, sheets[0], "P1")
+            seen = send(web + "/process-board")[1]["places"][0]["scan"]
+            removed, moved = pool.submit(post, web + "/process-removal", {"scan": seen}), pool.submit(scan, web, sheets[0], "P2")
+            result = moved.result()[1]["result"]
+            assert (removed.result(), result) in ((204, "들어옴"), (409, "옮김"))
+            assert places(db) == [(1, "P2")], turn
+
+
+def test_delete(db, sheets, web):
+    scan(web, sheets[0], "P1")
+    send(web + "/process-removal", {"scan": 1})
+    # 뺀 뒤에도 찍은 기록이 남아 있으므로 지우지 않는다.
+    code, info = app.delete_record(db, "specs", 1, 0)
+    assert code == 409 and "공정에서 찍은 기록" in info["blocked"]
+    assert app.delete_record(db, "specs", 2, 0) == (200, {})
+    assert send(web + "/process-find/" + sheets[1])[0] == 400
+
+
+def test_migration(db, sheets, migrate):
+    config = Config(str(Path(__file__).with_name("alembic.ini")))
+    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename<>'alembic_version'")]
+    read = lambda: {name: db.execute(f"SELECT to_jsonb(t) FROM {name} t ORDER BY to_jsonb(t)::text").fetchall() for name in names}  # noqa: E731
+    before = read()
+    command.downgrade(config, "0017")
+    assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == before
+    migrate()
+    assert read() == before and version(db) == 0
+    with db.transaction():
+        process.scan(db, {"text": sheets[0], "process": "P1"})
+    with pytest.raises(RuntimeError, match="1건"):
+        command.downgrade(config, "0017")
+    assert places(db) == [(1, "P1")] and read() == before

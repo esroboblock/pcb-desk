@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
-<link rel="stylesheet" href="./mail.css"><link rel="stylesheet" href="./spec.css">
+<link rel="stylesheet" href="./mail.css"><link rel="stylesheet" href="./spec.css"><link rel="stylesheet" href="./process.css">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#192941;font:15px "Malgun Gothic",sans-serif}
 header,section{background:white;border:1px solid #dee5ef}nav,#app{width:min(1160px,94%);margin:auto}
@@ -226,14 +226,14 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 #stateMenu button{display:block;width:100%;min-width:92px;padding:9px 13px;background:white;color:inherit;font-weight:400;font-size:14px;text-align:left;border-radius:6px}
 #stateMenu button:hover,#stateMenu button:focus-visible{background:#eff4fc}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주 <span id="waiting" title="대기 모델"></span></a><a id="specNav" href="#specs">사양</a><a id="customerNav" href="#customers">고객사</a><a id="catalogNav" href="#products">제품</a><!--guest-link--></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주 <span id="waiting" title="대기 모델"></span></a><a id="specNav" href="#specs">사양</a><a id="processNav" href="#process">공정</a><a id="customerNav" href="#customers">고객사</a><a id="catalogNav" href="#products">제품</a><!--guest-link--></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="cancelDialog" aria-labelledby="cancelHeading"><form><h2 id="cancelHeading">모델 취소</h2><b></b>
   <label>취소 사유<textarea name="reason" rows="3" maxlength="300" required></textarea></label><small role="status"></small>
   <div class="productActions"><button type="button">닫기</button><button>모델 취소</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"></div>
-<script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script><script src="./order.js"></script><script src="./spec.js"></script>
+<script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script><script src="./order.js"></script><script src="./spec.js"></script><script src="./process.js"></script>
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
@@ -243,7 +243,7 @@ if(location.pathname!=='/'){
 const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다.
 let unsaved=()=>false
-let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[],specs=[]
+let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[],specs=[],processes=[]
 async function reason(result,fallback){
   try{return (await result.json()).message||fallback}catch{return fallback}
 }
@@ -856,6 +856,7 @@ async function readData(){
   quoteItems=catalog.items
   customers=catalog.customers
   specs=catalog.specs
+  processes=catalog.processes
   // 메일 없이 작성한 견적서는 견적요청(request)이 없고 고객사를 직접 갖는다.
   estimates=catalog.estimates.map(e=>{
     const request=e.quote_id?rows.find(r=>r.qid===e.quote_id):undefined
@@ -1612,7 +1613,7 @@ async function render(){
 }
 function renderPage(){
   const [page,id,mode]=route()
-  const inbox=!['quotes','products','customers','estimates','orders','specs','kits'].includes(page)
+  const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   waiting.textContent=orders.flatMap(o=>o.models).filter(m=>m.status==='대기').length
@@ -1625,8 +1626,10 @@ function renderPage(){
   estimateNav.className=page==='estimates'?'on':''
   orderNav.className=page==='orders'?'on':''
   specNav.className=page==='specs'?'on':''
+  processNav.className=page==='process'?'on':''
   if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
+  if(page==='process')return renderProcess()
   if(page==='specs')return mode==='print'?printSpec(id):renderSpecs(id)
   if(page==='print')return renderPrint(id,mode)
   if(page==='estimates')return renderEstimates(id,mode)

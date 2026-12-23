@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 import preview
+import process
 import sheet
 import mail_sync
 import spec as spec_form
@@ -1104,6 +1105,8 @@ def deletion_info(db, kind, rid, *, lock=False):
             info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
     if kind == "orders" and db.execute("SELECT 1 FROM order_model WHERE order_id=%s AND status='투입'", (rid,)).fetchone():
         info["blocked"] = "투입한 모델이 있는 수주는 삭제할 수 없습니다. 대기로 되돌린 뒤 삭제해 주세요."
+    if kind == "specs" and db.execute("SELECT 1 FROM process_scan WHERE sheet_id=%s", (rid,)).fetchone():
+        info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info
 
 
@@ -1191,7 +1194,10 @@ class App(BaseHTTPRequestHandler):
         self.record_action(True)
 
     def fail(self, code, message):
-        body = json.dumps({"message": message}).encode()
+        self.answer(code, {"message": message})
+
+    def answer(self, code, data):
+        body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -1291,10 +1297,10 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/specs", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/specs", "/process-scan", "/process-removal", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
-            created = mail_version = None
+            created = mail_version = scanned = None
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with connect() as db:
                 if not isinstance(data, dict):
@@ -1315,6 +1321,11 @@ class App(BaseHTTPRequestHandler):
                     change_model(db, data)
                 elif self.path == "/specs":
                     created = save_spec(db, data)
+                elif self.path == "/process-scan":
+                    scanned = process.scan(db, data)
+                elif self.path == "/process-removal":
+                    if refused := process.remove(db, data):
+                        raise Conflict(refused)
                 elif self.path == "/estimates":
                     created = create_estimate(db, data)
                 elif self.path == "/estimate-sheet":
@@ -1347,6 +1358,8 @@ class App(BaseHTTPRequestHandler):
             return self.fail(400, str(error))
         except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
             return self.send_error(400)
+        if scanned is not None:
+            return self.answer(200, scanned)
         if created is not None:
             self.send_response(201)
             self.send_header("Location", f"{self.server.prefix}/#{self.path[1:]}/{created}")
@@ -1379,6 +1392,7 @@ class App(BaseHTTPRequestHandler):
                     "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
                     "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
                     "specs": db.execute("SELECT * FROM spec_sheet ORDER BY id DESC").fetchall(),
+                    "processes": [{"code": code, "name": name} for code, name in process.PROCESSES.items()],
                 }
                 kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
                 for item in db.execute("""
@@ -1416,15 +1430,29 @@ class App(BaseHTTPRequestHandler):
             except Conflict as error:
                 return self.fail(409, str(error))
             mime = "application/json"
+        elif self.path == "/process-board":
+            with connect() as db:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                body = json.dumps(process.board(db)).encode()
+            mime = "application/json"
+        elif self.path.startswith("/process-find/"):
+            try:
+                with connect() as db:
+                    body = json.dumps(process.find(db, unquote(self.path.removeprefix("/process-find/")))).encode()
+            except Invalid as error:
+                return self.fail(400, str(error))
+            except psycopg.DataError:
+                return self.send_error(400)
+            mime = "application/json"
         elif self.path == "/data":
             with connect() as db:
                 rows = PostgresMailbox(db, "staff").messages()
             body = json.dumps([r for r in rows if not r["sent"]], default=json_date).encode()
             mime = "application/json"
-        elif self.path in ("/mail.css", "/spec.css"):
+        elif self.path in ("/mail.css", "/process.css", "/spec.css"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/css"
-        elif self.path in ("/mail.js", "/order.js", "/related.js", "/search.js", "/sheet.js", "/spec.js"):
+        elif self.path in ("/mail.js", "/order.js", "/process.js", "/related.js", "/search.js", "/sheet.js", "/spec.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
         elif self.path == "/" or (self.path == "/guest" and self.server.mail_demo):

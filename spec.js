@@ -1,12 +1,11 @@
 // 사양 탭. 수주 대기 모델을 골라 사양서 양식을 채운다. 양식의 값은 모두 글자다.
-// 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다.
+// 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 process.py에 있다.
 const sheetSetup={
   prints:[],      // 인쇄 종류로 고를 값. 첫 값이 기본이고 비우면 글자로 적는다.
   method:'',      // 도금 종류
   special:'',     // 특이사항
   gap:specs=>'',  // 모델들의 사양으로 정하는 제품 간격
   loss:layers=>'',// 층수로 정하는 판넬 여백
-  processes:['드릴','도금','회로','표면처리','검사'],
   steps:['작업자','받은 수량','받은 날','받은 시각','넘긴 수량','넘긴 날','넘긴 시각']
 }
 const ozText=value=>value&&value+'oz'
@@ -170,7 +169,7 @@ function specPaper({number,made,cells,lines},edit){
   const field=(key,name,text='')=>edit?`<div role="textbox" contenteditable="plaintext-only" data-key="${key}" aria-label="${safe(name)}" ${key==='special'?'aria-multiline="true"':''}>${safe(text)}</div>`:safe(text)
   const cell=(span,key,look='',rows=1)=>`<td colspan="${span}" rowspan="${rows}" class="${look}">${field(key,headNames[key],cells[key])}</td>`
   const label=(span,text,look='',rows=1)=>`<th colspan="${span}" rowspan="${rows}" class="${look}">${text}</th>`
-  const {prints,processes,steps}=sheetSetup
+  const {prints,steps}=sheetSetup
   const print=edit&&prints.length?`<select data-key="print" aria-label="인쇄 종류">${[...new Set([...prints,cells.print||''])].map(text=>
     `<option ${text===(cells.print||'')?'selected':''}>${safe(text)}</option>`).join('')}</select>`:field('print','인쇄 종류',cells.print)
   return `<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
@@ -192,7 +191,7 @@ function specPaper({number,made,cells,lines},edit){
       ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
         edit&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
         ||`<tr><td colspan="10">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
-    <table class="specSteps"><tr><th>NO</th>${processes.map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.map(name=>`<th>${name}</th>`).join('')}</tr>
+    <table class="specSteps"><tr><th>NO</th>${processes.map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.map(p=>`<th>${safe(p.name)}</th>`).join('')}</tr>
       ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.length)}</tr>`).join('')}</table>`
 }
 

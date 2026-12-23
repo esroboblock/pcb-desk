@@ -1,0 +1,178 @@
+// 공정 탭. 사양서의 QR을 찍거나 작지번호를 입력해 지금 있는 공정을 기록하고, 공정마다 있는 사양서를 보인다.
+const processName=code=>processes.find(p=>p.code===code)?.name||code
+const shortTime=text=>text.slice(5)
+const deviceKey='pcb-desk-process'
+const notRecorded={look:'no',title:'기록하지 못했습니다. 다시 찍어 주세요.',note:'서버의 답을 받지 못했습니다.'}
+const scanLimit=8000
+
+// 스캐너는 글자를 치는 키보드다. 다른 곳을 눌러 커서가 찍는 칸을 떠났어도 찍은 글자를 그 칸으로 보낸다.
+document.addEventListener('keydown',event=>{
+  const box=document.querySelector('.scanForm input')
+  const typing=event.key.length===1&&event.key!==' '||event.key==='Process'
+  if(box&&typing&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!document.querySelector('dialog[open]')&&!event.target.closest('input,textarea'))box.focus()
+})
+
+function renderProcess(){
+  app.innerHTML=`<h1>공정</h1><section class="scanPanel">
+      <div class="scanTop"><label>이 기기의 공정<select><option value="">공정을 골라 주세요</option>${processes.map(p=>`<option value="${p.code}">${safe(p.name)}</option>`).join('')}</select></label>
+      <form class="scanForm"><input autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="작지번호" placeholder="사양서의 QR을 찍거나 작지번호를 입력해 주세요">
+        <button class="record">기록</button><button type="button" class="quiet">찾기</button></form></div>
+      <small class="switched" role="status"></small>
+      <div class="scanResult" role="status"></div></section>
+    <p class="boardNote" role="status"></p><div class="board"></div>`
+  const here=app.querySelector('.scanPanel select'),switched=app.querySelector('.switched'),form=app.querySelector('.scanForm')
+  const box=form.querySelector('input'),record=form.querySelector('.record'),shown=app.querySelector('.scanResult')
+  const host=app.querySelector('.board'),note=app.querySelector('.boardNote')
+  let places=[],latest,composing=false,drawing=0,sending=Promise.resolve()
+  // 맨 앞이 지금 크게 보이는 결과다. 잇달아 찍어 밀려난 결과는 아래에 작게 남긴다.
+  let results=[]
+  const oldest=(...looks)=>results.findLastIndex((r,i)=>i>0&&looks.includes(r.look))
+
+  here.value=localStorage.getItem(deviceKey)||''
+  if(here.selectedIndex<0)here.value=''
+  function choose(){
+    record.hidden=!here.value
+    here.classList.toggle('unset',!here.value)
+  }
+  let chosen=here.value
+  here.onchange=()=>{
+    const name=code=>code?processName(code):'고르지 않음'
+    switched.textContent=`공정을 바꿨습니다: ${name(chosen)} → ${name(here.value)}. ${here.value?`이제 찍으면 ${name(here.value)}에 기록합니다.`:'고르기 전에는 찾기만 됩니다.'}`
+    chosen=here.value
+    localStorage.setItem(deviceKey,chosen)
+    choose()
+    drawBoard()
+    box.focus()
+  }
+
+  function drawResults(){
+    // 기록하지 못한 것은 성공한 것보다 오래 남기고, 답을 기다리는 것은 밀어내지 않는다.
+    while(results.length>4){
+      const done=oldest('in','move','same','find'),old=done<0&&!results.some(r=>r.look==='wait')?oldest('no'):done
+      if(old<0)break
+      results.splice(old,1)
+    }
+    const [now,...earlier]=results
+    const s=now.sheet
+    shown.innerHTML=`<div class="${now.look}"><header><b>${safe(now.title)}</b><strong>${safe(s?.number||now.typed)}</strong>${s?`<a href="#specs/${s.sheet}">사양서 열기 →</a>`:''}</header><p>${safe(now.note||'')}</p>
+      ${s?`<div class="scanned"><table><tr><th>고객사</th><th>모델</th><th>수량</th><th>납기</th></tr>${s.models.map((m,i)=>`<tr><td>${i?'':safe(s.company)}</td><td>${safe(m.name)}</td><td>${safe(m.quantity)}</td><td>${safe(m.due)}</td></tr>`).join('')}</table></div>`:''}</div>
+      ${earlier.length?`<ol>${earlier.map(r=>`<li class="${r.look}">${safe(r.sheet?.number||r.typed)}　${safe(r.title)}　${safe(r.note||'')}</li>`).join('')}</ol>`:''}`
+  }
+  // 서버가 적은 까닭이 있으면 그대로, 없으면 결과를 모르는 것이므로 기록하지 못한 것으로 보인다.
+  async function ask(url,options,failed){
+    try{
+      const result=await fetch(url,{...options,signal:AbortSignal.timeout(scanLimit)})
+      if(result.ok)return {sheet:await result.json()}
+      const why=await reason(result,'')
+      return why?{look:'no',title:options?'기록하지 않았습니다.':'찾지 못했습니다.',note:why}:failed
+    }catch{return failed}
+  }
+  async function put(text,process){
+    const answer=await ask('./process-scan',{method:'POST',body:JSON.stringify({text,process})},notRecorded),s=answer.sheet
+    if(!s)return answer
+    const name=processName(s.process)
+    return {sheet:s,...{
+      '들어옴':{look:'in',title:`${name}에 들어왔습니다.`,note:`들어온 시각 ${shortTime(s.entered)}`},
+      '옮김':{look:'move',title:`${processName(s.came_from)} → ${name}`,note:`옮겨 왔습니다. 들어온 시각 ${shortTime(s.entered)}`},
+      '이미 있음':{look:'same',title:`이미 ${name}에 있습니다.`,note:`들어온 시각 ${shortTime(s.entered)}. 바뀐 것은 없습니다.`}
+    }[s.result]}
+  }
+  async function look(text){
+    const answer=await ask('./process-find/'+encodeURIComponent(text),undefined,{look:'no',title:'찾지 못했습니다. 다시 찾아 주세요.',note:notRecorded.note}),s=answer.sheet
+    if(!s)return answer
+    return {sheet:s,look:'find',title:s.process?`지금 ${processName(s.process)}에 있습니다.`:'어느 공정에도 없습니다.',
+      note:`${s.process?`들어온 시각 ${shortTime(s.entered)}. `:''}찾기만 하고 기록하지 않았습니다.${here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
+  }
+  function send(process){
+    const text=box.value
+    if(!text.trim())return
+    box.value=''
+    const entry={typed:text.trim().slice(0,40),look:'wait',title:process?'기록하는 중…':'찾는 중…'}
+    results.unshift(entry)
+    drawResults()
+    // 답이 늦어도 찍은 차례대로 하나씩 보낸다.
+    sending=sending.then(async()=>{
+      Object.assign(entry,await (process?put(text,process):look(text)))
+      // 다시 찍어 기록했으면 앞의 실패는 지운다.
+      if(process&&entry.sheet)results=results.filter(r=>r.look!=='no'||r.typed!==entry.typed)
+      if(!form.isConnected)return
+      drawResults()
+      if(process&&entry.sheet){
+        latest=entry.sheet.sheet
+        await loadBoard()
+      }
+    })
+  }
+  box.addEventListener('compositionstart',()=>composing=true)
+  box.addEventListener('compositionend',()=>composing=false)
+  form.onsubmit=event=>{
+    event.preventDefault()
+    // 한글을 조합하는 중의 Enter는 글자를 맺기만 한다.
+    if(!composing)send(here.value)
+    box.focus()
+  }
+  form.querySelector('.quiet').onclick=()=>{
+    send('')
+    box.focus()
+  }
+
+  function drawBoard(){
+    const lists=()=>[...host.querySelectorAll('ol')],tops=lists().map(list=>list.scrollTop)
+    const known=processes.map(p=>p.code),groups=Map.groupBy(places,p=>p.process)
+    // 목록에서 빠진 공정에 남은 사양서도 보인다.
+    host.innerHTML=[...known,...[...groups.keys()].filter(code=>!known.includes(code))].map(code=>{
+      const own=code===here.value,list=groups.get(code)||[]
+      return `<section class="${own?'own':''}" data-process="${safe(code)}"><h2>${safe(processName(code))} <span>${list.length}</span></h2><ol>${list.map(p=>`<li class="${p.sheet===latest?'latest':''}"><a href="#specs/${p.sheet}">${safe(p.number)}</a><small>${shortTime(p.entered)}</small>${
+        own?`<button type="button" class="takeOut" data-scan="${p.scan}" aria-label="${safe(p.number)} 빼기">×</button>`:''}</li>`).join('')}</ol></section>`
+    }).join('')
+    lists().forEach((list,i)=>list.scrollTop=tops[i]||0)
+  }
+  async function loadBoard(){
+    const turn=++drawing
+    try{
+      const result=await fetch('./process-board',{signal:AbortSignal.timeout(scanLimit)})
+      if(!result.ok)throw Error()
+      const board=await result.json()
+      if(turn!==drawing||!host.isConnected)return
+      places=board.places
+      note.textContent=''
+      drawBoard()
+      const row=host.querySelector('.latest')
+      if(row){
+        const list=row.parentElement
+        if(row.offsetTop<list.scrollTop||row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=row.offsetTop
+      }
+    }catch{if(turn===drawing)note.textContent='공정 현황을 불러오지 못했습니다. 새로고침해 확인해 주세요.'}
+  }
+  host.onclick=event=>{
+    const button=event.target.closest('.takeOut')
+    if(button)takeOut(places.find(p=>p.scan===Number(button.dataset.scan)))
+  }
+  function takeOut(taken){
+    const name=processName(taken.process)
+    deleteDialog.innerHTML=`<h2 id="deleteHeading">공정에서 빼기</h2><p><b>${safe(taken.number)}</b></p>
+      <p>${safe(name)}에서 뺍니다. 빼면 어느 공정에도 없게 되고, 맞는 공정에서 다시 찍으면 들어옵니다.</p>
+      <div class="detailActions"><button type="button" autofocus>취소</button><button type="button" class="confirmDelete">빼기</button></div>`
+    const [close,confirmButton]=deleteDialog.querySelectorAll('button')
+    close.onclick=()=>deleteDialog.close()
+    deleteDialog.addEventListener('close',()=>box.focus(),{once:true})
+    deleteDialog.showModal()
+    confirmButton.onclick=async()=>{
+      confirmButton.disabled=true
+      let answer={look:'find',title:`${name}에서 뺐습니다.`,note:'지금은 어느 공정에도 없습니다.'}
+      try{
+        const result=await fetch('./process-removal',{method:'POST',body:JSON.stringify({scan:taken.scan}),signal:AbortSignal.timeout(scanLimit)})
+        if(!result.ok)answer={look:'no',title:'빼지 않았습니다.',note:await reason(result,'새로고침해 확인해 주세요.')}
+      }catch{answer={look:'no',title:'뺐는지 알 수 없습니다.',note:`${notRecorded.note} 아래 현황에서 확인해 주세요.`}}
+      if(!form.isConnected)return
+      deleteDialog.close()
+      results.unshift({typed:taken.number,...answer})
+      drawResults()
+      await loadBoard()
+    }
+  }
+  choose()
+  drawBoard()
+  loadBoard()
+  box.focus()
+}

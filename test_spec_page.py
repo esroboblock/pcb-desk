@@ -58,7 +58,7 @@ def pick(page, *models):  # noqa: F811
 
 def test_menu(page, web):  # noqa: F811
     links = page.locator("nav a").all_inner_texts()
-    assert [text.split()[0] for text in links[-5:]] == ["견적서", "수주", "사양", "고객사", "제품"]
+    assert [text.split()[0] for text in links[-6:]] == ["견적서", "수주", "사양", "공정", "고객사", "제품"]
     page.goto(f"{web}/#kits")
     expect(page.locator("h1")).to_contain_text("키트")
 
