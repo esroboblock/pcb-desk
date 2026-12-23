@@ -68,6 +68,18 @@ def open_letter(page, tag, body):
     letter.get_by_text("메일에서 보기").click()
 
 
+def search(page, body):
+    """보낸 메일을 본문으로 찾고, 새로고침해도 찾은 목록과 열어 둔 메일이 그대로인지 본다."""
+    page.locator(".search input").fill("없는말 " + body)
+    expect(page.locator(".results")).to_have_text(f"'없는말 {body}'가 든 보낸 메일이 없습니다.")
+    page.locator(".search input").fill(body)
+    expect(page.locator(".results .item")).to_have_count(1)
+    page.reload()
+    expect(page.locator(".search input")).to_have_value(body)
+    expect(page.locator(".results .item")).to_have_count(1)
+    expect(page.locator("article")).to_have_text(body)
+
+
 def check_retries(guest):
     # 일반 HTTP 환경에서 제공되지 않는 API 없이 작성한다.
     guest.evaluate("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
@@ -165,6 +177,7 @@ def run(browser, path, port):
         staff.locator("#existing").wait_for()
         check(staff, revised, b"v2\xff")
         check(guest, revised, b"v2\xff")
+        search(guest, revised)
         staff.goto(request_url)
         expect(staff.locator(".linked summary").filter(has_text="최초 메일")).to_have_count(1)
         expect(staff.locator(".linked summary").filter(has_text="보완 메일")).to_have_count(0)

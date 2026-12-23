@@ -1,10 +1,4 @@
 // 견적서 아래에 보여 주는 연결된 메일과 견적 제품, 메일 찾기와 제품 찾아 넣기.
-// 띄어 쓴 낱말이 모두 들어 있는지 본다. 대소문자는 구분하지 않는다.
-const plainText=text=>String(text).normalize('NFC').toLowerCase()
-function hasWords(words,texts){
-  const text=plainText(texts.filter(Boolean).join('\n'))
-  return plainText(words).split(/\s+/).every(word=>text.includes(word))
-}
 const foundLimit=50
 const moreFound=count=>count>foundLimit?`<small>${count-foundLimit}건이 더 있습니다. 찾는 말을 더 적어 주세요.</small>`:''
 // 목록만 다시 그려 한글을 이어 치는 동안 입력이 끊기지 않게 한다.
@@ -207,12 +201,14 @@ function bindMails(e,editable){
   for(const {mid,note} of e.mails)add(mid,note)
   if(!editable)return
   panel.querySelector('header button').onclick=()=>{
-    const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목',words=>{
-      const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,[m.sender,m.sender_address,m.company,m.title,...m.sent?m.recipients:[]]))
+    const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
+      const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
       return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
         ||`<small>${words.trim()?`‘${safe(words.trim())}’이 든 메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
     },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>
       <div class="productActions"><button type="button">닫기</button><button>연결</button></div>`)
+    const words=form.elements.words
+    readBodies(messages,'./messages/staff').then(read=>{if(read&&form.isConnected)words.oninput()},()=>words.parentElement.insertAdjacentHTML('afterend',noBodies))
     form.onsubmit=async event=>{
       event.preventDefault()
       const mail=Number(form.elements.mail?.value),note=form.elements.note.value.trim(),button=form.querySelector('.productActions button:last-child')

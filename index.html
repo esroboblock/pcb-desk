@@ -35,7 +35,7 @@ summary{margin-top:14px;cursor:pointer;color:#255acb;font-weight:bold}
 .letter p{margin:0;color:#aa2935}.letter button{justify-self:start;width:auto;padding:8px 14px}
 .linked{background:#f4f7fc;padding:6px 16px;border-radius:12px}.linked .letter{background:white}
 .linked>div:first-child{border-top:0}
-.catalog td:nth-child(-n+2),.detail h2{white-space:normal;overflow-wrap:anywhere}
+.subject{min-width:150px}.catalog td:nth-child(-n+2),.subject,.detail h2{white-space:normal;overflow-wrap:anywhere}
 .catalog td:first-child{width:25%}
 @media(max-width:520px){nav{justify-content:space-between;gap:4px}nav span{display:none}nav a{white-space:nowrap}td,th{padding:12px}.catalog td:first-child{width:30%}}
 @media(max-width:640px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}}
@@ -228,7 +228,7 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
   <label>납기<input type="date" name="due_date" required max="9999-12-31"></label><small role="status"></small>
   <div class="productActions"><button type="button">취소</button><button>등록</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"><button type="button" role="menuitem"></button></div>
-<script src="./sheet.js"></script><script src="./related.js"></script>
+<script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script>
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
@@ -238,13 +238,14 @@ if(location.pathname!=='/'){
 }
 const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다.
-let shownHash='',unsaved=()=>false
+let unsaved=()=>false
 let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 async function reason(result,fallback){
   try{return (await result.json()).message||fallback}catch{return fallback}
 }
 function connected(qid){
-  return products.filter(p=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===p.id))
+  const used=quoteItems.filter(l=>l.quote_id===qid)
+  return used.length?products.filter(p=>used.some(l=>l.product_id===p.id)):[]
 }
 function quantityInput(label,value='',attrs=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
@@ -674,16 +675,23 @@ async function refresh(){
   })
   return true
 }
-const supplementsOf=qid=>rows.filter(r=>r.extra===qid)
+// 보완 메일은 들어온 순서로 보인다.
+const supplementsOf=qid=>rows.filter(r=>r.extra===qid).sort((a,b)=>a.id-b.id)
 function quoteTable(list,control=stateBadge){
+  const extras={}
+  for(const r of rows)if(r.extra)extras[r.extra]=(extras[r.extra]||0)+1
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>보완 메일</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td>${supplementsOf(r.qid).length?supplementsOf(r.qid).length+'건':''}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td>${extras[r.qid]?extras[r.qid]+'건':''}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
 }
+const ownerName=p=>customers.find(c=>c.id===p.customer_id).name
 function ownerLink(p){
-  return customerLink(p.customer_id,customers.find(c=>c.id===p.customer_id).name)
+  return customerLink(p.customer_id,ownerName(p))
 }
 function productTable(items,list){
-  const related=p=>list.filter(r=>usesProduct(r.qid,p.id))
+  const related=p=>{
+    const used=quoteItems.filter(l=>l.product_id===p.id)
+    return list.filter(r=>used.some(l=>l.quote_id===r.qid))
+  }
   return `<table class="catalog">
         <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>재질</th><th>층수</th><th>두께</th><th>제품 크기</th><th>연결 견적요청</th></tr>
         ${items.map(p=>`<tr>
@@ -693,13 +701,14 @@ function productTable(items,list){
         </tr>`).join('')}
       </table>`
 }
-const usesProduct=(qid,pid)=>connected(qid).some(p=>p.id===pid)
+const usesProduct=(qid,pid)=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===pid)
 const kitSummary=k=>`${k.cols}×${k.rows} · ${k.items.map(i=>safe(getProduct(i.product).code)+' × '+i.quantity).join(', ')}`
 const sizeText=p=>p.width?`${p.width} × ${p.height} mm`:'미입력'
 const getProduct=id=>products.find(p=>p.id===Number(id))
 const productLabel=p=>safe(customers.find(c=>c.id===p.customer_id).name+' · '+p.code+' · '+p.name)
 const kitNo=k=>'K-'+String(k.id).padStart(4,'0')
-const kitName=k=>safe(k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':''))
+const kitTitle=k=>k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':'')
+const kitName=k=>safe(kitTitle(k))
 function sizeFields(p){
   return `<label>가로 (mm)<input type="number" name="width" min="0" step="any" required value="${p.width??''}"></label>
     <label>세로 (mm)<input type="number" name="height" min="0" step="any" required value="${p.height??''}"></label>`
@@ -773,8 +782,10 @@ async function saveDimensions(form,url,extra){
 function renderKits(id,mode){
   if(!id){
     app.innerHTML=`<h1>키트 목록 <span>${kits.length}</span></h1>
-      <footer>제품 상세에서 키트 만들기를 시작하세요.<a href="#products">제품 선택 →</a></footer>
-      ${kits.length?kitTable(kits):'<section class="empty">등록된 키트가 없습니다.</section>'}`
+      <footer>제품 상세에서 키트 만들기를 시작하세요.<a href="#products">제품 선택 →</a></footer><div id="list"></div>`
+    searchList(app.querySelector('#list'),{page:'kits',name:'키트',hint:'키트 번호, 키트명, 고객사, 구성 제품명',list:kits,
+      texts:k=>[kitNo(k),kitTitle(k),ownerName(k),...k.items.map(i=>getProduct(i.product).name)],
+      draw:kitTable,none:'<section class="empty">등록된 키트가 없습니다.</section>'})
     return
   }
   const k=kits.find(k=>k.id===Number(id))
@@ -783,7 +794,7 @@ function renderKits(id,mode){
   if(k&&mode!=='edit'){
     const related=rows.filter(r=>r.qid&&estimates.some(e=>e.quote_id===r.qid&&e.lines.some(i=>i.kit_id===k.id)))
     app.innerHTML=`<h1>키트 상세</h1><section class="detail">
-      <a href="#kits">← 키트 목록</a><h2>${kitNo(k)}　${kitName(k)}</h2>
+      ${backLink('kits')}<h2>${kitNo(k)}　${kitName(k)}</h2>
       <footer><b>고객사　${ownerLink(k)}</b><b>가로 ${k.cols}개 × 세로 ${k.rows}개</b>크기　${sizeText(k)}<a href="#kits/${k.id}/edit">수정</a></footer>
       ${kitDiagram(k)}
       <table><tr><th>구성 제품</th><th>제품 크기</th><th>수량</th></tr>
@@ -851,8 +862,10 @@ function renderKits(id,mode){
 }
 function renderCatalog(id,list){
   if(!id){
-    app.innerHTML=`<div class="productTitle"><h1>제품 목록 <span>${products.length}</span></h1><button class="newProduct">＋ 제품 등록</button></div>
-      <section>${productTable(products,list)}</section>`
+    app.innerHTML=`<div class="productTitle"><h1>제품 목록 <span>${products.length}</span></h1><button class="newProduct">＋ 제품 등록</button></div><div id="list"></div>`
+    searchList(app.querySelector('#list'),{page:'products',name:'제품',hint:'제품 코드, 제품명, 고객사, 재질, 특이사항',list:products,
+      texts:p=>[p.code,p.name,ownerName(p),p.material,p.note],
+      draw:found=>`<section>${productTable(found,list)}</section>`,none:'<section class="empty">등록된 제품이 없습니다.</section>'})
     app.querySelector(".newProduct").onclick=()=>openProductDialog()
     return
   }
@@ -862,7 +875,7 @@ function renderCatalog(id,list){
   const requests=list.filter(r=>usesProduct(r.qid,p.id))
   app.innerHTML=`<h1>제품 상세</h1>
     <section class="detail">
-      <a href="#products">← 제품 목록</a>
+      ${backLink('products')}
       <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b><a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a></footer>
       <form id="productSpecs" class="measure">${specFields()}${detailFields()}
         <div class="productActions"><small role="status"></small><button type="submit">사양 저장</button></div></form>
@@ -890,13 +903,15 @@ function renderCustomers(id,list){
     return {mails,requests,items}
   }
   if(!id){
-    app.innerHTML=`<h1>고객사 목록 <span>${customers.length}</span></h1>
-      <section><table><tr><th>고객사명</th><th>메일</th><th>견적요청</th><th>제품</th></tr>
-      ${customers.map(c=>{
+    app.innerHTML=`<h1>고객사 목록 <span>${customers.length}</span></h1><div id="list"></div>`
+    searchList(app.querySelector('#list'),{page:'customers',name:'고객사',hint:'고객사명',list:customers,texts:c=>[c.name],
+      none:'<section class="empty">등록된 고객사가 없습니다.</section>',
+      draw:found=>`<section><table><tr><th>고객사명</th><th>메일</th><th>견적요청</th><th>제품</th></tr>
+      ${found.map(c=>{
         const {mails,requests,items}=relations(c)
         return `<tr><td>${customerLink(c.id,c.name)}</td><td>${mails.length}건</td>
           <td>${requests.length}건</td><td>${items.length}개</td></tr>`
-      }).join('')}</table></section>`
+      }).join('')}</table></section>`})
     return
   }
   const c=customers.find(c=>c.id===Number(id))
@@ -910,7 +925,7 @@ function renderCustomers(id,list){
     ${mails.map(m=>`<tr><td>${safe(m.sender)}</td><td>${safe(m.company)}</td>
       <td><a href="#mail/${m.id}">${safe(m.title)}</a></td><td>${safe(m.time)}</td></tr>`).join('')}</table>`
   app.innerHTML=`<h1>고객사 상세</h1>
-    <section class="detail"><a href="#customers">← 고객사 목록</a><h2>${safe(c.name)}</h2></section>
+    <section class="detail">${backLink('customers')}<h2>${safe(c.name)}</h2></section>
     ${group('연결된 메일',mails,mailTable)}
     ${group('연결된 견적요청',requests,quoteTable(requests))}
     <div class="productTitle"><h3>보유 제품 <span>${items.length}</span></h3><button class="newProduct">＋ 제품 등록</button></div>
@@ -953,6 +968,12 @@ const orderNo=o=>'SO-'+String(o.id).padStart(4,'0')
 const orderTotal=o=>won(o.sheet?sheetSums(o.sheet.rows).total:o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
 // 제품 견적서와 수주는 표(sheet)를, 이전에 만든 키트 견적서와 수주는 품목(lines)을 갖는다.
 const revisionName=n=>n?` 리비전 ${n}`:''
+// 건명은 첫 모델명에 나머지 줄 수를 붙인 값이다.
+const modelsOf=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee).map(row=>row.cells.model):r.lines.map(i=>i.name)).filter(Boolean)
+function subject(r){
+  const [first,...rest]=modelsOf(r)
+  return first?first+(rest.length?` 외 ${rest.length}건`:''):''
+}
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
 function orderPanel(e){
   const order=orders.find(o=>o.estimate_id===e.id)
@@ -1031,20 +1052,22 @@ function bindOrder(blocked,payload){
 }
 function renderOrders(id){
   if(!id){
-    app.innerHTML=`<h1>수주 목록 <span>${orders.length}</span></h1><section>
-      <table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>수주 금액</th><th>등록일</th></tr>
-      ${orders.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
+    app.innerHTML=`<h1>수주 목록 <span>${orders.length}</span></h1><div id="list"></div>`
+    searchList(app.querySelector('#list'),{page:'orders',name:'수주',hint:'수주 번호, 고객사, 견적서 번호, 제품명',list:orders,
+      texts:o=>[orderNo(o),o.request.customer,estimateNo(o.estimate),...modelsOf(o),...o.lines.map(i=>i.composition)],
+      none:'<section><center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center></section>',
+      draw:found=>`<section><table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>수주 금액</th><th>등록일</th></tr>
+      ${found.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
         <td>${customerLink(o.request.customer_id,o.request.customer)}</td>
         <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a>${o.revision?`<small>${revisionName(o.revision)}</small>`:''}</td>
-        <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table>
-      ${orders.length?'':'<center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center>'}</section>`
+        <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table></section>`})
     return
   }
   const o=orders.find(o=>o.id===Number(id))
   if(!o){location.hash='orders';return}
   const m=o.request
   app.innerHTML=`<h1>수주 상세</h1><section class="detail">
-    <a href="#orders">← 수주 목록</a>
+    ${backLink('orders')}
     <h2>${orderNo(o)}　${customerLink(m.customer_id,m.customer)}</h2>
     <footer><b>납기　${o.due_date}</b>
       <a href="#estimates/${o.estimate_id}${o.revision?'/'+o.revision:''}">견적서 ${estimateNo(o.estimate)}${revisionName(o.revision)} ↗</a>
@@ -1060,7 +1083,7 @@ function renderOrders(id){
 function estimateHead(e,m){
   const last=e.revisions[0]?.revision||0
   const now=!last?'':['완료','발신'].includes(e.status)?'리비전 '+last:`리비전 ${last+1} 작성 중`
-  return `<a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(m.customer)}</h2>
+  return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(m.customer)}</h2>
     <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a>${now?`<b>${now}</b>`:''}<small>작성　${e.created}</small></footer>`
 }
 function revisionTable(e,shown){
@@ -1261,18 +1284,22 @@ function renderPrint(id,revision){
 }
 function renderEstimates(id,revision){
   if(!id){
-    app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><section>
-      <table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
-      ${estimates.map(e=>{
-        const m=rows.find(r=>r.qid===e.quote_id)
+    app.innerHTML=`<h1>견적서 목록 <span>${estimates.length}</span></h1><div id="list"></div>`
+    const request=e=>rows.find(r=>r.qid===e.quote_id)
+    searchList(app.querySelector('#list'),{page:'estimates',name:'견적서',hint:'견적서 번호, 고객사, 견적요청 번호, 건명, 모델명',list:estimates,
+      texts:e=>[estimateNo(e),request(e).customer,number(request(e)),subject(e),...modelsOf(e)],
+      states:['접수','작성중','완료','발신','취소'],stateOf:e=>e.status,
+      none:'<section><center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center></section>',
+      draw:found=>`<section><table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>건명</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
+      ${found.map(e=>{
+        const m=request(e)
         const sums=e.sheet&&sheetSums(e.sheet.rows)
         const total=(sums?!sums.count||sums.missing:e.lines.some(i=>i.price===null))?'단가 입력 중':
           won(sums?sums.total:e.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
         return `<tr><td><a href="#estimates/${e.id}">${estimateNo(e)}</a></td>
           <td>${customerLink(m.customer_id,m.customer)}</td><td><a href="#quotes/${m.qid}">${number(m)}</a></td>
-          <td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td><td>${estimateControl(e)}</td></tr>`
-      }).join('')}</table>
-      ${estimates.length?'':'<center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center>'}</section>`
+          <td class="subject">${safe(subject(e))}</td><td>${itemCount(e)}</td><td>${total}</td><td>${e.created.slice(0,16)}</td><td>${estimateControl(e)}</td></tr>`
+      }).join('')}</table></section>`})
     return
   }
   const e=estimates.find(e=>e.id===Number(id))
@@ -1402,6 +1429,7 @@ function renderEstimates(id,revision){
     submitPrices(form,e,lines)
   }
 }
+const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${recordNames[kind]} 목록</a>`
 const recordNames={mail:'메일',sent:'보낸 메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주'}
 function recordTitle(kind,id){
   const find=list=>list.find(r=>r.id===id)
@@ -1429,7 +1457,7 @@ async function render(){
   const version=loadVersion
   await renderPage()
   if(version!==loadVersion)return
-  let [kind,key,mode]=location.hash.slice(1).split('/')
+  let [kind,key,mode]=route()
   if(!kind)kind='mail'
   const id=Number(key)
   const section=app.querySelector('section.detail')
@@ -1481,7 +1509,7 @@ async function render(){
             return
           }
           deleted=true
-          if(button.isConnected)history.replaceState(null,'','#'+kind)
+          if(button.isConnected)history.replaceState(null,'','#'+kind+(searched[kind]||''))
           await load()
         }catch{
           modal.close()
@@ -1493,7 +1521,7 @@ async function render(){
   }
 }
 function renderPage(){
-  const [page,id,mode]=location.hash.slice(1).split('/')
+  const [page,id,mode]=route()
   const inbox=!['quotes','products','customers','estimates','orders','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
@@ -1511,15 +1539,18 @@ function renderPage(){
   if(page==='customers')return renderCustomers(id,list)
   if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){
-    app.innerHTML=`<h1>견적요청 목록</h1><section>${quoteTable(list,stateControl)}
-    ${list.length?'':'<center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center>'}</section>`
+    app.innerHTML='<h1>견적요청 목록</h1><div id="list"></div>'
+    searchList(app.querySelector('#list'),{page,name:'견적요청',hint:'요청 번호, 고객사, 제목, 제품명',list,
+      texts:r=>[number(r),r.customer,r.title,...connected(r.qid).map(p=>p.name)],states:['접수','완료','취소'],stateOf:r=>r.status,
+      draw:found=>`<section>${quoteTable(found,stateControl)}</section>`,
+      none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
     return
   }
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions)
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const mails=[m,...supplementsOf(m.qid)].map(r=>`<div>${letterEntry(r,r===m?'최초 메일':'보완 메일')}</div>`).join('')
-  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail"><a href="#quotes">← 견적요청 목록</a><h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${productPanel(m)}${estimateLinks(m)}<div class="linked letters">${mails}</div></section>`
+  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${productPanel(m)}${estimateLinks(m)}<div class="linked letters">${mails}</div></section>`
   keepLetters(app.querySelector('.linked'),m.qid)
   bindProducts(m)
   app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})

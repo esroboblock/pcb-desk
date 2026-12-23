@@ -10,6 +10,7 @@
 !index.html
 !sheet.js
 !related.js
+!search.js
 **/__pycache__
 !virtual_mail.py
 !mail.js

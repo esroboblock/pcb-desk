@@ -16,6 +16,7 @@ class RetryConflict(Exception):
 
 class Mailbox(Protocol):
     def messages(self) -> list[dict]: ...
+    def bodies(self) -> dict[int, str]: ...
     def detail(self, mid: int) -> dict: ...
     def send(self, draft: dict) -> int: ...
     def reply(self, mid: int, draft: dict) -> int: ...
@@ -92,6 +93,11 @@ class PostgresMailbox:
                 FROM mailbox_entry b JOIN mail m ON m.id=b.mid {joins}
                 WHERE b.mailbox=%s ORDER BY m.id DESC
             """, (self.box,)).fetchall()
+
+    def bodies(self):
+        """목록에는 본문을 싣지 않는다. 본문에서 찾을 때만 따로 읽는다."""
+        return dict(self.db.execute("SELECT id,body FROM mail JOIN mailbox_entry ON mid=id WHERE mailbox=%s",
+                                    (self.box,)).fetchall())
 
     def detail(self, mid):
         with self.db.cursor(row_factory=dict_row) as cur:

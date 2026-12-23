@@ -861,6 +861,8 @@ class App(BaseHTTPRequestHandler):
                 else:
                     if self.command == "GET" and len(parts) == 1:
                         result = service.messages()
+                    elif self.command == "GET" and parts[1:] == ["bodies"]:
+                        result = service.bodies()
                     elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
                         result = service.detail(int(parts[1]))
                     elif self.command == "POST" and len(parts) == 1:
@@ -1001,7 +1003,7 @@ class App(BaseHTTPRequestHandler):
         elif self.path == "/mail.css":
             body = (root / "mail.css").read_bytes()
             mime = "text/css"
-        elif self.path in ("/mail.js", "/related.js", "/sheet.js"):
+        elif self.path in ("/mail.js", "/related.js", "/search.js", "/sheet.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
         elif self.path == "/guest" and self.server.mail_demo:

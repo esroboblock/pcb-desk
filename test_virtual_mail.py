@@ -169,3 +169,15 @@ def test_changed_retry_conflicts(enabled, web, db):
     assert post(staff, sent) == 200
     assert post(staff, dict(sent, to="b@example.test")) == 409
     assert read(web + "/messages/b@example.test") == []
+
+
+def test_bodies_are_read_apart_from_the_list(enabled, db, web):
+    guest = web + "/messages/a@example.test"
+    mid = read(guest, draft())
+    db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당자','다른 메일','다른 본문')")
+    for url in (web + "/messages/staff", guest):
+        assert all("body" not in m for m in read(url))
+    assert read(guest + "/bodies") == {str(mid): "원문"}
+    assert read(web + "/messages/staff/bodies").items() >= {str(mid): "원문", str(mid + 1): "다른 본문"}.items()
+    # 본문에서 찾는 것만으로는 읽은 것이 되지 않는다.
+    assert not any(m["is_read"] for m in read(web + "/messages/staff"))

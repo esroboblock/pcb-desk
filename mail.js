@@ -85,26 +85,44 @@ const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.send
       ${reply}
       <article>${safe(m.body)}</article>
       ${m.files.map(f=>`<a download href="${url}/${m.id}/${f.id}">↓ ${safe(f.filename)} · ${f.size} B · #${f.id}</a>`).join('')}`
+// 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사를 모두 본다.
+const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[]]
+// 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
+const bodies=new Map()
+async function readBodies(list,url){
+  if(list.every(m=>bodies.has(m.id)))return false
+  for(const [id,body] of Object.entries(await mailRequest(url+'/bodies')))bodies.set(Number(id),body)
+  return true
+}
+const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
 async function showMailbox(messages,url,identity,actions){
-  const [page,key]=location.hash.slice(1).split('/')
+  const [page,key]=route()
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
   const link=id=>{
     const m=messages.find(m=>m.id===id)
     return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
   }
   const target=document.getElementById('app')
-  target.innerHTML=`<div class="mailbar">
+  const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
+  // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
+  if(target.querySelector('.mailbox')?.dataset.box!==box)target.innerHTML=`<div class="mailbar">
     <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
     <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
     <a href="#write">＋ 새 메일</a>
     <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk)}</b><small>가상 발송 전용 · 외부 전송 없음</small>
-    </div><main class="mailbox"><section>
-    ${list.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${sent?'sent':'mail'}/${m.id}">
+    </div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  const kind=sent?'sent':'mail'
+  searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:'보낸 사람, 고객사, 제목, 본문',list,texts:mailTexts,
+    more:()=>readBodies(list,url),failed:noBodies,
+    states:sent||identity?[]:['미등록','등록 완료','보완'],stateOf:m=>m.qid?'등록 완료':m.extra?'보완':'미등록',none:'<p>메일이 없습니다.</p>',
+    draw:found=>found.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
       <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')}</small>
-      </a>`).join('')||'<p>메일이 없습니다.</p>'}
-    </section><section class="detail">메일을 선택하세요.</section></main>`
-  const panel=target.querySelector('.detail')
+      </a>`).join('')})
+  const panel=document.createElement('section')
+  panel.className='detail'
+  panel.textContent='메일을 선택하세요.'
+  target.querySelector('.detail').replaceWith(panel)
   if(page==='write')return compose(panel,url,identity)
   if(!key)return
   try{
