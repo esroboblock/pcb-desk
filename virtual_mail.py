@@ -10,6 +10,10 @@ STAFF = "desk@example.test"
 MAX_BYTES = 10 * 1024 * 1024
 
 
+class RetryConflict(Exception):
+    """이미 저장한 발송 키로 다른 원문을 보냈다."""
+
+
 class Mailbox(Protocol):
     def messages(self) -> list[dict]: ...
     def detail(self, mid: int) -> dict: ...
@@ -45,6 +49,21 @@ def supplement(db, mid, qid, remove):
         db.execute("INSERT INTO quote_extra VALUES (%s,%s) ON CONFLICT DO NOTHING", (mid, qid))
         if not db.execute("SELECT 1 FROM quote_extra WHERE mid=%s AND quote_id=%s", (mid, qid)).fetchone():
             raise ValueError
+
+
+def decode_files(draft):
+    files = []
+    total = 0
+    for file in draft.get("files", []):
+        content = base64.b64decode(file["data"], validate=True)
+        total += len(content)
+        if total > MAX_BYTES:
+            raise OverflowError
+        filename = file["filename"]
+        if not filename.strip() or len(filename.encode()) > 255 or re.search(r'[\\/\x00-\x1f]', filename):
+            raise ValueError
+        files.append((filename, content))
+    return files
 
 
 class PostgresMailbox:
@@ -131,27 +150,30 @@ class PostgresMailbox:
             raise ValueError
         # 발신함마다 재시도 키를 분리해 다른 발신자의 원문을 참조하지 않는다.
         key = sender + "/" + str(UUID(draft["key"]))
+        files = decode_files(draft)
+        envelope = (name, sender, [to], cc, draft["title"], draft["body"])
         with self.db.transaction():
             row = self.db.execute("""
                 INSERT INTO mail(sender,sender_address,recipients,cc,title,body,sent_at,received_at,
                                  source,message_id,reply_to)
                 VALUES (%s,%s,%s,%s,%s,%s,now(),now(),'virtual',%s,%s)
                 ON CONFLICT(source,message_id) DO NOTHING RETURNING id
-            """, (name, sender, [to], cc, draft["title"], draft["body"], key, parent)).fetchone()
+            """, (*envelope, key, parent)).fetchone()
             if not row:
-                return self.db.execute(
-                    "SELECT id FROM mail WHERE source='virtual' AND message_id=%s", (key,)
-                ).fetchone()[0]
+                mid, *saved = self.db.execute("""
+                    SELECT id,sender,sender_address,recipients,cc,title,body,reply_to
+                    FROM mail WHERE source='virtual' AND message_id=%s
+                """, (key,)).fetchone()
+                if saved != [*envelope, parent]:
+                    raise RetryConflict
+                stored_files = self.db.execute("""
+                    SELECT filename,content FROM mail_file WHERE mid=%s ORDER BY id
+                """, (mid,)).fetchall()
+                if stored_files != files:
+                    raise RetryConflict
+                return mid
             mid = row[0]
-            total = 0
-            for file in draft.get("files", []):
-                content = base64.b64decode(file["data"], validate=True)
-                total += len(content)
-                if total > MAX_BYTES:
-                    raise OverflowError
-                filename = file["filename"]
-                if not filename.strip() or len(filename.encode()) > 255 or re.search(r'[\\/\x00-\x1f]', filename):
-                    raise ValueError
+            for filename, content in files:
                 self.db.execute("INSERT INTO mail_file(mid,filename,content) VALUES (%s,%s,%s)",
                                 (mid, filename, content))
             for recipient in {sender, to, *cc}:

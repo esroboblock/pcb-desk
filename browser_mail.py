@@ -58,6 +58,50 @@ def check(page, body, content):
     assert download.value.path().read_bytes() == content
 
 
+def check_retries(guest):
+    # 일반 HTTP 환경에서 제공되지 않는 API 없이 작성한다.
+    guest.evaluate("Object.defineProperty(crypto, 'randomUUID', {value: undefined})")
+    # 늦게 실패한 이전 목록 조회가 새 작성 화면을 덮지 않아야 한다.
+    guest.evaluate("""() => {
+        const original = window.fetch
+        window.fetch = () => new Promise((resolve, reject) => {
+            window.fetch = original
+            window.failPrevious = () => reject(Error('이전 조회 오류'))
+        })
+        window.previous = window.onhashchange()
+    }""")
+    guest.get_by_text("＋ 새 메일").click()
+    guest.locator("textarea").fill("재시도 본문")
+    guest.evaluate("() => { failPrevious(); return previous }")
+    expect(guest.locator("textarea")).to_have_value("재시도 본문")
+    guest.locator("[name=title]").fill("응답 유실 검사")
+    upload = guest.locator("input[type=file]")
+    file = {"name": DRAWING, "mimeType": "application/octet-stream", "buffer": b"A"}
+    upload.set_input_files(file)
+    # 서버가 저장한 뒤 브라우저에 응답만 전달하지 않는다.
+    guest.evaluate("""() => {
+        const original = window.fetch
+        window.fetch = async (...args) => {
+            window.fetch = original
+            const response = await original(...args)
+            window.firstId = await response.json()
+            throw Error('응답 유실')
+        }
+    }""")
+    submit = guest.locator(".draft button")
+    submit.click()
+    expect(guest.locator("[role=alert]")).to_have_text("응답 유실")
+    upload.set_input_files(dict(file, buffer=b"B"))
+    submit.click()
+    expect(submit).to_have_text("새 메일로 발송")
+    expect(guest.locator("[role=alert]")).to_contain_text("이미 발송")
+    expect(guest.locator("textarea")).to_have_value("재시도 본문")
+    submit.click()
+    expect(guest.locator("article")).to_have_text("재시도 본문")
+    assert guest.url.split("/")[-1] != str(guest.evaluate("firstId"))
+    check(guest, "재시도 본문", b"B")
+
+
 def run(browser, path, port):
     context = browser.new_context()
     staff, guest = context.new_page(), context.new_page()
@@ -114,6 +158,7 @@ def run(browser, path, port):
         staff.goto(request_url)
         expect(staff.locator(".linked a").filter(has_text="최초 메일")).to_have_count(1)
         expect(staff.locator(".linked a").filter(has_text="보완 메일")).to_have_count(0)
+        check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")
 

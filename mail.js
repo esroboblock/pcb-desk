@@ -13,7 +13,9 @@ async function mailRequest(url,data){
   const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
   if(!response.ok){
     const info=await response.json().catch(()=>({}))
-    throw Error(info.message||'메일을 확인할 수 없습니다.')
+    const error=Error(info.message||'메일을 확인할 수 없습니다.')
+    error.status=response.status
+    throw error
   }
   return response.json()
 }
@@ -24,6 +26,14 @@ function fileData(file){
     reader.onload=()=>resolve({filename:file.name,data:reader.result.split(',')[1]})
     reader.readAsDataURL(file)
   })
+}
+function deliveryKey(){
+  if(crypto.randomUUID)return crypto.randomUUID()
+  // HTTP에서도 사용할 수 있는 UUID v4. 서버는 하이픈 없는 32자리도 받는다.
+  const bytes=crypto.getRandomValues(new Uint8Array(16))
+  bytes[6]=(bytes[6]&0x0f)|0x40
+  bytes[8]=(bytes[8]&0x3f)|0x80
+  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
 }
 function compose(panel,url,identity,parent){
   panel.innerHTML=`<form class="draft">
@@ -43,11 +53,13 @@ function compose(panel,url,identity,parent){
   fields.files.onchange=()=>{
     form.querySelector('output').textContent=Array.from(fields.files.files,f=>f.name+' · '+f.size+' B').join('\n')
   }
-  const key=crypto.randomUUID()
+  let key=deliveryKey()
   form.onsubmit=async event=>{
     event.preventDefault()
     const button=form.querySelector('button')
     button.disabled=true
+    button.textContent='가상 발송'
+    form.querySelector('[role=alert]').textContent=''
     try{
       const files=[...fields.files.files]
       if(files.reduce((sum,f)=>sum+f.size,0)>10*1024*1024)throw Error('첨부 합계가 10 MiB를 초과했습니다.')
@@ -57,6 +69,10 @@ function compose(panel,url,identity,parent){
       delivery.postMessage('refresh')
       if(form.isConnected)location.hash='sent/'+id
     }catch(error){
+      if(error.status===409){
+        key=deliveryKey()
+        button.textContent='새 메일로 발송'
+      }
       form.querySelector('[role=alert]').textContent=error.message
       button.disabled=false
     }

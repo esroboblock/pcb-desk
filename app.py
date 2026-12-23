@@ -12,7 +12,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from virtual_mail import STAFF, Mailbox, PostgresMailbox, address, lock_incoming, supplement
+from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming, supplement
 from database import check_database, connect
 
 root = Path(__file__).resolve().parent
@@ -649,6 +649,8 @@ class App(BaseHTTPRequestHandler):
                     db.commit()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
+        except RetryConflict:
+            return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:
             return self.fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
         except (KeyError, TypeError, ValueError, AttributeError, psycopg.DataError):

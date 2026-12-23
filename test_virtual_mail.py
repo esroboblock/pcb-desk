@@ -146,3 +146,26 @@ def test_staff_sends_without_guest_screen(web, db):
     message = PostgresMailbox(db, "visitor@example.test").detail(mid)
     assert message["sender_address"] == STAFF and not message["sent"]
     assert post(web + f"/messages/visitor@example.test/{mid}", {}) == 404
+
+
+def test_changed_retry_conflicts(enabled, web, db):
+    url = web + "/messages/a@example.test"
+    first = draft()
+    mid = read(url, first)
+    a, b = first["files"]
+    changes = [
+        {"name": "다른 이름"}, {"title": "수정"}, {"body": "수정"}, {"cc": "b@example.test"},
+        {"reply_to": mid}, {"files": [b, a]}, {"files": [a]}, {"files": [a, b, a]},
+        {"files": [dict(a, filename="수정.bin"), b]}, {"files": [dict(a, data="AwQ="), b]},
+    ]
+    for change in changes:
+        assert post(url, dict(first, **change)) == 409, change
+    assert read(url, first) == mid
+    assert db.execute("SELECT count(*) FROM mail_file").fetchone() == (2,)
+    revised = dict(first, **changes[-1], key=str(uuid4()))
+    assert read(url, revised) != mid
+    staff = web + "/messages/staff"
+    sent = draft("a@example.test")
+    assert post(staff, sent) == 200
+    assert post(staff, dict(sent, to="b@example.test")) == 409
+    assert read(web + "/messages/b@example.test") == []

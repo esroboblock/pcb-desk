@@ -61,7 +61,9 @@ if(identity){
       const messages=await mailRequest(url)
       if(current===version)await showMailbox(messages,url,identity)
     }
-    catch(error){document.getElementById('app').textContent=error.message}
+    catch(error){
+      if(current===version)document.getElementById('app').textContent=error.message
+    }
   }
   window.onhashchange=refresh
   refresh()
