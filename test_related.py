@@ -6,6 +6,7 @@ import psycopg
 import pytest
 
 import app
+from database import connect
 from test_transactions import post, simultaneous
 from virtual_mail import supplement
 
@@ -70,10 +71,10 @@ def test_links_need_a_draft(db, estimate):
 
 def test_link_and_delete_together(db, estimate, web):
     """메일을 잇는 동안 다른 화면에서 삭제해도 없는 메일이 이어지지 않는다."""
-    with psycopg.connect(db.info.dsn) as other:
+    with connect() as other:
         other.execute("SELECT 1")  # 삭제를 이 연결이 끝날 때까지 확정하지 않는다.
         assert app.delete_record(other, "mail", 3, 0) == (200, {})
-        with psycopg.connect(db.info.dsn) as blocked:
+        with connect() as blocked:
             blocked.execute("SET lock_timeout='200ms'")
             with pytest.raises(psycopg.errors.LockNotAvailable):
                 app.link_mail(blocked, {"estimate": estimate, "mail": 3})
