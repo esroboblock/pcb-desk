@@ -147,6 +147,14 @@ input[type=number]{appearance:textfield}
 #sheetForm{min-width:0;display:grid;gap:14px}
 @media(max-width:640px){.sheetHead{display:block}.sheetHead>div+div{margin-top:14px}.sheet{padding:18px 10px}}
 .note[hidden]{display:none}
+#products .pick input{flex:none;width:18px;height:18px;margin:0;vertical-align:middle}
+#products .comboCell{background:#f4f7fc;border-left:3px solid #7ea2ee;border-right:1px solid #dfe6ef}
+#products td.comboCell~.comboCell{border-left:1px solid #dfe6ef}
+.comboCell em{display:block;width:fit-content;margin-bottom:7px;background:#e4edff;color:#1b4fc0}
+.itemTable .release{padding:6px 9px;background:white;border:1px solid #ced8e6;color:#526585;font-size:13px}
+#products .comboCell input[type=number]{flex:0 0 74px;width:74px}
+.tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
+.sheetItems .model small{font-size:11px;margin-top:2px}
 .done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}
 .state{background:none;padding:0;display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .more{width:auto;padding:2px 9px;background:none;color:#526585;font-size:16px;line-height:1.3;border-radius:6px}
@@ -164,7 +172,7 @@ if(location.pathname!=='/'){
   document.querySelector('nav strong').insertAdjacentHTML('beforeend',' <em>신규 버전</em>')
   document.title='QuoteDesk · 신규 버전'
 }
-let kits=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
+let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -176,9 +184,9 @@ async function reason(result,fallback){
 function connected(qid){
   return products.filter(p=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===p.id))
 }
-function quantityInput(label,value=''){
+function quantityInput(label,value='',attrs=''){
   return `<input type="number" name="quantity" min="1" max="9007199254740991" step="1" required
-    aria-label="${label}" placeholder="수량" value="${value??''}">`
+    aria-label="${label}" placeholder="수량" value="${value??''}" ${attrs}>`
 }
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
@@ -294,6 +302,20 @@ function readSpecs(form){
   if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
   return data
 }
+// 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 방금 저장한 줄은 새 값을 보여 준다.
+function keepDrafts(saved){
+  const drafts=[...document.querySelectorAll('#products [data-draft]')].filter(el=>
+    !el.dataset.draft.startsWith(saved)&&(el.type==='checkbox'?el.checked:el.value!==el.defaultValue))
+  return ()=>{
+    for(const old of drafts){
+      const el=document.querySelector(`#products [data-draft="${old.dataset.draft}"]`)
+      if(!el)continue
+      el.checked=old.checked
+      el.value=old.value
+      el.dispatchEvent(new Event('change',{bubbles:true}))
+    }
+  }
+}
 async function submitProduct(form,url,extra){
   const notice=form.querySelector('[role=status]')
   const button=form.querySelector('[type=submit]')
@@ -307,16 +329,11 @@ async function submitProduct(form,url,extra){
       return
     }
     const target=result.headers.get('Location')
-    // 창에서 저장한 줄은 새 수량을 보여 주고 다른 줄에 적던 수량은 그대로 둔다.
-    const drafts=[...document.querySelectorAll('#products form[data-item]')].map(f=>[f.dataset.item,f.elements.quantity.value])
-      .filter(([id])=>Number(id)!==extra.item)
+    const restore=keepDrafts(`item/${extra.item}/`)
     await load()
     if(target)location.hash=new URL(target,location.href).hash
     else{
-      for(const [id,value] of drafts){
-        const input=document.querySelector(`form[data-item="${id}"] input`)
-        if(input)input.value=value
-      }
+      restore()
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
       if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
         extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
@@ -336,6 +353,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
     locked?'취소한 견적요청이라 고칠 수 없습니다.':'',
     others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
+    editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
     <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
@@ -362,7 +380,10 @@ function openProductDialog({customer,request,item,copy=false}={}){
     <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
       ${locked?'':`<button type="submit">${editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
   const form=dialog.querySelector('form')
-  bindSpecs(form,item?{...product,...item}:newSpecs)
+  // 조합한 제품의 KIT 크기는 요청 제품 표에서만 고친다. 막은 칸은 보내지 않아 원래 적은 크기가 남는다.
+  const combo=editing&&combos.find(c=>c.id===item.combo_id)
+  bindSpecs(form,item?{...product,...item,...combo&&{kit_width:combo.kit_width,kit_height:combo.kit_height}}:newSpecs)
+  if(combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
   function previewKit(){
     const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
@@ -400,58 +421,83 @@ function productPanel(request){
   const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const choices=products.filter(p=>p.customer_id===request.customer_id && !items.some(i=>i.product_id===p.id))
+  const combined=items.some(i=>i.combo_id)
+  // 조합한 줄은 서버가 붙여서 보내므로 첫 줄에서 조합 줄 수만큼 칸을 합친다.
+  const comboCell=(i,content)=>{
+    const rows=items.filter(other=>other.combo_id===i.combo_id)
+    return rows[0]===i?`<td class="comboCell" rowspan="${rows.length}">${content(rows)}</td>`:''
+  }
+  const pickCell=(i,p)=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
+      <button type="button" class="release" data-release="${i.combo_id}">조합 해제</button>`):
+    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(p.name)} 조합 선택"></td>`
+  const kitCell=i=>{
+    if(!combined)return ''
+    if(!i.combo_id)return `<td>${i.kit_width?`${i.kit_width} × ${i.kit_height} mm`:'미입력'}</td>`
+    const combo=combos.find(c=>c.id===i.combo_id)
+    const field=(name,label)=>`<input name="${name}" type="number" min="0" step="any" placeholder="${label}" aria-label="조합 KIT ${label} (mm)"
+      data-draft="combo/${combo.id}/${name}" value="${combo[name]??''}">`
+    return comboCell(i,()=>`<form data-combo="${combo.id}">${field('kit_width','가로')}×${field('kit_height','세로')}<button>저장</button></form>`)
+  }
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>제품명</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th><th>관리</th></tr></thead>
+    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
       const p=products.find(p=>p.id===i.product_id)
-      return `<tr><td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
+      return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
         <td>${sizeText(p)}</td><td>${arrayText(i)}</td>
-        <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity)}<button>저장</button></form></td>
+        <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity,`data-draft="item/${i.id}/"`)}<button>저장</button></form></td>${kitCell(i)}
         <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
           <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="5">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+    }).join('')||'<tr><td colspan="6">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
-    <button type="button" class="newProduct">＋ 제품 등록</button>
+    <div class="tableActions"><button type="button" class="newProduct">＋ 제품 등록</button>
+      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
     <small role="status"></small></div>`
 }
 function bindProducts(request){
   const quote=request.qid
   const panel=document.querySelector('#products')
   if(request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
-  async function save(data){
-    const drafts=[...panel.querySelectorAll('form[data-item]')].map(form=>[Number(form.dataset.item),form.elements.quantity.value])
-    const buttons=panel.querySelectorAll('button')
+  const picked=()=>[...panel.querySelectorAll('[data-pick]:checked')].map(box=>Number(box.value))
+  const combine=panel.querySelector('.combine')
+  panel.onchange=()=>{combine.disabled=request.status==='취소'||picked().length<2}
+  async function save(data,message,{url='./quote-items',saved=`item/${data.item}/`}={}){
+    const restore=keepDrafts(saved)
+    const buttons=[...panel.querySelectorAll('button:enabled')]
     buttons.forEach(b=>b.disabled=true)
     try{
-      const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote,...data})})
+      const result=await fetch(url,{method:'POST',body:JSON.stringify({quote,...data})})
       if(!result.ok)return alert(await reason(result,'제품 정보를 확인해 주세요.'))
       await load()
-      for(const [id,value] of drafts){
-        const input=document.querySelector(`form[data-item="${id}"] input`)
-        if(input && id!==data.item)input.value=value
-      }
+      restore()
       const status=document.querySelector('#products [role="status"]')
-      if(status)status.textContent=data.action==="remove"?"아이템을 삭제했습니다.":"선택한 아이템을 저장했습니다."
+      if(status)status.textContent=message
     }catch{
       alert('서버 연결을 확인하고 새로고침해 주세요.')
     }finally{buttons.forEach(b=>b.disabled=false)}
   }
+  const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
+  combine.onclick=()=>saveCombo({action:'create',items:picked()},'제품을 조합했습니다. KIT 사이즈를 확인해 주세요.')
   panel.onsubmit=e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(e.target))
+    if(e.target.dataset.combo){
+      for(const key of ['kit_width','kit_height'])data[key]=data[key]===''?null:Number(data[key])
+      return saveCombo({action:'size',combo:Number(e.target.dataset.combo),...data},'조합의 KIT 사이즈를 저장했습니다.')
+    }
     if(data.product)data.product=Number(data.product)
     data.quantity=Number(data.quantity)
     const item=Number(e.target.dataset.item)
-    save({action:item?'edit':e.target.id,item,...data})
+    save({action:item?'edit':e.target.id,item,...data},'선택한 아이템을 저장했습니다.')
   }
   panel.onclick=e=>{
     const {open,copy}=e.target.dataset
     if(open||copy)openProductDialog({customer:request.customer_id,request,copy:!!copy,
       item:quoteItems.find(i=>i.id===Number(open||copy))})
-    if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)})
+    if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)},'아이템을 삭제했습니다.')
+    if(e.target.dataset.release)saveCombo({action:'release',combo:Number(e.target.dataset.release)},'조합을 해제했습니다.')
   }
 }
 const number=r=>r.number
@@ -492,6 +538,7 @@ async function load(){
   rows=mails
   products=catalog.products
   kits=catalog.kits
+  combos=catalog.combos
   quoteItems=catalog.items
   customers=catalog.customers
   estimates=catalog.estimates.map(e=>({...e,lines:catalog.lines.filter(i=>i.estimate_id===e.id)}))
@@ -892,17 +939,37 @@ function koreanAmount(value){
   }
   return `일금 ${text||'영'}원정`
 }
-// 견적서 한 줄의 수량 칸이다. ARRAY가 없으면 KIT로, 나머지는 PCS로 세고 KIT 수는 배열로 올림한다.
-function sheetCounts({specs,quantity}){
-  const size=specs.width?`${specs.width}*${specs.height}`:''
-  const kitSize=specs.kit_width?`${specs.kit_width}*${specs.kit_height}`:''
-  if(specs.array_none)return {array:'무',pcsSize:'',kitSize:kitSize||size,unit:'KIT',kit:quantity}
-  const per=specs.array_cols&&BigInt(specs.array_cols)*BigInt(specs.array_rows)
-  return {array:per?`${specs.array_cols}*${specs.array_rows}`:'',pcsSize:size,kitSize,unit:'PCS',pcs:quantity,
-    kit:per&&quantity?(BigInt(quantity)+per-1n)/per:''}
+// 조합한 줄을 한 묶음으로 모은다. 조합하지 않은 줄은 한 줄이 한 묶음이다.
+function sheetGroups(lines){
+  const groups=[]
+  for(const line of lines){
+    const last=groups.at(-1)
+    if(line.specs.combo&&line.specs.combo===last?.[0].specs.combo)last.push(line)
+    else groups.push([line])
+  }
+  return groups
 }
+// KIT 하나에 들어가는 개수다. ARRAY가 미입력이면 알 수 없다.
+const perKit=s=>s.array_none?1n:s.array_cols?BigInt(s.array_cols)*BigInt(s.array_rows):null
+// 묶음이 함께 쓰는 칸이다. ARRAY가 없는 단품만 KIT로 세고 나머지는 PCS로 센다.
+function sheetKit(group){
+  const s=group[0].specs
+  const single=!s.combo&&s.array_none
+  const needs=group.map(({specs,quantity})=>{
+    const per=perKit(specs)
+    return per&&quantity?(BigInt(quantity)+per-1n)/per:null
+  })
+  return {
+    unit:single?'KIT':'PCS',
+    array:s.combo?`${group.length}종조합`:single?'무':s.array_cols?`${s.array_cols}*${s.array_rows}`:'',
+    size:s.kit_width?`${s.kit_width}*${s.kit_height}`:single?pcsSize(s):'',
+    count:needs.includes(null)?null:needs.reduce((a,b)=>a>b?a:b),
+  }
+}
+const pcsSize=s=>s.width?`${s.width}*${s.height}`:''
 function sheetTable(lines,{editable=false,rows=0}={}){
   const count=n=>n?n.toLocaleString('ko-KR'):''
+  const groups=sheetGroups(lines).flatMap((group,index)=>group.map((line,row)=>({group,index,row})))
   const ounce=v=>v?safe(v)+'oz':''
   const sides=(top,bottom)=>safe(top&&bottom&&top!==bottom?top+'/'+bottom:top||bottom||'')
   const thickness=v=>v===null?'':Number.isInteger(v)?v.toFixed(1):v
@@ -914,14 +981,18 @@ function sheetTable(lines,{editable=false,rows=0}={}){
       <th rowspan="2">단가</th><th rowspan="2">공급가액</th><th rowspan="2">특이사항</th></tr>
     <tr><th>내층</th><th>외층</th></tr></thead>
     <tbody>${lines.map((line,index)=>{
-      const s=line.specs,c=sheetCounts(line)
+      const s=line.specs
+      const {group,index:no,row}=groups[index]
+      const c=sheetKit(group)
+      const merged=(content,style='')=>row?'':`<td class="${style}" ${group.length>1?`rowspan="${group.length}"`:''}>${content}</td>`
       const quantity=editable?`<input name="quantity" aria-label="${index+1}행 ${c.unit} 수량" type="number" min="1" max="9007199254740991" required value="${line.quantity}">`:count(line.quantity)
       const price=editable?`<input name="price" aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="입력" value="${line.price??''}">`:line.price.toLocaleString('ko-KR')
-      return `<tr data-line="${index}"><td>${index+1}</td><td class="model">${safe(line.name)}</td><td></td><td>${safe(s.material||'')}</td><td>${s.layers??''}</td>
+      return `<tr data-line="${index}"><td>${row?'':no+1}</td>
+        <td class="model">${safe(line.name)}${s.combo&&perKit(s)?`<small>(KIT당 ${count(perKit(s))} PCS)</small>`:''}</td><td></td><td>${safe(s.material||'')}</td><td>${s.layers??''}</td>
         <td>${thickness(s.thickness)}</td><td>${ounce(s.cu_inner)}</td><td>${ounce(s.cu_outer)}</td>
         <td>${sides(s.psr_top,s.psr_bottom)}</td><td>${sides(s.silk_top,s.silk_bottom)}</td><td>${safe(s.finish||'')}</td>
-        <td>${c.array}</td><td>${c.pcsSize}</td><td>${c.kitSize}</td>
-        <td class="count">${c.unit==='PCS'?quantity:''}</td><td class="count kit">${c.unit==='KIT'?quantity:count(c.kit)}</td>
+        ${merged(c.array)}<td>${c.unit==='PCS'?pcsSize(s):''}</td>${merged(c.size)}
+        <td class="count">${c.unit==='PCS'?quantity:''}</td>${merged(c.unit==='KIT'?quantity:count(c.count),'count kit')}
         <td class="count">${price}</td><td class="count amount">${line.price===null?'':amount(line,line.price).toLocaleString('ko-KR')}</td><td></td></tr>`
     }).join('')}${blank}</tbody></table>`
 }
@@ -957,14 +1028,16 @@ function renderSheet(e,m){
       const validPrice=/^[0-9]+$/.test(price.value)&&Number.isSafeInteger(Number(price.value))
       price.setCustomValidity(price.value&&!validPrice?'0 이상의 정수 단가를 입력해 주세요.':'')
       line.price=validPrice?Number(price.value):null
-      const counts=sheetCounts(line)
-      if(counts.unit==='PCS')row.querySelector('.kit').textContent=counts.kit?counts.kit.toLocaleString('ko-KR'):''
       const valid=line.quantity&&validPrice
       const value=valid?amount(line,line.price):0n
       row.querySelector('.amount').textContent=valid?value.toLocaleString('ko-KR'):''
       total+=value
       if(!valid)missing++
     })
+    for(const group of sheetGroups(lines)){
+      const {unit,count}=sheetKit(group)
+      if(unit==='PCS')form.querySelector(`[data-line="${lines.indexOf(group[0])}"] .kit`).textContent=count?.toLocaleString('ko-KR')??''
+    }
     const [label,sum]=form.querySelector('.sheetTotal').children
     label.textContent=missing?`입력분 소계 (단가 미입력 ${missing}줄)`:'공급가 합계'
     sum.textContent=missing===lines.length?'단가 입력 전':`${koreanAmount(total)} (₩${total.toLocaleString('ko-KR')})`

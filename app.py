@@ -30,6 +30,9 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 
+# 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
+ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
+
 
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
@@ -269,6 +272,9 @@ def update_item(db, data):
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
             raise Conflict(gone)
+        # 하나만 남은 조합은 푼다.
+        db.execute("""DELETE FROM quote_combo c WHERE quote_id=%s
+                      AND (SELECT count(*) FROM quote_item WHERE combo_id=c.id)<2""", (qid,))
         return
     qty = data["quantity"]
     if type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
@@ -282,10 +288,13 @@ def update_item(db, data):
     array = (False, 1, 1) if action == "add" else item_array(data)
     kit = kit_size(data)
     if action == "update":
+        # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
+        sized = "kit_width" in data
         item = db.execute("""UPDATE quote_item SET quantity=%s,array_none=%s,array_cols=%s,array_rows=%s,
-                                 kit_width=%s,kit_height=%s
+                                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
+                                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END
                              WHERE id=%s AND quote_id=%s RETURNING product_id""",
-                          (qty, *array, *kit, data["item"], qid)).fetchone()
+                          (qty, *array, sized, kit[0], sized, kit[1], data["item"], qid)).fetchone()
         if not item:
             raise Conflict(gone)
         update_specs(db, dict(data, product=item[0]))
@@ -303,6 +312,40 @@ def update_item(db, data):
                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (qid, pid, qty, *array, *kit))
 
 
+def save_combo(db, data):
+    """요청 품목을 조합하거나 풀고 조합의 KIT 크기를 저장한다. 키트 테이블은 바꾸지 않는다."""
+    qid, action = data["quote"], data["action"]
+    lock_open_quote(db, qid)
+    if action == "create":
+        ids = data["items"]
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError
+        if len(ids) < 2:
+            raise Invalid("조합할 제품을 2개 이상 선택해 주세요.")
+        items = db.execute("SELECT combo_id,kit_width,kit_height FROM quote_item WHERE quote_id=%s AND id=ANY(%s)",
+                           (qid, ids)).fetchall()
+        if len(items) != len(ids):
+            raise Conflict("다른 화면에서 삭제한 제품이 있습니다. 새로고침해 확인해 주세요.")
+        if any(combo is not None for combo, _, _ in items):
+            raise Conflict("이미 조합한 제품이 있습니다. 조합을 해제한 뒤 다시 선택해 주세요.")
+        sizes = {(w, h) for _, w, h in items}
+        size = sizes.pop() if len(sizes) == 1 else (None, None)
+        cid = db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES(%s,%s,%s) RETURNING id",
+                         (qid, *size)).fetchone()[0]
+        db.execute("UPDATE quote_item SET combo_id=%s WHERE quote_id=%s AND id=ANY(%s)", (cid, qid, ids))
+        return
+    cid = data["combo"]
+    if type(cid) is not int or action not in ("size", "release"):
+        raise ValueError
+    if action == "size":
+        done = db.execute("UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s",
+                          (*kit_size(data), cid, qid)).rowcount
+    else:
+        done = db.execute("DELETE FROM quote_combo WHERE id=%s AND quote_id=%s", (cid, qid)).rowcount
+    if not done:
+        raise Conflict("다른 화면에서 해제한 조합입니다. 새로고침해 확인해 주세요.")
+
+
 def insert_line(db, eid, kid, qty, price=None):
     db.execute("""INSERT INTO estimate_item(estimate_id,kit_id,quantity,price,code,name,composition,parts)
                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -317,8 +360,11 @@ def create_estimate(db, data):
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT p.id,p.code,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
-                   i.array_none,i.array_cols,i.array_rows,i.kit_width,i.kit_height
-            FROM quote_item i JOIN product p ON p.id=i.product_id WHERE i.quote_id=%s ORDER BY i.id
+                   i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
+                   CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
+                   CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height
+            FROM quote_item i JOIN product p ON p.id=i.product_id LEFT JOIN quote_combo c ON c.id=i.combo_id
+            WHERE i.quote_id=%s ORDER BY {ITEM_ORDER}
         """, (qid,)).fetchall()
     if not items:
         raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
@@ -549,7 +595,7 @@ class App(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/estimates", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = None
@@ -573,6 +619,8 @@ class App(BaseHTTPRequestHandler):
                     save_prices(db, data)
                 elif self.path == "/quote-items":
                     update_item(db, data)
+                elif self.path == "/quote-combos":
+                    save_combo(db, data)
                 elif self.path == "/quote-status":
                     set_canceled(db, data)
                 else:
@@ -605,7 +653,8 @@ class App(BaseHTTPRequestHandler):
                 db.row_factory = dict_row
                 catalog = {
                     "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
-                    "items": db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(),
+                    "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
+                    "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
                     "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
                     "estimates": db.execute("SELECT * FROM estimate ORDER BY id DESC").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
