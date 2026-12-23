@@ -19,7 +19,7 @@ def populate(db, *, reset=False):
         if reset:
             db.execute("""
                 TRUNCATE sales_order_item, sales_order, estimate_item, estimate, quote_item, quote_combo, quote,
-                         quote_counter, kit_product, kit, product, mail, customer RESTART IDENTITY
+                         quote_extra, mailbox_entry, mail_file, quote_counter, kit_product, kit, product, mail, customer RESTART IDENTITY
             """)
         elif state[0]:
             print("데모 자료가 이미 준비되었습니다.")

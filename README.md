@@ -42,6 +42,27 @@ docker compose up -d --no-deps serve
 
 `docker compose ps -a`와 `docker compose logs db migrate seed serve`로 상태와 오류를 확인합니다. 일반 시작 시 `db`가 준비되고 `migrate`와 `seed`가 차례로 종료 코드 0을 반환해야 `serve`가 시작됩니다. 샘플 입력 실패 시 해당 트랜잭션이 취소됩니다. 원인을 해결한 뒤 `docker compose up --build`로 재시도하세요.
 
+## 가상 메일함
+
+기본값은 `MAIL_DEMO=0`입니다. 직원은 받은 메일과 보낸 메일을 보고 새 메일을 쓰거나 답장할 수 있습니다. **가상 고객 화면·API·다운로드는 서버를 `MAIL_DEMO=1`로 시작할 때만** 열립니다. 경로나 데모 DB 표식만으로 켜지지 않습니다. 전용 데모에서는 아래처럼 실행합니다.
+
+```sh
+MAIL_DEMO=1 docker compose up --build
+```
+
+직접 실행할 때는 전용 합성 테스트 DB를 준비하고 `alembic upgrade head` 후 `MAIL_DEMO=1 python app.py`를 실행합니다. 하위 경로에서는 아래의 별도 DB 준비 절차를 따르고 `MAIL_DEMO=1 python app.py --base-path /next/ --port 8766`으로 실행합니다. 데모 표식이 있는 DB의 하위 경로 사용 금지와 Compose 전용 초기화 조건은 그대로 적용됩니다. 빈 DB에서 견적요청까지 등록하려면 먼저 거래 고객사가 필요합니다.
+
+1. 직원 화면의 [가상 고객]을 새 탭에 열고 합성 고객을 고르거나 이름과 주소를 입력한 뒤 [메일함 열기]를 누릅니다. [새 메일]에서 최초 도면을 첨부해 직원 `desk@example.test`로 발송합니다.
+2. 직원의 받은 메일에서 거래 고객사를 선택하고 등록합니다. 요청 번호를 확인하고 [답장]으로 추가 자료를 요청합니다. 주소가 없는 과거 메일은 답장할 때 합성 주소를 직접 입력합니다.
+3. 고객이 받은 메일에 같은 파일명의 수정 도면과 사양서를 첨부해 답장합니다. 직원은 해당 회신에서 기존 요청 번호를 선택해 [보완 메일 연결]을 누릅니다.
+4. 요청 상세의 최초·보완 링크에서 원문과 첨부를 비교합니다. 잘못 연결한 경우 보완 메일 상세에서 [보완 연결 해제]를 누릅니다.
+
+모든 주소는 소문자 로컬 메일함 키로만 사용합니다. 받는 사람 한 명과 쉼표로 구분한 참조 주소에 배달하며 외부 전송은 없습니다. 같은 브라우저의 다른 탭에는 발송 사실만 알리고 각 탭이 자기 목록을 다시 조회합니다. 작성 중이거나 거래처·요청을 선택한 화면은 자동 갱신하지 않습니다. 다른 브라우저에서는 새로고침하세요.
+
+- 인증이 없는 로컬 데모입니다. 메일함별 조회 범위는 로그인 권한을 대신하지 않습니다. 데모 사용자는 주소를 바꿔 다른 합성 고객을 선택할 수 있습니다. 합성 자료만 사용하고 외부에 공개하지 마세요. 고객 선택 목록은 브라우저의 경로별 로컬 저장소에 남으며 DB 초기화와 별개입니다.
+- 메일당 원본 첨부 합계 **10 MiB**, Base64 포함 JSON 요청 **15 MiB**까지입니다. 파일명은 UTF-8 255바이트까지이며 경로 구분자와 제어 문자는 허용하지 않습니다. PostgreSQL `bytea`에 저장하며 내려받기는 파일 ID와 메일함을 확인합니다. 발송 실패 시 현재 작성 화면에서 수정해 재시도할 수 있습니다. 새로고침하면 미발송 초안은 사라집니다.
+- 직원이 가상 메일을 삭제하면 직원 메일함에서만 제거합니다. 최초·보완 메일은 요청이 연결된 동안 삭제할 수 없습니다. 요청 삭제 시 보완 연결은 함께 제거되며 원문과 첨부는 유지됩니다.
+
 ## 별도 PostgreSQL DB로 실행하기
 
 PostgreSQL 서버를 시작하고 접속할 계정에 빈 DB를 준비합니다. 아래 예시는 현재 사용자로 로컬 PostgreSQL에 접속할 수 있고 DB 생성 권한이 있는 경우입니다. 이미 빈 DB가 있으면 `createdb`를 생략하고 `DATABASE_URL`을 해당 DB에 맞게 지정하세요.
@@ -134,6 +155,26 @@ python -m pytest -q
 ```
 
 제품·키트·삭제 흐름만 확인하려면 `python -m pytest -q test_products.py test_kit_flow.py test_deletion.py`를 사용합니다. 전체 검사에는 빈 DB 초기화, 웹 기동, 동시 저장과 수주 등록, 오류 발생 시 롤백 검사가 포함됩니다.
+
+### 가상 메일 브라우저 검사
+
+`python -m pip install playwright`, `python -m playwright install chromium`으로 준비합니다. 설치된 Chromium을 쓰려면 실행 파일 경로를 `CHROMIUM`에 지정합니다. 아래 명령은 새 테스트 DB 두 개를 만들고 합성 샘플과 메일을 저장합니다. 앱 프로세스를 재시작하고 같은 이름의 도면 바이트와 연결 해제 결과까지 검사합니다. 검증용 DB는 검사 후에도 남습니다.
+
+```sh
+(
+  set -e
+  for db in pcb_mail_root pcb_mail_next; do
+    createdb "$db"
+    export DATABASE_URL="postgresql:///$db"
+    alembic upgrade head
+    python -c 'from database import connect
+import samples
+with connect() as db: samples.insert(db)'
+  done
+  TEST_DATABASE_URL=postgresql:///pcb_mail_root python browser_mail.py / 18781
+  TEST_DATABASE_URL=postgresql:///pcb_mail_next python browser_mail.py /next/ 18782
+)
+```
 
 ## 업무 흐름
 

@@ -8,3 +8,7 @@
 !samples.py
 !index.html
 **/__pycache__
+!virtual_mail.py
+!mail.js
+!guest.html
+!mail.css

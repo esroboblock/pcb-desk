@@ -1,0 +1,104 @@
+const delivery=new BroadcastChannel('mail:'+new URL('./',location.href).pathname)
+delivery.onmessage=()=>{
+  if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
+     !document.querySelector('.mailbox select:valid'))window.onhashchange()
+}
+const desk='desk@example.test'
+function safe(value){
+  const el=document.createElement('div')
+  el.textContent=value
+  return el.innerHTML
+}
+async function mailRequest(url,data){
+  const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
+  if(!response.ok){
+    const info=await response.json().catch(()=>({}))
+    throw Error(info.message||'메일을 확인할 수 없습니다.')
+  }
+  return response.json()
+}
+function fileData(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onerror=()=>reject(Error('파일을 읽지 못했습니다.'))
+    reader.onload=()=>resolve({filename:file.name,data:reader.result.split(',')[1]})
+    reader.readAsDataURL(file)
+  })
+}
+function compose(panel,url,identity,parent){
+  panel.innerHTML=`<form class="draft">
+    <h2>${parent?'답장':'새 메일'}</h2>
+    <label>받는 사람<input type="email" name="to" required></label>
+    <label>참조<input type="email" name="cc" multiple placeholder="여러 주소는 쉼표로 구분"></label>
+    <label>제목<input name="title" required></label>
+    <label>본문<textarea name="body" rows="8"></textarea></label>
+    <label>첨부 · 합계 10 MiB 이하<input type="file" name="files" multiple></label>
+    <output></output><b role="alert"></b>
+    <button>가상 발송</button>
+  </form>`
+  const form=panel.querySelector('form'), fields=form.elements
+  fields.to.value=identity?desk:parent?.sent?parent.recipients[0]:parent?.sender_address||''
+  fields.to.readOnly=!!identity
+  if(parent)fields.title.value='Re: '+parent.title
+  fields.files.onchange=()=>{
+    form.querySelector('output').textContent=Array.from(fields.files.files,f=>f.name+' · '+f.size+' B').join('\n')
+  }
+  const key=crypto.randomUUID()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const button=form.querySelector('button')
+    button.disabled=true
+    try{
+      const files=[...fields.files.files]
+      if(files.reduce((sum,f)=>sum+f.size,0)>10*1024*1024)throw Error('첨부 합계가 10 MiB를 초과했습니다.')
+      const draft={key,name:identity?.name,to:fields.to.value,cc:fields.cc.value,
+        title:fields.title.value,body:fields.body.value,reply_to:parent?.id,files:await Promise.all(files.map(fileData))}
+      const id=await mailRequest(url,draft)
+      delivery.postMessage('refresh')
+      if(form.isConnected)location.hash='sent/'+id
+    }catch(error){
+      form.querySelector('[role=alert]').textContent=error.message
+      button.disabled=false
+    }
+  }
+}
+async function showMailbox(messages,url,identity,actions){
+  const [page,key]=location.hash.slice(1).split('/')
+  const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
+  const link=id=>{
+    const m=messages.find(m=>m.id===id)
+    return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
+  }
+  const target=document.getElementById('app')
+  target.innerHTML=`<div class="mailbar">
+    <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
+    <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
+    <a href="#write">＋ 새 메일</a>
+    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk)}</b><small>가상 발송 전용 · 외부 전송 없음</small>
+    </div><main class="mailbox"><section>
+    ${list.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${sent?'sent':'mail'}/${m.id}">
+      <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
+      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')}</small>
+      </a>`).join('')||'<p>메일이 없습니다.</p>'}
+    </section><section class="detail">메일을 선택하세요.</section></main>`
+  const panel=target.querySelector('.detail')
+  if(page==='write')return compose(panel,url,identity)
+  if(!key)return
+  try{
+    const id=Number(key)
+    if(!messages.some(m=>m.id===id&&(page==='reply'||m.sent===sent)))throw Error('메일이 없습니다.')
+    const m=await mailRequest(url+'/'+id,{})
+    if(!panel.isConnected)return
+    if(page==='reply')return compose(panel,url,identity,m)
+    panel.innerHTML=`<h2>${safe(m.title)}</h2>
+      <div>보낸 사람　${safe(m.sender)}　${safe(m.sender_address)}<br>
+      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
+      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
+      ${m.reply_to?'원문　'+link(m.reply_to):''}
+      <article>${safe(m.body)}</article>
+      ${m.files.map(f=>`<a download href="${url}/${id}/${f.id}">↓ ${safe(f.filename)} · ${f.size} B · #${f.id}</a>`).join('')}
+      <a href="#reply/${id}">답장</a>
+      ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
+    if(!sent&&actions)actions(panel,id)
+  }catch(error){panel.textContent=error.message}
+}

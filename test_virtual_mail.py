@@ -1,0 +1,148 @@
+import base64
+import json
+from urllib.error import HTTPError
+from urllib.request import urlopen
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+import app
+from test_transactions import post, simultaneous
+from virtual_mail import MAX_BYTES, STAFF, PostgresMailbox
+
+
+def draft(to=STAFF, **changes):
+    return dict({"name": "합성", "to": to, "title": "문의", "body": "원문", "key": str(uuid4()),
+                 "files": [{"filename": "설계.bin", "data": "AAE="},
+                           {"filename": "설계.bin", "data": "AgM="}]}, **changes)
+
+
+def read(url, data=None):
+    with urlopen(url, data=None if data is None else json.dumps(data).encode(), timeout=5) as res:
+        return json.load(res)
+
+
+@pytest.fixture(autouse=True)
+def default_disabled(monkeypatch):
+    monkeypatch.delenv("MAIL_DEMO", raising=False)
+
+
+@pytest.fixture
+def enabled(monkeypatch):
+    monkeypatch.setenv("MAIL_DEMO", "1")
+
+
+def test_upgrade(empty_database, migrate):
+    migrate("0003")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("INSERT INTO customer(name) VALUES ('등록 회사')")
+        db.execute("INSERT INTO mail(sender_company_id,body,time) VALUES (1,'원문','어제')")
+        db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(1,1,'Q2612230001')")
+        migrate()
+        box = PostgresMailbox(db, "staff")
+        assert box.messages()[0]["qid"] == 1
+        row = box.detail(1)
+        assert row["body"] == "원문" and row["time"] == "어제"
+        assert row["sender_address"] is row["sent_at"] is row["received_at"] is None
+
+
+def test_delivery(enabled, web, db):
+    staff = web + "/messages/staff"
+    guest = web + "/messages/a@example.test"
+    payload = draft(cc="b@example.test")
+    assert simultaneous(guest, payload, payload) == [200, 200]
+    mid = read(guest, payload)
+    assert len(read(guest)) == len(read(staff)) == 1
+    assert read(guest)[0]["sent"] and not read(staff)[0]["is_read"]
+    assert "qid" not in read(guest)[0]
+    message = read(staff + f"/{mid}", {})
+    assert read(staff)[0]["is_read"]
+    assert not read(web + "/messages/b@example.test")[0]["is_read"]
+    assert message["sender_address"] == "a@example.test" and message["cc"] == ["b@example.test"]
+    assert [f["filename"] for f in message["files"]] == ["설계.bin"] * 2
+    for f, content in zip(message["files"], [b"\0\1", b"\2\3"]):
+        path = f"/{mid}/{f['id']}"
+        for mailbox in (staff, guest):
+            with urlopen(mailbox + path) as res:
+                assert res.read() == content
+        with pytest.raises(HTTPError) as denied:
+            urlopen(web + "/messages/c@example.test" + path)
+        assert denied.value.code == 404
+    reply = read(staff, draft("a@example.test", reply_to=mid))
+    assert read(guest + f"/{reply}", {})["reply_to"] == mid
+    assert read(guest + f"/{mid}", {})["replies"] == [{"id": reply}]
+    assert post(web + "/messages/c@example.test", draft(reply_to=mid)) == 404
+    db.execute("INSERT INTO customer(name) VALUES ('거래처')")
+    register = {"id": mid, "customer": "거래처"}
+    assert simultaneous(web + "/quotes", register, register) == [204, 204]
+    assert post(web + "/quotes", dict(register, id=reply)) == 400
+    assert db.execute("SELECT mid,customer_id FROM quote").fetchall() == [(mid, 1)]
+    assert read(staff)[1]["sender_company_id"] is None
+    assert "body" not in read(web + "/data")[0]
+
+
+def test_supplements(enabled, web, db, quote, kit_estimate):
+    guest = web + "/messages/a@example.test"
+    mids = [read(guest, draft()) for _ in range(2)]
+    link = {"id": 1, "quote": quote, "remove": False}
+    url = web + "/supplement"
+    assert post(url, link) == 400
+    for mid in mids:
+        data = dict(link, id=mid)
+        assert simultaneous(url, data, data) == [204, 204]
+        assert app.delete_record(db, "mail", mid, 0)[0] == 409
+        assert post(web + "/quotes", {"id": mid, "customer": "테스트 전자"}) == 400
+    assert post(url, dict(link, id=mids[0], remove=True)) == 204
+    assert db.execute("SELECT * FROM quote_extra").fetchall() == [(mids[1], quote)]
+    assert db.execute("SELECT mid,canceled FROM quote").fetchall() == [(1, False)]
+    assert read(web + "/data")[-1]["status"] == "완료"
+    assert len(read(guest + f"/{mids[0]}", {})["files"]) == 2
+    assert app.delete_record(db, "estimates", kit_estimate, 2)[0] == 200
+    assert app.delete_record(db, "quotes", quote, 2)[0] == 200
+    assert db.execute("SELECT * FROM quote_extra").fetchall() == []
+    assert len(read(guest)) == 2
+
+
+def test_oversize_rollback(enabled, db, web):
+    payload = draft()
+    payload["files"][1]["data"] = base64.b64encode(bytes(MAX_BYTES)).decode()
+    assert post(web + "/messages/a@example.test", payload) == 413
+    for table in ("mail", "mailbox_entry", "mail_file"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_disabled(db, web):
+    box = PostgresMailbox(db, "a@example.test")
+    box.send(draft())
+    path = web + "/messages/a@example.test"
+    for url in (web + "/guest", path, path + "/1/1"):
+        with pytest.raises(HTTPError) as denied:
+            urlopen(url)
+        assert denied.value.code == 404
+    assert post(path, draft()) == post(path + "/1", {}) == 404
+    assert b'./guest' not in urlopen(web + "/").read()
+    db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff'")
+    assert read(web + "/data") == read(web + "/messages/staff") == []
+    assert post(web + "/messages/staff/1", {}) == 404
+
+
+def test_staff_only_removes_its_copy(enabled, db, web):
+    guest = web + "/messages/a@example.test"
+    mid = read(guest, draft())
+    reply = read(web + "/messages/staff", draft("a@example.test", reply_to=mid))
+    assert app.delete_record(db, "mail", mid, 0)[0] == 200
+    assert post(web + f"/messages/staff/{mid}", {}) == 404
+    assert read(web + f"/messages/staff/{reply}", {})["reply_to"] is None
+    assert read(guest + f"/{reply}", {})["reply_to"] == mid
+    assert len(read(guest + f"/{mid}", {})["files"]) == 2
+    assert app.delete_record(db, "mail", reply, 0)[0] == 404
+
+
+def test_staff_sends_without_guest_screen(web, db):
+    mid = read(web + "/messages/staff", draft("visitor@example.test"))
+    assert read(web + "/data") == []
+    message = PostgresMailbox(db, "visitor@example.test").detail(mid)
+    assert message["sender_address"] == STAFF and not message["sent"]
+    assert post(web + f"/messages/visitor@example.test/{mid}", {}) == 404

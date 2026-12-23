@@ -1,0 +1,11 @@
+.mailbar,.identity{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin:24px 0}
+.mailbar .chosen{background:#2357cb;color:white;border-radius:8px;padding:10px 14px}
+.mailbar small{margin-left:auto}
+.mailbox{overflow-wrap:anywhere}
+.mailbox section{min-width:0}
+.mailbox article,.draft output{white-space:pre-wrap}
+.mailbox p{padding:12px}
+.mailbox select{min-width:0;max-width:100%}
+.draft,.draft label{display:grid;gap:10px;min-width:0}
+.draft input,.draft textarea,.identity input{width:100%;min-width:0;border:1px solid #ced8e6;padding:12px;font:inherit;border-radius:8px}
+.draft [role=alert]{color:#b32d2d}
