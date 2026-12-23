@@ -2,6 +2,7 @@ import psycopg
 import pytest
 
 import app
+from test_transactions import approve
 
 
 def test_products(db, quote):
@@ -158,6 +159,7 @@ def test_sizes_keep_the_entered_order(db, quote):
     app.update_item(db, dict(data, action="create", array_cols=2, array_rows=3, kit_width=170, kit_height=320))
     kid = app.save_kit(db, {"cols": 2, "rows": 1, "width": 20, "height": 30, "items": [{"product": 1, "quantity": 2}]})
     assert db.execute("SELECT cols,rows,width,height FROM kit WHERE id=%s", (kid,)).fetchone() == (2, 1, 20, 30)
+    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     cells = db.execute("SELECT sheet->'rows'->-1->'cells' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert (cells["pcs_size"], cells["kit_size"], cells["array"]) == ("80*100.5", "170*320", "2*3")
@@ -173,6 +175,7 @@ def test_product_note(db, quote):
         return db.execute("SELECT note FROM product WHERE id=%s", (pid,)).fetchone()[0]
 
     assert saved() == "첫 줄\n둘째 줄 <b>"
+    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     rows = "SELECT sheet->'rows'->-1->'cells'->>'note' FROM estimate WHERE id=%s"
     assert db.execute(rows, (eid,)).fetchone() == ("첫 줄\n둘째 줄 <b>",)
@@ -200,6 +203,7 @@ def test_item_types(db, quote):
 
     assert readd(1) == "신규"
     # 제품 견적서로 수주한 제품과 예전 키트 견적서로 수주한 제품은 반복이다.
+    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet,completed)
                   SELECT id,1,jsonb_build_object('head', '{}'::jsonb, 'rows', '[{"cells": {}, "product": 1}]'::jsonb),now()
@@ -234,6 +238,7 @@ def test_item_types(db, quote):
     app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품", "quantity": 1})
     pid = db.execute("SELECT max(id) FROM product").fetchone()[0]
     assert kind(pid) == "수정"
+    approve(db)
     eid = app.create_estimate(db, {"quote": quote})
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert [row["cells"]["type"] for row in rows] == ["수정", "신규", "수정"]

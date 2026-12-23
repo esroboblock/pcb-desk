@@ -7,7 +7,8 @@ const desk='desk@example.test'
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
-  return el.innerHTML
+  // 속성값에도 넣으므로 따옴표까지 바꾼다.
+  return el.innerHTML.replaceAll('"','&quot;')
 }
 async function mailRequest(url,data){
   const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})

@@ -210,6 +210,12 @@ input[type=number]{appearance:textfield}
 .comboCell em{display:block;width:fit-content;margin-bottom:7px;background:#e4edff;color:#1b4fc0}
 .itemTable .release{padding:6px 9px;background:white;border:1px solid #ced8e6;color:#526585;font-size:13px}
 #products .comboCell input[type=number]{flex:0 0 74px;width:74px}
+#memo{display:grid;gap:8px}#memo label{font-weight:bold}#memo textarea{width:100%;padding:12px;border:1px solid #ced8e6;border-radius:8px;font:inherit;line-height:1.6;resize:vertical;field-sizing:content;min-height:76px;max-height:320px}
+#memo textarea[readonly]{background:#f4f7fc}#memo footer{background:none;padding:0}#memo button{padding:10px 14px;width:auto}
+#left{margin-right:12px}.memoLine{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+#products .verdict select{flex:none;width:auto;min-width:0;padding:8px}#products .verdict input{flex:1 1 130px;min-width:120px;padding:8px}#products .verdict [hidden]{display:none}
+.verdict[data-chosen='생산 가능'] select{background:#dcf8ee;color:#067556}.verdict[data-chosen='생산 불가'] select{background:#fdecec;color:#a5282f}
+#products .tableActions .judgeAll{background:#dcf8ee;color:#067556}#products .tableActions .judgeAll:disabled{opacity:.5}
 .tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
 .sheetItems .words small{font-size:11px;margin-top:2px}
 .done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}.drafting{background:#fff4d6;color:#8a5a00}.sent{background:#efe7ff;color:#6a35c2}
@@ -367,12 +373,13 @@ function readSpecs(form){
   return data
 }
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 방금 저장한 줄은 새 값을 보여 준다.
+const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
 function keepDrafts(saved){
-  const drafts=[...document.querySelectorAll('#products [data-draft]')].filter(el=>
-    !el.dataset.draft.startsWith(saved)&&(el.type==='checkbox'?el.checked:el.value!==el.defaultValue))
+  const drafts=[...app.querySelectorAll('[data-draft]')].filter(el=>
+    !el.dataset.draft.startsWith(saved)&&(el.type==='checkbox'?el.checked:el.value!==savedValue(el)))
   return ()=>{
     for(const old of drafts){
-      const el=document.querySelector(`#products [data-draft="${old.dataset.draft}"]`)
+      const el=app.querySelector(`[data-draft="${old.dataset.draft}"]`)
       if(!el)continue
       el.checked=old.checked
       el.value=old.value
@@ -435,6 +442,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
     others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
     editing&&item.type==='반복'&&!locked?'사양을 고치면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
+    editing&&!locked&&judged(product)?'사양이나 크기, ARRAY를 고치면 생산 판정이 미판정으로 돌아갑니다.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
@@ -505,6 +513,39 @@ function openProductDialog({customer,request,item,copy=false}={}){
   dialog.scrollTop=0
 }
 const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
+const memoPanel=m=>`<form id="memo"><label for="memoText">업무 메모</label>
+  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-draft="memo" ${m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
+  <footer><small role="status">${m.status==='취소'?'취소한 견적요청이라 고칠 수 없습니다.':'견적서에는 나오지 않습니다.'}</small>${m.status==='취소'?'':'<button>메모 저장</button>'}</footer></form>`
+function bindMemo(request){
+  const form=app.querySelector('#memo'),{memo}=form.elements,button=form.querySelector('button')
+  unsaved=()=>memo.isConnected&&memo.value!==memo.defaultValue
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    button.disabled=memo.readOnly=true
+    try{
+      const result=await fetch('./quote-memo',{method:'POST',body:JSON.stringify({quote:request.qid,memo:memo.value,before:request.memo})})
+      if(!result.ok)return alert(await reason(result,'업무 메모를 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
+      const restore=keepDrafts('memo')
+      await load()
+      restore()
+      const status=app.querySelector('#memo [role=status]')
+      if(status)status.textContent='업무 메모를 저장했습니다.'
+    }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
+    finally{button.disabled=memo.readOnly=false}
+  }
+}
+const judged=p=>quoteItems.some(i=>i.product_id===p.id&&i.verdict!=='미판정')
+const verdicts=['미판정','생산 가능','생산 불가']
+const verdictForm=(i,p)=>`<form class="verdict" data-verdict="${i.id}">
+  <select name="verdict" aria-label="${safe(p.name)} 생산 판정" data-draft="verdict/${i.id}/select">${verdicts.map(v=>`<option ${v===i.verdict?'selected':''}>${v}</option>`).join('')}</select>
+  <input name="reason" maxlength="300" placeholder="사유 (필수)" aria-label="${safe(p.name)} 생산 불가 사유" value="${safe(i.reason)}" data-draft="verdict/${i.id}/reason"><button>저장</button></form>`
+// 생산 불가일 때만 사유를 적는다.
+function showReason(form){
+  const {verdict,reason}=form.elements,refused=verdict.value==='생산 불가'
+  form.dataset.chosen=verdict.value
+  reason.hidden=form.querySelector('button').hidden=!refused
+  reason.required=refused
+}
 function productPanel(request){
   const qid=request.qid
   const items=quoteItems.filter(i=>i.quote_id===qid)
@@ -528,29 +569,48 @@ function productPanel(request){
   }
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
+    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>생산 판정</th><th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
       const p=products.find(p=>p.id===i.product_id)
       return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
         <td>${i.type}</td><td>${sizeText(p)}</td><td>${arrayText(i)}</td>
-        <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity,`data-draft="item/${i.id}/"`)}<button>저장</button></form></td>${kitCell(i)}
+        <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity,`data-draft="item/${i.id}/"`)}<button>저장</button></form></td>${kitCell(i)}<td>${verdictForm(i,p)}</td>
         <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
           <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="7">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+    }).join('')||'<tr><td colspan="8">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
     <div class="tableActions"><button type="button" class="newProduct">＋ 제품 등록</button>
-      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
+      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button>
+      <button type="button" class="judgeAll" title="생산 불가로 적어 둔 제품은 바꾸지 않습니다." ${items.some(i=>i.verdict==='미판정')?'':'disabled'}>모두 생산 가능</button></div>
     <small role="status"></small></div>`
 }
 function bindProducts(request){
   const quote=request.qid
   const panel=document.querySelector('#products')
+  panel.querySelectorAll('.verdict').forEach(showReason)
   if(request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
   const picked=()=>[...panel.querySelectorAll('[data-pick]:checked')].map(box=>Number(box.value))
   const combine=panel.querySelector('.combine')
-  panel.onchange=()=>{combine.disabled=request.status==='취소'||picked().length<2}
+  panel.onchange=event=>{
+    combine.disabled=request.status==='취소'||picked().length<2
+    const form=event.target.name==='verdict'&&event.target.form
+    if(!form)return
+    showReason(form)
+    if(event.target.value!=='생산 불가')judge(form)
+    else if(event.isTrusted)form.elements.reason.focus()
+  }
+  // 생산 불가가 아니면 고르는 대로 저장한다. 저장하지 못하면 저장된 판정으로 되돌린다.
+  async function judge(form){
+    const {verdict,reason}=form.elements,item=Number(form.dataset.verdict)
+    if(verdict.value===savedValue(verdict)&&reason.value===savedValue(reason))return
+    await save({action:'one',item,verdict:verdict.value,reason:reason.value},'생산 판정을 저장했습니다.',{url:'./quote-verdicts',saved:`verdict/${item}/`})
+    if(!form.isConnected)return app.querySelector(`[data-verdict="${item}"] select`)?.focus()
+    if(verdict.value==='생산 불가')return
+    verdict.value=savedValue(verdict)
+    showReason(form)
+  }
   async function save(data,message,{url='./quote-items',saved=`item/${data.item}/`}={}){
     const restore=keepDrafts(saved)
     const buttons=[...panel.querySelectorAll('button:enabled')]
@@ -571,6 +631,7 @@ function bindProducts(request){
   panel.onsubmit=e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(e.target))
+    if(e.target.dataset.verdict)return judge(e.target)
     if(e.target.dataset.combo){
       for(const key of ['kit_width','kit_height'])data[key]=data[key]===''?null:Number(data[key])
       return saveCombo({action:'size',combo:Number(e.target.dataset.combo),...data},'조합의 KIT 사이즈를 저장했습니다.')
@@ -580,6 +641,8 @@ function bindProducts(request){
     const item=Number(e.target.dataset.item)
     save({action:item?'edit':e.target.id,item,...data},'선택한 아이템을 저장했습니다.')
   }
+  panel.querySelector('.judgeAll').onclick=()=>save({action:'all',items:quoteItems.filter(i=>i.quote_id===quote&&i.verdict==='미판정').map(i=>i.id)},
+    '미판정 제품을 모두 생산 가능으로 바꿨습니다.',{url:'./quote-verdicts',saved:'verdict/'})
   panel.onclick=e=>{
     const {open,copy}=e.target.dataset
     if(open||copy)openProductDialog({request,copy:!!copy,
@@ -615,7 +678,7 @@ app.addEventListener('click',event=>{
     const qid=Number(button.dataset.state)
     const cancel=rows.find(r=>r.qid===qid).status!=='취소'
     label=cancel?'취소':'재개'
-    run=()=>changeState(qid,cancel)
+    run=()=>{if(!unsaved()||confirm('저장하지 않은 업무 메모는 사라집니다. 계속할까요?'))changeState(qid,cancel)}
   }
   const action=stateMenu.querySelector('button')
   action.textContent=label
@@ -680,8 +743,8 @@ const supplementsOf=qid=>rows.filter(r=>r.extra===qid).sort((a,b)=>a.id-b.id)
 function quoteTable(list,control=stateBadge){
   const extras={}
   for(const r of rows)if(r.extra)extras[r.extra]=(extras[r.extra]||0)+1
-  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>보완 메일</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td>${extras[r.qid]?extras[r.qid]+'건':''}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>보완 메일</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td>${extras[r.qid]?extras[r.qid]+'건':''}</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
 }
 const ownerName=p=>customers.find(c=>c.id===p.customer_id).name
 function ownerLink(p){
@@ -877,7 +940,7 @@ function renderCatalog(id,list){
     <section class="detail">
       ${backLink('products')}
       <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b><a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a></footer>
-      <form id="productSpecs" class="measure">${specFields()}${detailFields()}
+      <form id="productSpecs" class="measure">${judged(p)?'<small class="note">사양이나 크기를 고치면 이 제품이 든 견적요청의 생산 판정이 미판정으로 돌아갑니다.</small>':''}${specFields()}${detailFields()}
         <div class="productActions"><small role="status"></small><button type="submit">사양 저장</button></div></form>
     </section>
     ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
@@ -940,16 +1003,18 @@ function estimateLinks({qid,status}){
   const docs=estimates.filter(e=>e.quote_id===qid)
   const items=quoteItems.filter(i=>i.quote_id===qid)
   const ready=items.length && items.every(i=>i.quantity)
+  const left=verdicts.filter(v=>v!=='생산 가능'&&items.some(i=>i.verdict===v)).map(v=>`${v} ${items.filter(i=>i.verdict===v).length}개`).join(', ')
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimateNo(e)} →</a>${stateBadge(e)}</span>`).join('')}
     ${status==='취소'?'<small>취소한 요청입니다. 재개하면 견적서를 생성할 수 있습니다.</small>':
-      ready?'<button id="issue">견적서 생성</button>':'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
+      ready?`<span class="state">${left?`<small id="left">${left}</small>`:''}<button id="issue" ${left?'disabled aria-describedby="left" title="모든 요청 제품이 생산 가능이어야 합니다."':''}>견적서 생성</button></span>`:'<small>제품과 수량을 저장하면 견적서를 생성할 수 있습니다.</small>'}
   </footer>`
 }
 async function issueEstimate(qid,button){
-  if([...document.querySelectorAll('#products input,#products select')].some(el=>el.value!==(el.defaultValue??''))){
+  if([...document.querySelectorAll('#products input,#products select')].some(el=>el.value!==savedValue(el))){
     return alert('아이템 변경사항을 먼저 저장하거나 입력을 취소해 주세요.')
   }
+  if(unsaved())return alert('업무 메모를 먼저 저장해 주세요.')
   if(estimates.some(e=>e.quote_id===qid&&e.status!=='취소')&&!confirm('이미 견적서가 있습니다. 하나 더 만들까요?'))return
   button.disabled=true
   try{
@@ -1540,8 +1605,8 @@ function renderPage(){
   if(page==='products')return renderCatalog(id,list)
   if(!inbox&&!id){
     app.innerHTML='<h1>견적요청 목록</h1><div id="list"></div>'
-    searchList(app.querySelector('#list'),{page,name:'견적요청',hint:'요청 번호, 고객사, 제목, 제품명',list,
-      texts:r=>[number(r),r.customer,r.title,...connected(r.qid).map(p=>p.name)],states:['접수','완료','취소'],stateOf:r=>r.status,
+    searchList(app.querySelector('#list'),{page,name:'견적요청',hint:'요청 번호, 고객사, 제목, 제품명, 업무 메모',list,
+      texts:r=>[number(r),r.customer,r.title,r.memo,...connected(r.qid).map(p=>p.name)],states:['접수','완료','취소'],stateOf:r=>r.status,
       draw:found=>`<section>${quoteTable(found,stateControl)}</section>`,
       none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
     return
@@ -1550,8 +1615,9 @@ function renderPage(){
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const mails=[m,...supplementsOf(m.qid)].map(r=>`<div>${letterEntry(r,r===m?'최초 메일':'보완 메일')}</div>`).join('')
-  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${productPanel(m)}${estimateLinks(m)}<div class="linked letters">${mails}</div></section>`
+  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel(m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters">${mails}</div></section>`
   keepLetters(app.querySelector('.linked'),m.qid)
+  bindMemo(m)
   bindProducts(m)
   app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})
   const issue=document.querySelector("#issue")

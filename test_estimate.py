@@ -6,7 +6,7 @@ import pytest
 
 import app
 import sheet
-from test_transactions import post, simultaneous
+from test_transactions import approve, post, simultaneous
 
 
 @pytest.fixture
@@ -30,6 +30,7 @@ def request_items(db, quote):
     app.update_item(db, dict(base, name="단품", quantity=200, array_none=True))
     app.update_item(db, dict(base, name="배열", quantity=201, array_cols=2, array_rows=3, kit_width=170, kit_height=210))
     app.update_item(db, dict(base, name="미정", quantity=5))
+    approve(db)
     return quote
 
 

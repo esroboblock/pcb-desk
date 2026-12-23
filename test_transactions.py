@@ -19,6 +19,11 @@ def post(url, data):
         return error.code
 
 
+def approve(db):
+    """견적서를 만들 수 있게 모든 요청 제품을 생산 가능으로 판정한다."""
+    db.execute("UPDATE quote_item SET verdict='생산 가능',reason=''")
+
+
 def simultaneous(url, *payloads):
     ready = Barrier(len(payloads))
 
@@ -168,6 +173,7 @@ def test_concurrent_estimate_numbers(db, quote, web):
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
     other = app.create_quote(db, 2, 1)
     app.update_item(db, {"quote": other, "action": "add", "product": 1, "quantity": 1})
+    approve(db)
     requests = [{"quote": quote}, {"quote": other}, {"quote": quote}]
     assert simultaneous(web + "/estimates", *requests) == [201] * 3
     numbers = "SELECT number FROM estimate ORDER BY number"

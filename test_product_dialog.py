@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 import app
+from test_transactions import approve
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -28,6 +29,7 @@ def page(web, quote, db):
 def test_edit_quantity(page, db, quote):
     app.update_item(db, dict(action="create", quote=quote, name="센서", quantity=5))
     app.save_combo(db, dict(action="create", quote=quote, items=[1, 2]))
+    approve(db)
     page.reload()
     row = page.locator('[data-item="1"] input')
     other = page.locator('[data-item="2"] input')
@@ -135,6 +137,8 @@ def test_copy_combo(page):
     expect(width).to_have_value("80")
     expect(height).to_have_value("40")
     cancel.click()
+    expect(page.locator("#issue")).to_be_disabled()
+    page.get_by_text("모두 생산 가능").click()
     page.locator("#issue").click()
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")

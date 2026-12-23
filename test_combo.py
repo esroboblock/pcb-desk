@@ -2,6 +2,7 @@ import psycopg
 import pytest
 
 import app
+from test_transactions import approve
 
 
 @pytest.fixture
@@ -112,6 +113,7 @@ def test_combo_after_removing_items(db, items):
 def test_combo_estimate(db, items):
     cid = combine(db, items, 1, 3)
     app.save_combo(db, {"quote": items, "action": "size", "combo": cid, "kit_width": 180, "kit_height": 40})
+    approve(db)
     app.create_estimate(db, {"quote": items})
     document = "SELECT sheet->'rows' FROM estimate"
     rows = db.execute(document).fetchone()[0]
