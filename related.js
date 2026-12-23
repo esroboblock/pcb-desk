@@ -133,7 +133,7 @@ function findProduct(e,insert,show){
         <small>${productFacts(p)}</small></div>
         <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
       ||`<small>${words.trim()?`${safe(having(words.trim()))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
-  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양을 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
+  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 지난 요청의 ARRAY, KIT 크기를 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
   const status=form.querySelector('[role=status]')
   form.querySelector('.found').onclick=async event=>{
     const button=event.target.closest('[data-product]')
@@ -157,15 +157,13 @@ function findProduct(e,insert,show){
 
 function bindMails(e,editable){
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
-  // 메일 없이 작성한 견적서에는 최초 메일이 없다.
-  const first=e.request?.id
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
   function add(mid,note=''){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
-    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m,mid===first?'최초':'')}
-      ${mid===first?'':editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m)}
+      ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
     entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(event.target,'target="_blank"')}
@@ -196,7 +194,6 @@ function bindMails(e,editable){
       return false
     }
   }
-  if(first)add(first)
   for(const {mid,note} of e.mails)add(mid,note)
   count()
   if(!editable)return

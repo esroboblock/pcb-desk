@@ -106,11 +106,12 @@ def test_upgrade_drops_supplements(empty_database, migrate):
         db.execute("INSERT INTO quote_extra VALUES (2,1),(3,1),(4,1)")
         db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES(1,'E-2601020001','{\"head\":{},\"rows\":[]}')")
         db.execute("INSERT INTO estimate_mail(estimate_id,mid,note) VALUES (1,2,'도면')")
-        tables = ("mail", "mailbox_entry", "quote", "estimate", "estimate_mail")
+        tables = ("mail", "mailbox_entry", "quote", "estimate")
         kept = lambda: [db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall() for table in tables]
         before = kept()
         migrate()
         assert kept() == before
+        assert db.execute("SELECT * FROM estimate_mail ORDER BY mid").fetchall() == [(1, 1, ""), (1, 2, "도면")]
         assert db.execute("SELECT to_regclass('quote_extra')").fetchone() == (None,)
         assert [m["qid"] for m in PostgresMailbox(db, "staff").messages()] == [None, None, None, 1]
         # 견적서에 넣은 메일은 견적서가, 그렇지 않은 메일은 아무것도 붙잡지 않는다.

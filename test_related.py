@@ -12,10 +12,10 @@ from test_transactions import post, simultaneous
 
 @pytest.fixture
 def estimate(db, quote):
-    """메일 1은 최초 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""
+    """메일 1은 견적요청의 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
     eid = app.create_estimate(db, {"quote": quote})
-    assert links(db, eid) == []
+    assert links(db, eid) == [(1, "")]
     app.link_mail(db, {"estimate": eid, "mail": 2})
     return eid
 
@@ -25,19 +25,19 @@ def links(db, eid):
 
 
 def test_linked_mails(db, quote, estimate):
-    # 최초 메일은 견적요청에서 읽으므로 저장하지 않는다.
-    assert links(db, estimate) == [(2, "")]
     before = db.execute("SELECT version,sheet FROM estimate").fetchone()
     app.link_mail(db, {"estimate": estimate, "mail": 3, "note": " 납기 확인 "})
     app.link_mail(db, {"estimate": estimate, "mail": 2, "note": "도면"})
-    assert links(db, estimate) == [(2, "도면"), (3, "납기 확인")]
-    app.link_mail(db, {"estimate": estimate, "mail": 2, "remove": True})
+    assert links(db, estimate) == [(1, ""), (2, "도면"), (3, "납기 확인")]
+    # 견적요청의 메일도 다른 메일처럼 메모를 적고, 빼고, 다시 잇는다.
+    app.link_mail(db, {"estimate": estimate, "mail": 1, "note": "처음 문의"})
+    assert links(db, estimate)[0] == (1, "처음 문의")
+    for mid in (1, 2):
+        app.link_mail(db, {"estimate": estimate, "mail": mid, "remove": True})
     assert links(db, estimate) == [(3, "납기 확인")]
     # 견적서 내용이 아니므로 버전이 그대로여서 다른 화면에서 고치던 견적서를 저장할 수 있다.
     assert db.execute("SELECT version,sheet FROM estimate").fetchone() == before
     for wrong, error in (
-        ({"mail": 1}, app.Invalid),
-        ({"mail": 1, "remove": True}, app.Invalid),
         ({"mail": 3, "note": "가" * 301}, app.Invalid),
         ({"mail": 99}, app.Conflict),
         ({"mail": "3"}, ValueError),
@@ -47,9 +47,11 @@ def test_linked_mails(db, quote, estimate):
         with pytest.raises(error), db.transaction():
             app.link_mail(db, {"estimate": estimate, **wrong})
 
-    # 더 이은 메일은 복사한 견적서에 따라가지 않는다.
+    # 복사한 견적서에는 견적요청의 메일만 이어지고 더 이은 메일은 따라가지 않는다.
     copy = app.copy_estimate(db, estimate)
-    assert links(db, copy) == []
+    assert links(db, copy) == [(1, "")]
+    # 견적서에서 뺐어도 견적요청이 있는 동안에는 그 메일을 삭제할 수 없다.
+    assert app.delete_record(db, "mail", 1, 0)[1]["links"] == [{"kind": "quotes", "id": quote}, {"kind": "estimates", "id": copy}]
     # 연결한 메일은 삭제할 수 없고, 견적서를 삭제하면 연결만 사라진다.
     assert app.delete_record(db, "mail", 3, 0)[1]["links"] == [{"kind": "estimates", "id": estimate}]
     count = app.deletion_info(db, "estimates", estimate)["count"]
@@ -64,10 +66,10 @@ def test_links_need_a_draft(db, estimate):
         app.link_mail(db, {"estimate": estimate, "mail": 3})
     db.execute("""UPDATE estimate SET canceled=false,drafting=false""")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,completed) SELECT id,1,sheet,now() FROM estimate")
-    for change in ({"mail": 3}, {"mail": 2, "remove": True}):
+    for change in ({"mail": 3}, {"mail": 1, "remove": True}):
         with pytest.raises(app.Conflict, match="완료"), db.transaction():
             app.link_mail(db, {"estimate": estimate, **change})
-    assert links(db, estimate) == [(2, "")]
+    assert links(db, estimate) == [(1, ""), (2, "")]
 
 
 def test_link_and_delete_together(db, estimate, web):
@@ -82,7 +84,7 @@ def test_link_and_delete_together(db, estimate, web):
     assert post(web + "/estimate-mails", {"estimate": estimate, "mail": 3}) == 409
     payload = {"estimate": estimate, "mail": 2, "note": "같은 메모"}
     assert simultaneous(web + "/estimate-mails", payload, payload) == [204, 204]
-    assert links(db, estimate) == [(2, "같은 메모")]
+    assert links(db, estimate) == [(1, ""), (2, "같은 메모")]
 
 
 def test_product_row(db, quote, estimate, web):
@@ -93,16 +95,30 @@ def test_product_row(db, quote, estimate, web):
         with urlopen(f"{web}/estimate-rows/{eid}/{pid}", timeout=3) as response:
             return json.load(response)
 
-    expected = {"model": "전원", "type": "신규", "material": "FR-4", "layers": "4", "thickness": "2.0", "cu_inner": "1oz",
-                "psr": "파랑/x", "finish": "HASL", "pcs_size": "80*100", "note": "주의"}
+    # 이 견적서의 견적요청에 든 제품이면 거기에 적은 ARRAY, KIT 크기, 구분을 넣는다.
+    db.execute("UPDATE quote_item SET type='수정',array_cols=2,array_rows=3,kit_width=170,kit_height=310.5 WHERE product_id=3")
+    expected = {"model": "전원", "type": "수정", "material": "FR-4", "layers": "4", "thickness": "2.0", "cu_inner": "1oz",
+                "psr": "파랑/x", "finish": "HASL", "array": "2*3", "pcs_size": "80*100", "kit_size": "170*310.5", "note": "주의"}
     assert row(3) == {"cells": expected, "product": 3}
-    # 구분은 견적요청에서 정한 값, 메일에 적은 값 순서로 쓰고 둘 다 없으면 반복이다.
-    db.execute("UPDATE quote_item SET type='수정' WHERE product_id=3")
-    assert row(3)["cells"]["type"] == "수정"
+
+    # 아니면 취소하지 않은 가장 최근 견적요청의 값이고 구분은 반복이다. 메일에 적힌 구분은 쓰지 않는다.
     db.execute("DELETE FROM quote_item WHERE product_id=3")
-    assert row(3)["cells"]["type"] == "반복"
-    db.execute("UPDATE mail SET type='신규' WHERE id=1")
-    assert row(3)["cells"]["type"] == "신규"
+    db.execute("UPDATE mail SET type='신규'")
+    for mid, values in ((2, "1,2,11,12"), (3, "4,5,410,520")):
+        qid = app.create_quote(db, mid, 1)
+        db.execute(f"""INSERT INTO quote_item(quote_id,product_id,type,array_cols,array_rows,kit_width,kit_height)
+                       VALUES ({qid},3,'수정',{values})""")
+    cells = {**expected, "type": "반복"}
+    assert row(3)["cells"] == {**cells, "array": "4*5", "kit_size": "410*520"}
+    db.execute("UPDATE quote SET canceled=true WHERE mid=3")
+    assert row(3)["cells"] == {**cells, "array": "1*2", "kit_size": "11*12"}
+    db.execute("UPDATE quote_item SET array_none=true,array_cols=NULL,array_rows=NULL,kit_width=NULL,kit_height=NULL WHERE product_id=3")
+    alone = {key: value for key, value in cells.items() if key != "pcs_size"}
+    assert row(3)["cells"] == {**alone, "array": "무", "kit_size": "80*100"}
+    # 견적요청에 넣은 적이 없으면 1×1이다.
+    db.execute("DELETE FROM quote_item WHERE product_id=3")
+    first = {key: value for key, value in cells.items() if key != "kit_size"}
+    assert row(3)["cells"] == {**first, "array": "1*1"}
     # 다른 고객사의 제품이나 없는 견적서에는 넣을 수 없다.
     for wrong in ((2, estimate), (99, estimate), (3, 99)):
         with pytest.raises(HTTPError) as error:

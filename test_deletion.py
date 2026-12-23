@@ -7,9 +7,9 @@ def test_deletion(db, quote, kit_estimate):
         assert status == expected, (kind, rid, info)
         return info.get("links", [])
 
-    assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}]
-    assert remove("customers", 1, expected=409)
     eid = kit_estimate
+    assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}, {"kind": "estimates", "id": eid}]
+    assert remove("customers", 1, expected=409)
     with db.transaction():
         db.execute("UPDATE estimate_item SET price=15")
         lines = db.execute("SELECT id,quantity,kit_id FROM estimate_item").fetchall()

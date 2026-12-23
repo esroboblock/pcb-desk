@@ -37,7 +37,7 @@ def server(path, port):
 def send(page, body, files):
     page.locator("textarea").fill(body)
     upload = page.locator('input[type=file]')
-    if body == "최초 <b>문의</b>":
+    if body == "처음 <b>문의</b>":
         upload.set_input_files({"name": DRAWING, "mimeType": "application/octet-stream", "buffer": bytes(10485761)})
         page.get_by_text("가상 발송", exact=True).click()
         expect(page.locator("[role=alert]")).to_contain_text("초과")
@@ -132,7 +132,7 @@ def run(browser, path, port):
         page.set_default_timeout(4000)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
     title = "도면 문의 " + uuid4().hex[:8]
-    original, revised = "최초 <b>문의</b>", "수정본입니다."
+    original, revised = "처음 <b>문의</b>", "수정본입니다."
     with server(path, port) as base:
         staff.goto(base)
         staff.locator(".mailbar").wait_for()
@@ -164,11 +164,11 @@ def run(browser, path, port):
         reply_url = staff.url
         staff.locator(".item").filter(has=staff.get_by_text(title, exact=True)).click()
         quote.click()
-        staff.locator(".linked summary").filter(has_text="최초 메일").wait_for()
+        staff.locator(".linked summary").filter(has_text="연결 메일").wait_for()
         request_url = staff.url
     with server(path, port):
         staff.reload()
-        open_letter(staff, "최초 메일", original)
+        open_letter(staff, "연결 메일", original)
         check(staff, original, b"v1\0")
         quote.click()
         assert staff.url == request_url
@@ -180,7 +180,7 @@ def run(browser, path, port):
         search(guest, revised)
         staff.goto(request_url)
         expect(staff.locator(".linked summary")).to_have_count(1)
-        expect(staff.locator(".linked summary").filter(has_text="최초 메일")).to_have_count(1)
+        expect(staff.locator(".linked summary").filter(has_text="연결 메일")).to_have_count(1)
         check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")

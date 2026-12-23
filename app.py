@@ -334,11 +334,10 @@ def update_item(db, data):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
-    # 구분은 제품 창에서 고른 값, 메일에 적은 값 순서로 쓴다. 둘 다 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다.
+    # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
     db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
-                  SELECT %s,%s,%s,%s,%s,%s,%s,coalesce(%s,m.type,%s)
-                  FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%s""",
-               (qid, pid, *array, *kit, item_type(data), "반복" if action == "add" else "신규", qid))
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규")))
 
 
 def save_combo(db, data):
@@ -383,8 +382,11 @@ def insert_line(db, eid, kid, qty, price=None):
 
 def insert_estimate(db, qid, document, customer=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
-    return db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
-                      (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
+                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
+    # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
+    db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
+    return eid
 
 
 # 견적서의 상태는 저장하지 않고 계산한다. 키트 견적서는 리비전이 없고 수주를 등록하면 완료다.
@@ -497,7 +499,7 @@ def copy_estimate(db, eid):
 
 
 def link_mail(db, data):
-    """견적서에 다른 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
+    """견적서에 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
     eid, mid, note, remove = data["estimate"], data["mail"], data.get("note", ""), data.get("remove", False)
     if type(mid) is not int or type(remove) is not bool or not isinstance(note, str):
         raise ValueError
@@ -506,8 +508,6 @@ def link_mail(db, data):
     estimate = lock_editable(db, eid)
     if not estimate["sheet"]:
         raise ValueError
-    if db.execute("SELECT 1 FROM quote WHERE id=%s AND mid=%s", (estimate["quote"], mid)).fetchone():
-        raise Invalid("견적요청의 최초 메일은 이미 연결되어 있고 뺄 수 없습니다.")
     if remove:
         db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s", (eid, mid))
         return
@@ -520,20 +520,27 @@ def link_mail(db, data):
 
 
 def product_row(db, eid, pid):
-    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량, 단가, ARRAY는 비워 둔다.
+    """같은 고객사의 제품을 견적서의 한 줄로 바꾼다. 수량과 단가는 비워 둔다.
 
-    구분은 견적요청에서 정한 값, 메일에 적은 값 순서로 쓰고 둘 다 없으면 반복이다."""
+    ARRAY와 KIT 크기는 이 견적서의 견적요청에 든 제품이면 그 값, 아니면 취소하지 않은 가장 최근 견적요청의 값이다.
+    구분은 이 견적요청에 든 제품이면 그 값이고 아니면 반복이다."""
     with db.cursor(row_factory=dict_row) as cursor:
         product = cursor.execute("""
-            SELECT p.*,coalesce(i.type,m.type,'반복') AS type
-            FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id LEFT JOIN mail m ON m.id=q.mid
+            SELECT p.*,i.array_none,i.array_cols,i.array_rows,i.kit_width,i.kit_height,NULL AS combo,
+                   i.quote_id IS NULL AS never,CASE WHEN i.quote_id=e.quote_id THEN i.type ELSE '반복' END AS type
+            FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
             JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id)
-            LEFT JOIN quote_item i ON i.quote_id=q.id AND i.product_id=p.id WHERE e.id=%s AND p.id=%s
+            LEFT JOIN LATERAL (
+                SELECT l.* FROM quote_item l JOIN quote o ON o.id=l.quote_id WHERE l.product_id=p.id AND NOT o.canceled
+                ORDER BY (o.id=e.quote_id) DESC NULLS LAST,o.id DESC LIMIT 1
+            ) i ON true WHERE e.id=%s AND p.id=%s
         """, (eid, pid)).fetchone()
     if not product:
         raise LookupError
-    empty = dict.fromkeys(("array_cols", "array_rows", "kit_width", "kit_height", "combo"))
-    return sheet.product_rows([{**product, **empty, "array_none": False}])[0]
+    if product["never"]:
+        # 견적요청에 넣은 적이 없으면 견적요청에서처럼 1×1로 시작한다.
+        product.update(array_none=False, array_cols=1, array_rows=1)
+    return sheet.product_rows([product])[0]
 
 
 def today(db):

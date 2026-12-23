@@ -119,7 +119,7 @@ def test_copy_combo(page):
 
 
 def test_repeat_turns_into_change(page, db, quote):
-    """반복 제품에 적혀 있던 값을 고치면 구분이 수정으로 바뀌고, 보인 구분이 그대로 저장된다."""
+    """반복 제품의 값을 하나라도 바꾸면 구분이 수정으로 바뀌고, 보인 구분이 그대로 저장된다."""
     dialog = page.locator("#productDialog")
     kind = dialog.locator("[name=type]")
 
@@ -148,28 +148,23 @@ def test_repeat_turns_into_change(page, db, quote):
         assert saved() == expected, values
 
     for change in (("thickness", "2"), ("thickness", ""), ("finish", "OSP"), ("[data-plating]", True), ("width", "51"),
-                   ("array_cols", "3"), ("[name=array_none]", True), ("kit_width", "90")):
+                   ("array_cols", "3"), ("[name=array_none]", True), ("kit_width", "90"), ("name", "제어2"), ("note", "주")):
         edit("수정", change)
     edit("수정", ("kit_width", ""), ("kit_height", ""))
-    edit("반복", ("name", "새 이름"), ("note", "주의"))
-    # 되돌리거나 모양만 다르게 적은 값, 빈칸을 채운 값은 고친 것이 아니다.
-    edit("반복", ("thickness", "2"), ("thickness", "1.60"))
-    edit("반복", ("layers", "4"), ("cu_inner", "1"), ("kit_width", "90"), ("kit_height", "50"), kit=(None, None))
+    # 빈칸을 채우거나 처음 값인 1×1을 바꿔도 고친 것이다.
+    edit("수정", ("kit_width", "90"), ("kit_height", "50"), kit=(None, None))
+    edit("수정", ("layers", "4"))
+    edit("수정", ("array_cols", "3"), array=(1, 1))
+    # 아무것도 바꾸지 않았거나 되돌렸거나 모양만 다르게 적었으면 그대로다.
+    edit("반복")
+    edit("반복", ("thickness", "2"), ("name", "새 이름"), ("note", "주의"), ("thickness", "1.60"), ("name", "제어 "), ("note", ""))
+    # 직접 고른 구분은 바꾸지 않는다.
     edit("반복", ("thickness", "2"), pick="반복")
     edit("신규", ("thickness", "2"), pick="신규")
-    # 지난 요청이 없는 제품의 1×1은 처음 값이다. 지난 요청이 있으면 그때 정한 값이다.
-    edit("반복", ("array_cols", "3"), array=(1, 1))
-    db.execute("INSERT INTO mail(sender) VALUES ('지난 담당')")
-    db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (2,1,'지난 요청')")
-    db.execute("""INSERT INTO quote_item(id,quote_id,product_id) OVERRIDING SYSTEM VALUE
-                  SELECT -1,id,1 FROM quote WHERE number='지난 요청'""")
-    edit("수정", ("array_cols", "3"), array=(1, 1))
-    db.execute("UPDATE quote SET canceled=true WHERE number='지난 요청'")
-    edit("반복", ("array_cols", "3"), array=(1, 1))
 
 
 def test_repeat_in_sheet(page, db, quote):
-    """견적서 표에서 반복 줄에 적혀 있던 사양을 고치면 구분도 수정으로 바뀌고 함께 되돌아온다."""
+    """견적서 표에서 반복 줄의 모델명이나 사양을 바꾸면 구분도 수정으로 바뀌고 함께 되돌아온다."""
     db.execute("UPDATE quote_item SET type='반복', array_cols=2, array_rows=1")
     db.execute("UPDATE product SET thickness=1.6 WHERE customer_id=1")
     eid = app.create_estimate(db, {"quote": quote})
@@ -189,16 +184,19 @@ def test_repeat_in_sheet(page, db, quote):
         for row, value in enumerate(expected):
             expect(cell(row, "type")).to_have_text(value)
 
-    for key, text in (("price", "500"), ("pcs", "70"), ("note", "주의"), ("finish", "HASL"), ("thickness", "1.60")):
+    for key, text in (("price", "500"), ("pcs", "70"), ("note", "주의"), ("thickness", "1.60")):
         write(0, key, text)
     types("반복", "반복")
-    write(0, "thickness", "2.0")
-    types("수정", "반복")
-    expect(notes).to_contain_text("구분을 반복에서 수정으로 바꿨습니다.　1번 줄")
-    page.keyboard.press("Control+z")
-    types("반복", "반복")
-    expect(cell(0, "thickness")).to_have_text("1.60")
-    expect(notes).not_to_contain_text("바꿨습니다")
+    # 비어 있던 칸을 채우거나 모델명을 바꿔도 고친 것이다. 모델명을 바꾸면 제품과의 연결도 끊긴다.
+    for key, text in (("thickness", "2.0"), ("finish", "HASL"), ("model", "제어 개정")):
+        before = cell(0, key).inner_text()
+        write(0, key, text)
+        types("수정", "반복")
+        expect(notes).to_contain_text("구분을 반복에서 수정으로 바꿨습니다.　1번 줄")
+        page.keyboard.press("Control+z")
+        types("반복", "반복")
+        expect(cell(0, key)).to_have_text(before)
+        expect(notes).not_to_contain_text("바꿨습니다")
     # 구분 칸을 병합한 줄은 함께 쓰는 다른 제품이 있으므로 그대로 둔다.
     cell(0, "type").click()
     cell(1, "type").click(modifiers=["Shift"])

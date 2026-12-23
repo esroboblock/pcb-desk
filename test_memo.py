@@ -1,4 +1,4 @@
-"""견적요청의 업무 메모와, 요청 수량과 생산 판정을 지우는 마이그레이션."""
+"""견적요청의 업무 메모와, 요청 수량과 생산 판정을 지우고 견적요청의 메일을 견적서에 잇는 마이그레이션."""
 
 from pathlib import Path
 
@@ -34,17 +34,19 @@ def test_memo(db, quote, web):
     assert memo() == ""
 
 
-def test_existing_items_lose_quantity_and_verdict(empty_database, migrate):
+def test_existing_requests_and_estimates(empty_database, migrate):
     migrate("0012")
     with psycopg.connect(empty_database, autocommit=True) as db:
         db.execute("""
             INSERT INTO customer(name) VALUES ('테스트 전자');
-            INSERT INTO mail(title) VALUES ('견적서 있음'), ('견적서 없음');
+            INSERT INTO mail(title) VALUES ('견적서 있음'), ('견적서 없음'), ('더 이은 메일');
             INSERT INTO quote(mid,customer_id,number,memo) VALUES (1,1,'Q1','확인 중'), (2,1,'Q2','');
             INSERT INTO product(customer_id,code,name) VALUES (1,'P-1','보드');
             INSERT INTO quote_item(quote_id,product_id,quantity,array_cols,array_rows,type,verdict,reason)
                 VALUES (1,1,5,2,3,'수정','생산 불가','재고 없음'), (2,1,6,NULL,NULL,'신규','생산 가능','');
-            INSERT INTO estimate(quote_id,number,sheet) VALUES (1,'E1','{"rows": [{"cells": {"pcs": "5"}, "product": 1}]}')
+            INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES
+                (1,NULL,'E1','{"rows": [{"cells": {"pcs": "5"}, "product": 1}]}'), (NULL,1,'E2','{"rows": []}'), (1,NULL,'E3',NULL);
+            INSERT INTO estimate_mail(estimate_id,mid,note) VALUES (1,3,'도면'), (2,1,'전화 문의 뒤')
         """)
         kept = "SELECT quote_id,product_id,array_cols,array_rows,type FROM quote_item ORDER BY id"
         before = db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate").fetchall()
@@ -53,8 +55,12 @@ def test_existing_items_lose_quantity_and_verdict(empty_database, migrate):
         columns = "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quote_item'"
         assert not {"quantity", "verdict", "reason"} & {name for name, in db.execute(columns)}
         assert db.execute("SELECT memo FROM quote ORDER BY id").fetchall() == [("확인 중",), ("",)]
+        # 견적요청이 있는 견적서에는 그 메일이 이어진다. 이미 이은 메일과 메모는 그대로다.
+        links = "SELECT * FROM estimate_mail ORDER BY estimate_id,mid"
+        assert db.execute(links).fetchall() == [(1, 1, ""), (1, 3, "도면"), (2, 1, "전화 문의 뒤"), (3, 1, "")]
         # 되돌려도 지운 값은 돌아오지 않는다. 견적서를 만든 요청은 생산 가능으로 본다.
         command.downgrade(Config(str(Path(__file__).with_name("alembic.ini"))), "0012")
         assert db.execute("SELECT quantity,verdict,reason FROM quote_item ORDER BY id").fetchall() == [
             (1, "생산 가능", ""), (1, "미판정", "")]
         assert db.execute(kept).fetchall() == before[0]
+        assert db.execute(links).fetchall() == [(1, 3, "도면"), (2, 1, "전화 문의 뒤")]

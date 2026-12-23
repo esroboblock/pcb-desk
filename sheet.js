@@ -116,19 +116,18 @@ function setCell(row,key,value){
   row.manual=(row.manual||[]).filter(k=>k!==key)
   if(value&&isAuto(row,key))row.manual.push(key)
 }
-/* 제품과 연결된 반복 줄에서 적혀 있던 사양이 달라졌으면 구분을 수정으로 바꾼다. 빈칸을 채운 것은 고친 것이 아니다.
+/* 제품과 연결된 반복 줄의 모델명이나 사양이 달라졌으면 구분을 수정으로 바꾼다. 빈칸을 채워도 달라진 것이다.
    여러 줄이 함께 쓰는 구분 칸은 다른 제품까지 바뀌므로 그대로 두고, 조합이 함께 쓰는 ARRAY와 KIT SIZE는 보지 않는다. */
 function reviseTypes(rows,old){
   // 2와 2.0, 100*80과 100 x 80처럼 적은 모양만 다르면 같은 값이다.
-  const plain=text=>{
-    text=crossed(text).replace(/\s+/g,'')
-    return text&&!isNaN(text)?String(Number(text)):text
-  }
-  for(const key of specKeys){
+  const number=text=>/^\d+(\.\d+)?$/.test(text)?String(Number(text)):text
+  const plain=(key,text)=>['array','pcs_size','kit_size'].includes(key)?crossed(text).replace(/\s+/g,'').split('*').map(number).join('*'):number(text)
+  for(const key of ['model',...specKeys]){
     const before=textsOf(old,key),now=textsOf(rows,key)
     before.forEach((text,r)=>{
       const row=rows[r]
-      if(!text||plain(text)===plain(now[r])||!row.product||cellOf(row,'type')!=='반복'||isMerged(rows[r+1],'type'))return
+      // 모델명을 바꾸면 연결이 끊기므로 바꾸기 전의 연결을 본다.
+      if((key==='model'?text===now[r]:plain(key,text)===plain(key,now[r]))||!old[r].product||cellOf(row,'type')!=='반복'||isMerged(rows[r+1],'type'))return
       if(comboKeys.includes(key)&&(row.combo||old[r].combo))return
       setCell(row,'type','수정')
       row.revised=true

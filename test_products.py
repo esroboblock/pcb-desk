@@ -162,9 +162,6 @@ def test_add_with_the_last_values(db, quote):
     assert add(array_cols=3, array_rows=2, kit_width=310, kit_height=170.5) == (False, 3, 2, 310, 170.5, "반복")
     assert add(array_none=True, array_cols=None, array_rows=None) == (True, None, None, None, None, "반복")
     assert add(array_cols=None, array_rows=None) == (False, None, None, None, None, "반복")
-    for kind in ("반복", "수정"):
-        db.execute("UPDATE mail SET type=%s WHERE id=1", (kind,))
-        assert add(array_cols=1, array_rows=1)[-1] == kind
     for wrong in ({"array_cols": 3}, {"array_cols": 0, "array_rows": 1}, {"kit_width": 310}, {"kit_width": -1, "kit_height": 1}):
         with pytest.raises(app.Invalid), db.transaction():
             add(**wrong)
@@ -234,15 +231,15 @@ def test_item_types(db, quote):
     with pytest.raises(ValueError):
         app.update_item(db, dict(same, type="기타"))
 
-    # 메일에 적은 구분이 있으면 그 값이고, 제품 창에서 고른 값이 가장 먼저다.
+    # 메일에 적힌 구분은 쓰지 않는다. 제품 창에서 고른 값은 그대로 저장한다.
     db.execute("UPDATE mail SET type='수정'")
-    assert (readd(1), readd(3), readd(3, type="신규")) == ("수정", "수정", "신규")
+    assert (readd(1), readd(3), readd(3, type="신규")) == ("반복", "반복", "신규")
     app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품"})
     pid = db.execute("SELECT max(id) FROM product").fetchone()[0]
-    assert kind(pid) == "수정"
+    assert kind(pid) == "신규"
     eid = app.create_estimate(db, {"quote": quote})
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    assert [row["cells"]["type"] for row in rows] == ["신규", "수정", "신규", "수정"]
+    assert [row["cells"]["type"] for row in rows] == ["신규", "반복", "신규", "신규"]
 
 
 def test_existing_items_get_types(empty_database, migrate):
