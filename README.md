@@ -306,9 +306,30 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 
 - Desk 화면·정적 파일·API 요청마다 인자 없는 동기 함수 `user_provider()`를 한 번 호출합니다. `None`은 미인증(401), 예외나 잘못된 반환값은 연동 오류(503)입니다. 모두 업무 처리 전에 거부하며 기본 사용자로 대체하지 않습니다. 접두사 리디렉션과 경로 밖 요청은 기존대로 처리합니다.
 - `Actor(actor_id, display_name, permissions)`의 ID는 외부에서 변경하거나 재사용하지 않는 문자열입니다. 표시 이름은 변경할 수 있습니다. 두 값 모두 비어 있거나 앞뒤 공백·제어 문자가 있으면 거부합니다. 외부 사용자와 후보는 독립 실행 전용 ID인 `standalone`과 자동 작업 전용인 `system:` 접두사를 쓸 수 없습니다.
-- 권한은 고객사 `customers`, 제품·KIT `products`, 견적요청 `quotes`, 견적서 `estimates`, 수주 `orders`, 메일 `mail`의 부분집합입니다. `set` 또는 `frozenset`을 전달하며 요청에서는 불변 집합으로 읽습니다. 빈 집합은 정상적인 조회 전용 사용자입니다. **현재는 신원만 확인합니다.** #57에서 `identity.current_user().permissions`로 변경 권한을 검사하기 전까지 인증된 사용자의 변경을 제한하지 않습니다. 기존 메일함 접근 규칙은 그대로 적용됩니다.
+- 권한은 고객사 `customers`, 제품·KIT `products`, 견적요청 `quotes`, 견적서 `estimates`, 수주 `orders`, 메일 `mail`의 부분집합입니다. `set` 또는 `frozenset`을 전달하며 요청에서는 불변 집합으로 읽습니다. 빈 집합은 정상적인 조회 전용 사용자입니다. 기존 메일함 접근 규칙은 그대로 적용됩니다.
 - 요청 중 `identity.assignee_candidates()`를 호출할 때만 동기 함수 `candidate_provider(current_user())`가 실행됩니다. `Candidate(user_id, display_name)`의 리스트를 반환하세요. 후보가 없거나 제공 함수를 생략하면 `[]`입니다. 예외나 잘못된 반환은 `identity.CandidateError`로 전달되며 현재 사용자 식별에 영향을 주지 않습니다.
 - #58에서는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다. 현재는 이력을 저장하지 않습니다.
+
+### 업무 변경 권한
+
+화면은 페이지를 열 때 전달된 권한에 따라 변경 동작을 숨기거나 비활성화합니다. 서버는 매 요청에서 `identity.current_user().permissions`로 최종 판정합니다. 변경 권한이 부족하면 403과 안내 메시지를 반환합니다. 권한이 바뀌었다면 작성하던 내용을 보관하고 새로고침하세요. 기존 문서 상태·버전 충돌(409), 메일함과 발송 모드 제약은 별도로 적용됩니다.
+
+경로는 기준 경로 아래이며 삭제 외 변경은 POST입니다. 고객사는 현재 삭제만 지원합니다.
+
+| 필요 권한 | 경로와 동작 | 변경 대상과 추가 조건 |
+|---|---|---|
+| `customers` | `records/customers/<id>` 삭제 | 고객사 |
+| `products` | `products` 등록·복사, `product-specs`, `product-size`, `kits` 등록·수정 | 제품 사양·크기, KIT와 구성. 제품 목록에서 등록하면 기본 KIT도 생성 |
+| `quotes` | `quotes`, `quote-items`, `quote-combos`, `quote-memo`, `quote-status` | 견적요청 접수, 품목·조합·메모, 취소·복원. 제품 생성·수정 시 `products` 추가 |
+| `estimates` | `estimates`, `estimate-sheet`, `prices`, `estimate-status`, `estimate-mails` | 견적서 작성·복사, 양식·단가, 완료·발신 기록·리비전·취소·재개, 견적서의 메일 연결·메모·해제 |
+| `orders` | `orders`, `order-models`, `order-status`, `order-memo`, `order-mails` | 수주, 모델 추가·수정·제외·상태, 업무 메모, 수주의 메일 연결·메모·해제. 제품 생성·수정 시 `products` 추가 |
+| `mail` | `messages/<box>` 발송·답장, 외부 발송 요청·재시도·발신 원본 수동 연결 | 가상 메일과 메일함, 외부 발송 요청 및 원본의 답장 관계 |
+| 대상 영역 | DELETE `records/<kind>/<id>` | `customers`, `products`, `quotes`, `estimates`, `orders`, `mail`은 같은 이름의 권한, `kits`는 `products`. 소속 행과 삭제된 문서의 발송 요청 참조는 기존 DB 규칙에 따라 정리 |
+
+- 기존 제품 선택, 품목 구분·ARRAY·KIT 크기, 수량·납기만 바꾸면 해당 문서 권한으로 충분합니다. 견적요청 품목 수정에서 제품 필드를 모두 생략하면 원본을 유지합니다. 제품명과 사양을 함께 보내는 기존 전체 양식은 잠근 원본과 비교합니다. 수주는 새 제품이 필요하거나 모델 편집으로 실제 제품 값이 달라질 때 추가 권한을 검사합니다. 제품을 새로 만드는 복사도 포함합니다. 같은 트랜잭션에서 모든 줄을 검사하고 권한이 부족하면 번호 발급과 저장 전에 거부합니다.
+- 다른 문서·제품에서 견적서로 복사하거나 메일을 문서에 연결할 때 참조 대상의 권한은 필요 없습니다. 메모와 메일 연결 주소에 다른 문서 종류를 섞으면 400입니다. 견적서의 발신 기록은 실제 메일을 보내지 않습니다.
+- 조회 전용 사용자도 목록·검색·상세, 첨부 다운로드·미리보기, GET 삭제 영향, `estimate-rows`와 `estimate-models` 자료를 열 수 있습니다. POST `messages/<box>/<mid>` 상세와 `messages/staff`의 `compare`도 조회입니다. 열람 시 읽음 표시와 처리 중 발송 요청의 자동 복구는 그대로 수행합니다. 직원과 가상 고객의 메일함 경계는 유지합니다.
+- 요청 밖 수집·발송 프로그램은 기존 `mail_sync.register`, `claim`, `finish`, `recover`를 그대로 사용합니다. 웹 사용자 권한은 이 작업에 필요하지 않습니다.
 
 ## 상위 프로젝트의 하위 경로에서 실행하기
 
@@ -379,6 +400,8 @@ python -m pytest -q
 Gunicorn을 설치했다면 `python -m pytest -q check_gunicorn.py`로 실제 워커 두 개에서 같은 견적서의 동시 저장, 실패 시 롤백과 워커 교체 후 데이터 보존을 검사할 수 있습니다.
 
 제품·키트·삭제 흐름만 확인하려면 `python -m pytest -q test_products.py test_kit_flow.py test_deletion.py`를 사용합니다. 전체 검사에는 빈 DB 초기화, 웹 기동, 동시 저장과 발주 등록, 오류 발생 시 롤백 검사가 포함됩니다.
+
+사용자 식별과 변경 권한은 `python -m pytest -q test_identity.py test_permissions.py`로 검사합니다. 아래 Playwright와 Chromium을 준비한 뒤 `python -m pytest -q browser_permissions.py`로 두 사용자의 동일 문서 열람, 복합 저장, 권한 회수와 메일 화면을 확인합니다. 외부 메일과 워커 회귀 검사는 `python -m pytest -q check_gunicorn.py browser_sync.py`로 실행합니다.
 
 ### 가상 메일 브라우저 검사
 

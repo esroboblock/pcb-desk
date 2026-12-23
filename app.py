@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from flask import Blueprint, Flask, Response, abort, current_app, request, url_for
+from flask import Blueprint, Flask, Response, abort, current_app, has_request_context, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from werkzeug.routing import IntegerConverter
@@ -120,7 +120,14 @@ def product_note(data):
     return note or None
 
 
+def require_change(area):
+    # 요청 밖 샘플 생성 등 기존 Python 호출에는 웹 사용자가 없다.
+    if has_request_context() and area not in identity.current_user().permissions:
+        abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
+
+
 def insert_product(db, owner, name, specs, note, code=None):
+    require_change("products")
     pid = db.execute("SELECT nextval(pg_get_serial_sequence('product','id'))").fetchone()[0]
     if code is None:
         # 예전에 직접 적은 코드와 겹치면 뒤에 번호를 더 붙인다.
@@ -157,13 +164,20 @@ def create_product(db, data, owner, code=None):
     return pid
 
 
+def write_product_fields(db, pid, values):
+    """검사한 제품 필드만 정규화된 값 그대로 저장한다."""
+    fields = [key for key in MODEL_FIELDS if key in values]
+    assignments = ",".join(f"{key}=%s" for key in fields)
+    if not db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(values[key] for key in fields), pid)).rowcount:
+        raise ValueError
+
+
 def update_specs(db, data):
     """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
-    columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
-    if type(pid) is not int or not db.execute(f"UPDATE product SET note=%s,({columns})=ROW({marks}) WHERE id=%s",
-                                              (note, *(specs[key] for key in PRODUCT_SPECS), pid)).rowcount:
+    if type(pid) is not int:
         raise ValueError
+    write_product_fields(db, pid, {"note": note, **specs})
 
 
 def save_size(db, data):
@@ -341,10 +355,18 @@ def update_item(db, data):
         if not item:
             raise Conflict(ITEM_GONE)
         pid, combo, old_kit_width = item
+        # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
+        with db.cursor(row_factory=dict_row) as cursor:
+            current = cursor.execute(f"SELECT {','.join(MODEL_FIELDS)} FROM product WHERE id=%s FOR UPDATE",
+                                     (pid,)).fetchone()
+        values = current
+        if current.keys() & data.keys():
+            values = {"name": product_name(data), "note": product_note(data), **product_specs(data)}
         if combo is None:
-            check_single_size({**data, "kit_width": data.get("kit_width", old_kit_width)})
-        update_specs(db, dict(data, product=pid))
-        db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), pid))
+            check_single_size({**data, **values, "kit_width": data.get("kit_width", old_kit_width)})
+        if values != current:
+            require_change("products")
+            write_product_fields(db, pid, values)
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
@@ -852,8 +874,8 @@ def read_model(raw):
             "initial": initial, "estimate": estimate, "revision": revision}
 
 
-def apply_model_edits(db, product, before, spec):
-    """잠근 제품에 이 발주에서 바꾼 항목만 반영한다. 같은 제품의 다음 줄도 이 결과에서 시작한다."""
+def model_edits(product, before, spec):
+    """잠근 제품에 이 발주에서 반영할 항목만 계산한다."""
     # 예전 자료의 공백이나 단위가 저장 형식에 맞춰 정리된 것은 수정으로 세지 않는다.
     edits = {}
     for key in MODEL_FIELDS:
@@ -869,27 +891,20 @@ def apply_model_edits(db, product, before, spec):
     if spec["layers"] is not None and spec["layers"] <= 2:
         edits.pop("cu_inner", None)
     if not edits:
-        return
+        return {}
     merged = {**product, **edits}
     checked = {"name": product_name(merged), "note": product_note(merged), **product_specs(merged)}
     # 층수가 바뀌면 내층 동박도 최종 층수에 맞춘다.
     if "layers" in edits and checked["layers"] in (1, 2):
         edits["cu_inner"] = None
-    fields = [key for key in edits if checked[key] != product[key]]
-    if fields:
-        assignments = ",".join(f"{key}=%s" for key in fields)
-        db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(checked[key] for key in fields), product["id"]))
-        product.update({key: checked[key] for key in fields})
+    return {key: checked[key] for key in edits if checked[key] != product[key]}
 
 
-def save_models(db, order, raws):
-    """대기 모델을 화면에서 받은 것으로 바꾼다. 투입하거나 취소한 모델은 그대로 둔다.
-
-    제품이 없는 모델은 제품으로 등록해 잇고, 이번에 사양을 고친 모델은 그 제품도 고친다."""
+def prepare_models(db, owner, oid, raws):
+    """수주·모델 번호를 발급하기 전에 모든 줄의 제품 변경을 잠근 원본과 비교한다."""
     if not isinstance(raws, list):
         raise ValueError
     models = [read_model(raw) for raw in raws]
-    oid, owner = order["id"], order["customer_id"]
     # 같은 제품을 고치는 다른 발주와 서로 기다리지 않도록 번호 순서로 잠근다.
     products = {model["product"] for model in models} - {None}
     with db.cursor(row_factory=dict_row) as cursor:
@@ -909,7 +924,7 @@ def save_models(db, order, raws):
     kept = [model["id"] for model in models if model["id"] is not None]
     if len(set(kept)) != len(kept) or set(kept) - waiting.keys():
         raise ValueError
-    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (list(waiting.keys() - set(kept)),))
+    edits = {}
     for model in models:
         spec, pid = model["spec"], model["product"]
         # 기존 줄은 잠근 발주의 사양, 새 줄은 화면에 처음 담은 사양이 비교 기준이다.
@@ -919,9 +934,31 @@ def save_models(db, order, raws):
             if old_pid != pid:
                 raise ValueError
         if pid is None:
-            pid = insert_product(db, owner, spec["name"], spec, spec["note"])
+            require_change("products")
         elif before is not None:
-            apply_model_edits(db, current[pid], before, spec)
+            changes = model_edits(current[pid], before, spec)
+            if changes:
+                require_change("products")
+                current[pid].update(changes)
+                edits.setdefault(pid, {}).update(changes)
+    return models, list(waiting.keys() - set(kept)), edits
+
+
+def save_models(db, order, raws):
+    """대기 모델만 교체한다. 투입하거나 취소한 모델은 그대로 둔다."""
+    prepared = prepare_models(db, order["customer_id"], order["id"], raws)
+    write_models(db, order, *prepared)
+
+
+def write_models(db, order, models, removed, edits):
+    oid, owner = order["id"], order["customer_id"]
+    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (removed,))
+    for pid, changes in edits.items():
+        write_product_fields(db, pid, changes)
+    for model in models:
+        spec, pid = model["spec"], model["product"]
+        if pid is None:
+            pid = insert_product(db, owner, spec["name"], spec, spec["note"])
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
         if model["id"] is None:
             db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
@@ -951,10 +988,11 @@ def create_order(db, data):
                            "이 화면에서 메일을 뺀 뒤 올려 주세요.")
     if not db.execute("SELECT 1 FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    prepared = prepare_models(db, customer, None, data["models"])
     oid = db.execute("INSERT INTO sales_order(customer_id,memo) VALUES(%s,%s) RETURNING id", (customer, memo)).fetchone()[0]
     for link in mails:
         link_mail(db, {"order": oid, "action": "link", "mail": link["mail"], "note": link["note"]})
-    save_models(db, {"id": oid, "customer_id": customer, "number": None}, data["models"])
+    write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared)
     return oid
 
 
@@ -1116,6 +1154,7 @@ def record_action(kind, raw_id):
         rid = int(raw_id)
         with connect() as db:
             if request.method == "DELETE":
+                require_change("products" if kind == "kits" else kind)
                 count = int(request.headers.get("X-Item-Count"))
                 code, info = delete_record(db, kind, rid, count)
             else:
@@ -1207,7 +1246,7 @@ def mail_bodies(db, box, service):
 def mail_detail(db, box, service, mid):
     config = current_app.config
     result = service.detail(mid)
-    result["can_reply"] = config["DELIVER"] is not None and reply_allowed(
+    result["can_reply"] = "mail" in identity.current_user().permissions and config["DELIVER"] is not None and reply_allowed(
         result["source"], result["provider"], result["account"], config["CHANNEL"]
     )
     return result
@@ -1225,12 +1264,14 @@ def mail_requests(db, box, service, section):
     limit = None if section == "history" else RECENT_REQUESTS
     items = mail_sync.requests(db, limit=limit + 1 if limit else None)
     result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
+    can_send = "mail" in identity.current_user().permissions
     for item in result["requests"]:
         allowed = (item.pop("matching_parent") and item["requester"] == box and
                    item["sender_address"] == config["MAIL_FROM"] and not item["mid"] and
                    (item["source"], item["account"]) == config["CHANNEL"])
-        item["can_retry"] = allowed and item["state"] == "failed" and not item["retry_blocked"]
-        item["can_link"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
+        item["can_retry"] = can_send and allowed and item["state"] == "failed" and not item["retry_blocked"]
+        item["can_compare"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
+        item["can_link"] = can_send and item["can_compare"]
     if section == "overview":
         result["messages"] = service.messages()
     return result
@@ -1253,6 +1294,10 @@ def mail_send(db, box, service):
     if request.content_length > 15 * 1024 * 1024:
         raise OverflowError
     draft = read_json()
+    if "compare" in draft and any(key in draft for key in ("link", "retry", "reply_to")):
+        raise ValueError
+    if "compare" not in draft:
+        require_change("mail")
     if draft.get("mode", "virtual") != config["MAIL_MODE"] or draft.get("channel") != config["CHANNEL_ID"]:
         return fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
     if "link" in draft or "compare" in draft:
@@ -1280,11 +1325,16 @@ def edit_models(db, data):
     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
 
 
-def save(action, resource):
+def save(action, resource, area):
+    require_change(area)
     try:
         data = read_json()
         if not isinstance(data, dict):
             raise TypeError
+        if action in (save_memo, link_mail):
+            targets = {"order", "quote", "estimate"}
+            if targets.intersection(data) != {area.removesuffix("s")}:
+                return fail(400, "저장 경로와 대상 문서가 일치하지 않습니다.")
         with connect() as db:
             result = action(db, data)
     except Conflict as error:
@@ -1304,28 +1354,37 @@ def save(action, resource):
     return response
 
 
-for resource, action in {
-    "products": lambda db, data: create_product(db, data, data["customer_id"]),
-    "product-specs": update_specs,
-    "kits": save_kit,
-    "product-size": save_size,
-    "orders": create_order,
-    "order-models": edit_models,
-    "order-status": change_model,
-    "order-mails": link_mail,
-    "order-memo": save_memo,
-    "estimates": create_estimate,
-    "estimate-sheet": save_sheet,
-    "estimate-status": change_status,
-    "estimate-mails": link_mail,
-    "prices": save_prices,
-    "quotes": register_quote,
-    "quote-items": update_item,
-    "quote-combos": save_combo,
-    "quote-memo": save_memo,
-    "quote-status": set_canceled,
+for area, actions in {
+    "products": {
+        "products": lambda db, data: create_product(db, data, data["customer_id"]),
+        "product-specs": update_specs,
+        "kits": save_kit,
+        "product-size": save_size,
+    },
+    "orders": {
+        "orders": create_order,
+        "order-models": edit_models,
+        "order-status": change_model,
+        "order-mails": link_mail,
+        "order-memo": save_memo,
+    },
+    "estimates": {
+        "estimates": create_estimate,
+        "estimate-sheet": save_sheet,
+        "estimate-status": change_status,
+        "estimate-mails": link_mail,
+        "prices": save_prices,
+    },
+    "quotes": {
+        "quotes": register_quote,
+        "quote-items": update_item,
+        "quote-combos": save_combo,
+        "quote-memo": save_memo,
+        "quote-status": set_canceled,
+    },
 }.items():
-    web.add_url_rule("/" + resource, resource, partial(save, action, resource), methods=["POST"])
+    for resource, action in actions.items():
+        web.add_url_rule("/" + resource, resource, partial(save, action, resource, area), methods=["POST"])
 
 
 @web.get("/products")
@@ -1417,7 +1476,9 @@ def guest():
 def page(filename):
     config = current_app.config
     body = (root / filename).read_bytes()
+    permissions = " ".join(sorted(identity.current_user().permissions))
     body = body.replace(b"<!--mail-settings-->", (
+        f'<meta name="permissions" content="{permissions}">'
         f'<meta name="delivery" content="{config["MAIL_MODE"]}" data-address="{escape(config["MAIL_FROM"])}" '
         f'data-channel="{escape(config["CHANNEL_ID"] or "")}">'
     ).encode())
