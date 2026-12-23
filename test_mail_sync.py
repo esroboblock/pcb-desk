@@ -50,7 +50,7 @@ def test_register(db, quote):
     assert [box.attachment(mid, f["id"])["content"] for f in m["files"]] == [b"a", b"b"]
     with db.transaction():
         qid = app.create_quote(db, mid, 1)
-        app.link_mail(db, dict(estimate=eid, mail=mid, note="보존"))
+        app.link_mail(db, dict(estimate=eid, mail=mid, action="link", note="보존"))
     assert register(db, **LETTER) == mid
     item = box.messages()[0]
     assert item["qid"] == qid and item["is_read"] and item["sender_company_id"] is None

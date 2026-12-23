@@ -529,18 +529,29 @@ function bindSameName(form,request){
 }
 const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
 const memoPanel=m=>`<form id="memo"><label for="memoText">업무 메모</label>
-  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-draft="memo" ${m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
+  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-quote="${m.qid}" ${m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
   <footer><small role="status">${m.status==='취소'?'취소한 견적요청이라 고칠 수 없습니다.':'견적서에는 나오지 않습니다.'}</small>${m.status==='취소'?'':'<button>메모 저장</button>'}</footer></form>`
-function bindMemo(request){
+function bindMemo(request,previous){
   const form=app.querySelector('#memo'),{memo}=form.elements,button=form.querySelector('button')
+  // 같은 요청을 다시 그리면 입력과 편집을 시작한 시점의 DB 값을 함께 옮긴다.
+  if(previous&&!memo.readOnly&&previous.value!==previous.defaultValue){
+    memo.defaultValue=previous.defaultValue
+    memo.value=previous.value
+  }
   unsaved=()=>memo.isConnected&&memo.value!==memo.defaultValue
   form.onsubmit=async event=>{
     event.preventDefault()
     button.disabled=memo.readOnly=true
     try{
-      const result=await fetch('./quote-memo',{method:'POST',body:JSON.stringify({quote:request.qid,memo:memo.value,before:request.memo})})
+      const result=await fetch('./quote-memo',{method:'POST',body:JSON.stringify({quote:request.qid,memo:memo.value,before:memo.defaultValue})})
       if(!result.ok)return alert(await reason(result,'업무 메모를 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
-      const restore=keepDrafts('memo')
+      const current=app.querySelector(`#memoText[data-quote="${request.qid}"]`)
+      if(current){
+        const changed=current.value!==memo.value
+        current.defaultValue=memo.value.trim()
+        if(!changed)current.value=current.defaultValue
+      }
+      const restore=keepDrafts()
       await load()
       restore()
       const status=app.querySelector('#memo [role=status]')
@@ -1624,9 +1635,10 @@ function renderPage(){
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
+  const previous=app.querySelector(`#memoText[data-quote="${m.qid}"]`)
   app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel(m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
   keepLetter(app.querySelector('.linked details'),m.qid)
-  bindMemo(m)
+  bindMemo(m,previous)
   bindProducts(m)
   app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})
   const issue=document.querySelector("#issue")

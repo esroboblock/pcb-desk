@@ -159,42 +159,86 @@ function bindMails(e,editable){
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
-  function add(mid,note=''){
+  function add(mid,note,version){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
     list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m)}
-      ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" class="remove">빼기</button></div>`:
+      ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" hidden class="retry">다시 저장</button><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
     entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(event.target,'target="_blank"')}
     if(input){
+      const remove=entry.querySelector('.remove'),retry=entry.querySelector('.retry')
+      let pending
       input.value=note
-      input.onchange=()=>save({mail:mid,note:input.value},'메모를 저장했습니다.')
-      entry.querySelector('.remove').onclick=async()=>{
+      async function update(){
+        input.readOnly=retry.disabled=true
+        const saved=await save({action:'update',mail:mid,version,note:input.value},'메모를 저장했습니다.')
+        if(saved){
+          version=saved
+          input.value=input.value.trim()
+        }
+        retry.hidden=!!saved
+        retry.disabled=false
+        input.readOnly=remove.disabled||!entry.isConnected
+        return !!saved
+      }
+      input.onchange=retry.onclick=()=>{pending=update()}
+      remove.onclick=async()=>{
+        if(!retry.hidden&&!retry.disabled)return alert('저장하지 못한 메모가 있습니다. 먼저 [다시 저장]을 눌러 주세요.')
         if(!confirm('이 견적서에서 메일을 뺄까요? 메일은 지워지지 않습니다.'))return
-        if(!await save({mail:mid,remove:true},'메일을 뺐습니다.'))return
-        entry.remove()
-        count()
+        remove.disabled=input.readOnly=true
+        try{
+          // 빼기를 누르면서 시작된 메모 저장이 실패하면 초안을 남긴다.
+          if(pending&&!await pending)return
+          if(!await save({action:'remove',mail:mid,version},'메일을 뺐습니다.'))return
+          entry.remove()
+          count()
+        }finally{
+          remove.disabled=false
+          input.readOnly=!entry.isConnected
+        }
       }
     }
     count()
   }
   async function save(data,message){
+    let error,savedVersion
     try{
       const result=await fetch('./estimate-mails',{method:'POST',body:JSON.stringify({estimate:e.id,...data})})
-      if(!result.ok){
-        alert(await reason(result,'메일 연결을 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
-        return false
+      if(!result.ok)error=await reason(result,'메일 연결을 저장하지 못했습니다. 새로고침해 확인해 주세요.')
+      else if(data.action!=='remove'){
+        savedVersion=result.headers.get('Mail-Version')
+        if(!savedVersion)error='연결 버전을 확인하지 못했습니다. 새로고침해 주세요.'
       }
-      status.textContent=message
-      await refresh().catch(()=>{})
-      return true
     }catch{
-      alert('저장 결과를 확인하려면 새로고침해 주세요.')
-      return false
+      error='저장 결과를 확인하려면 새로고침해 주세요.'
     }
+    status.textContent=error||message
+    const refreshed=await refresh().catch(()=>false)
+    if(!error)return data.action==='remove'||savedVersion
+    // 응답만 유실됐거나 다른 화면에서 먼저 바꾼 연결을 확인한다. 작성 중인 표는 다시 그리지 않는다.
+    const current=refreshed&&estimates.find(o=>o.id===e.id)
+    if(current){
+      const link=current.mails.find(l=>l.mid===data.mail)
+      const entry=list.querySelector(`[data-mail="${data.mail}"]`)
+      if(entry&&(!link||link.version!==data.version)){
+        if(data.action==='update'){
+          const draft=entry.querySelector('.mailNote')
+          draft.querySelector('input').onchange=null
+          draft.querySelectorAll('button').forEach(button=>button.remove())
+          draft.prepend(link?'연결 또는 메모 변경 · 미저장 메모':'연결 해제 · 미저장 메모')
+          panel.append(draft)
+        }
+        entry.remove()
+        count()
+      }
+      if(link&&!entry?.isConnected)add(link.mid,link.note,link.version)
+    }
+    alert(error)
+    return false
   }
-  for(const {mid,note} of e.mails)add(mid,note)
+  for(const {mid,note,version} of e.mails)add(mid,note,version)
   count()
   if(!editable)return
   panel.querySelector('header button').onclick=()=>{
@@ -211,8 +255,9 @@ function bindMails(e,editable){
       const mail=Number(form.elements.mail?.value),note=form.elements.note.value.trim(),button=form.querySelector('.productActions button:last-child')
       if(!mail)return
       button.disabled=true
-      if(await save({mail,note},'메일을 연결했습니다.')){
-        add(mail,note)
+      const version=await save({action:'link',mail,note},'메일을 연결했습니다.')
+      if(version){
+        add(mail,note,version)
         finder.close()
       }
       button.disabled=false

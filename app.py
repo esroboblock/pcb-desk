@@ -505,23 +505,43 @@ def copy_estimate(db, eid):
 
 def link_mail(db, data):
     """견적서에 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
-    eid, mid, note, remove = data["estimate"], data["mail"], data.get("note", ""), data.get("remove", False)
-    if type(mid) is not int or type(remove) is not bool or not isinstance(note, str):
+    eid, mid, action = data["estimate"], data["mail"], data["action"]
+    note = data.get("note", "")
+    if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
         raise ValueError
     if len(note.strip()) > sheet.MAX_TEXT:
         raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
     estimate = lock_editable(db, eid)
     if not estimate["sheet"]:
         raise ValueError
-    if remove:
-        db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s", (eid, mid))
-        return
+    # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
+    if action != "link":
+        version = data.get("version")
+        if not isinstance(version, str):
+            raise Conflict("메일 연결을 다시 불러오려면 새로고침해 주세요.")
+        if action == "remove":
+            if not db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s AND xmin::text=%s",
+                              (eid, mid, version)).rowcount:
+                raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
+            return
+        if "note" not in data:
+            raise ValueError
+        updated = db.execute("""UPDATE estimate_mail SET note=%s
+                                WHERE estimate_id=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text""",
+                             (note.strip(), eid, mid, version)).fetchone()
+        if not updated:
+            raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
+        return updated[0]
     # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
     if not db.execute("""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
                          FOR SHARE OF mail, mailbox_entry""", (mid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
-    db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
-                  ON CONFLICT(estimate_id,mid) DO UPDATE SET note=excluded.note""", (eid, mid, note.strip()))
+    linked = db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
+                           ON CONFLICT(estimate_id,mid) DO NOTHING RETURNING xmin::text""",
+                        (eid, mid, note.strip())).fetchone()
+    if not linked:
+        raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
+    return linked[0]
 
 
 def product_row(db, eid, pid):
@@ -926,7 +946,7 @@ class App(BaseHTTPRequestHandler):
         if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
-            created = None
+            created = mail_version = None
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             with connect() as db:
                 if not isinstance(data, dict):
@@ -948,7 +968,7 @@ class App(BaseHTTPRequestHandler):
                 elif self.path == "/estimate-status":
                     change_status(db, data)
                 elif self.path == "/estimate-mails":
-                    link_mail(db, data)
+                    mail_version = link_mail(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
                 elif self.path == "/quote-items":
@@ -978,6 +998,8 @@ class App(BaseHTTPRequestHandler):
             self.send_header("Location", f"{self.server.prefix}/#{self.path[1:]}/{created}")
         else:
             self.send_response(204)
+            if mail_version is not None:
+                self.send_header("Mail-Version", mail_version)
         self.end_headers()
 
     def do_GET(self):
@@ -997,7 +1019,7 @@ class App(BaseHTTPRequestHandler):
                     "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
                                                 ORDER BY e.id DESC""").fetchall(),
                     "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
-                    "mails": db.execute("SELECT * FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
+                    "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
                     "orders": db.execute("SELECT * FROM sales_order ORDER BY id DESC").fetchall(),
                     "order_items": db.execute("SELECT * FROM sales_order_item ORDER BY id").fetchall(),
