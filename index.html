@@ -412,10 +412,14 @@ function openProductDialog({customer,request,item,copy=false}={}){
     <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
       ${locked?'':`<button type="submit">${editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
   const form=dialog.querySelector('form')
-  // 조합한 제품의 KIT 크기는 요청 제품 표에서만 고친다. 막은 칸은 보내지 않아 원래 적은 크기가 남는다.
-  const combo=editing&&combos.find(c=>c.id===item.combo_id)
-  bindSpecs(form,item?{...product,...item,...combo&&{kit_width:combo.kit_width,kit_height:combo.kit_height}}:newSpecs)
-  if(combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
+  const combo=item&&combos.find(c=>c.id===item.combo_id)
+  const kit=combo||item
+  const values=item?{...product,...item,kit_width:kit.kit_width,kit_height:kit.kit_height}:newSpecs
+  // 수정할 때는 표에서 입력 중인 수량을 빈칸까지 그대로 가져온다.
+  if(editing)values.quantity=document.querySelector(`#products [data-item="${item.id}"] [name=quantity]`).value
+  bindSpecs(form,values)
+  // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
+  if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
   function previewKit(){
     const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
