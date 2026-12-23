@@ -19,5 +19,3 @@ def empty_response(status, **headers):
 
 def fail(code, message):
     return json_response({"message": message}, code)
-
-

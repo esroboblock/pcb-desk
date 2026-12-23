@@ -8,5 +8,3 @@ def json_date(value):
     if isinstance(value, date):
         return value.isoformat()
     raise TypeError
-
-
