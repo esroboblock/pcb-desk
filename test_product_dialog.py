@@ -437,3 +437,32 @@ def test_sheet_dimension_actions(page, db, quote):
         expect(cell(key)).to_have_text(value)
         for row in range(2):
             expect(cell("type", row)).to_have_text("반복")
+
+
+def test_mail_note_after_other_screen_reconnected(page, db, quote):
+    open_sheet(page, db, quote)
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    draft = page.locator(".mailNote input")
+    draft.fill("A 작성 중")
+    other.on("dialog", lambda dialog: dialog.accept())
+    other.locator(".mailNote .remove").click()
+    expect(other.locator(".mailNote")).to_have_count(0)
+    other.locator("#linkedMails header button").click()
+    other.locator("#finder [name=mail]").check()
+    other.locator("#finder [name=note]").fill("B 재연결")
+    other.locator("#finder").get_by_role("button", name="연결", exact=True).click()
+    note = other.locator(".mailNote input")
+    expect(note).to_have_value("B 재연결")
+    for value in ("B 첫 저장", "B 새 메모"):
+        note.fill(value)
+        with other.expect_response("**/estimate-mails") as saved:
+            note.press("Tab")
+        assert saved.value.status == 204
+        expect(note).to_be_editable()
+    with page.expect_response("**/estimate-mails") as conflict:
+        draft.press("Tab")
+    assert conflict.value.status == 409
+    expect(page.locator("[data-mail] .mailNote input")).to_have_value("B 새 메모")
+    expect(page.locator(".mailNote").filter(has_text="미저장").locator("input")).to_have_value("A 작성 중")
+    assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("B 새 메모",)]

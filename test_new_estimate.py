@@ -7,7 +7,7 @@ from alembic.config import Config
 
 import app
 from test_estimate import change, order_of, row, save, sheet_of, status
-from test_related import links
+from test_related import current_link, links
 from test_transactions import post, simultaneous
 
 
@@ -69,7 +69,7 @@ def test_fill_from_products_and_mail(db, blank, web):
     link = {"action": "link", "estimate": blank, "mail": 1, "note": "전화 문의 뒤 받은 메일"}
     assert post(web + "/estimate-mails", link) == 204
     assert links(db, blank) == [(1, "전화 문의 뒤 받은 메일")]
-    assert post(web + "/estimate-mails", dict(link, action="remove")) == 204
+    assert post(web + "/estimate-mails", dict(current_link(db, blank, 1), action="remove")) == 204
     assert links(db, blank) == []
 
 
