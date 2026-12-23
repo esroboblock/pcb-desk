@@ -130,12 +130,15 @@ input[type=number]{appearance:textfield}
 .sheet{min-width:0;border:1px solid #cfd8e4;padding:26px 20px;background:white}
 .sheet h3{margin:0 0 18px;text-align:center;font:700 30px "Malgun Gothic",serif;letter-spacing:14px;text-indent:14px}
 .sheet p{margin:0 0 12px}
-.sheetHead{display:flex;gap:24px;align-items:start;margin-bottom:18px}.sheetHead>div{flex:1;min-width:0}
-.sheetHead table,.sheetTerms table{margin-top:6px;white-space:normal;font-size:13px}
-.sheetHead :is(td,th),.sheetTerms :is(td,th){padding:7px 10px;border:1px solid #bfcad8;color:inherit}
-.sheetHead th,.sheetTerms th{width:92px;background:#f3f6fa}
-.sheetTotal{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:center;border:1px solid #bfcad8;border-bottom:0;padding:12px;background:#f3f6fa}
-.sheetTotal strong{margin:0;font:700 17px "Malgun Gothic",sans-serif;color:inherit}
+.sheetHead{display:flex;justify-content:space-between;align-items:end;margin-bottom:14px}.sheetHead>div{flex:0 0 34%;min-width:0}.sheetHead>div+div{flex-basis:50%}
+.sheet table{white-space:normal;font-size:13px}
+:is(.sheetHead,.sheetTotal,.sheetTerms) :is(td,th){padding:7px 9px;border:1px solid #bfcad8;color:inherit}
+:is(.sheetHead,.sheetTotal,.sheetTerms) th{width:1%;white-space:nowrap;background:#f3f6fa}
+.sheetHead .party{white-space:normal;width:34px;text-align:center;line-height:1.5;word-break:break-all}
+:is(.sheetTotal,.sheetTerms) :is(td,th){text-align:center}
+.sheet .sheetTotal td{font-size:16px;font-weight:bold}.sheetTotal tr>*{border-bottom:0}
+.sheet .sheetItems{white-space:nowrap;font-size:12px}
+#sheetNotes{display:grid;gap:8px}#sheetNotes:empty{display:none}
 .sheetScroll{overflow-x:auto}
 .sheetItems{font-size:12px}
 .sheetItems :is(td,th){height:34px;padding:4px 5px;border:1px solid #bfcad8;text-align:center}
@@ -145,8 +148,7 @@ input[type=number]{appearance:textfield}
 .sheetItems input{width:74px;padding:5px;border:1px solid #bbc9db;border-radius:5px;font:inherit;text-align:right}
 .sheetTerms{margin-top:14px}
 #sheetForm{min-width:0;display:grid;gap:14px}
-@media(max-width:640px){.sheetHead{display:block}.sheetHead>div+div{margin-top:14px}.sheet{padding:18px 10px}}
-.note[hidden]{display:none}
+@media(max-width:640px){:is(.sheetTotal,.sheetTerms) :is(td,th){padding:6px 4px;font-size:12px}.sheetHead{display:block}.sheetHead>div+div{margin-top:14px}.sheet{padding:18px 10px}}
 #products .pick input{flex:none;width:18px;height:18px;margin:0;vertical-align:middle}
 #products .comboCell{background:#f4f7fc;border-left:3px solid #7ea2ee;border-right:1px solid #dfe6ef}
 #products td.comboCell~.comboCell{border-left:1px solid #dfe6ef}
@@ -925,9 +927,9 @@ function renderOrders(id){
     </table></div>`}
     <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
 }
-// 공개 저장소이므로 공급자는 가상 값만 쓴다.
-const supplier=[['상호','가상 PCB 공급소'],['사업자번호','합성 자료'],['대표자','합성 자료'],['주소','합성 자료'],['연락처','합성 자료']]
-const terms=[['결재조건','익월말 현금결재'],['유효기간','작성일로부터 3일'],['납품장소','귀사 지정장소']]
+// 공개 저장소이므로 공급자는 가상 값만 쓴다. 한 줄에 두 쌍까지 놓는다.
+const supplier=[[['사업자번호','합성 자료']],[['상호','가상 PCB 공급소'],['대표','합성 자료']],[['주소','합성 자료']],
+  [['업태','합성 자료'],['종목','합성 자료']],[['담당자','합성 자료'],['연락처','합성 자료']]]
 function koreanAmount(value){
   const digits=['','일','이','삼','사','오','육','칠','팔','구'],places=['','십','백','천']
   const units=['','만','억','조','경','해','자','양','구']
@@ -937,7 +939,7 @@ function koreanAmount(value){
     String(value%10000n).split('').reverse().forEach((d,i)=>{if(d!=='0')part=digits[d]+places[i]+part})
     if(part)text=part+units[unit]+text
   }
-  return `일금 ${text||'영'}원정`
+  return text||'영'
 }
 // 조합한 줄을 한 묶음으로 모은다. 조합하지 않은 줄은 한 줄이 한 묶음이다.
 function sheetGroups(lines){
@@ -977,9 +979,9 @@ function sheetTable(lines,{editable=false,rows=0}={}){
   return `<table class="sheetItems"><thead>
     <tr><th rowspan="2">No</th><th rowspan="2">모델명</th><th rowspan="2">구분</th><th rowspan="2">재질</th><th rowspan="2">층수</th>
       <th rowspan="2">두께</th><th colspan="2">동박</th><th rowspan="2">PSR</th><th rowspan="2">SILK</th><th rowspan="2">표면</th>
-      <th rowspan="2">ARRAY</th><th rowspan="2">PCS SIZE</th><th rowspan="2">KIT SIZE</th><th rowspan="2">PCS</th><th rowspan="2">KIT</th>
+      <th rowspan="2">ARRAY</th><th rowspan="2">PCS SIZE</th><th rowspan="2">KIT SIZE</th><th colspan="2">수량</th>
       <th rowspan="2">단가</th><th rowspan="2">공급가액</th><th rowspan="2">특이사항</th></tr>
-    <tr><th>내층</th><th>외층</th></tr></thead>
+    <tr><th>내층</th><th>외층</th><th>PCS</th><th>KIT</th></tr></thead>
     <tbody>${lines.map((line,index)=>{
       const s=line.specs
       const {group,index:no,row}=groups[index]
@@ -997,22 +999,23 @@ function sheetTable(lines,{editable=false,rows=0}={}){
     }).join('')}${blank}</tbody></table>`
 }
 function renderSheet(e,m){
-  const fields=list=>`<table>${list.map(([name,value])=>`<tr><th>${name}</th><td>${value}</td></tr>`).join('')}</table>`
+  const party=(title,rows)=>`<table>${rows.map((pairs,index)=>`<tr>${index?'':`<th class="party" rowspan="${rows.length}">${title}</th>`}
+    ${pairs.map(([name,value])=>`<th>${name}</th><td ${pairs.length===1?'colspan="3"':''}>${value}</td>`).join('')}</tr>`).join('')}</table>`
   app.innerHTML=`<h1>견적서 상세</h1><section class="detail">
     <a href="#estimates">← 견적서 목록</a><h2>${estimateNo(e)}　${safe(m.customer)}</h2>
     <footer><a href="#quotes/${m.qid}">${number(m)} · ${safe(m.title)} ↗</a><small>작성　${e.created}</small></footer>
     <form id="sheetForm">
       <div class="sheet"><h3>見積書</h3>
         <div class="sheetHead">
-          <div><p>작성일자　${e.created.slice(0,10)}</p><b>수신</b>${fields([['업체명',safe(m.customer)],['담당자',safe(m.sender)],['연락처','']])}</div>
-          <div><b>공급자</b>${fields(supplier)}</div>
+          <div><p>작성일자　${e.created.slice(0,10)}</p>${party('수신',[[['업체명',safe(m.customer)]],[['담당자',safe(m.sender)]],[['연락처','']]])}</div>
+          <div>${party('공급자',supplier)}</div>
         </div>
         <p>아래와 같이 견적합니다.</p>
-        <div class="sheetTotal" aria-live="polite"><b></b><strong></strong></div>
+        <table class="sheetTotal"><tr><th>공급가의 합계(부가세별도)</th><td></td><th>원정</th><td></td></tr></table>
         <div class="sheetScroll">${sheetTable(e.lines,{editable:true,rows:10})}</div>
-        <div class="sheetTerms">${fields(terms)}</div>
+        <table class="sheetTerms"><tr><th>결재조건</th><td>익월말 현금결재</td><th>유효기간</th><td>작성일로부터 3일</td><td>귀사 지정장소</td></tr></table>
       </div>
-      <small class="note" id="sheetShortage" aria-live="polite" hidden></small>
+      <div id="sheetNotes" aria-live="polite"></div>
       <footer><small role="status"></small><button type="submit">견적서 저장</button></footer>
     </form>${orderPanel(e)}</section>`
   const form=document.querySelector('#sheetForm')
@@ -1038,13 +1041,16 @@ function renderSheet(e,m){
       const {unit,count}=sheetKit(group)
       if(unit==='PCS')form.querySelector(`[data-line="${lines.indexOf(group[0])}"] .kit`).textContent=count?.toLocaleString('ko-KR')??''
     }
-    const [label,sum]=form.querySelector('.sheetTotal').children
-    label.textContent=missing?`입력분 소계 (단가 미입력 ${missing}줄)`:'공급가 합계'
-    sum.textContent=missing===lines.length?'단가 입력 전':`${koreanAmount(total)} (₩${total.toLocaleString('ko-KR')})`
-    const short=shortagesOf(e,lines)
-    const notice=form.querySelector('#sheetShortage')
-    notice.hidden=!short.length
-    notice.textContent='요청 수량보다 부족합니다.　'+short.map(([id,need])=>`${getProduct(id).name} ${need.toLocaleString('ko-KR')}개`).join(', ')
+    const [korean,sum]=form.querySelectorAll('.sheetTotal td')
+    const empty=missing===lines.length
+    korean.textContent=empty?'':koreanAmount(total)
+    sum.textContent='₩'+(empty?'':total.toLocaleString('ko-KR'))
+    // 작성 중인 상태는 견적서 양식 밖에 알린다.
+    const short=shortagesOf(e,lines).map(([id,need])=>`${safe(getProduct(id).name)} ${need.toLocaleString('ko-KR')}개`)
+    form.querySelector('#sheetNotes').innerHTML=[
+      empty?'단가 입력 전':missing?`입력분 소계 (단가 미입력 ${missing}줄)`:'',
+      short.length?'요청 수량보다 부족합니다.　'+short.join(', '):'',
+    ].filter(Boolean).map(note=>`<small class="note">${note}</small>`).join('')
     updateOrder?.()
   }
   form.oninput=()=>{
