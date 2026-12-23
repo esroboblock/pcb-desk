@@ -6,6 +6,7 @@ import pytest
 
 import app
 import sheet
+from test_order import model, order_from
 from test_transactions import post, simultaneous
 
 
@@ -51,11 +52,6 @@ def row(merged=(), manual=(), **cells):
 
 def values(rows, *keys):
     return [tuple(line["cells"].get(key, "") for key in keys) for line in rows]
-
-
-def order_of(db, eid=1, **changes):
-    version = db.execute("SELECT version FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-    return {"estimate": eid, "due_date": "2027-05-20", "version": version, **changes}
 
 
 def change(db, action, eid=1, **data):
@@ -331,8 +327,6 @@ def test_cancel_and_resume(db, request_items, web):
             change(db, action)
     with pytest.raises(app.Conflict, match="취소 상태"):
         save(db, priced())
-    with pytest.raises(app.Conflict):
-        app.register_order(db, order_of(db))
     # 견적요청까지 취소하면 견적서를 재개하거나 복사할 수 없다.
     app.set_canceled(db, {"quote": request_items, "canceled": True})
     with pytest.raises(app.Conflict, match="견적요청"):
@@ -370,7 +364,7 @@ def test_simultaneous_status_changes(db, request_items, web):
     assert post(url, {"estimate": 9, "action": "complete", "version": 1}) == 409
 
 
-def test_order_copies_sheet(db, request_items, web):
+def test_revisions_keep_sheets(db, request_items, web):
     app.create_estimate(db, {"quote": request_items})
     ids = dict(db.execute("SELECT name,id FROM product"))
     rows = [
@@ -379,26 +373,14 @@ def test_order_copies_sheet(db, request_items, web):
         row(model="운송비", amount=50000, manual=["amount"], fee=True),
     ]
     save(db, rows)
-    with pytest.raises(app.Conflict, match="완료한 견적서만"):
-        app.register_order(db, order_of(db))
-    change(db, "complete")
-    with pytest.raises(app.Conflict):
-        app.register_order(db, order_of(db, version=1))
-    change(db, "revise")
-    with pytest.raises(app.Conflict):
-        app.register_order(db, order_of(db))
-    change(db, "complete")
-    assert simultaneous(web + "/orders", order_of(db), order_of(db)) == [201, 409]
+    for action in ("complete", "revise", "complete"):
+        change(db, action)
     copied = sheet_of(db)
     change(db, "revise")
     save(db, [row(model="바뀐 견적")])
-    oid, revision = db.execute("SELECT id,revision FROM sales_order").fetchone()
-    assert revision == 2
-    assert sheet_of(db, oid, "sales_order") == copied
     assert values(copied["rows"], "amount") == [("150000",), ("190000",), ("50000",)]
     with urlopen(web + "/products", timeout=5) as response:
         catalog = json.load(response)
-    assert catalog["orders"][0]["sheet"] == copied
     assert [(line["revision"], line["sheet"] == copied) for line in catalog["revisions"]] == [(2, True), (1, True)]
 
 
@@ -416,16 +398,8 @@ def test_kit_estimate_status(db, kit_estimate):
     change(db, "cancel", kit_estimate)
     with pytest.raises(app.Conflict):
         app.save_prices(db, {"estimate": kit_estimate, "version": 2, "lines": lines})
-    order = {
-        "estimate": kit_estimate,
-        "due_date": "2027-05-20",
-        "prices": {str(i): 15 for i, in db.execute("SELECT id FROM estimate_item")},
-        "quantities": {str(i): n for i, n in db.execute("SELECT id,quantity FROM estimate_item")},
-    }
-    with pytest.raises(app.Conflict, match="취소한 견적서"):
-        app.register_order(db, order)
     change(db, "resume", kit_estimate)
-    app.register_order(db, order)
+    order_from(db, kit_estimate, model("제어", product=1))
     assert status(db, kit_estimate) == "완료"
     for action in ("cancel", "send", "revise"):
         with pytest.raises(app.Conflict):

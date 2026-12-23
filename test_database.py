@@ -63,6 +63,7 @@ def test_empty_migrations_and_restarts(db, migrate):
         "order_counter",
         "sales_order",
         "sales_order_item",
+        "order_model",
         "order_mail",
     ):
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)

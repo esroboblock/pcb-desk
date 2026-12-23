@@ -39,20 +39,5 @@ def test_kit_flow(db, kit_estimate):
     assert db.execute(
         "SELECT name,composition,parts FROM estimate_item WHERE kit_id=%s", (mixed,)
     ).fetchone() == ("전원 외 1종", "3×1 · PWR × 1, CTRL × 2", items)
-    lines = db.execute("SELECT id,quantity FROM estimate_item ORDER BY id").fetchall()
-    oid = app.register_order(
-        db,
-        {
-            "estimate": eid,
-            "prices": {str(i): 500 for i, _ in lines},
-            "quantities": {str(i): q for i, q in lines},
-            "due_date": "2027-05-20",
-        },
-    )
     save(dict(line(single, 1), price=0))
-    assert db.execute(
-        "SELECT SUM(price*quantity) FROM sales_order_item WHERE order_id=%s", (oid,)
-    ).fetchone() == (45500,)
-    assert db.execute(
-        "SELECT quantity,price,composition FROM sales_order_item WHERE kit_id=%s", (mixed,)
-    ).fetchone() == (31, 500, "3×1 · PWR × 1, CTRL × 2")
+    assert db.execute("SELECT quantity,price FROM estimate_item").fetchall() == [(1, 0)]

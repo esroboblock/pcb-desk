@@ -28,7 +28,7 @@ def check_database(*, allow_demo=True):
                 SELECT name FROM unnest(ARRAY[
                     'external_mail', 'mail_dispatch', 'mailbox_entry', 'mail_file', 'customer', 'mail', 'quote', 'quote_counter', 'quote_combo', 'quote_item',
                     'product', 'kit', 'kit_product', 'estimate_counter', 'estimate', 'estimate_item', 'estimate_revision', 'estimate_mail',
-                    'order_counter', 'sales_order', 'sales_order_item', 'order_mail'
+                    'order_counter', 'sales_order', 'sales_order_item', 'order_model', 'order_mail'
                 ]) AS tables(name) WHERE to_regclass(name) IS NULL
             """).fetchall()
             if missing:

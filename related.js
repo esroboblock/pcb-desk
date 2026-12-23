@@ -63,7 +63,7 @@ const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <s
       <div class="letters"></div><small role="status"></small></div>`
 const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
     <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<button type="button" class="quiet">제품 찾기</button>':''}</header>
-      <div class="chips"></div></div></div><div id="specBubble" popover></div>`
+      <div class="chips"></div></div></div><div id="specBubble" class="specs" popover></div>`
 
 // lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
 function bindRelated(e,{editable=false,lines,show,insert}){
@@ -89,13 +89,16 @@ function bindRelated(e,{editable=false,lines,show,insert}){
   return draw
 }
 
+const kitSizeText=i=>i.kit_width?`${i.kit_width} × ${i.kit_height} mm`:'미입력'
 const bothSides=(top,bottom)=>top&&bottom&&top!==bottom?`${top}/${bottom}`:top||bottom
+// 발주 모델의 사양에는 ARRAY와 KIT 크기도 있다.
 function specTable(p){
   const unit=(value,text)=>value===null?null:value+text
   const table=facts=>`<dl>${facts.map(([name,value])=>`<div><dt>${name}</dt><dd>${safe(value||'—')}</dd></div>`).join('')}</dl>`
   return `<h4>기본 사양</h4>${table([['재질',p.material],['층수',unit(p.layers,'층')],['두께',unit(p.thickness,' mm')],
       ['내층 동박',unit(p.cu_inner,'oz')],['외층 동박',unit(p.cu_outer,'oz')],['PSR',bothSides(p.psr_top,p.psr_bottom)],
-      ['SILK',bothSides(p.silk_top,p.silk_bottom)],['표면처리',p.finish],['PCS 크기',sizeText(p)]])}
+      ['SILK',bothSides(p.silk_top,p.silk_bottom)],['표면처리',p.finish],['PCS 크기',sizeText(p)],
+      ...('array_none' in p?[['ARRAY',arrayText(p)],['KIT 크기',kitSizeText(p)]]:[])])}
     <h4>세부 사양</h4>${table([['드릴 타수',p.drill_holes?.toLocaleString('ko-KR')],['최소드릴',unit(p.min_drill,' mm')],['최소회로',p.min_line],
       ['최소간격',p.min_gap],['Vcut',unit(p.vcut,' line up')],['비아공법',p.via],['SILK 방식',p.silk_method]])}
     ${p.note?`<h4>특이사항</h4><p>${safe(p.note)}</p>`:''}`
@@ -155,8 +158,8 @@ function findProduct(e,insert,show){
   finder.onclose=()=>{if(last!==undefined)show(last,'pcs')}
 }
 
-// e는 견적서나 수주(kind)다. previous는 다시 그리기 전의 같은 칸이다.
-function bindMails(e,editable,kind='estimate',{previous}={}){
+// e는 견적서나 수주(kind)다. keep이 있으면 서버에 저장하지 않고 그 함수에 넘긴다. previous는 다시 그리기 전의 같은 칸이다.
+function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   const name={estimate:'견적서',order:'수주'}[kind]
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
@@ -205,6 +208,10 @@ function bindMails(e,editable,kind='estimate',{previous}={}){
     count()
   }
   async function save(data,message){
+    if(keep){
+      keep(data)
+      return true
+    }
     let error,savedVersion
     try{
       const result=await fetch(`./${kind}-mails`,{method:'POST',body:JSON.stringify({[kind]:e.id,...data})})

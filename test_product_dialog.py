@@ -466,3 +466,180 @@ def test_mail_note_after_other_screen_reconnected(page, db, quote):
     expect(page.locator("[data-mail] .mailNote input")).to_have_value("B 새 메모")
     expect(page.locator(".mailNote").filter(has_text="미저장").locator("input")).to_have_value("A 작성 중")
     assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("B 새 메모",)]
+
+
+def open_order(page, db):
+    """메일 1을 이은 고객사 1의 발주를 연다. 모델은 하나다."""
+    with db.transaction():
+        app.create_order(db, {"customer": 1, "memo": "원본", "mails": [{"mail": 1, "note": ""}], "models": [
+            {"id": None, "product": 1, "type": "반복", "spec": {"name": "제어"}, "quantity": 10, "due_date": None, "changed": False}]})
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(f"{base}#orders/1")
+    expect(page.locator("#linkedMails")).to_be_visible()
+
+
+def hold_first(page, url):
+    """첫 요청만 붙잡아 두고 나머지는 그대로 보낸다."""
+    held = []
+
+    def handle(route):
+        held.append(route)
+        if len(held) > 1:
+            route.continue_()
+
+    page.route(url, handle)
+    return held
+
+
+def test_order_memo_keeps_its_base(page, db):
+    """모델을 저장해 다시 그려도 적던 메모와 편집을 시작한 값이 남고, 메모를 저장해도 적던 모델 값이 남는다."""
+    open_order(page, db)
+    memo, quantity = page.locator("#memoText"), page.locator("#orderForm [name=quantity]")
+    status = page.locator("#orderForm footer [role=status]")
+    memo.fill("A 작성 중")
+    db.execute("UPDATE sales_order SET memo='B 저장 완료'")
+    for value in ("20", "30"):
+        quantity.fill(value)
+        page.locator("#orderForm footer button").click()
+        expect(status).to_have_text("저장했습니다.")
+        expect(memo).to_have_value("A 작성 중")
+    alerts = []
+    page.on("dialog", lambda dialog: (alerts.append(dialog.message), dialog.accept()))
+    with page.expect_response("**/order-memo") as response:
+        page.locator("#memo button").click()
+    assert response.value.status == 409
+    expect(page.locator("#memo button")).to_be_enabled()
+    assert "다른 화면" in alerts[0]
+    assert db.execute("SELECT memo FROM sales_order").fetchone() == ("B 저장 완료",)
+    expect(memo).to_have_value("A 작성 중")
+    page.reload()
+    expect(memo).to_have_value("B 저장 완료")
+    quantity.fill("45")
+    for value in ("첫 저장", "다음 저장"):
+        memo.fill(value + "  ")
+        with page.expect_response("**/order-memo") as response:
+            page.locator("#memo button").click()
+        assert response.value.status == 204
+        expect(page.locator("#memo small")).to_contain_text("저장했습니다")
+        expect(page.locator("#memo button")).to_be_enabled()
+        expect(memo).to_have_value(value)
+        expect(quantity).to_have_value("45")
+    assert db.execute("SELECT memo,(SELECT quantity FROM order_model) FROM sales_order").fetchone() == ("다음 저장", 30)
+
+
+@pytest.mark.parametrize("kind", ["quote", "order"])
+def test_memo_typed_while_saving(page, db, kind):
+    """메모를 저장하는 동안 화면을 다시 그려도 그 사이 새로 적은 값이 남고 이어서 저장된다."""
+    if kind == "order":
+        open_order(page, db)
+    memo = page.locator("#memoText")
+    held = hold_first(page, f"**/{kind}-memo")
+    memo.fill("먼저 저장")
+    page.locator("#memo button").click()
+    expect(memo).not_to_be_editable()
+    page.evaluate("load()")
+    expect(memo).to_be_editable()
+    expect(memo).to_have_value("먼저 저장")
+    memo.fill("이어서 적은 값")
+    with page.expect_response(f"**/{kind}-memo") as response:
+        held[0].continue_()
+    assert response.value.status == 204
+    expect(page.locator("#memo small")).to_contain_text("저장했습니다")
+    expect(memo).to_have_value("이어서 적은 값")
+    assert page.evaluate("unsaved()")
+    with page.expect_response(f"**/{kind}-memo") as response:
+        page.locator("#memo button").click()
+    assert response.value.status == 204
+    table = {"quote": "quote", "order": "sales_order"}[kind]
+    assert db.execute(f"SELECT memo FROM {table}").fetchone() == ("이어서 적은 값",)
+
+
+def test_order_mail_note_retry(page, db):
+    """저장하지 못한 메일 메모는 모델을 저장해 화면을 다시 그려도 남고 [다시 저장]으로 저장한다."""
+    open_order(page, db)
+    messages = []
+    page.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    note, remove, retry = page.locator(".mailNote input"), page.locator(".mailNote .remove"), page.locator(".mailNote .retry")
+    page.route("**/order-mails", lambda route: route.fulfill(status=500), times=1)
+    note.fill("남길 메모")
+    note.press("Tab")
+    expect(retry).to_be_visible()
+    page.locator("#orderForm [name=quantity]").fill("20")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(note).to_have_value("남길 메모")
+    remove.click()
+    assert "다시 저장" in messages[-1]
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("",)]
+    retry.click()
+    expect(retry).to_be_hidden()
+    assert db.execute("SELECT note FROM order_mail").fetchall() == [("남길 메모",)]
+    # 응답을 잃었어도 서버에서 뺐으면 화면에서도 뺀다.
+    page.route("**/order-mails", lambda route: (route.fetch(), route.abort()), times=1)
+    remove.click()
+    assert "수주에서 메일을 뺄까요" in messages[-1]
+    expect(note).to_have_count(0)
+    assert db.execute("SELECT * FROM order_mail").fetchall() == []
+
+
+def test_order_mail_on_two_screens(page, db):
+    open_order(page, db)
+    other = page.context.browser.new_page()
+    other.goto(page.url)
+    messages = []
+    for tab in (page, other):
+        tab.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    note = other.locator(".mailNote input")
+    note.fill("작성 중")
+    page.locator(".mailNote .remove").click()
+    expect(page.locator(".mailNote")).to_have_count(0)
+    with other.expect_response("**/order-mails") as response:
+        note.press("Tab")
+    assert response.value.status == 409
+    expect(other.locator("#linkedMails [data-mail]")).to_have_count(0)
+    # 저장하지 못한 메모는 모델을 저장해 다시 그려도 남는다.
+    other.locator("#orderForm [name=quantity]").fill("20")
+    other.locator("#orderForm footer button").click()
+    expect(other.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(other.locator(".mailNote")).to_contain_text("미저장")
+    expect(note).to_have_value("작성 중")
+    expect(note).not_to_be_editable()
+    # 한 화면에서 다시 이은 뒤 다른 화면에서 또 이으면 먼저 적은 메모가 남는다.
+    for tab, text in ((page, "먼저"), (other, "나중")):
+        tab.locator("#linkedMails header button").click()
+        tab.locator("#finder [name=mail][value='1']").check()
+        tab.locator("#finder [name=note]").fill(text)
+        with tab.expect_response("**/order-mails") as response:
+            tab.locator("#finder").get_by_role("button", name="연결", exact=True).click()
+        assert response.value.status == {"먼저": 204, "나중": 409}[text]
+        expect(tab.locator("#linkedMails [data-mail] input")).to_have_value("먼저")
+    assert "이미 연결한 메일" in messages[-1]
+    # 이미 연결한 메일을 다시 이으려던 화면도 최신 버전을 받아 이어서 고칠 수 있고, 먼저 읽은 화면은 덮어쓰지 못한다.
+    linked = "#linkedMails [data-mail] input"
+    other.locator("#finder").get_by_role("button", name="닫기").click()
+    for tab, text, status in ((other, "고친 메모", 204), (page, "예전 화면", 409)):
+        tab.locator(linked).fill(text)
+        with tab.expect_response("**/order-mails") as response:
+            tab.locator(linked).press("Tab")
+        assert response.value.status == status
+    expect(page.locator(linked)).to_have_value("고친 메모")
+    expect(page.locator(".mailNote").filter(has_text="메모 변경").locator("input")).to_have_value("예전 화면")
+    assert db.execute("SELECT mid,note FROM order_mail").fetchall() == [(1, "고친 메모")]
+
+
+def test_order_note_keeps_its_version(page, db):
+    """저장하지 못한 메모를 둔 채 모델을 저장해 다시 그려도, 그 사이 다른 화면에서 고친 메모를 덮어쓰지 않는다."""
+    open_order(page, db)
+    page.on("dialog", lambda dialog: dialog.accept())
+    note = page.locator("[data-mail] .mailNote input")
+    page.route("**/order-mails", lambda route: route.fulfill(status=500), times=1)
+    note.fill("적던 메모")
+    note.press("Tab")
+    expect(page.locator(".mailNote .retry")).to_be_visible()
+    db.execute("UPDATE order_mail SET note='다른 화면'")
+    page.locator("#orderForm [name=quantity]").fill("20")
+    page.locator("#orderForm footer button").click()
+    expect(page.locator("#orderForm footer [role=status]")).to_have_text("저장했습니다.")
+    expect(note).to_have_value("다른 화면")
+    expect(page.locator(".mailNote").filter(has_text="메모 변경").locator("input")).to_have_value("적던 메모")
