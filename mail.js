@@ -226,10 +226,10 @@ async function showMailbox(messages,url,identity,actions,requests){
   const kind=sent?'sent':'mail'
   searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,
-    states:sent||identity?[]:['미등록','등록 완료'],stateOf:m=>m.qid?'등록 완료':'미등록',none:'<p>메일이 없습니다.</p>',
+    states:sent||identity?[]:['미등록','등록 완료'],stateOf:m=>m.qid||m.ordered?'등록 완료':'미등록',none:'<p>메일이 없습니다.</p>',
     draw:found=>found.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
-      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')}</small>
+      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')} ${m.ordered?'수주':''}</small>
       </a>`).join('')})
   const panel=document.createElement('section')
   panel.className='detail'

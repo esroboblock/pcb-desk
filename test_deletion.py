@@ -27,6 +27,9 @@ def test_deletion(db, quote, kit_estimate):
     assert remove("estimates", eid, 2, 409) == [{"kind": "orders", "id": oid}]
     assert len(remove("kits", kid, 1, 409)) == 2
     assert {"kind": "estimates", "id": eid} in remove("products", 1, expected=409)
+    # 등록한 수주는 취소한 뒤에만 지운다.
+    remove("orders", oid, 2, 409)
+    app.change_order(db, {"order": oid, "action": "cancel", "version": 1, "reason": "고객 요청"})
     remove("orders", oid, 1, 409)
     remove("orders", oid, 2)
     remove("orders", oid, expected=404)

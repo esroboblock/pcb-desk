@@ -167,6 +167,7 @@ input[type=number]{appearance:textfield}
 .sheetOptions .validDays{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.validDays>input{width:64px;text-align:right}
 .validDays label{display:flex;margin-left:10px}
 #related{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;overflow-wrap:anywhere}#related>div{border:1px solid #dee5ef;border-radius:12px;padding:16px}
+#related>:only-child{grid-column:1/-1}
 @media(max-width:820px){#related{grid-template-columns:minmax(0,1fr)}}
 #related header{display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;margin-bottom:10px}#related h3{margin:0;font-size:16px}#related header button{width:auto;padding:8px 12px}
 .letters:empty::before{content:'연결된 메일이 없습니다.';color:#697990;font-size:13px}.letters>div{border-top:1px solid #e6ebf2;padding:10px 0}.letters>small{display:block}.letters summary{margin:0;color:inherit;display:flex;gap:9px;align-items:start}.letters summary::before{content:'▸';color:#526585}.letters [open]>summary::before{content:'▾'}
@@ -181,11 +182,11 @@ input[type=number]{appearance:textfield}
 .found{max-height:44vh;overflow:auto;border:1px solid #dee5ef;border-radius:10px}.found>small{display:block;padding:14px}.hit{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid #edf1f7}label.hit{cursor:pointer}.hit:has(:checked){background:#edf4ff}.hit>button{width:auto;padding:8px 14px;white-space:nowrap}.found .newProduct{width:auto;margin:0 14px 14px}
 .sameName{border:1px solid #f0d9a8;background:#fff9eb;border-radius:10px;padding:12px 14px;font-size:14px;max-height:190px;overflow:auto}.sameName:empty{display:none}.sameName .hit{padding:9px 0 0;border:0}.sameName .hit>small{white-space:nowrap}
 .sheetItems tr.spotted{animation:spotted 1.8s}@keyframes spotted{0%,60%{background:#fff1b8}}
-:is(#memoDialog,#orderDialog){width:min(440px,92%);padding:26px;border:0;border-radius:16px;color:inherit}
-:is(#memoDialog,#orderDialog)::backdrop{background:#14203969}
-:is(#memoDialog,#orderDialog) form{display:grid;gap:18px}:is(#memoDialog,#orderDialog) label{display:grid;gap:8px;font-size:14px}
-:is(#memoDialog,#orderDialog) :is(textarea,input){border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit}
-#orderDialog small{color:#aa2935}#orderDialog small:empty{display:none}
+:is(#memoDialog,#orderDialog,#cancelDialog){width:min(440px,92%);padding:26px;border:0;border-radius:16px;color:inherit}
+:is(#memoDialog,#orderDialog,#cancelDialog)::backdrop{background:#14203969}
+:is(#memoDialog,#orderDialog,#cancelDialog) form{display:grid;gap:18px}:is(#memoDialog,#orderDialog,#cancelDialog) label{display:grid;gap:8px;font-size:14px}
+:is(#memoDialog,#orderDialog,#cancelDialog) :is(textarea,input){border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit}
+:is(#orderDialog,#cancelDialog) small{color:#aa2935}:is(#orderDialog,#cancelDialog) small:empty{display:none}
 .sheetTerms{margin-top:14px}
 #sheetForm{min-width:0;display:grid;gap:14px}
 @media(max-width:780px){.gridTools{position:static}.grid td{scroll-margin:0}}
@@ -206,7 +207,7 @@ input[type=number]{appearance:textfield}
 #products .comboCell input[type=number]{flex:0 0 74px;width:74px;padding:9px}
 #memo{display:grid;gap:8px}#memo label{font-weight:bold}#memo textarea{width:100%;padding:12px;border:1px solid #ced8e6;border-radius:8px;font:inherit;line-height:1.6;resize:vertical;field-sizing:content;min-height:76px;max-height:320px}
 #memo textarea[readonly]{background:#f4f7fc}#memo footer{background:none;padding:0}#memo button{padding:10px 14px;width:auto}
-.linkedEstimates>div{display:grid;gap:9px;justify-items:end}.memoLine{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+:is(.linkedEstimates,.linkedOrders)>div{display:grid;gap:9px;justify-items:end}.memoLine{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
 .sheetItems .words small{font-size:11px;margin-top:2px}
 .done{background:#e4edff;color:#1b4fc0}.canceled{background:#fde7e9;color:#a82131}.drafting{background:#fff4d6;color:#8a5a00}.sent{background:#efe7ff;color:#6a35c2}
@@ -218,12 +219,15 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 #stateMenu button{width:auto;min-width:92px;padding:9px 13px;background:white;color:inherit;font-weight:400;font-size:14px;text-align:left;border-radius:6px}
 #stateMenu button:hover,#stateMenu button:focus-visible{background:#eff4fc}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주</a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주 <span id="waiting" title="수주 대기"></span></a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="orderDialog" aria-labelledby="orderHeading"><form><h2 id="orderHeading">수주 등록</h2>
   <label>납기<input type="date" name="due_date" required max="9999-12-31"></label><small role="status"></small>
   <div class="productActions"><button type="button">취소</button><button>등록</button></div></form></dialog>
+<dialog id="cancelDialog" aria-labelledby="cancelHeading"><form><h2 id="cancelHeading">수주 취소</h2>
+  <label>취소 사유<textarea name="reason" rows="3" maxlength="300" required></textarea></label><small role="status"></small>
+  <div class="productActions"><button type="button">닫기</button><button>수주 취소</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"><button type="button" role="menuitem"></button></div>
 <script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script>
 <script src="./mail.js"></script>
@@ -528,37 +532,41 @@ function bindSameName(form,request){
   show()
 }
 const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
-const memoPanel=m=>`<form id="memo"><label for="memoText">업무 메모</label>
-  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-quote="${m.qid}" ${m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
-  <footer><small role="status">${m.status==='취소'?'취소한 견적요청이라 고칠 수 없습니다.':'견적서에는 나오지 않습니다.'}</small>${m.status==='취소'?'':'<button>메모 저장</button>'}</footer></form>`
-function bindMemo(request,previous){
+// 견적요청과 수주(kind)가 함께 쓴다. 같은 문서를 다시 그릴 때 이전 칸을 찾도록 어느 문서의 메모인지 적어 둔다.
+const memoOf=(kind,id)=>app.querySelector(`#memoText[data-memo="${kind}/${id}"]`)
+const memoPanel=(kind,id,m)=>`<form id="memo"><label for="memoText">업무 메모</label>
+  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-memo="${kind}/${id}" ${m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
+  <footer><small role="status">${m.status==='취소'?`취소한 ${kind==='order'?'수주라':'견적요청이라'} 고칠 수 없습니다.`:'견적서에는 나오지 않습니다.'}</small>${m.status==='취소'?'':'<button>메모 저장</button>'}</footer></form>`
+// 저장해도 화면을 다시 그리지 않으므로 옆에 적던 값이 남는다. 저장하지 않은 메모가 있는지 알려 주는 함수를 돌려준다.
+function bindMemo(kind,id,read,previous){
   const form=app.querySelector('#memo'),{memo}=form.elements,button=form.querySelector('button')
-  // 같은 요청을 다시 그리면 입력과 편집을 시작한 시점의 DB 값을 함께 옮긴다.
+  // 같은 문서를 다시 그리면 입력과 편집을 시작한 시점의 DB 값을 함께 옮긴다.
   if(previous&&!memo.readOnly&&previous.value!==previous.defaultValue){
     memo.defaultValue=previous.defaultValue
     memo.value=previous.value
   }
-  unsaved=()=>memo.isConnected&&memo.value!==memo.defaultValue
   form.onsubmit=async event=>{
     event.preventDefault()
     button.disabled=memo.readOnly=true
     try{
-      const result=await fetch('./quote-memo',{method:'POST',body:JSON.stringify({quote:request.qid,memo:memo.value,before:memo.defaultValue})})
+      const result=await fetch(`./${kind}-memo`,{method:'POST',body:JSON.stringify({[kind]:id,memo:memo.value,before:memo.defaultValue})})
       if(!result.ok)return alert(await reason(result,'업무 메모를 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
-      const current=app.querySelector(`#memoText[data-quote="${request.qid}"]`)
-      if(current){
-        const changed=current.value!==memo.value
-        current.defaultValue=memo.value.trim()
-        if(!changed)current.value=current.defaultValue
+      // 저장하는 동안 다시 그렸으면 새 칸의 기준도 저장한 값으로 바꾸고 그 사이 새로 적은 값은 남긴다.
+      const saved=memoOf(kind,id)
+      if(saved){
+        const changed=saved.value!==memo.value
+        saved.defaultValue=memo.value.trim()
+        if(!changed)saved.value=saved.defaultValue
       }
-      const restore=keepDrafts()
-      await load()
-      restore()
-      const status=app.querySelector('#memo [role=status]')
-      if(status)status.textContent='업무 메모를 저장했습니다.'
+      const fresh=await refresh().catch(()=>false)&&read(),current=memoOf(kind,id)
+      if(!current)return
+      // 적던 값이 있으면 기준을 바꾸지 않아 다른 화면에서 고친 메모를 덮어쓰지 않는다.
+      if(fresh&&current.value===current.defaultValue)current.value=current.defaultValue=fresh.memo
+      current.form.querySelector('[role=status]').textContent='업무 메모를 저장했습니다.'
     }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
     finally{button.disabled=memo.readOnly=false}
   }
+  return ()=>memo.isConnected&&memo.value!==memo.defaultValue
 }
 function productPanel(request){
   const qid=request.qid
@@ -708,7 +716,7 @@ function findItem(request,words=''){
   finder.onclose=()=>app.querySelector('.findItem')?.focus({preventScroll:true})
 }
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{완료:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
+const stateBadge=r=>`<em class="${{완료:'done',등록:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
 const stateControl=r=>`<span class="state">${stateBadge(r)}${r.status==='완료'?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
@@ -718,8 +726,9 @@ const estimateMenu=e=>['완료','발신'].includes(e.status)?null:
   e.revisions.length?['새 리비전 취소','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
 const estimateControl=e=>`<span class="state">${stateBadge(e)}${estimateMenu(e)?
   `<button type="button" class="more" data-estimate="${e.id}" aria-haspopup="menu" aria-label="${estimateNo(e)} 상태 변경">…</button>`:''}</span>`
+const orderControl=o=>`<span class="state">${stateBadge(o)}<button type="button" class="more" data-order="${o.id}" aria-haspopup="menu" aria-label="${orderNo(o)} 상태 변경">…</button></span>`
 app.addEventListener('click',event=>{
-  const button=event.target.closest('[data-state],[data-estimate]')
+  const button=event.target.closest('[data-state],[data-estimate],[data-order]')
   if(!button)return
   let label,run
   if(button.dataset.estimate){
@@ -729,6 +738,14 @@ app.addEventListener('click',event=>{
     run=()=>{
       const message=[unsaved()?'저장하지 않은 내용은 사라집니다.':'',question||(unsaved()?'견적서를 취소할까요?':'')].filter(Boolean).join(' ')
       if(!message||confirm(message))changeEstimate(e,action,e.version)
+    }
+  }else if(button.dataset.order){
+    const o=orders.find(o=>o.id===Number(button.dataset.order)),cancel=o.status!=='취소'
+    label=cancel?'취소':'재개'
+    run=()=>{
+      if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
+      if(cancel)cancelOrder(o)
+      else changeOrder(o,'resume').then(message=>message&&alert(message),()=>alert('새로고침해 수주 상태를 확인해 주세요.'))
     }
   }else{
     const qid=Number(button.dataset.state)
@@ -769,6 +786,27 @@ async function changeEstimate(e,action,version){
     return result.ok
   }catch{alert('새로고침해 견적서 상태를 확인해 주세요.')}
 }
+// 바꾸지 못했으면 그 까닭을 돌려준다.
+async function changeOrder(o,action,extra={}){
+  const result=await fetch('./order-status',{method:'POST',body:JSON.stringify({order:o.id,action,version:o.version,...extra})})
+  if(!result.ok)return reason(result,'상태를 바꾸지 못했습니다. 새로고침해 확인해 주세요.')
+  await load()
+  app.querySelector(`[data-order="${o.id}"]`)?.focus()
+}
+function cancelOrder(o){
+  const form=cancelDialog.querySelector('form'),status=form.querySelector('small'),[close,submit]=form.querySelectorAll('button')
+  form.reset()
+  status.textContent=''
+  close.onclick=()=>cancelDialog.close()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    submit.disabled=true
+    try{status.textContent=await changeOrder(o,'cancel',{reason:form.elements.reason.value})||''}
+    catch{status.textContent='새로고침해 수주 상태를 확인해 주세요.'}
+    finally{submit.disabled=false}
+  }
+  cancelDialog.showModal()
+}
 let messages=[],dispatches=[],loadVersion=0
 async function load(){
   if(await refresh())await render()
@@ -793,11 +831,9 @@ async function refresh(){
     return {...e,request,customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
       revisions:catalog.revisions.filter(r=>r.estimate_id===e.id),mails:catalog.mails.filter(l=>l.estimate_id===e.id)}
   })
-  orders=catalog.orders.map(o=>{
-    const estimate=estimates.find(e=>e.id===o.estimate_id)
-    return {...o,estimate,
-      lines:catalog.order_items.filter(i=>i.order_id===o.id)}
-  })
+  // 견적서 없이 받은 수주는 estimate가 없다.
+  orders=catalog.orders.map(o=>({...o,estimate:estimates.find(e=>e.id===o.estimate_id),customer:customers.find(c=>c.id===o.customer_id).name,
+    lines:catalog.order_items.filter(i=>i.order_id===o.id),mails:catalog.order_mails.filter(l=>l.order_id===o.id)}))
   return true
 }
 function quoteTable(list,control=stateBadge){
@@ -1082,8 +1118,10 @@ async function issueEstimate(qid,button){
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
   finally{button.disabled=false}
 }
-const orderNo=o=>'SO-'+String(o.id).padStart(4,'0')
-const orderTotal=o=>won(o.sheet?sheetSums(o.sheet.rows).total:o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n))
+// 번호는 처음 등록할 때 붙는다.
+const orderNo=o=>o.number||'등록 전'
+const orderLine=(o,about=' · '+safe(o.customer))=>`<div><a href="#orders/${o.id}">${orderNo(o)}${about} ↗</a> ${stateBadge(o)}</div>`
+const orderTotal=o=>o.sheet?won(sheetSums(o.sheet.rows).total):o.lines.length?won(o.lines.reduce((sum,i)=>sum+amount(i,i.price),0n)):'미정'
 // 제품 견적서와 수주는 표(sheet)를, 이전에 만든 키트 견적서와 수주는 품목(lines)을 갖는다.
 const revisionName=n=>n?` 리비전 ${n}`:''
 // 건명은 첫 모델명에 나머지 줄 수를 붙인 값이다.
@@ -1092,10 +1130,12 @@ function subject(r){
   const [first,...rest]=modelsOf(r)
   return first?first+(rest.length?` 외 ${rest.length}건`:''):''
 }
+// 제품을 적기 전의 수주는 이어진 메일의 제목으로 알아본다.
+const orderItems=o=>o.sheet||o.lines.length?itemCount(o):`<small>${safe(messages.find(m=>m.id===o.mails[0]?.mid)?.title||'')}</small>`
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
 function orderPanel(e){
-  const order=orders.find(o=>o.estimate_id===e.id)
-  if(order)return `<footer><b>수주 등록 완료</b><a href="#orders/${order.id}">${orderNo(order)}${revisionName(order.revision)} 수주 보기 →</a></footer>`
+  const linked=orders.filter(o=>o.estimate_id===e.id)
+  if(linked.length)return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(o=>orderLine(o,revisionName(o.revision))).join('')}</div></footer>`
   if(e.status==='취소'||e.sheet&&!['완료','발신'].includes(e.status))return ''
   return `<footer id="registerOrder"><small role="status"></small><button type="button">수주 등록</button></footer>`
 }
@@ -1155,32 +1195,39 @@ function bindOrder(blocked,payload){
 function renderOrders(id){
   if(!id){
     app.innerHTML=`<h1>수주 목록 <span>${orders.length}</span></h1><div id="list"></div>`
-    searchList(app.querySelector('#list'),{page:'orders',name:'수주',hint:'수주 번호, 고객사, 견적서 번호, 제품명',list:orders,
-      texts:o=>[orderNo(o),o.estimate.customer,estimateNo(o.estimate),...modelsOf(o),...o.lines.map(i=>i.composition)],
-      none:'<section><center>등록된 수주가 없습니다.<p><a href="#estimates">견적서에서 수주 등록하기 →</a></p></center></section>',
-      draw:found=>`<section><table><tr><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>수주 금액</th><th>등록일</th></tr>
-      ${found.map(o=>`<tr><td><a href="#orders/${o.id}">${orderNo(o)}</a></td>
-        <td>${customerLink(o.estimate.customer_id,o.estimate.customer)}</td>
-        <td><a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a>${o.revision?`<small>${revisionName(o.revision)}</small>`:''}</td>
-        <td><b>${o.due_date}</b></td><td>${itemCount(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table></section>`})
+    searchList(app.querySelector('#list'),{page:'orders',name:'수주',hint:'수주 번호, 고객사, 견적서 번호, 제품명, 메일 제목, 메모',list:orders,
+      texts:o=>[orderNo(o),o.customer,o.estimate?.number,...modelsOf(o),...o.lines.map(i=>i.composition),...o.mails.map(l=>messages.find(m=>m.id===l.mid)?.title),o.memo],
+      states:['대기','등록','취소'],stateOf:o=>o.status,
+      none:'<section><center>아직 받은 수주가 없습니다.<p><a href="#mail">발주 메일에서 등록하기 →</a></p></center></section>',
+      draw:found=>`<section><table><tr><th>상태</th><th>수주 번호</th><th>고객사</th><th>견적서</th><th>납기</th><th>품목</th><th>금액</th><th>받은 날</th></tr>
+      ${found.map(o=>`<tr><td>${orderControl(o)}</td><td><a href="#orders/${o.id}">${orderNo(o)}</a></td><td>${customerLink(o.customer_id,o.customer)}</td>
+        <td>${o.estimate?`<a href="#estimates/${o.estimate_id}">${estimateNo(o.estimate)}</a><small>${revisionName(o.revision)}</small>`:'없음'}</td>
+        <td><b>${o.due_date||'미정'}</b></td><td class="subject">${orderItems(o)}</td><td>${orderTotal(o)}</td><td>${o.created.slice(0,10)}</td></tr>`).join('')}</table></section>`})
     return
   }
   const o=orders.find(o=>o.id===Number(id))
   if(!o){location.hash='orders';return}
-  const {request}=o.estimate
+  const {estimate}=o,open=o.status!=='취소'
+  // 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
+  const previousMemo=memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
   app.innerHTML=`<h1>수주 상세</h1><section class="detail">
     ${backLink('orders')}
-    <h2>${orderNo(o)}　${customerLink(o.estimate.customer_id,o.estimate.customer)}</h2>
-    <footer><b>납기　${o.due_date}</b>
-      <a href="#estimates/${o.estimate_id}${o.revision?'/'+o.revision:''}">견적서 ${estimateNo(o.estimate)}${revisionName(o.revision)} ↗</a>
-      ${request?`<a href="#quotes/${request.qid}">견적요청 ${number(request)} ↗</a>`:''}<small>등록　${o.created}</small></footer>
-    ${o.sheet?`<div class="sheetScroll">${sheetTable(o.sheet.rows)}</div>`:`<div class="itemTable"><table class="orderLines">
+    <h2>${orderNo(o)}　${orderControl(o)}　${customerLink(o.customer_id,o.customer)}</h2>
+    <small>받은 날　${o.created}${o.registered?`　등록　${o.registered}`:''}</small>
+    ${open?'':`<small class="note">취소 사유　${safe(o.cancel_reason)}</small>`}
+    ${memoPanel('order',o.id,o)}
+    ${o.sheet?`<div class="sheetScroll">${sheetTable(o.sheet.rows)}</div>`:o.lines.length?`<div class="itemTable"><table class="orderLines">
       <tr><th>키트 번호</th><th>키트명 · 구성</th><th>키트 수량</th><th>키트당 단가</th><th>금액</th></tr>
       ${o.lines.map(i=>`<tr><td><a href="#kits/${i.kit_id}">${safe(i.code)}</a></td>
         <td>${safe(i.name)}<small>${safe(i.composition)}</small></td><td>${i.quantity.toLocaleString('ko-KR')}</td>
         <td>${won(i.price)}</td><td>${won(amount(i,i.price))}</td></tr>`).join('')}
-    </table></div>`}
-    <div class="sum">수주 합계　${orderTotal(o)}</div></section>`
+    </table></div>`:'<small>아직 적은 제품이 없습니다.</small>'}
+    <div class="sum">수주 합계　${orderTotal(o)}</div>
+    <footer><b>납기　${o.due_date||'미정'}</b><div><b>견적서　</b>${estimate?`<a href="#estimates/${estimate.id}${o.revision?'/'+o.revision:''}">${estimateNo(estimate)}${revisionName(o.revision)} ↗</a>
+      ${estimate.request?`<a href="#quotes/${estimate.request.qid}">견적요청 ${number(estimate.request)} ↗</a>`:''}`:'없음'}</div></footer>
+    <div id="related">${mailPanel(open)}</div></section>`
+  unsaved=bindMemo('order',o.id,()=>orders.find(now=>now.id===o.id),previousMemo)
+  bindMails(o,open,'order',{previous:previousMails})
 }
 function estimateHead(e){
   const m=e.request
@@ -1528,14 +1575,17 @@ function recordTitle(kind,id){
     case 'kits': return kitNo({id})
     case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
     case 'estimates': return find(estimates)?.number||'견적서 '+id
-    case 'orders': return orderNo({id})
+    case 'orders': {
+      const o=find(orders)
+      return o?orderNo(o)+' · '+o.customer:'수주 '+id
+    }
   }
 }
 async function render(){
   shownHash=location.hash
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,orderDialog])dialog.close()
+  for(const dialog of [productDialog,memoDialog,orderDialog,cancelDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
   const modal=document.querySelector('#deleteDialog')
   if(modal.open)modal.close()
@@ -1573,7 +1623,7 @@ async function render(){
       const revisions=info.revisions||0,items=info.count-revisions
       const message=info.links.length?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':info.blocked||
         (info.count?`소속 ${[items?`${kind==='kits'?'구성 제품 연결':'아이템'} ${items}건`:'',revisions?`리비전 ${revisions}건`:''].filter(Boolean).join(', ')}도 함께 삭제됩니다. `:'')+
-        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'원본 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
+        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'이어진 메일과 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
         '삭제 후에는 되돌릴 수 없습니다.'
       modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${blocked?' 불가':' 확인'}</h2>
         <p><b>${safe(title)}</b></p><p>${message}</p>
@@ -1611,6 +1661,8 @@ function renderPage(){
   const inbox=!['quotes','products','customers','estimates','orders','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
+  waiting.textContent=orders.filter(o=>o.status==='대기').length
+  waiting.hidden=waiting.textContent==='0'
   mail.className=inbox?'on':''
   quotes.className=page==='quotes'?'on':''
   catalogNav.className=page==='products'?'on':''
@@ -1635,10 +1687,10 @@ function renderPage(){
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
   const m=list.find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
-  const previous=app.querySelector(`#memoText[data-quote="${m.qid}"]`)
-  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel(m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
+  const previous=memoOf('quote',m.qid)
+  app.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${productPanel(m)}${estimateLinks(m)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
   keepLetter(app.querySelector('.linked details'),m.qid)
-  bindMemo(m,previous)
+  unsaved=bindMemo('quote',m.qid,()=>rows.find(r=>r.qid===m.qid),previous)
   bindProducts(m)
   app.querySelector(".newProduct").onclick=()=>openProductDialog({request:m})
   const issue=document.querySelector("#issue")
@@ -1648,18 +1700,38 @@ function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
   if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
   if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customerLink(m.sender_company_id,m.company))
-  const linked=estimates.filter(e=>e.mails.some(l=>l.mid===id))
+  const linked=estimates.filter(e=>e.mails.some(l=>l.mid===id)),received=orders.filter(o=>o.mails.some(l=>l.mid===id))
   panel.insertAdjacentHTML('beforeend',`${m.qid?`<footer><b>견적요청</b><div>
       <a href="#quotes/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
-    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimateNo(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>`)
-  if(m.qid)return
-  panel.insertAdjacentHTML('beforeend',`<footer><select id="customer" required aria-label="거래 고객사">
-    <option value="">거래 고객사 선택</option>${customers.map(c=>'<option>'+safe(c.name)+'</option>').join('')}
-    </select><button id="register">＋ 견적요청 등록</button></footer>`)
-  panel.querySelector('#register').onclick=()=>{
-    const select=panel.querySelector('#customer')
-    if(select.reportValidity())changeMail('./quotes',{id,customer:select.value})
+    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimateNo(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
+    ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orderLine(o)).join('')}</div></footer>`:''}`)
+  if(received.length)return
+  // 견적요청으로 등록한 메일은 그 고객사의 수주로만 등록한다.
+  panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?`<small>${safe(m.customer)}의 발주 메일이면 수주로도 등록할 수 있습니다.</small>`:
+    `<select id="customer" required aria-label="거래 고객사">
+    <option value="">거래 고객사 선택</option>${customers.map(c=>`<option value="${c.id}">${safe(c.name)}</option>`).join('')}
+    </select><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 수주 대기 등록</button></footer>`)
+  const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
+  if(select)panel.querySelector('#register').onclick=()=>{
+    if(select.reportValidity())changeMail('./quotes',{id,customer:customers.find(c=>c.id===Number(select.value)).name})
   }
+  receive.onclick=()=>{
+    if(!select||select.reportValidity())receiveOrder(id,select?Number(select.value):m.customer_id,receive)
+  }
+}
+async function receiveOrder(mail,customer,button){
+  button.disabled=true
+  try{
+    const result=await fetch('./orders',{method:'POST',body:JSON.stringify({mail,customer})})
+    if(result.ok){
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+      return
+    }
+    const message=await reason(result,'수주로 등록하지 못했습니다. 메일이 남아 있는지 확인해 주세요.')
+    await load()
+    alert(message)
+  }catch{alert('수주 목록을 새로고침해 등록 여부를 확인해 주세요.')}
+  finally{button.disabled=false}
 }
 async function changeMail(url,data){
   const response=await fetch(url,{method:'POST',body:JSON.stringify(data)})

@@ -35,13 +35,13 @@ def server(path, port, **settings):
 
 
 def send(page, body, files):
-    page.locator("textarea").fill(body)
+    page.locator(".draft textarea").fill(body)
     upload = page.locator('input[type=file]')
     if body == "처음 <b>문의</b>":
         upload.set_input_files({"name": DRAWING, "mimeType": "application/octet-stream", "buffer": bytes(10485761)})
         page.get_by_text("가상 발송", exact=True).click()
         expect(page.locator("[role=alert]")).to_contain_text("초과")
-        expect(page.locator("textarea")).to_have_value(body)
+        expect(page.locator(".draft textarea")).to_have_value(body)
     upload.set_input_files([{"name": name, "mimeType": "application/octet-stream", "buffer": content}
                             for name, content in files.items()])
     page.get_by_text("가상 발송", exact=True).click()
@@ -107,9 +107,9 @@ def check_retries(guest):
         window.previous = window.onhashchange()
     }""")
     guest.get_by_text("＋ 새 메일").click()
-    guest.locator("textarea").fill("재시도 본문")
+    guest.locator(".draft textarea").fill("재시도 본문")
     guest.evaluate("() => { failPrevious(); return previous }")
-    expect(guest.locator("textarea")).to_have_value("재시도 본문")
+    expect(guest.locator(".draft textarea")).to_have_value("재시도 본문")
     guest.locator("[name=title]").fill("응답 유실 검사")
     upload = guest.locator("input[type=file]")
     file = {"name": DRAWING, "mimeType": "application/octet-stream", "buffer": b"A"}
@@ -131,7 +131,7 @@ def check_retries(guest):
     submit.click()
     expect(submit).to_have_text("새 메일로 발송")
     expect(guest.locator("[role=alert]")).to_contain_text("이미 발송")
-    expect(guest.locator("textarea")).to_have_value("재시도 본문")
+    expect(guest.locator(".draft textarea")).to_have_value("재시도 본문")
     submit.click()
     expect(guest.locator("article")).to_have_text("재시도 본문")
     assert guest.url.split("/")[-1] != str(guest.evaluate("firstId"))

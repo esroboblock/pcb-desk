@@ -1,4 +1,4 @@
-// 견적서 아래에 보여 주는 연결된 메일과 견적 제품, 메일 찾기와 제품 찾아 넣기.
+// 견적서와 수주 아래에 보여 주는 연결된 메일, 견적서의 견적 제품, 메일 찾기와 제품 찾아 넣기.
 const foundLimit=50
 const moreFound=count=>count>foundLimit?`<small>${count-foundLimit}건이 더 있습니다. 찾는 말을 더 적어 주세요.</small>`:''
 // 목록만 다시 그려 한글을 이어 치는 동안 입력이 끊기지 않게 한다.
@@ -59,9 +59,9 @@ function keepLetter(details,qid){
   letter.scrollTop=now.top
 }
 
-const relatedPanel=editable=>`<div id="related">
-    <div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
-      <div class="letters"></div><small role="status"></small></div>
+const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
+      <div class="letters"></div><small role="status"></small></div>`
+const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
     <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<button type="button" class="quiet">제품 찾기</button>':''}</header>
       <div class="chips"></div></div></div><div id="specBubble" popover></div>`
 
@@ -155,14 +155,16 @@ function findProduct(e,insert,show){
   finder.onclose=()=>{if(last!==undefined)show(last,'pcs')}
 }
 
-function bindMails(e,editable){
+// e는 견적서나 수주(kind)다. previous는 다시 그리기 전의 같은 칸이다.
+function bindMails(e,editable,kind='estimate',{previous}={}){
+  const name={estimate:'견적서',order:'수주'}[kind]
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
-  function add(mid,note,version){
+  function add(mid,note='',version=''){
     const m=messages.find(m=>m.id===mid)
     if(!m)return
-    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}">${letterEntry(m)}
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}" data-version="${version}">${letterEntry(m)}
       ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" hidden class="retry">다시 저장</button><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
@@ -170,13 +172,13 @@ function bindMails(e,editable){
     if(input){
       const remove=entry.querySelector('.remove'),retry=entry.querySelector('.retry')
       let pending
-      input.value=note
+      input.defaultValue=input.value=note
       async function update(){
         input.readOnly=retry.disabled=true
         const saved=await save({action:'update',mail:mid,version,note:input.value},'메모를 저장했습니다.')
         if(saved){
-          version=saved
-          input.value=input.value.trim()
+          entry.dataset.version=version=saved
+          input.value=input.defaultValue=input.value.trim()
         }
         retry.hidden=!!saved
         retry.disabled=false
@@ -186,7 +188,7 @@ function bindMails(e,editable){
       input.onchange=retry.onclick=()=>{pending=update()}
       remove.onclick=async()=>{
         if(!retry.hidden&&!retry.disabled)return alert('저장하지 못한 메모가 있습니다. 먼저 [다시 저장]을 눌러 주세요.')
-        if(!confirm('이 견적서에서 메일을 뺄까요? 메일은 지워지지 않습니다.'))return
+        if(!confirm(`이 ${name}에서 메일을 뺄까요? 메일은 지워지지 않습니다.`))return
         remove.disabled=input.readOnly=true
         try{
           // 빼기를 누르면서 시작된 메모 저장이 실패하면 초안을 남긴다.
@@ -205,7 +207,7 @@ function bindMails(e,editable){
   async function save(data,message){
     let error,savedVersion
     try{
-      const result=await fetch('./estimate-mails',{method:'POST',body:JSON.stringify({estimate:e.id,...data})})
+      const result=await fetch(`./${kind}-mails`,{method:'POST',body:JSON.stringify({[kind]:e.id,...data})})
       if(!result.ok)error=await reason(result,'메일 연결을 저장하지 못했습니다. 새로고침해 확인해 주세요.')
       else if(data.action!=='remove'){
         savedVersion=result.headers.get('Mail-Version')
@@ -218,18 +220,13 @@ function bindMails(e,editable){
     const refreshed=await refresh().catch(()=>false)
     if(!error)return data.action==='remove'||savedVersion
     // 응답만 유실됐거나 다른 화면에서 먼저 바꾼 연결을 확인한다. 작성 중인 표는 다시 그리지 않는다.
-    const current=refreshed&&estimates.find(o=>o.id===e.id)
+    const current=refreshed&&{estimate:estimates,order:orders}[kind].find(o=>o.id===e.id)
     if(current){
       const link=current.mails.find(l=>l.mid===data.mail)
       const entry=list.querySelector(`[data-mail="${data.mail}"]`)
       if(entry&&(!link||link.version!==data.version)){
-        if(data.action==='update'){
-          const draft=entry.querySelector('.mailNote')
-          draft.querySelector('input').onchange=null
-          draft.querySelectorAll('button').forEach(button=>button.remove())
-          draft.prepend(link?'연결 또는 메모 변경 · 미저장 메모':'연결 해제 · 미저장 메모')
-          panel.append(draft)
-        }
+        const draft=entry.querySelector('.mailNote')
+        if(data.action==='update'&&draft)setAside(draft,link)
         entry.remove()
         count()
       }
@@ -238,9 +235,33 @@ function bindMails(e,editable){
     alert(error)
     return false
   }
+  // 다른 화면에서 연결이나 메모를 바꾼 메일의 저장하지 못한 메모는 복사할 수 있게 따로 남긴다.
+  function setAside(draft,link){
+    const input=draft.querySelector('input')
+    input.onchange=null
+    input.readOnly=true
+    draft.querySelectorAll('button').forEach(button=>button.remove())
+    draft.prepend(link?'연결 또는 메모 변경 · 미저장 메모':'연결 해제 · 미저장 메모')
+    panel.append(draft)
+  }
   for(const {mid,note,version} of e.mails)add(mid,note,version)
   count()
   if(!editable)return
+  for(const draft of previous?.querySelectorAll('.mailNote')||[]){
+    const old=draft.querySelector('input'),before=draft.closest('[data-mail]')
+    if(!before){
+      panel.append(draft)
+      continue
+    }
+    const entry=list.querySelector(`[data-mail="${before.dataset.mail}"]`),input=entry?.querySelector('.mailNote input')
+    // 방금 저장한 메모이거나 고치지 않은 메모다.
+    if(old.value===old.defaultValue||input?.value===old.value.trim())continue
+    if(entry?.dataset.version!==before.dataset.version)setAside(draft,entry)
+    else{
+      input.value=old.value
+      entry.querySelector('.retry').hidden=false
+    }
+  }
   panel.querySelector('header button').onclick=()=>{
     const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
       const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))

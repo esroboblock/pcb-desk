@@ -222,6 +222,8 @@ def create_quote(db, mid, customer_id):
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
         return found[0]
+    if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
+        raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
     return db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
                       (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
 
@@ -254,14 +256,20 @@ def set_canceled(db, data):
 
 
 def save_memo(db, data):
-    qid, memo, before = data["quote"], data["memo"], data["before"]
+    """견적요청이나 수주의 업무 메모를 저장한다. 화면이 읽은 메모(before)가 그대로일 때만 바꾼다."""
+    memo, before = data["memo"], data["before"]
     if not isinstance(memo, str) or not isinstance(before, str):
         raise ValueError
     memo = memo.replace("\r\n", "\n").strip()
     if len(memo) > MAX_MEMO:
         raise Invalid(f"업무 메모는 {MAX_MEMO:,}자 이내로 적어 주세요.")
-    lock_open_quote(db, qid)
-    if not db.execute("UPDATE quote SET memo=%s WHERE id=%s AND memo=%s", (memo, qid, before)).rowcount:
+    if "order" in data:
+        table, rid = "sales_order", data["order"]
+        lock_open_order(db, rid)
+    else:
+        table, rid = "quote", data["quote"]
+        lock_open_quote(db, rid)
+    if not db.execute(f"UPDATE {table} SET memo=%s WHERE id=%s AND memo=%s", (memo, rid, before)).rowcount:
         raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
 
 
@@ -504,31 +512,32 @@ def copy_estimate(db, eid):
 
 
 def link_mail(db, data):
-    """견적서에 메일을 메모와 함께 잇거나 뺀다. 견적서 내용이 아니므로 버전은 올리지 않는다."""
-    eid, mid, action = data["estimate"], data["mail"], data["action"]
-    note = data.get("note", "")
+    """견적서나 수주에 메일을 메모와 함께 잇거나(link) 메모를 고치거나(update) 뺀다(remove). 문서 내용이 아니므로 버전은 올리지 않는다."""
+    mid, action, note = data["mail"], data["action"], data.get("note", "")
     if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
         raise ValueError
     if len(note.strip()) > sheet.MAX_TEXT:
         raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
-    estimate = lock_editable(db, eid)
-    if not estimate["sheet"]:
-        raise ValueError
+    if "order" in data:
+        table, key, rid = "order_mail", "order_id", data["order"]
+        lock_open_order(db, rid)
+    else:
+        table, key, rid = "estimate_mail", "estimate_id", data["estimate"]
+        if not lock_editable(db, rid)["sheet"]:
+            raise ValueError
     # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
     if action != "link":
         version = data.get("version")
         if not isinstance(version, str):
             raise Conflict("메일 연결을 다시 불러오려면 새로고침해 주세요.")
         if action == "remove":
-            if not db.execute("DELETE FROM estimate_mail WHERE estimate_id=%s AND mid=%s AND xmin::text=%s",
-                              (eid, mid, version)).rowcount:
+            if not db.execute(f"DELETE FROM {table} WHERE {key}=%s AND mid=%s AND xmin::text=%s", (rid, mid, version)).rowcount:
                 raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
             return
         if "note" not in data:
             raise ValueError
-        updated = db.execute("""UPDATE estimate_mail SET note=%s
-                                WHERE estimate_id=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text""",
-                             (note.strip(), eid, mid, version)).fetchone()
+        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text",
+                             (note.strip(), rid, mid, version)).fetchone()
         if not updated:
             raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
         return updated[0]
@@ -536,9 +545,8 @@ def link_mail(db, data):
     if not db.execute("""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
                          FOR SHARE OF mail, mailbox_entry""", (mid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
-    linked = db.execute("""INSERT INTO estimate_mail(estimate_id,mid,note) VALUES(%s,%s,%s)
-                           ON CONFLICT(estimate_id,mid) DO NOTHING RETURNING xmin::text""",
-                        (eid, mid, note.strip())).fetchone()
+    linked = db.execute(f"""INSERT INTO {table}({key},mid,note) VALUES(%s,%s,%s)
+                            ON CONFLICT({key},mid) DO NOTHING RETURNING xmin::text""", (rid, mid, note.strip())).fetchone()
     if not linked:
         raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
     return linked[0]
@@ -670,6 +678,64 @@ def save_lines(db, eid, customer_id, lines):
         db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid],))
 
 
+# 수주의 상태도 저장하지 않고 계산한다. 취소해도 등록 일시와 번호는 남는다.
+ORDER_STATUS = "CASE WHEN o.canceled THEN '취소' WHEN o.registered IS NULL THEN '대기' ELSE '등록' END AS status"
+
+
+def lock_order(db, oid):
+    if type(oid) is not int:
+        raise ValueError
+    with db.cursor(row_factory=dict_row) as cursor:
+        order = cursor.execute(f"SELECT o.*,{ORDER_STATUS} FROM sales_order o WHERE id=%s FOR UPDATE", (oid,)).fetchone()
+    if not order:
+        raise Conflict("다른 화면에서 삭제한 수주입니다. 수주 목록을 확인해 주세요.")
+    return order
+
+
+def lock_open_order(db, oid):
+    order = lock_order(db, oid)
+    if order["status"] == "취소":
+        raise Conflict("취소한 수주입니다. 재개한 뒤 다시 시도해 주세요.")
+    return order
+
+
+def receive_order(db, data):
+    """발주 메일을 이은 수주를 대기로 만든다. 제품과 납기는 비어 있다."""
+    mid, customer = data["mail"], data["customer"]
+    if type(customer) is not int:
+        raise ValueError
+    lock_incoming(db, mid)
+    if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
+        raise Conflict("이미 수주에 이어진 메일입니다. 새로고침해 확인해 주세요.")
+    if db.execute("SELECT 1 FROM quote WHERE mid=%s AND customer_id<>%s", (mid, customer)).fetchone():
+        raise Conflict("이 메일의 견적요청과 고객사가 다릅니다. 새로고침해 확인해 주세요.")
+    if not db.execute("SELECT 1 FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone():
+        raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    oid = db.execute("INSERT INTO sales_order(customer_id) VALUES(%s) RETURNING id", (customer,)).fetchone()[0]
+    db.execute("INSERT INTO order_mail(order_id,mid) VALUES(%s,%s)", (oid, mid))
+    return oid
+
+
+def change_order(db, data):
+    """수주를 취소하거나 재개한다."""
+    action = data["action"]
+    order = lock_order(db, data["order"])
+    if order["version"] != data["version"]:
+        raise Conflict("다른 화면에서 이 수주를 먼저 바꿨습니다. 새로고침해 확인해 주세요.")
+    if action not in ("cancel", "resume"):
+        raise ValueError
+    if (action == "resume") != (order["status"] == "취소"):
+        raise Conflict("이미 바뀐 수주입니다. 새로고침해 확인해 주세요.")
+    if action == "cancel":
+        reason = sheet.read_text(data["reason"], sheet.MAX_TEXT, "취소 사유는")
+        if not reason:
+            raise Invalid("취소 사유를 적어 주세요.")
+        db.execute("UPDATE sales_order SET canceled=true,cancel_reason=%s,version=version+1 WHERE id=%s", (reason, order["id"]))
+        return
+    # 등록 일시를 지우지 않았으므로 취소하기 전의 상태로 돌아간다.
+    db.execute("UPDATE sales_order SET canceled=false,cancel_reason='',version=version+1 WHERE id=%s", (order["id"],))
+
+
 def register_order(db, data):
     eid, due = data["estimate"], data["due_date"]
     due_date = date.fromisoformat(due)
@@ -686,10 +752,11 @@ def register_order(db, data):
             raise Conflict("취소한 견적서는 수주로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
         if document and estimate["changed"]:
             raise Conflict("다른 화면에서 이 견적서를 먼저 저장했습니다. 새로고침해 확인해 주세요.")
+        if db.execute("SELECT 1 FROM sales_order WHERE estimate_id=%s", (eid,)).fetchone():
+            raise Conflict("이미 수주를 등록한 견적서입니다. 새로고침해 확인해 주세요.")
         if document:
             check_complete(document["rows"])
-            return db.execute("""INSERT INTO sales_order(estimate_id,due_date,sheet,revision) VALUES(%s,%s,%s,%s)
-                                 RETURNING id""", (eid, due_date, Jsonb(document), estimate["revision"])).fetchone()[0]
+            return insert_order(db, eid, estimate, due_date, document)
         lines = db.execute("""
             SELECT id, quantity, price FROM estimate_item WHERE estimate_id=%s FOR UPDATE
         """, (eid,)).fetchall()
@@ -699,9 +766,7 @@ def register_order(db, data):
             raise ValueError
         if quantities != data["quantities"]:
             raise ValueError
-        oid = db.execute("""
-            INSERT INTO sales_order(estimate_id,due_date) VALUES(%s,%s) RETURNING id
-        """, (eid, due_date)).fetchone()[0]
+        oid = insert_order(db, eid, estimate, due_date)
         db.execute("""
             INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
             SELECT %s,kit_id,code,name,composition,quantity,price FROM estimate_item
@@ -710,17 +775,27 @@ def register_order(db, data):
         return oid
 
 
+def insert_order(db, eid, estimate, due_date, document=None):
+    return db.execute("""
+        INSERT INTO sales_order(estimate_id,revision,customer_id,due_date,sheet,number,registered)
+        VALUES(%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP) RETURNING id
+    """, (eid, estimate["revision"], estimate["customer"], due_date, document and Jsonb(document),
+          next_number(db, "order_counter", "SO-"))).fetchone()[0]
+
+
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
 RECORDS = {
     "mail": ("mail", None, [
         ("quotes", "SELECT id FROM quote WHERE mid=%s"),
         ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
+        ("orders", "SELECT order_id FROM order_mail WHERE mid=%s ORDER BY 1"),
         ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
                     WHERE m.id=%s AND m.source='legacy'""")]),
     "customers": ("customer", None, [
         ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
         ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
         ("estimates", "SELECT id FROM estimate WHERE customer_id=%s"),
+        ("orders", "SELECT id FROM sales_order WHERE customer_id=%s"),
         ("products", "SELECT id FROM product WHERE customer_id=%s"),
         ("kits", "SELECT id FROM kit WHERE customer_id=%s")]),
     "products": ("product", None, [
@@ -730,7 +805,9 @@ RECORDS = {
                          WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
         ("estimates", """SELECT DISTINCT estimate_id FROM (SELECT id AS estimate_id,sheet FROM estimate
                              UNION ALL SELECT estimate_id,sheet FROM estimate_revision) s
-                         WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %s::bigint))""")]),
+                         WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
+        ("orders", """SELECT id FROM sales_order
+                      WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %s::bigint))""")]),
     "kits": ("kit", ("kit_product", "kit_id"), [
         ("estimates", "SELECT estimate_id FROM estimate_item WHERE kit_id=%s"),
         ("orders", "SELECT order_id FROM sales_order_item WHERE kit_id=%s")]),
@@ -767,6 +844,8 @@ def deletion_info(db, kind, rid, *, lock=False):
         info.update(count=count + revisions, revisions=revisions)
         if sent:
             info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
+    if kind == "orders" and db.execute(f"SELECT {ORDER_STATUS} FROM sales_order o WHERE id=%s", (rid,)).fetchone()[0] == "등록":
+        info["blocked"] = "등록한 수주는 삭제할 수 없습니다. 먼저 취소해 주세요."
     return info
 
 
@@ -948,7 +1027,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/messages/"):
             return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/kits", "/product-size", "/products", "/product-specs"):
+        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-status", "/order-memo", "/order-mails", "/kits", "/product-size", "/products", "/product-specs"):
             return self.send_error(404)
         try:
             created = mail_version = None
@@ -965,14 +1044,16 @@ class App(BaseHTTPRequestHandler):
                 elif self.path == "/product-size":
                     save_size(db, data)
                 elif self.path == "/orders":
-                    created = register_order(db, data)
+                    created = receive_order(db, data) if "mail" in data else register_order(db, data)
+                elif self.path == "/order-status":
+                    change_order(db, data)
                 elif self.path == "/estimates":
                     created = create_estimate(db, data)
                 elif self.path == "/estimate-sheet":
                     save_sheet(db, data)
                 elif self.path == "/estimate-status":
                     change_status(db, data)
-                elif self.path == "/estimate-mails":
+                elif self.path in ("/estimate-mails", "/order-mails"):
                     mail_version = link_mail(db, data)
                 elif self.path == "/prices":
                     save_prices(db, data)
@@ -980,7 +1061,7 @@ class App(BaseHTTPRequestHandler):
                     update_item(db, data)
                 elif self.path == "/quote-combos":
                     save_combo(db, data)
-                elif self.path == "/quote-memo":
+                elif self.path in ("/quote-memo", "/order-memo"):
                     save_memo(db, data)
                 elif self.path == "/quote-status":
                     set_canceled(db, data)
@@ -1026,7 +1107,8 @@ class App(BaseHTTPRequestHandler):
                     "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
                     "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
                     "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
-                    "orders": db.execute("SELECT * FROM sales_order ORDER BY id DESC").fetchall(),
+                    "orders": db.execute(f"SELECT o.*,{ORDER_STATUS} FROM sales_order o ORDER BY id DESC").fetchall(),
+                    "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
                     "order_items": db.execute("SELECT * FROM sales_order_item ORDER BY id").fetchall(),
                 }
                 kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}

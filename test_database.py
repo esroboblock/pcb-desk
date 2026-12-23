@@ -60,8 +60,10 @@ def test_empty_migrations_and_restarts(db, migrate):
         "estimate_counter",
         "estimate",
         "estimate_item",
+        "order_counter",
         "sales_order",
         "sales_order_item",
+        "order_mail",
     ):
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     db.execute("INSERT INTO customer(name) VALUES ('보존')")
