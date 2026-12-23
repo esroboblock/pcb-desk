@@ -52,7 +52,7 @@ function toggleSpec(button,detail){
 }
 
 function renderOrders(id){
-  if(id==='new')return renderOrder()
+  if(id==='new'&&can('orders'))return renderOrder()
   const order=id&&orders.find(o=>o.id===Number(id))
   if(order)return renderOrder(order)
   if(id){location.hash='orders';return}
@@ -62,20 +62,21 @@ function renderOrders(id){
       <button type="button" id="newOrder">＋ 발주 모델 추가</button></div></div>
     ${empty.length?`<p class="note">모델을 적지 않은 이전 발주가 ${empty.length}건 있습니다.　${empty.map(o=>
       `<a href="#orders/${o.id}">${o.number||safe(titles.get(o.mails[0]?.mid)||'번호 없음')} · ${safe(o.customer)}</a>`).join('　')}</p>`:''}<div id="list"></div>`
+  newOrder.disabled=!can('orders')
   newOrder.onclick=()=>{location.hash='orders/new'}
   const host=app.querySelector('#list')
   searchList(host,{page:'orders',name:'모델',hint:'모델명, 고객사, 발주 번호, 사양, 메모, 메일 제목',list:models,
     texts:m=>[...modelTexts(m),m.order.customer,...m.order.mails.map(l=>titles.get(l.mid))],
     states:modelStates,stateOf:m=>m.status,
-    none:'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
-    draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
-      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
+    none:!can('orders')?'<section>아직 올린 발주 모델이 없습니다.</section>':'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
+    draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
+      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
         <td>${m.type}</td><td>${specButton(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.created.slice(0,10)}</td><td>${modelControl(m)}</td></tr>`).join('')}</table></section>`})
   const boxes=()=>[...host.querySelectorAll('.pick input[value]')]
   function choose(){
     const all=host.querySelector('th input')
     if(all)all.checked=boxes().every(box=>box.checked)
-    quoteModels.disabled=!chosen.size
+    quoteModels.disabled=!can('estimates')||!chosen.size
     quoteModels.textContent=chosen.size?`견적서 작성 (${chosen.size})`:'견적서 작성'
   }
   host.onchange=event=>{
@@ -128,7 +129,7 @@ function renderOrder(o){
         <div id="orderNotes"></div>
         <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="quiet" id="findEstimate">견적서 불러오기</button><button type="button" class="newProduct">＋ 제품 등록</button></div>
         <footer><small role="status"></small><button>${o?'저장':'수주 대기로 올리기'}</button></footer></form></div>
-    <div id="related">${mailPanel(true)}</div></section>`
+    <div id="related">${mailPanel(can('orders'))}</div></section>`
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
   const waiting=()=>lines.filter(line=>line.status==='대기')
@@ -141,21 +142,22 @@ function renderOrder(o){
   function draw(){
     app.querySelector('#products>b span').textContent=lines.length
     body.innerHTML=lines.map((line,i)=>{
-      const fixed=line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=sourceLink(line)
-      return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${source?`<small>${source}</small>`:''}</td>
+      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=sourceLink(line)
+      return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}</td>
         <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
         <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>
         <td>${fixed?line.due_date||'미정':`<input type="date" name="due_date" max="9999-12-31" aria-label="${name} 납기" value="${line.due_date||''}">`}</td>
         ${o?`<td>${line.id?modelControl(line):'<small>저장 전</small>'}</td>`:''}
-        <td><button type="button" class="copy" data-act="copy">복사</button>${fixed?'':' <button type="button" class="remove" data-act="remove">삭제</button>'}</td></tr>${line.open?specRow(cells,detail(line)):''}`
+        <td><button type="button" class="copy" data-act="copy" ${can('orders')&&can('products')?'':'disabled'}>복사</button>${fixed?'':' <button type="button" class="remove" data-act="remove">삭제</button>'}</td></tr>${line.open?specRow(cells,detail(line)):''}`
     }).join('')||`<tr><td colspan="${cells}">${owner?'[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.':'고객사를 고르면 모델을 추가할 수 있습니다.'}</td></tr>`
     form.querySelector('#orderNotes').innerHTML=notices.length?`<div class="note">${notices.map(note=>`<div>${safe(note)}</div>`).join('')}</div>`:''
-    form.querySelectorAll('.tableActions button').forEach(button=>button.disabled=!owner)
+    form.querySelectorAll('.tableActions button').forEach(button=>button.disabled=!owner||!can('orders')||button.matches('.newProduct')&&!can('products'))
     update()
   }
   function update(){
-    submit.disabled=o?!dirty():!owner||!lines.length
-    status.textContent=o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
+    const needsProduct=!can('products')&&waiting().some(line=>!line.product_id)
+    submit.disabled=!can('orders')||needsProduct||(o?!dirty():!owner||!lines.length)
+    status.textContent=needsProduct?'제품 등록 권한이 없습니다. 제품이 연결되지 않은 모델을 빼고 저장해 주세요.':o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
   }
   function push(...added){
     lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,...line,initial:line.product_id?line.spec:undefined})))
@@ -197,7 +199,7 @@ function renderOrder(o){
   const screen={place:'발주',order:o?.id,repeat:true,get customer_id(){return owner},used:()=>new Set(lines.map(line=>line.product_id)),
     create:name=>openProductDialog({order:screen,name}),
     keep(data,line){
-      const spec=toSpec(data)
+      const spec=toSpec(can('products')?data:{...line.spec,...data})
       if(!line)return push({type:data.type,spec})
       Object.assign(line,{type:data.type,spec})
       draw()
@@ -268,6 +270,7 @@ function renderOrder(o){
   }
   form.onsubmit=async event=>{
     event.preventDefault()
+    if(submit.disabled)return
     const models=waiting().map(toModel),nameless=lines.findIndex(line=>line.status==='대기'&&!line.spec.name)
     if(nameless>=0){
       status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
@@ -295,7 +298,7 @@ function renderOrder(o){
   draw()
   const memoDirty=o?bindMemo('order',o.id,()=>orders.find(now=>now.id===o.id),previousMemo):()=>false
   unsaved=()=>dirty()||memoDirty()
-  bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},true,'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
+  bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)
   }})
