@@ -31,16 +31,10 @@ def simultaneous(url, *payloads):
 
 
 @pytest.fixture
-def estimate(db, quote):
-    with db.transaction():
-        return app.create_estimate(db, {"quote": quote})
-
-
-@pytest.fixture
-def order(db, estimate):
+def order(db, kit_estimate):
     db.execute("UPDATE estimate_item SET price=0")
     return {
-        "estimate": estimate,
+        "estimate": kit_estimate,
         "due_date": "2027-05-20",
         "prices": {"1": 0, "2": 0},
         "quantities": {"1": 120, "2": 30},
@@ -64,10 +58,10 @@ def test_concurrent_orders(db, order, web):
     assert len(mail["created"]) == 19
 
 
-def test_concurrent_prices(db, estimate, web):
+def test_concurrent_prices(db, kit_estimate, web):
     def change(price):
         return {
-            "estimate": estimate,
+            "estimate": kit_estimate,
             "version": 1,
             "lines": [
                 {"kit_id": 2, "quantity": 120, "price": price},
@@ -145,11 +139,11 @@ def test_order_during_price_change(db, order, web):
     assert db.execute("SELECT * FROM sales_order_item").fetchall() == []
 
 
-def test_failed_delete_restores_items(db, estimate):
+def test_failed_delete_restores_items(db, kit_estimate):
     db.execute("CREATE TABLE extra_reference (eid bigint REFERENCES estimate)")
-    db.execute("INSERT INTO extra_reference VALUES (%s)", (estimate,))
+    db.execute("INSERT INTO extra_reference VALUES (%s)", (kit_estimate,))
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        app.delete_record(db, "estimates", estimate, 2)
+        app.delete_record(db, "estimates", kit_estimate, 2)
     assert db.execute("SELECT quantity FROM estimate_item ORDER BY id").fetchall() == [(120,), (30,)]
 
 

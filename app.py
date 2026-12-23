@@ -36,16 +36,6 @@ def parts(db, kid):
         "SELECT product_id,quantity FROM kit_product WHERE kit_id=%s ORDER BY position", (kid,))]
 
 
-def single_kit(db, pid):
-    kit = db.execute("""
-        INSERT INTO kit(customer_id,name,cols,rows,width,height)
-        SELECT customer_id,name,1,1,width,height FROM product WHERE id=%s RETURNING id
-    """, (pid,)).fetchone()[0]
-    db.execute("""INSERT INTO kit_product(customer_id,kit_id,product_id,quantity)
-                  SELECT customer_id,%s,id,1 FROM product WHERE id=%s""", (kit, pid))
-    return kit
-
-
 def kit_snapshot(db, kid):
     name, cols, rows = db.execute("SELECT name,cols,rows FROM kit WHERE id=%s", (kid,)).fetchone()
     parts = db.execute("""SELECT p.name,p.code,i.quantity FROM kit_product i
@@ -310,14 +300,20 @@ def create_estimate(db, data):
     qid = data["quote"]
     lock_open_quote(db, qid)
     eid = db.execute("INSERT INTO estimate(quote_id) VALUES(%s) RETURNING id", (qid,)).fetchone()[0]
-    items = db.execute("SELECT product_id,quantity FROM quote_item WHERE quote_id=%s ORDER BY id", (qid,)).fetchall()
+    # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
+    with db.cursor(row_factory=dict_row) as cursor:
+        items = cursor.execute(f"""
+            SELECT p.id,p.code,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
+                   i.array_none,i.array_cols,i.array_rows
+            FROM quote_item i JOIN product p ON p.id=i.product_id WHERE i.quote_id=%s ORDER BY i.id
+        """, (qid,)).fetchall()
     if not items:
-        raise ValueError
-    for pid, qty in items:
-        found = db.execute("""SELECT k.id FROM kit k JOIN kit_product p ON p.kit_id=k.id
-                              WHERE p.product_id=%s AND k.cols=1 AND k.rows=1 ORDER BY k.id LIMIT 1 FOR SHARE OF k, p""",
-                           (pid,)).fetchone()
-        insert_line(db, eid, found[0] if found else single_kit(db,pid), qty)
+        raise Invalid("견적요청에 제품을 추가하고 요청 수량을 저장해 주세요.")
+    for item in items:
+        pid, code, name, qty = (item.pop(key) for key in ("id", "code", "name", "quantity"))
+        db.execute("""INSERT INTO estimate_item(estimate_id,quantity,code,name,parts,specs)
+                      VALUES(%s,%s,%s,%s,%s,%s)""",
+                   (eid, qty, code, name, Jsonb([{"product": pid, "quantity": 1}]), Jsonb(item)))
     return eid
 
 
@@ -338,15 +334,31 @@ def save_prices(db, data):
         save_lines(db, eid, owner[0], lines)
 
 
+def line_values(line):
+    qty, price = line["quantity"], line["price"]
+    if type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
+        raise ValueError
+    if price is not None and (type(price) is not int or not 0 <= price <= MAX_INTEGER):
+        raise ValueError
+    return qty, price
+
+
 def save_lines(db, eid, customer_id, lines):
-    existing = {kid: iid for iid,kid in db.execute(
-        "SELECT id,kit_id FROM estimate_item WHERE estimate_id=%s", (eid,))}
+    rows = db.execute("SELECT id,kit_id FROM estimate_item WHERE estimate_id=%s", (eid,)).fetchall()
+    if all(kid is None for _, kid in rows):
+        # 제품 견적서는 줄을 더하거나 빼지 않고 수량과 단가만 고친다.
+        ids = [line["id"] for line in lines]
+        if any(type(iid) is not int for iid in ids) or sorted(ids) != sorted(iid for iid, _ in rows):
+            raise ValueError
+        for line in lines:
+            db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (*line_values(line), line["id"]))
+        return
+    existing = {kid: iid for iid, kid in rows}
     used = set()
     for line in lines:
-        kid, qty, price = line["kit_id"], line["quantity"], line["price"]
-        if type(kid) is not int or kid in used or type(qty) is not int or not 1 <= qty <= MAX_INTEGER:
-            raise ValueError
-        if price is not None and (type(price) is not int or not 0 <= price <= MAX_INTEGER):
+        kid = line["kit_id"]
+        qty, price = line_values(line)
+        if type(kid) is not int or kid in used:
             raise ValueError
         used.add(kid)
         if kid in existing:
@@ -398,8 +410,8 @@ def register_order(db, data):
             INSERT INTO sales_order(estimate_id,due_date) VALUES(%s,%s) RETURNING id
         """, (eid, due_date)).fetchone()[0]
         db.execute("""
-            INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
-            SELECT %s,kit_id,code,name,composition,quantity,price FROM estimate_item
+            INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,specs,quantity,price)
+            SELECT %s,kit_id,code,name,composition,specs,quantity,price FROM estimate_item
             WHERE estimate_id=%s ORDER BY id
         """, (oid, eid))
         return oid

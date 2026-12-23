@@ -57,6 +57,27 @@ def quote(db):
 
 
 @pytest.fixture
+def kit_estimate(db, quote):
+    """0002 이전에 만든 키트 견적서. 지금은 새로 만들 수 없지만 계속 저장하고 수주할 수 있다."""
+    import app
+
+    with db.transaction():
+        eid = db.execute("INSERT INTO estimate(quote_id) VALUES (%s) RETURNING id", (quote,)).fetchone()[0]
+        items = db.execute("SELECT product_id, quantity FROM quote_item ORDER BY id").fetchall()
+        for pid, qty in items:
+            kid = db.execute(
+                """INSERT INTO kit(customer_id, name, cols, rows)
+                   SELECT customer_id, name, 1, 1 FROM product WHERE id=%s RETURNING id""",
+                (pid,),
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (1, %s, %s, 1)", (kid, pid)
+            )
+            app.insert_line(db, eid, kid, qty)
+    return eid
+
+
+@pytest.fixture
 def web(db, request):
     import app
 
