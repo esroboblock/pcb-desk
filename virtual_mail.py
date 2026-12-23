@@ -6,6 +6,8 @@ from uuid import UUID
 
 from psycopg.rows import dict_row
 
+import preview
+
 STAFF = "desk@example.test"
 MAX_BYTES = 10 * 1024 * 1024
 
@@ -100,6 +102,8 @@ class PostgresMailbox:
             result["files"] = cur.execute("""
                 SELECT id,filename,octet_length(content) AS size FROM mail_file WHERE mid=%s ORDER BY id
             """, (mid,)).fetchall()
+            for file in result["files"]:
+                file["kind"] = preview.kind(file["filename"])
             result["replies"] = cur.execute("""
                 SELECT m.id FROM mail m JOIN mailbox_entry b ON b.mid=m.id
                 WHERE b.mailbox=%s AND m.reply_to=%s ORDER BY m.id

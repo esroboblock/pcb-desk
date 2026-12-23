@@ -12,6 +12,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+import preview
 import sheet
 from virtual_mail import STAFF, Mailbox, PostgresMailbox, RetryConflict, address, lock_incoming
 from database import check_database, connect
@@ -841,13 +842,20 @@ class App(BaseHTTPRequestHandler):
                     raise ValueError
             with connect() as db:
                 service: Mailbox = PostgresMailbox(db, box)
-                if self.command == "GET" and len(parts) == 3:
+                if self.command == "GET" and (len(parts) == 3 or parts[3:] == ["view"]):
+                    # 첨부는 믿을 수 없는 파일이다. 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
                     file = service.attachment(int(parts[1]), int(parts[2]))
-                    body = file["content"]
+                    if len(parts) == 3:
+                        preview.check(file["filename"])
+                        way, mime, body = "attachment", "application/octet-stream", file["content"]
+                    else:
+                        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/octet-stream")
-                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(file["filename"]))
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Disposition", f"{way}; filename*=UTF-8''" + quote(file["filename"]))
                     self.send_header("X-Content-Type-Options", "nosniff")
+                    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+                        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
                 else:
                     if self.command == "GET" and len(parts) == 1:
                         result = service.messages()
@@ -870,6 +878,8 @@ class App(BaseHTTPRequestHandler):
                     db.commit()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
+        except preview.Refused as error:
+            return self.fail(403, str(error))
         except RetryConflict:
             return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:

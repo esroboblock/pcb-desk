@@ -53,9 +53,23 @@ def check(page, body, content):
     page.reload()
     expect(page.locator("article")).to_have_text(body)
     with page.expect_download() as download:
-        page.locator("a[download]").filter(has_text=DRAWING).click()
+        page.locator(".file").filter(has_text=DRAWING).locator("a[download]").click()
     assert download.value.suggested_filename == DRAWING
     assert download.value.path().read_bytes() == content
+
+
+def preview(page, name, text):
+    """첨부를 창과 새 탭에서 본다. 창을 닫으면 보던 메일이 그대로다."""
+    url = page.url
+    page.locator(".file").filter(has_text=name).get_by_role("button", name="미리보기").click()
+    expect(page.locator("dialog.viewer pre")).to_have_text(text)
+    with page.expect_popup() as popup:
+        page.locator("dialog.viewer").get_by_text("새 탭에서 열기").click()
+    expect(popup.value.locator(".shown pre")).to_have_text(text)
+    popup.value.close()
+    page.locator("dialog.viewer").get_by_role("button", name="닫기").click()
+    expect(page.locator("dialog.viewer")).to_be_hidden()
+    assert page.url == url
 
 
 def open_letter(page, tag, body):
@@ -177,6 +191,9 @@ def run(browser, path, port):
         expect(staff.locator("a[download]")).to_have_count(2)
         staff.locator("#register").wait_for()
         check(guest, revised, b"v2\xff")
+        for page in (staff, guest):
+            expect(page.locator(".file").filter(has_text=DRAWING).get_by_role("button")).to_have_count(0)
+            preview(page, "사양서.txt", "spec")
         search(guest, revised)
         staff.goto(request_url)
         expect(staff.locator(".linked summary")).to_have_count(1)

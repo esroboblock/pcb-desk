@@ -68,9 +68,12 @@ def test_delivery(enabled, web, db):
         for mailbox in (staff, guest):
             with urlopen(mailbox + path) as res:
                 assert res.read() == content
-        with pytest.raises(HTTPError) as denied:
-            urlopen(web + "/messages/c@example.test" + path)
-        assert denied.value.code == 404
+        # 자기 메일함의 첨부는 종류 때문에 거부하고, 다른 메일함의 첨부는 있는지도 알리지 않는다.
+        for url, code in ((guest + path + "/view", 403), (web + "/messages/c@example.test" + path, 404),
+                          (web + "/messages/c@example.test" + path + "/view", 404)):
+            with pytest.raises(HTTPError) as denied:
+                urlopen(url)
+            assert denied.value.code == code
     reply = read(staff, draft("a@example.test", reply_to=mid))
     assert read(guest + f"/{reply}", {})["reply_to"] == mid
     assert read(guest + f"/{mid}", {})["replies"] == [{"id": reply}]
