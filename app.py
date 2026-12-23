@@ -4,22 +4,25 @@ import os
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from functools import partial
+from functools import partial, wraps
 from html import escape
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import psycopg
+from flask import Blueprint, Flask, Response, abort, current_app, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from werkzeug.routing import IntegerConverter
+from werkzeug.serving import WSGIRequestHandler, run_simple
 
 import preview
 import sheet
 import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
-from database import check_database, connect
+from database import check_database
 from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
@@ -1071,333 +1074,369 @@ def json_date(value):
     raise TypeError
 
 
-class App(BaseHTTPRequestHandler):
-    timeout = 15
+class EstimateId(IntegerConverter):
+    regex = r"[0-9]{1,18}"
 
-    def parse_request(self):
-        if not super().parse_request():
-            return False
-        prefix = self.server.prefix
-        path, separator, query = self.path.partition("?")
-        if prefix and path == prefix:
-            self.send_response(308)
-            self.send_header("Location", prefix + "/" + separator + query)
-            self.end_headers()
-            return False
-        if not path.startswith(prefix + "/"):
-            self.send_error(404)
-            return False
-        self.path = path[len(prefix):]
-        return True
 
-    def record_action(self, remove):
-        try:
-            _, route, kind, raw_id = self.path.split("/")
-            if route != "records" or kind not in RECORDS:
-                return self.send_error(404)
-            rid = int(raw_id)
-            with connect() as db:
-                if remove:
-                    count = int(self.headers["X-Item-Count"])
-                    code, info = delete_record(db, kind, rid, count)
-                else:
-                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    info = deletion_info(db, kind, rid)
-                    code = 200 if info else 404
-        except (TypeError, ValueError, OverflowError):
-            return self.send_error(400)
-        except psycopg.IntegrityError:
-            return self.send_error(409)
-        body = json.dumps(info).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+web = Blueprint("desk", __name__)
 
-    def do_DELETE(self):
-        self.record_action(True)
 
-    def fail(self, code, message):
-        body = json.dumps({"message": message}).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+def connect():
+    return psycopg.connect(current_app.config["DATABASE_URL"])
 
-    def mail_action(self):
-        parts = self.path.split("/")[2:]
-        box = unquote(parts[0])
-        if box != "staff" and not self.server.mail_demo:
-            return self.send_error(404)
+
+def json_response(data, status=200, *, charset=False):
+    mime = "application/json" + ("; charset=utf-8" if charset else "")
+    return Response(json.dumps(data, default=json_date), status, content_type=mime)
+
+
+def empty_response(status, **headers):
+    response = Response(status=status, headers=headers)
+    del response.headers["Content-Type"]
+    return response
+
+
+def fail(code, message):
+    return json_response({"message": message}, code)
+
+
+@web.after_request
+def disable_cache(response):
+    if response.status_code == 200 or request.endpoint == "desk.record_action":
+        response.cache_control.no_store = True
+    return response
+
+
+@web.route("/records/<kind>/<string(minlength=0):raw_id>", methods=["GET", "DELETE"])
+def record_action(kind, raw_id):
+    if kind not in RECORDS:
+        abort(404)
+    try:
+        rid = int(raw_id)
+        with connect() as db:
+            if request.method == "DELETE":
+                count = int(request.headers.get("X-Item-Count"))
+                code, info = delete_record(db, kind, rid, count)
+            else:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                info = deletion_info(db, kind, rid)
+                code = 200 if info else 404
+    except (TypeError, ValueError, OverflowError):
+        abort(400)
+    except psycopg.IntegrityError:
+        abort(409)
+    return json_response(info, code)
+
+
+def mailbox(view):
+    @wraps(view)
+    def handle(box, **params):
+        config = current_app.config
+        if box != "staff" and not config["MAIL_DEMO"]:
+            abort(404)
         try:
             if box != "staff":
                 box = address(box).lower()
                 if box == virtual_mail.STAFF:
                     raise ValueError
             with connect() as db:
-                service: Mailbox = PostgresMailbox(db, box, self.server.deliver)
-                if self.command == "GET" and (len(parts) == 3 or parts[3:] == ["view"]):
-                    # 첨부는 믿을 수 없는 파일이다. 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
-                    file = service.attachment(int(parts[1]), int(parts[2]))
-                    if len(parts) == 3:
-                        preview.check(file["filename"])
-                        way, mime, body = "attachment", "application/octet-stream", file["content"]
-                    else:
-                        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
-                    self.send_response(200)
-                    self.send_header("Content-Type", mime)
-                    self.send_header("Content-Disposition", f"{way}; filename*=UTF-8''" + quote(file["filename"]))
-                    self.send_header("X-Content-Type-Options", "nosniff")
-                    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
-                        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-                else:
-                    if self.command == "GET" and len(parts) == 1:
-                        result = service.messages()
-                    elif self.command == "GET" and parts[1:] == ["bodies"]:
-                        result = service.bodies()
-                    elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
-                        result = service.detail(int(parts[1]))
-                        result["can_reply"] = self.server.deliver is not None and reply_allowed(
-                            result["source"], result["provider"], result["account"], self.server.channel
-                        )
-                    elif self.command == "GET" and box == "staff" and parts[1:] == ["progress"]:
-                        mail_sync.recover(db)
-                        result = mail_sync.progress(db, RECENT_REQUESTS)
-                    elif (self.command == "GET" and box == "staff" and len(parts) == 2
-                          and parts[1] in ("overview", "requests", "history")):
-                        mail_sync.recover(db)
-                        db.commit()
-                        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                        limit = None if parts[1] == "history" else RECENT_REQUESTS
-                        items = mail_sync.requests(db, limit=limit + 1 if limit else None)
-                        result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
-                        for item in result["requests"]:
-                            allowed = (item.pop("matching_parent") and item["requester"] == box and
-                                       item["sender_address"] == self.server.sender and not item["mid"] and
-                                       (item["source"], item["account"]) == self.server.channel)
-                            item["can_retry"] = allowed and item["state"] == "failed" and not item["retry_blocked"]
-                            item["can_link"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
-                        if parts[1] == "overview":
-                            result["messages"] = service.messages()
-                    elif self.command == "POST" and len(parts) == 1:
-                        if not self.server.deliver:
-                            return self.fail(503, "메일 발송 불가")
-                        size = int(self.headers["Content-Length"])
-                        if size < 0 or size > 15 * 1024 * 1024:
-                            raise OverflowError
-                        draft = json.loads(self.rfile.read(size))
-                        if (draft.get("mode", "virtual") != self.server.mode or
-                                draft.get("channel") != self.server.channel_id):
-                            return self.fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
-                        if "link" in draft or "compare" in draft:
-                            if not self.server.channel or box != "staff":
-                                raise PermissionError
-                            compare = "compare" in draft
-                            result = mail_sync.link_original(
-                                db, box, *self.server.channel, self.server.sender,
-                                draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
-                        elif "retry" in draft and self.server.channel:
-                            result = mail_sync.retry(db, *self.server.channel, self.server.sender,
-                                                     draft["retry"], draft["attempt"])
-                        elif "reply_to" in draft:
-                            result = service.reply(draft["reply_to"], draft)
-                        else:
-                            result = service.send(draft)
-                    else:
-                        return self.send_error(404)
-                    body = json.dumps(result, default=json_date).encode()
-                    db.commit()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
+                service: Mailbox = PostgresMailbox(db, box, config["DELIVER"])
+                result = view(db, box, service, **params)
+                return result if isinstance(result, Response) else json_response(result)
         except preview.Refused as error:
-            return self.fail(403, str(error))
+            return fail(403, str(error))
         except PermissionError:
-            return self.fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
+            return fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
         except ReplyBlocked:
-            return self.fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
+            return fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
         except mail_sync.LinkConflict as error:
-            return self.fail(409, str(error))
+            return fail(409, str(error))
         except RetryConflict:
-            if self.server.channel:
-                return self.fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
-            return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
+            if config["CHANNEL"]:
+                return fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
+            return fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:
-            return self.fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
+            return fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
         except (KeyError, TypeError, ValueError, AttributeError, psycopg.DataError):
-            return self.fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
+            return fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
         except LookupError:
-            return self.send_error(404)
+            abort(404)
         except psycopg.Error:
-            return self.fail(500, "메일을 저장하거나 불러오지 못했습니다.")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        if self.path.startswith("/messages/"):
-            return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/kits", "/product-size", "/products", "/product-specs"):
-            return self.send_error(404)
-        try:
-            created = mail_version = None
-            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            with connect() as db:
-                if not isinstance(data, dict):
-                    raise TypeError
-                if self.path == "/products":
-                    created = create_product(db, data, data["customer_id"])
-                elif self.path == "/product-specs":
-                    update_specs(db, data)
-                elif self.path == "/kits":
-                    created = save_kit(db, data)
-                elif self.path == "/product-size":
-                    save_size(db, data)
-                elif self.path == "/orders":
-                    created = create_order(db, data)
-                elif self.path == "/order-models":
-                    save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
-                elif self.path == "/order-status":
-                    change_model(db, data)
-                elif self.path == "/estimates":
-                    created = create_estimate(db, data)
-                elif self.path == "/estimate-sheet":
-                    save_sheet(db, data)
-                elif self.path == "/estimate-status":
-                    change_status(db, data)
-                elif self.path in ("/estimate-mails", "/order-mails"):
-                    mail_version = link_mail(db, data)
-                elif self.path == "/prices":
-                    save_prices(db, data)
-                elif self.path == "/quote-items":
-                    update_item(db, data)
-                elif self.path == "/quote-combos":
-                    save_combo(db, data)
-                elif self.path in ("/quote-memo", "/order-memo"):
-                    save_memo(db, data)
-                elif self.path == "/quote-status":
-                    set_canceled(db, data)
-                else:
-                    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
-                    if not owner:
-                        raise ValueError
-                    create_quote(db, data["id"], owner[0])
-        except Conflict as error:
-            return self.fail(409, str(error))
-        except psycopg.errors.UniqueViolation:
-            return self.fail(409, "이미 요청에 추가한 제품입니다." if self.path == "/quote-items" else
-                             "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
-        except Invalid as error:
-            return self.fail(400, str(error))
-        except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
-            return self.send_error(400)
-        if created is not None:
-            self.send_response(201)
-            self.send_header("Location", f"{self.server.prefix}/#{self.path[1:]}/{created}")
-        else:
-            self.send_response(204)
-            if mail_version is not None:
-                self.send_header("Mail-Version", mail_version)
-        self.end_headers()
-
-    def do_GET(self):
-        if self.path.startswith("/messages/"):
-            return self.mail_action()
-        if self.path.startswith("/records/"):
-            return self.record_action(False)
-        if self.path == "/products":
-            with connect() as db:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                db.row_factory = dict_row
-                catalog = {
-                    "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
-                    "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
-                    "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
-                    "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
-                    "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
-                                                ORDER BY e.id DESC""").fetchall(),
-                    "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
-                    "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
-                    "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
-                    "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
-                    "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
-                    "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
-                }
-                kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
-                for item in db.execute("""
-                    SELECT kit_id, product_id AS product, quantity FROM kit_product ORDER BY kit_id, position
-                """):
-                    kits[item.pop("kit_id")]["items"].append(item)
-                catalog["kits"] = list(kits.values())
-            body = json.dumps(catalog, default=json_date).encode()
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    row = product_row(db, int(found[1]), int(found[2]))
-            except Invalid as error:
-                return self.fail(400, str(error))
-            except LookupError:
-                return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
-            body = json.dumps(row).encode()
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/orders/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    body = json.dumps(order_model_row(db, int(found[1]), int(found[2]))).encode()
-            except Invalid as error:
-                return self.fail(400, str(error))
-            except LookupError:
-                return self.fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-models/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    body = json.dumps(estimate_models(db, int(found[1]))).encode()
-            except LookupError:
-                return self.fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
-            except Conflict as error:
-                return self.fail(409, str(error))
-            mime = "application/json"
-        elif self.path == "/data":
-            with connect() as db:
-                rows = PostgresMailbox(db, "staff").messages()
-            body = json.dumps([r for r in rows if not r["sent"]], default=json_date).encode()
-            mime = "application/json"
-        elif self.path == "/mail.css":
-            body = (root / "mail.css").read_bytes()
-            mime = "text/css"
-        elif self.path in ("/mail.js", "/order.js", "/related.js", "/search.js", "/sheet.js"):
-            body = (root / self.path[1:]).read_bytes()
-            mime = "text/javascript"
-        elif self.path == "/" or (self.path == "/guest" and self.server.mail_demo):
-            page = "guest.html" if self.path == "/guest" else "index.html"
-            body = (root / page).read_bytes()
-            body = body.replace(b"<!--mail-settings-->", (
-                f'<meta name="delivery" content="{self.server.mode}" data-address="{escape(self.server.sender)}" '
-                f'data-channel="{escape(self.server.channel_id or "")}">'
-            ).encode())
-            if self.server.mail_demo:
-                body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
-            mime = "text/html"
-        else:
-            return self.send_error(404)
-        self.send_response(200)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+            return fail(500, "메일을 저장하거나 불러오지 못했습니다.")
+    return handle
 
 
-def create_server(port=8765, host="127.0.0.1", base_path="/"):
+# 빈 주소도 mailbox에서 가상 고객 사용 여부를 먼저 확인한 뒤 검증한다.
+MAILBOX_PATH = "/messages/<string(minlength=0):box>"
+
+
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
+@mailbox
+def mail_file(db, box, service, mid, fid, inline=False):
+    file = service.attachment(int(mid), int(fid))
+    # 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
+    if inline:
+        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
+    else:
+        preview.check(file["filename"])
+        way, mime, body = "attachment", "application/octet-stream", file["content"]
+    response = Response(body, content_type=mime)
+    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(file["filename"])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
+
+
+@web.get(MAILBOX_PATH)
+@mailbox
+def mail_list(db, box, service):
+    return service.messages()
+
+
+@web.get(MAILBOX_PATH + "/bodies")
+@mailbox
+def mail_bodies(db, box, service):
+    return service.bodies()
+
+
+@web.post(MAILBOX_PATH + "/<int:mid>")
+@mailbox
+def mail_detail(db, box, service, mid):
+    config = current_app.config
+    result = service.detail(mid)
+    result["can_reply"] = config["DELIVER"] is not None and reply_allowed(
+        result["source"], result["provider"], result["account"], config["CHANNEL"]
+    )
+    return result
+
+
+@web.get("/messages/staff/<any(progress,overview,requests,history):section>", defaults={"box": "staff"})
+@mailbox
+def mail_requests(db, box, service, section):
+    config = current_app.config
+    mail_sync.recover(db)
+    if section == "progress":
+        return mail_sync.progress(db, RECENT_REQUESTS)
+    db.commit()
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    limit = None if section == "history" else RECENT_REQUESTS
+    items = mail_sync.requests(db, limit=limit + 1 if limit else None)
+    result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
+    for item in result["requests"]:
+        allowed = (item.pop("matching_parent") and item["requester"] == box and
+                   item["sender_address"] == config["MAIL_FROM"] and not item["mid"] and
+                   (item["source"], item["account"]) == config["CHANNEL"])
+        item["can_retry"] = allowed and item["state"] == "failed" and not item["retry_blocked"]
+        item["can_link"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
+    if section == "overview":
+        result["messages"] = service.messages()
+    return result
+
+
+def read_json():
+    # 화면이 Content-Type을 지정하지 않고 JSON.stringify() 결과를 보낸다.
+    return json.loads(request.get_data(cache=False))
+
+
+@web.post(MAILBOX_PATH)
+@mailbox
+def mail_send(db, box, service):
+    config = current_app.config
+    channel = config["CHANNEL"]
+    if not config["DELIVER"]:
+        return fail(503, "메일 발송 불가")
+    if request.content_length is None:
+        raise ValueError
+    if request.content_length > 15 * 1024 * 1024:
+        raise OverflowError
+    draft = read_json()
+    if draft.get("mode", "virtual") != config["MAIL_MODE"] or draft.get("channel") != config["CHANNEL_ID"]:
+        return fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
+    if "link" in draft or "compare" in draft:
+        if not channel or box != "staff":
+            raise PermissionError
+        compare = "compare" in draft
+        return mail_sync.link_original(
+            db, box, *channel, config["MAIL_FROM"],
+            draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
+    if "retry" in draft and channel:
+        return mail_sync.retry(db, *channel, config["MAIL_FROM"], draft["retry"], draft["attempt"])
+    if "reply_to" in draft:
+        return service.reply(draft["reply_to"], draft)
+    return service.send(draft)
+
+
+def register_quote(db, data):
+    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
+    if not owner:
+        raise ValueError
+    create_quote(db, data["id"], owner[0])
+
+
+def edit_models(db, data):
+    save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
+
+
+def save(action, resource):
+    try:
+        data = read_json()
+        if not isinstance(data, dict):
+            raise TypeError
+        with connect() as db:
+            result = action(db, data)
+    except Conflict as error:
+        return fail(409, str(error))
+    except psycopg.errors.UniqueViolation:
+        return fail(409, "이미 요청에 추가한 제품입니다." if resource == "quote-items" else
+                    "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
+    except Invalid as error:
+        return fail(400, str(error))
+    except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
+        abort(400)
+    if result is not None and resource in ("products", "kits", "orders", "estimates"):
+        return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
+    response = empty_response(204)
+    if action is link_mail and result is not None:
+        response.headers["Mail-Version"] = result
+    return response
+
+
+for resource, action in {
+    "products": lambda db, data: create_product(db, data, data["customer_id"]),
+    "product-specs": update_specs,
+    "kits": save_kit,
+    "product-size": save_size,
+    "orders": create_order,
+    "order-models": edit_models,
+    "order-status": change_model,
+    "order-mails": link_mail,
+    "order-memo": save_memo,
+    "estimates": create_estimate,
+    "estimate-sheet": save_sheet,
+    "estimate-status": change_status,
+    "estimate-mails": link_mail,
+    "prices": save_prices,
+    "quotes": register_quote,
+    "quote-items": update_item,
+    "quote-combos": save_combo,
+    "quote-memo": save_memo,
+    "quote-status": set_canceled,
+}.items():
+    web.add_url_rule("/" + resource, resource, partial(save, action, resource), methods=["POST"])
+
+
+@web.get("/products")
+def catalog():
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        db.row_factory = dict_row
+        catalog = {
+            "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
+            "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
+            "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
+            "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
+            "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
+                                        ORDER BY e.id DESC""").fetchall(),
+            "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
+            "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
+            "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
+            "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
+            "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
+            "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
+        }
+        kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
+        for item in db.execute("""
+            SELECT kit_id, product_id AS product, quantity FROM kit_product ORDER BY kit_id, position
+        """):
+            kits[item.pop("kit_id")]["items"].append(item)
+        catalog["kits"] = list(kits.values())
+    return json_response(catalog, charset=True)
+
+
+@web.get("/estimate-rows/<id18:eid>/<id18:pid>")
+def estimate_product(eid, pid):
+    try:
+        with connect() as db:
+            return json_response(product_row(db, eid, pid), charset=True)
+    except Invalid as error:
+        return fail(400, str(error))
+    except LookupError:
+        return fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
+
+
+@web.get("/estimate-rows/<id18:eid>/orders/<id18:mid>")
+def estimate_order(eid, mid):
+    try:
+        with connect() as db:
+            return json_response(order_model_row(db, eid, mid), charset=True)
+    except Invalid as error:
+        return fail(400, str(error))
+    except LookupError:
+        return fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
+
+
+@web.get("/estimate-models/<id18:eid>")
+def models(eid):
+    try:
+        with connect() as db:
+            return json_response(estimate_models(db, eid), charset=True)
+    except LookupError:
+        return fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
+    except Conflict as error:
+        return fail(409, str(error))
+
+
+@web.get("/data")
+def data():
+    with connect() as db:
+        rows = PostgresMailbox(db, "staff").messages()
+    return json_response([r for r in rows if not r["sent"]], charset=True)
+
+
+@web.get('/<any("mail.css","mail.js","order.js","related.js","search.js","sheet.js"):filename>')
+def asset(filename):
+    mime = "text/css" if filename.endswith(".css") else "text/javascript"
+    return Response((root / filename).read_bytes(), mimetype=mime)
+
+
+@web.get("/")
+def index():
+    return page("index.html")
+
+
+@web.get("/guest")
+def guest():
+    if not current_app.config["MAIL_DEMO"]:
+        abort(404)
+    return page("guest.html")
+
+
+def page(filename):
+    config = current_app.config
+    body = (root / filename).read_bytes()
+    body = body.replace(b"<!--mail-settings-->", (
+        f'<meta name="delivery" content="{config["MAIL_MODE"]}" data-address="{escape(config["MAIL_FROM"])}" '
+        f'data-channel="{escape(config["CHANNEL_ID"] or "")}">'
+    ).encode())
+    if config["MAIL_DEMO"]:
+        body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
+    return Response(body, mimetype="text/html")
+
+
+class StartupError(RuntimeError):
+    """WSGI 서버에 워커 기동 실패를 알린다."""
+
+
+def create_app(base_path="/"):
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*", base_path):
-        raise SystemExit("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
+        raise StartupError("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
     prefix = base_path.rstrip("/")
-    check_database(allow_demo=not prefix)
+    try:
+        check_database(allow_demo=not prefix)
+    except SystemExit as error:
+        raise StartupError(str(error)) from None
     mode = os.getenv("MAIL_MODE", "virtual")
     sender, deliver, channel = "", None, None
     if mode == "virtual":
@@ -1413,18 +1452,68 @@ def create_server(port=8765, host="127.0.0.1", base_path="/"):
             pass
     if not deliver:
         mode, sender = "off", ""
-    server = ThreadingHTTPServer((host, port), App)
-    server.mode, server.sender, server.deliver, server.channel = mode, sender, deliver, channel
-    server.channel_id = json.dumps([*channel, sender]) if channel else None
-    server.mail_demo = mode == "virtual" and os.environ.get("MAIL_DEMO") == "1"
-    server.prefix = prefix
-    return server
+    app = Flask(__name__, static_folder=None)
+    app.config.update(
+        DATABASE_URL=os.environ["DATABASE_URL"],
+        MAIL_MODE=mode,
+        MAIL_FROM=sender,
+        MAIL_DEMO=mode == "virtual" and os.environ.get("MAIL_DEMO") == "1",
+        DELIVER=deliver,
+        CHANNEL=channel,
+        CHANNEL_ID=json.dumps([*channel, sender]) if channel else None,
+        PROVIDE_AUTOMATIC_OPTIONS=False,
+    )
+    app.url_map.converters["id18"] = EstimateId
+    app.url_map.merge_slashes = False
+    app.register_blueprint(web, url_prefix=prefix)
+
+    if prefix:
+        @app.route(prefix, methods=["GET", "POST", "DELETE"])
+        def redirect_base():
+            query = "?" + request.query_string.decode("latin1") if request.query_string else ""
+            return empty_response(308, Location=prefix + "/" + query)
+
+    @app.before_request
+    def check_method():
+        if request.method not in ("GET", "POST", "DELETE"):
+            abort(501)
+
+    @app.errorhandler(400)
+    @app.errorhandler(404)
+    @app.errorhandler(405)
+    @app.errorhandler(409)
+    @app.errorhandler(501)
+    def http_error(error):
+        code = 404 if error.code == 405 else error.code
+        # 삭제 주소의 구간 수가 틀리면 400, 모르는 종류나 접두사 밖의 주소는 404다.
+        if code == 404 and request.path.startswith(prefix + "/"):
+            path = request.path[len(prefix):]
+            deletion = request.method == "DELETE" or (request.method == "GET" and path.startswith("/records/"))
+            if deletion and path.count("/") != 3:
+                code = 400
+        title = f"{code} {HTTPStatus(code).phrase}"
+        return Response(f"<!doctype html><title>{title}</title><h1>{title}</h1>",
+                        status=code, content_type="text/html;charset=utf-8")
+
+    return app
 
 
-if __name__ == "__main__":
+class StandaloneRequestHandler(WSGIRequestHandler):
+    timeout = 15
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--base-path", default="/")
-    with create_server(**vars(parser.parse_args())) as server:
-        server.serve_forever()
+    args = parser.parse_args(argv)
+    try:
+        app = create_app(args.base_path)
+    except StartupError as error:
+        raise SystemExit(str(error)) from None
+    run_simple(args.host, args.port, app, threaded=True, request_handler=StandaloneRequestHandler)
+
+
+if __name__ == "__main__":
+    main()
