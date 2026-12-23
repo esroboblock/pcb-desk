@@ -163,14 +163,14 @@ def read_row(raw):
         raise ValueError
     row = {"cells": {key: value for key in COLUMNS
                      if (value := read_text(raw["cells"].get(key, ""), MAX_TEXT, "한 칸에는"))}}
-    for key in ("combo", "product"):
+    for key in ("combo", "product", "order_model"):
         if raw.get(key) is not None:
             if type(raw[key]) is not int or raw[key] < 1:
                 raise ValueError
             row[key] = raw[key]
     if raw.get("fee"):
         row["fee"] = True
-        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or "combo" in row or "product" in row:
+        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or row.keys() & {"combo", "product", "order_model"}:
             raise ValueError
     row["merged"] = read_keys(raw.get("merged", []), COLUMNS[1:])
     row["manual"] = read_keys(raw.get("manual", []), ("array", "kit", "amount"))
@@ -242,7 +242,9 @@ def sides(top, bottom):
 
 
 def product_rows(items):
-    """견적요청 품목의 제품 사양을 견적서의 줄로 바꾼다. 수량은 견적서에서 적는다. 조합한 품목은 이어져 있어야 한다."""
+    """견적요청 품목이나 수주 모델의 사양을 견적서의 줄로 바꾼다. 조합한 품목은 이어져 있어야 한다.
+
+    견적요청에는 수량이 없어 견적서에서 적는다. 수주 모델은 수량을 넣고 그 번호(order_model)를 남긴다."""
     rows = []
     above = None
     for item in items:
@@ -267,6 +269,12 @@ def product_rows(items):
             if item["combo"] == above:
                 row["merged"] = list(COMBO_COLUMNS)
                 row["cells"].pop("kit_size", None)
+        if item.get("order_model"):
+            row["order_model"] = item["order_model"]
+        if item.get("quantity"):
+            # 배열하지 않는 단품은 크기처럼 수량도 KIT에 적는다.
+            row["cells"]["kit" if single else "pcs"] = str(item["quantity"])
+            row["manual"] = ["kit"] if single else []
         above = item["combo"]
         rows.append(row)
     return read_rows(rows)

@@ -1,6 +1,9 @@
 """로컬 데모용 합성 자료."""
 
+import os
+
 import app
+from database import connect
 
 MAIL = [
     (
@@ -118,6 +121,133 @@ FR-4 · 4층 · 두께 1.6 mm
 )
 
 
+# 수주 예시 네 가지. 메일에 적는 값과 화면에 보이는 값이 같도록 메일 본문을 이 값으로 만든다.
+def board(name, kind, layers, thickness, finish, size, array, kit, quantity, due=None, price=None, quoted=None):
+    """발주 모델 하나. array가 없으면 배열하지 않는 단품이다. quoted는 견적 때 물은 수량이다."""
+    (width, height), (cols, rows), (kit_width, kit_height) = size, array or (None, None), kit or (None, None)
+    spec = {"name": name, "note": None, "material": "FR-4", "layers": layers, "thickness": thickness, "cu_outer": "1",
+            "cu_inner": "1" if layers > 2 else None, "psr_top": "GREEN", "psr_bottom": "GREEN", "silk_top": "WHITE",
+            "silk_bottom": "WHITE", "finish": finish, "width": width, "height": height, "array_none": not array,
+            "array_cols": cols, "array_rows": rows, "kit_width": kit_width, "kit_height": kit_height}
+    return {"spec": spec, "type": kind, "quantity": quantity, "due_date": due, "price": price, "quoted": quoted or quantity}
+
+
+QUOTED = [
+    board("HB-PD05 전원 분배 보드", "신규", 4, 1.6, "금도금", (120, 80), (2, 2), (250, 180), 200, "2027-01-15", 4200),
+    board("HB-DP01 표시 보드", "반복", 2, 1.2, "HASL", (60, 45), (4, 3), (250, 150), 500, "2027-01-15", 950, 300),
+]
+ORDERED = [
+    board("DS-CM03 통신 모듈 보드", "반복", 2, 1.6, "HASL", (50, 30), (5, 4), (260, 135), 1000, "2027-01-12"),
+    board("DS-IO08 입출력 보드", "신규", 4, 1.6, "무연납", (140, 90), None, None, 60, "2027-01-22"),
+]
+BOTH = [
+    board("SR-HM01 습도 센서 보드", "반복", 2, 1.0, "무연납", (30, 20), (6, 5), (190, 110), 900, "2027-01-18", 430),
+    board("SR-HM02 습도 센서 연결 보드", "신규", 2, 1.6, "HASL", (45, 25), (4, 3), (190, 85), 300, "2027-01-20", 780),
+]
+LATER = [
+    board("MR-DV06 구동 보드", "반복", 4, 1.6, "금도금", (80, 60), (3, 2), (250, 130), 240, "2027-01-19"),
+    board("MR-SW02 스위치 보드", "신규", 2, 1.0, "HASL", (40, 25), (4, 4), (170, 110), 480, "2027-01-26"),
+]
+
+
+def letter(greeting, models, closing, quantity="quantity"):
+    """모델마다 사양과 수량, 정한 납기를 적은 메일 본문."""
+    parts = [greeting]
+    for model in models:
+        spec = model["spec"]
+        array = "배열 없이 낱장으로 납품" if spec["array_none"] else (
+            f"배열 {spec['array_cols']} × {spec['array_rows']} (가로 × 세로) · KIT {spec['kit_width']} × {spec['kit_height']} mm")
+        due = f" · 납기 {model['due_date']}" if quantity == "quantity" else ""
+        copper = "내층·외층 동박 1oz" if spec["cu_inner"] else "외층 동박 1oz"
+        parts.append(f"• {spec['name']} ({model['type']})\n{spec['material']} · {spec['layers']}층 · 두께 {spec['thickness']} mm · {copper}\n"
+                     f"PSR {spec['psr_top']} · SILK {spec['silk_top']} · 표면처리 {spec['finish']}\n"
+                     f"제품 크기 {spec['width']} × {spec['height']} mm · {array}\n수량 {model[quantity]:,}개{due}")
+    return "\n\n".join([*parts, closing])
+
+
+QUOTE_FIRST = "[견적 요청] 전원 분배 보드와 표시 보드 2종"
+
+
+def insert_orders(db):
+    """견적과 발주의 순서가 다른 네 경우를 만든다. 이미 만들었으면 아무것도 바꾸지 않고 False를 돌려준다."""
+    with db.transaction():
+        if db.execute("SELECT 1 FROM mail WHERE title=%s", (QUOTE_FIRST,)).fetchone():
+            return False
+
+        # 견적 후 발주. 견적보다 반복 모델의 수량이 늘었다.
+        owner = find_customer(db, "한빛전자")
+        asked = add_mail(db, owner, "김지훈", QUOTE_FIRST,
+                         letter("아래 두 모델의 견적을 부탁드립니다. 표시 보드는 지난번과 같은 사양입니다.", QUOTED, "단가를 확인한 뒤 발주하겠습니다.", "quoted"), "15:40")
+        quote = app.create_quote(db, asked, owner)
+        for model, product in zip(QUOTED, register(db, owner, QUOTED)):
+            app.update_item(db, {"quote": quote, "action": "add" if product else "create", "product": product, "type": model["type"], **model["spec"]})
+        estimate = app.create_estimate(db, {"quote": quote})
+        fill_prices(db, estimate, QUOTED)
+        for action in ("complete", "send"):
+            app.change_status(db, {"estimate": estimate, "action": action, "version": version_of(db, estimate)})
+        ordered = add_mail(db, owner, "김지훈", "[발주] 전원 분배 보드와 표시 보드 2종",
+                           letter("보내 주신 견적서로 발주합니다. 표시 보드는 수량을 500개로 늘렸습니다.", QUOTED, "납기를 확인해 회신 부탁드립니다."), "16:20")
+        place(db, owner, [ordered], [{**read, "quantity": model["quantity"], "due_date": model["due_date"]}
+                                     for read, model in zip(app.estimate_models(db, estimate)["models"], QUOTED)])
+
+        # 견적서 없이 발주만.
+        owner = find_customer(db, "다온시스템")
+        mail = add_mail(db, owner, "박현우", "[발주] 통신 모듈 보드 재발주와 신규 입출력 보드",
+                        letter("아래와 같이 발주합니다. 통신 모듈 보드는 지난번과 같은 사양입니다.", ORDERED, "두 모델은 나누어 납품해 주셔도 됩니다."), "16:35")
+        place(db, owner, [mail], with_products(db, owner, ORDERED))
+
+        # 발주하면서 견적서도 요청.
+        owner = find_customer(db, "세림테크")
+        mail = add_mail(db, owner, "이수민", "[발주] 습도 센서 보드 2종 발주와 견적서 요청",
+                        letter("아래 두 모델을 발주합니다. 내부 결재에 필요하니 같은 내용의 견적서도 보내 주세요.", BOTH, "견적서를 받는 대로 결재를 올리겠습니다."), "16:50")
+        order = place(db, owner, [mail], with_products(db, owner, BOTH))
+        models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
+        fill_prices(db, app.create_estimate(db, {"order_models": models}), BOTH)
+
+        # 발주한 뒤 다른 메일로 견적서를 요청. 견적서는 직접 만들어 볼 수 있게 두었다.
+        owner = find_customer(db, "모아로보틱스")
+        first = add_mail(db, owner, "정유진", "[발주] 구동 보드와 스위치 보드 2종",
+                         letter("아래 두 모델을 발주합니다. 구동 보드는 지난번과 같은 사양입니다.", LATER, "진행 일정을 알려 주세요."), "17:05")
+        second = add_mail(db, owner, "정유진", "구동 보드와 스위치 보드 견적서 요청",
+                          "앞서 발주한 MR-DV06 구동 보드 240개와 MR-SW02 스위치 보드 480개의 견적서를 보내 주세요. 사양과 수량은 발주 메일과 같습니다.", "17:30")
+        place(db, owner, [first, second], with_products(db, owner, LATER))
+        return True
+
+
+def find_customer(db, name):
+    found = db.execute("SELECT id FROM customer WHERE name=%s", (name,)).fetchone()
+    return (found or db.execute("INSERT INTO customer(name) VALUES (%s) RETURNING id", (name,)).fetchone())[0]
+
+
+def register(db, owner, models):
+    """반복 모델은 전에 등록한 제품이 있어야 하므로 먼저 등록한다. 신규 모델의 자리는 비워 둔다."""
+    return [app.insert_product(db, owner, model["spec"]["name"], app.product_specs(model["spec"]), None)
+            if model["type"] == "반복" else None for model in models]
+
+
+def with_products(db, owner, models):
+    return [{**model, "product_id": product} for model, product in zip(models, register(db, owner, models))]
+
+
+def place(db, owner, mails, models):
+    return app.create_order(db, {"customer": owner, "memo": "", "mails": [{"mail": mid, "note": ""} for mid in mails], "models": [
+        {"id": None, "product": model["product_id"], "type": model["type"], "spec": model["spec"], "quantity": model["quantity"],
+         "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision")}
+        for model in models]})
+
+
+def version_of(db, estimate):
+    return db.execute("SELECT version FROM estimate WHERE id=%s", (estimate,)).fetchone()[0]
+
+
+def fill_prices(db, estimate, models):
+    """견적서의 줄마다 물은 수량과 단가를 적어 저장한다."""
+    document = db.execute("SELECT sheet FROM estimate WHERE id=%s", (estimate,)).fetchone()[0]
+    for row, model in zip(document["rows"], models):
+        row["cells"].update(pcs=str(model["quoted"]), price=str(model["price"]))
+    app.save_sheet(db, {"estimate": estimate, "version": version_of(db, estimate), **document})
+
+
 def insert(db):
     owners = {}
     for sender, company, title, body, time in MAIL:
@@ -175,6 +305,7 @@ def insert(db):
         items.append({"product": pid, "quantity": qty})
     app.save_kit(db, {"name": "로봇 혼합 키트", "cols": 3, "rows": 1, "width": 180, "height": 40, "items": items})
     add_mail(db, owner, "정유진", *MIXED, "15:20")
+    insert_orders(db)
 
 
 def add_mail(db, owner, sender, title, body, time):
@@ -185,3 +316,13 @@ def add_mail(db, owner, sender, title, body, time):
     """,
         (owner, sender, title, body, time),
     ).fetchone()[0]
+
+
+if __name__ == "__main__":
+    # 이미 쓰고 있는 데모에 수주 예시만 한 번 더한다.
+    from demo import DEMO_URL
+
+    if os.environ.get("DATABASE_URL") != DEMO_URL:
+        raise SystemExit("Compose 전용 데모 DB에서만 실행할 수 있습니다.")
+    with connect() as db:
+        print("수주 예시를 더했습니다." if insert_orders(db) else "수주 예시가 이미 있어 아무것도 바꾸지 않았습니다.")

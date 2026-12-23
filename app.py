@@ -514,6 +514,9 @@ def copy_estimate(db, eid):
         raise ValueError
     document = source[0]
     document["head"]["date"] = today(db)
+    # 복사한 견적서는 수주 모델과 잇지 않는다.
+    for row in document["rows"]:
+        row.pop("order_model", None)
     return insert_estimate(db, found[0], document, found[1])
 
 
@@ -588,6 +591,58 @@ def product_row(db, eid, pid):
     return sheet.product_rows([product])[0]
 
 
+def order_rows(models):
+    """수주 모델을 사양과 수량이 든 견적서의 줄로 바꾼다. 단가는 비워 둔다."""
+    return sheet.product_rows([{**model["spec"], "id": model["product_id"], "type": model["type"], "combo": None,
+                                "quantity": model["quantity"], "order_model": model["id"]} for model in models])
+
+
+def order_model_row(db, eid, mid):
+    """견적서와 같은 고객사의 수주 모델을 견적서의 한 줄로 바꾼다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        model = cursor.execute("""
+            SELECT m.* FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+            JOIN sales_order o ON o.customer_id=coalesce(q.customer_id,e.customer_id)
+            JOIN order_model m ON m.order_id=o.id WHERE e.id=%s AND m.id=%s AND m.status<>'취소'
+        """, (eid, mid)).fetchone()
+    if not model:
+        raise LookupError
+    return order_rows([model])[0]
+
+
+def estimate_from_orders(db, ids):
+    """수주 목록에서 고른 모델로 견적서를 만들고 그 발주의 메일을 함께 잇는다."""
+    if not isinstance(ids, list) or not ids or any(type(n) is not int for n in ids) or len(set(ids)) != len(ids):
+        raise ValueError
+    # 만드는 동안 모델을 고치거나 취소하지 못하게 발주를 잠근 뒤 읽는다.
+    db.execute("""SELECT 1 FROM sales_order WHERE id IN (SELECT order_id FROM order_model WHERE id=ANY(%s))
+                  ORDER BY id FOR SHARE""", (ids,))
+    with db.cursor(row_factory=dict_row) as cursor:
+        models = cursor.execute("""
+            SELECT m.*,o.customer_id,c.name AS company FROM order_model m JOIN sales_order o ON o.id=m.order_id
+            JOIN customer c ON c.id=o.customer_id WHERE m.id=ANY(%s) ORDER BY m.id
+        """, (ids,)).fetchall()
+    if len(models) != len(ids):
+        raise Conflict("다른 화면에서 삭제한 모델이 있습니다. 새로고침해 확인해 주세요.")
+    companies = list(dict.fromkeys(model["company"] for model in models))
+    if len(companies) > 1:
+        raise Invalid("고객사가 다른 모델은 견적서 한 장에 넣을 수 없습니다: " + ", ".join(companies))
+    canceled = [model["spec"]["name"] for model in models if model["status"] == "취소"]
+    if canceled:
+        raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
+    orders = list({model["order_id"] for model in models})
+    # 담당자는 가장 먼저 이은 받은 메일의 보낸 사람이다.
+    person = db.execute("""
+        SELECT m.sender FROM order_mail l JOIN mail m ON m.id=l.mid WHERE l.order_id=ANY(%s) AND m.sender IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
+    """, (orders,)).fetchone()
+    eid = insert_estimate(db, None, new_document(db, companies[0], person[0] if person else "", order_rows(models)),
+                          models[0]["customer_id"])
+    db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT DISTINCT %s::bigint,mid FROM order_mail WHERE order_id=ANY(%s)",
+               (eid, orders))
+    return eid
+
+
 def estimate_models(db, eid):
     """완료한 견적서의 모델을 발주 화면에 넣을 값으로 바꾼다. 별도 비용은 빼고, 읽지 못한 칸은 비우고 알린다."""
     columns = ("name", "note", *PRODUCT_SPECS)
@@ -638,6 +693,8 @@ def new_document(db, company, person, rows):
 def create_estimate(db, data):
     if "copy" in data:
         return copy_estimate(db, data["copy"])
+    if "order_models" in data:
+        return estimate_from_orders(db, data["order_models"])
     if "customer" in data:
         # 견적요청 없이 고객사만 정해 빈 견적서를 만든다.
         customer = data["customer"]
@@ -675,6 +732,13 @@ def save_sheet(db, data):
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
+        # 그 사이 삭제한 수주 모델과의 연결은 버린다. 견적서의 내용은 그대로다.
+        linked = [row["order_model"] for row in document["rows"] if "order_model" in row]
+        kept = {row[0] for row in db.execute("""SELECT m.id FROM order_model m JOIN sales_order o ON o.id=m.order_id
+                                                WHERE m.id=ANY(%s) AND o.customer_id=%s""", (linked, draft["customer"]))}
+        for row in document["rows"]:
+            if row.get("order_model") not in kept:
+                row.pop("order_model", None)
         db.execute("UPDATE estimate SET version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
         products = {row["product"] for row in document["rows"] if "product" in row}
@@ -1203,6 +1267,13 @@ class App(BaseHTTPRequestHandler):
             except LookupError:
                 return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
             body = json.dumps(row).encode()
+            mime = "application/json"
+        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/orders/([0-9]{1,18})", self.path):
+            try:
+                with connect() as db:
+                    body = json.dumps(order_model_row(db, int(found[1]), int(found[2]))).encode()
+            except LookupError:
+                return self.fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
             mime = "application/json"
         elif found := re.fullmatch(r"/estimate-models/([0-9]{1,18})", self.path):
             try:

@@ -20,10 +20,18 @@ function toSpec(data){
 }
 const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${productFacts(spec)||'미입력'}</button>`
 const specRow=(cells,detail)=>`<tr class="specRow"><td colspan="${cells}"><div class="specs">${detail}</div></td></tr>`
-const sourceLink=m=>{
-  const e=estimates.find(e=>e.id===m.estimate_id)
-  return e?`<a href="#estimates/${e.id}${m.revision?'/'+m.revision:''}">견적서 ${safe(estimateNo(e))}${revisionName(m.revision)} ↗</a>`:''
-}
+// 모델을 불러온 견적서와 이 모델로 만든 견적서다. 만든 견적서(made)는 견적서의 줄이 기억하는 모델 번호로 찾는다.
+const estimatesOf=m=>[...new Set([estimates.find(e=>e.id===m.estimate_id),...m.made||[]])].filter(Boolean)
+const ordersOf=e=>orders.flatMap(o=>{
+  const models=o.models.filter(m=>estimatesOf(m).some(other=>other.id===e.id))
+  return models.length?[[o,models]]:[]
+})
+const sourceLink=m=>estimatesOf(m).map(e=>{
+  const revision=e.id===m.estimate_id?m.revision:null
+  return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimateNo(e))}${revisionName(revision)} ↗</a>`
+}).join('　')
+const modelTexts=({spec,order,...m})=>[spec.name,order.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
+  spec.finish,spec.width&&sizeText(spec),spec.note,order.memo]
 // 완료하거나 보낸 견적서만 발주로 불러온다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
 const orderable=e=>e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
 // 사양을 누르면 그 줄 아래를 펼치거나 접고, 펼쳤는지 돌려준다.
@@ -40,20 +48,49 @@ function renderOrders(id){
   const order=id&&orders.find(o=>o.id===Number(id))
   if(order)return renderOrder(order)
   if(id){location.hash='orders';return}
+  const chosen=new Set()
   const models=orders.flatMap(o=>o.models),empty=orders.filter(o=>!o.models.length),titles=new Map(messages.map(m=>[m.id,m.title]))
-  app.innerHTML=`<div class="productTitle"><h1>수주 목록 <span>${models.length}</span></h1><button type="button" id="newOrder">＋ 발주 모델 추가</button></div>
+  app.innerHTML=`<div class="productTitle"><h1>수주 목록 <span>${models.length}</span></h1><div><button type="button" class="quiet" id="quoteModels" title="고른 모델의 사양과 수량으로 견적서를 만듭니다." disabled>견적서 작성</button>
+      <button type="button" id="newOrder">＋ 발주 모델 추가</button></div></div>
     ${empty.length?`<p class="note">모델을 적지 않은 이전 발주가 ${empty.length}건 있습니다.　${empty.map(o=>
       `<a href="#orders/${o.id}">${o.number||safe(titles.get(o.mails[0]?.mid)||'번호 없음')} · ${safe(o.customer)}</a>`).join('　')}</p>`:''}<div id="list"></div>`
   newOrder.onclick=()=>{location.hash='orders/new'}
   const host=app.querySelector('#list')
   searchList(host,{page:'orders',name:'모델',hint:'모델명, 고객사, 발주 번호, 사양, 메모, 메일 제목',list:models,
-    texts:({spec,order,...m})=>[spec.name,order.customer,order.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',spec.finish,
-      spec.width&&sizeText(spec),spec.note,order.memo,...order.mails.map(l=>titles.get(l.mid))],
+    texts:m=>[...modelTexts(m),m.order.customer,...m.order.mails.map(l=>titles.get(l.mid))],
     states:modelStates,stateOf:m=>m.status,
     none:'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
-    draw:found=>`<section><table class="models"><tr><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
-      ${found.map(m=>`<tr data-id="${m.id}"><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
+    draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
+      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
         <td>${m.type}</td><td>${specButton(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.created.slice(0,10)}</td><td>${modelControl(m)}</td></tr>`).join('')}</table></section>`})
+  const boxes=()=>[...host.querySelectorAll('.pick input[value]')]
+  function choose(){
+    const all=host.querySelector('th input')
+    if(all)all.checked=boxes().every(box=>box.checked)
+    quoteModels.disabled=!chosen.size
+    quoteModels.textContent=chosen.size?`견적서 작성 (${chosen.size})`:'견적서 작성'
+  }
+  host.onchange=event=>{
+    const box=event.target
+    if(!box.closest('.pick'))return
+    for(const one of box.closest('th')?boxes():[box]){
+      one.checked=box.checked
+      chosen[box.checked?'add':'delete'](Number(one.value))
+    }
+    choose()
+  }
+  quoteModels.onclick=async()=>{
+    const quoted=[...chosen].map(findModel).filter(m=>m&&estimatesOf(m).length)
+    if(quoted.length&&!confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.map(m=>`${m.spec.name} · ${estimatesOf(m).map(estimateNo).join(', ')}`).join('\n')}\n\n견적서를 새로 만들까요?`))return
+    quoteModels.disabled=true
+    try{
+      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:[...chosen]})})
+      if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
+      await refresh()
+      location.hash=new URL(result.headers.get('Location'),location.href).hash
+    }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
+    finally{if(host.isConnected)choose()}
+  }
   host.onclick=event=>{
     const button=event.target.closest('.specToggle')
     if(!button)return
@@ -131,9 +168,9 @@ function renderOrder(o){
     const finding=openFinder('견적서 불러오기','견적서 번호, 건명, 모델명',words=>{
       const hits=list.filter(e=>hasWords(words,[estimateNo(e),...modelsOf(e)]))
       return hits.slice(0,foundLimit).map(e=>{
-        const used=orders.filter(o=>o.models.some(m=>m.estimate_id===e.id)).map(orderNo)
+        const used=ordersOf(e).map(([o])=>orderNo(o))
         return `<div class="hit"><div><b>${safe(estimateNo(e))}　${safe(subject(e))}</b><small>${[e.status,e.created.slice(0,10),itemCount(e),
-          e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이미 불러온 발주　${used.join(', ')}</small>`:''}</div>
+          e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}</div>
           <button type="button" data-estimate-id="${e.id}">불러오기</button></div>`
       }).join('')+moreFound(hits.length)||`<small>${words.trim()?`${safe(having(words.trim()))}견적서가 없습니다.`:'이 고객사에 완료하거나 발신한 견적서가 없습니다.'}</small>`
     },'<div role="status"></div><div class="productActions"><small>별도 비용을 뺀 모델을 모두 넣습니다. 필요 없는 줄은 지워 주세요.</small><button type="button">닫기</button></div>')

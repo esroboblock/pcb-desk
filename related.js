@@ -62,14 +62,17 @@ function keepLetter(details,qid){
 const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
       <div class="letters"></div><small role="status"></small></div>`
 const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
-    <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<button type="button" class="quiet">제품 찾기</button>':''}</header>
+    <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<div><button type="button" class="quiet findRow">제품 찾기</button><button type="button" class="quiet findOrder">수주 모델 불러오기</button></div>':''}</header>
       <div class="chips"></div></div></div><div id="specBubble" class="specs" popover></div>`
 
 // lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
 function bindRelated(e,{editable=false,lines,show,insert}){
   bindMails(e,editable)
   const panel=app.querySelector('#sheetProducts')
-  if(editable)panel.querySelector('header button').onclick=()=>findProduct(e,insert,show)
+  if(editable){
+    panel.querySelector('.findRow').onclick=()=>findProduct(e,insert,show)
+    panel.querySelector('.findOrder').onclick=()=>findOrdered(e,lines,insert,show)
+  }
   panel.onclick=event=>{
     const chip=event.target.closest('[data-lines]')
     if(chip)openBubble(chip,chip.dataset.lines.split(',').map(Number),lines(),show)
@@ -129,7 +132,6 @@ function openBubble(chip,group,rows,show){
 const productFacts=p=>safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))
 const productHint='제품명, 제품 코드, 사양 (예: 4층 1.6 100x80)'
 function findProduct(e,insert,show){
-  let last
   const form=openFinder('제품 찾기',productHint,words=>{
     const list=products.filter(p=>p.customer_id===e.customer_id&&matchesProduct(words,p))
     return list.slice(0,foundLimit).map(p=>`<div class="hit"><div><b>${safe(p.name)}</b>
@@ -137,25 +139,51 @@ function findProduct(e,insert,show){
         <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
       ||`<small>${words.trim()?`${safe(having(words.trim()))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
   },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 지난 요청의 ARRAY, KIT 크기를 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
+  bindRows(form,e,'product','',insert,row=>show(row,'pcs'))
+}
+// 같은 고객사의 취소하지 않은 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다.
+function findOrdered(e,lines,insert,show){
+  const models=orders.filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>m.status!=='취소')
+  const form=openFinder('수주 모델 불러오기','모델명, 발주 번호, 사양, 메모',words=>{
+    const used=new Set(lines().map(row=>row.order_model))
+    const list=models.filter(m=>hasWords(words,modelTexts(m)))
+    return list.slice(0,foundLimit).map(m=>{
+      const made=estimatesOf(m).filter(other=>other.id!==e.id)
+      return `<div class="hit"><div><b>${safe(m.spec.name)}</b><small>${productFacts(m.spec)}</small>
+        <small>${[orderNo(m.order),m.created.slice(0,10),m.type,m.status,'수량 '+quantityText(m.quantity)].join(' · ')}</small>
+        ${made.length?`<small>이어진 견적서　${made.map(estimateNo).join(', ')}</small>`:''}</div>
+        ${used.has(m.id)?'<em>이미 들어 있음</em>':`<button type="button" data-order-model="${m.id}">넣기</button>`}</div>`
+    }).join('')+moreFound(list.length)||`<small>${words.trim()?`${safe(having(words.trim()))}모델이 이 고객사의 수주에 없습니다.`:'이 고객사에 불러올 수주 모델이 없습니다.'}</small>`
+  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 수량을 넣습니다. 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
+  bindRows(form,e,'orderModel','orders/',insert,row=>show(row,'price'),()=>{
+    finder.redraw()
+    form.elements.words.focus()
+  })
+}
+// 찾은 제품이나 모델(key)을 서버에서 견적서의 줄로 받아 넣는다. 닫으면 마지막에 넣은 줄로 간다.
+function bindRows(form,e,key,path,insert,show,added=()=>{}){
+  let last
   const status=form.querySelector('[role=status]')
   form.querySelector('.found').onclick=async event=>{
-    const button=event.target.closest('[data-product]')
-    if(!button)return
+    const button=event.target.closest('button'),id=button?.dataset[key]
+    if(!id)return
     button.disabled=true
     try{
-      const result=await fetch(`./estimate-rows/${e.id}/${button.dataset.product}`)
+      const result=await fetch(`./estimate-rows/${e.id}/${path}${id}`)
       if(!result.ok){
-        status.textContent=await reason(result,'제품을 넣지 못했습니다. 새로고침해 확인해 주세요.')
+        status.textContent=await reason(result,'넣지 못했습니다. 새로고침해 확인해 주세요.')
         return
       }
       const row=await result.json(),line=insert(row)
       status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
-      if(line!==false)last=line
+      if(line!==false){
+        last=line
+        added()
+      }
     }catch{status.textContent='서버 연결을 확인해 주세요.'}
     finally{button.disabled=false}
   }
-  // 닫으면 마지막에 넣은 줄의 수량부터 적을 수 있다.
-  finder.onclose=()=>{if(last!==undefined)show(last,'pcs')}
+  finder.onclose=()=>{if(last!==undefined)show(last)}
 }
 
 // e는 견적서나 수주(kind)다. keep이 있으면 서버에 저장하지 않고 그 함수에 넘긴다. previous는 다시 그리기 전의 같은 칸이다.

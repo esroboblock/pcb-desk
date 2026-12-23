@@ -107,8 +107,11 @@ function setMerged(row,key,on){
 function setCell(row,key,value){
   value=value.replace(/\r\n?/g,'\n').trim()
   if(numberKeys.includes(key))value=String(toNumber(value)??value)
-  // 모델명을 바꾸면 그 제품이 아닐 수 있으므로 연결을 끊는다.
-  if(key==='model'&&value!==cellOf(row,'model'))delete row.product
+  // 모델명을 바꾸면 그 제품과 수주 모델이 아닐 수 있으므로 연결을 끊는다.
+  if(key==='model'&&value!==cellOf(row,'model')){
+    delete row.product
+    delete row.order_model
+  }
   if(key==='type')delete row.revised
   if(key==='array'&&row.combo&&/^\d+종조합$/.test(value))value=''
   if(value)row.cells[key]=value

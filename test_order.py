@@ -306,6 +306,100 @@ def test_models_from_kit_estimate(db, kit_estimate):
 
 
 @pytest.fixture
+def ordered(db, mails):
+    """고객사 1의 발주 1(모델 1, 2)과 2(모델 3), 고객사 2의 발주 3(모델 4). 메일 2는 직원이 보낸 메일이다."""
+    db.execute("UPDATE mailbox_entry SET sent=true WHERE mid=2")
+    first = model("가", 1, 1200, layers=4, thickness=1.6, cu_outer="1", psr_top="GREEN", width=100, height=80, array_cols=2, array_rows=3,
+                  kit_width=210, kit_height=250, min_drill=0.3)
+    for order in (new_order(first, model("나", quantity=15, note="급함", width=50, height=40, array_none=True), mails=[2, 3]),
+                  new_order(model("다", quantity=7)), new_order(model("라"), customer=2)):
+        with db.transaction():
+            app.create_order(db, order)
+
+
+def quote_models(db, *ids):
+    with db.transaction():
+        return app.create_estimate(db, {"order_models": list(ids)})
+
+
+def sheet_of(db, eid):
+    return db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
+
+
+def test_estimate_from_orders(db, ordered, web):
+    eid = quote_models(db, 3, 1, 2)
+    document = sheet_of(db, eid)
+    assert document["rows"] == [
+        {"cells": {"model": "가", "type": "반복", "layers": "4", "thickness": "1.6", "cu_outer": "1oz", "psr": "GREEN", "array": "2*3",
+                   "pcs_size": "100*80", "kit_size": "210*250", "pcs": "1200", "kit": "200"}, "product": 1, "order_model": 1},
+        {"cells": {"model": "나", "type": "신규", "array": "무", "kit_size": "50*40", "kit": "15", "note": "급함"},
+         "product": 4, "order_model": 2, "manual": ["kit"]},
+        {"cells": {"model": "다", "type": "신규", "pcs": "7"}, "product": 5, "order_model": 3}]
+    # 담당자는 받은 메일 가운데 먼저 이은 메일의 보낸 사람이다. 메일은 모두 잇는다.
+    assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "다른 사람")
+    assert db.execute("SELECT quote_id,customer_id,number LIKE 'E-%%' FROM estimate").fetchone() == (None, 1, True)
+    assert db.execute("SELECT mid,note FROM estimate_mail ORDER BY mid").fetchall() == [(2, ""), (3, "")]
+    # 다시 불러오면 같은 사양과 수량이 된다.
+    db.execute("UPDATE estimate SET drafting=false")
+    read = app.estimate_models(db, eid)
+    assert [(m["product_id"], m["quantity"], m["spec"]["width"], m["spec"]["array_none"], m["spec"]["kit_width"]) for m in read["models"]] == [
+        (1, 1200, 100, False, 210), (4, 15, 50, True, None), (5, 7, None, False, None)]
+    assert read["notices"] == []
+    # 새 견적으로 복사하면 수주와 잇지 않는다. 메일이 없는 발주도 견적서를 만들 수 있다.
+    with db.transaction():
+        copied = app.create_estimate(db, {"copy": eid})
+    assert [row.keys() & {"order_model", "product"} for row in sheet_of(db, copied)["rows"]] == [{"product"}] * 3
+    assert sheet_of(db, quote_models(db, 4))["head"]["person"] == ""
+    assert post(web + "/estimates", {"order_models": [1]}) == 201
+
+
+def test_estimate_from_orders_refused(db, ordered, web):
+    assert post(web + "/estimates", {"order_models": [1, 4]}) == 400
+    with pytest.raises(app.Invalid, match="테스트 전자, 다른 고객"):
+        quote_models(db, 1, 4)
+    change(db, 2, "취소", "중복")
+    with pytest.raises(app.Conflict, match="넣을 수 없습니다: 나"):
+        quote_models(db, 1, 2)
+    assert post(web + "/estimates", {"order_models": [1, 9]}) == 409
+    for wrong in ([], [1, 1], ["1"], 1, None):
+        assert post(web + "/estimates", {"order_models": wrong}) == 400
+    assert db.execute("SELECT count(*) FROM estimate").fetchone() == (0,)
+
+
+def test_order_model_row(db, ordered, web):
+    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (1,'E-1','{\"rows\": []}')")
+    with urlopen(web + "/estimate-rows/1/orders/2", timeout=5) as response:
+        assert json.load(response) == app.order_model_row(db, 1, 2)
+    assert app.order_model_row(db, 1, 2)["order_model"] == 2
+    change(db, 2, "취소", "중복")
+    for mid in (2, 4, 9):
+        with pytest.raises(HTTPError) as error:
+            urlopen(f"{web}/estimate-rows/1/orders/{mid}", timeout=5)
+        assert error.value.code == 404
+
+
+def test_estimate_keeps_only_real_links(db, ordered):
+    eid = quote_models(db, 1, 2, 3)
+    document = sheet_of(db, eid)
+
+    def keep(rows):
+        app.save_sheet(db, {"estimate": eid, "version": db.execute("SELECT version FROM estimate WHERE id=%s", (eid,)).fetchone()[0], **document, "rows": rows})
+        return [row.get("order_model") for row in sheet_of(db, eid)["rows"]]
+
+    # 삭제한 모델과 다른 고객사의 모델은 잇지 않고 적은 내용만 남긴다.
+    with db.transaction():
+        app.delete_record(db, "orders", 2, 1)
+    first, second, third = document["rows"]
+    assert keep([first, {**second, "order_model": 4}, third]) == [1, None, None]
+    assert keep([second]) == [2]
+    with pytest.raises(ValueError):
+        keep([{**second, "order_model": "2"}])
+    with pytest.raises(ValueError):
+        keep([{"cells": {"model": "필름", "amount": "7"}, "fee": True, "order_model": 1}])
+    assert sheet_of(db, eid)["rows"][0]["cells"]["kit"] == "15"
+
+
+@pytest.fixture
 def before_models(empty_database, migrate):
     """0014의 수주. 1은 표, 2는 별도 비용만 있는 표, 3은 취소한 키트, 4는 메일로 받은 빈 수주다."""
     migrate("0014")
