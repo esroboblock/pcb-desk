@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import psycopg
@@ -13,9 +14,9 @@ import app
 from test_transactions import post, simultaneous
 
 
-def model(name, product=None, quantity=10, type=None, due_date=None, changed=False, id=None, **spec):
+def model(name, product=None, quantity=10, type=None, due_date=None, changed=False, id=None, estimate=None, revision=None, **spec):
     return {"id": id, "product": product, "type": type or ("반복" if product else "신규"), "quantity": quantity,
-            "due_date": due_date, "changed": changed, "spec": {"name": name, **spec}}
+            "due_date": due_date, "changed": changed, "estimate": estimate, "revision": revision, "spec": {"name": name, **spec}}
 
 
 def new_order(*models, customer=1, memo="", mails=()):
@@ -25,9 +26,7 @@ def new_order(*models, customer=1, memo="", mails=()):
 def order_from(db, estimate, *models):
     """견적서에서 불러온 발주."""
     with db.transaction():
-        order = app.create_order(db, new_order(*models))
-        db.execute("UPDATE order_model SET estimate_id=%s WHERE order_id=%s", (estimate, order))
-    return order
+        return app.create_order(db, new_order(*({**line, "estimate": estimate} for line in models)))
 
 
 def models_of(db, order=1):
@@ -236,6 +235,70 @@ ROWS = [
     {"cells": {"model": "라", "price": "5", "pcs": "20"}, "combo": 1, "own": "이상함", "merged": ["array", "kit_size", "kit"]},
     {"cells": {"model": "필름", "amount": "7"}, "fee": True},
 ]
+
+
+@pytest.fixture
+def sheet_estimate(db, quote):
+    """고객사 1의 완료한 견적서. 제품 1은 견적서와 이름이 다르고 '라'는 같은 이름의 제품이 하나, '다'는 둘이다."""
+    db.execute("UPDATE product SET psr_top='GREEN',min_drill=0.3,finish='HASL',note='원래 메모',width=10,height=10 WHERE id=1")
+    db.execute("""INSERT INTO product(customer_id,code,name,finish) VALUES
+                  (1,'P-4','라','OSP'), (2,'P-5','나','다른 고객사'), (1,'P-6','다',NULL), (1,'P-7','다',NULL)""")
+    document = json.dumps({"head": {}, "rows": ROWS})
+    db.execute("INSERT INTO estimate(quote_id,number,sheet,drafting,version) VALUES (1,'E-1',%s,false,3)", (document,))
+    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,1,%s), (1,2,%s)", (document, document))
+    return 1
+
+
+def test_models_from_estimate(db, sheet_estimate, web):
+    read = app.estimate_models(db, sheet_estimate)
+    models = read["models"]
+    assert [(m["product_id"], m["type"], m["quantity"], m["estimate_id"], m["revision"]) for m in models] == [
+        (1, "수정", 1200, 1, 2), (None, "신규", 1200, 1, 2), (None, "신규", None, 1, 2), (4, "반복", 20, 1, 2)]
+    assert read["notices"] == [
+        "2번 줄의 층수를 읽지 못해 비웠습니다: 4~6", "3번 줄의 수량을 읽지 못해 비웠습니다: 없음",
+        "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다."]
+    # 적힌 값만 덮어쓰고 견적서에 없는 세부 사양과 빈칸은 제품에서 가져온다.
+    assert models[0]["spec"] == {
+        **dict.fromkeys(("min_line", "min_gap", "vcut", "via", "silk_method", "drill_holes")), "name": "가", "note": "원래 메모",
+        "material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1/3", "psr_top": "GREEN", "psr_bottom": None,
+        "silk_top": "흰색", "silk_bottom": "검정", "finish": "HASL", "width": 100, "height": 80, "min_drill": 0.3,
+        "array_none": False, "array_cols": 2, "array_rows": 3, "kit_width": 210, "kit_height": 250}
+    assert [(m["spec"]["name"], m["spec"]["width"], m["spec"]["array_none"], m["spec"]["array_cols"], m["spec"]["kit_width"]) for m in models[1:]] == [
+        ("나", 50, True, None, None), ("다", None, False, 1, None), ("라", None, False, None, None)]
+    with urlopen(web + "/estimate-models/1", timeout=5) as response:
+        assert json.load(response) == json.loads(json.dumps(read))
+    # 고친 수량으로 올려도 견적서와 제품은 그대로다. 같은 견적서로 여러 번 올릴 수 있다.
+    before = db.execute("SELECT sheet,version FROM estimate").fetchall(), db.execute("SELECT * FROM product WHERE id<5 ORDER BY id").fetchall()
+    lines = [{**m, "product": m["product_id"], "estimate": 1, "quantity": 7, "due_date": None, "changed": False} for m in models]
+    for _ in range(2):
+        with db.transaction():
+            app.create_order(db, new_order(*lines))
+    assert (db.execute("SELECT sheet,version FROM estimate").fetchall(), db.execute("SELECT * FROM product WHERE id<5 ORDER BY id").fetchall()) == before
+    assert db.execute("SELECT DISTINCT estimate_id,revision,quantity FROM order_model").fetchall() == [(1, 2, 7)]
+    assert [link["kind"] for link in app.deletion_info(db, "estimates", 1)["links"]] == ["orders", "orders"]
+
+
+def test_only_finished_estimates_of_the_customer(db, sheet_estimate, web):
+    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (2,'E-2','{\"rows\": []}')")
+    for eid, code in ((2, 409), (9, 404)):
+        with pytest.raises(HTTPError) as error:
+            urlopen(f"{web}/estimate-models/{eid}", timeout=5)
+        assert error.value.code == code
+    db.execute("UPDATE estimate SET canceled=true,drafting=true WHERE id=1")
+    with pytest.raises(app.Conflict):
+        app.estimate_models(db, 1)
+    assert post(web + "/orders", new_order(model("가", estimate=2))) == 409
+    assert post(web + "/orders", new_order(model("가", estimate=9))) == 409
+    assert post(web + "/orders", new_order(model("가", estimate=1, revision=5))) == 400
+    assert post(web + "/orders", new_order(model("가", revision=1))) == 400
+    assert post(web + "/orders", new_order(model("가", estimate="1"))) == 400
+    assert db.execute("SELECT count(*) FROM sales_order").fetchone() == (0,)
+
+
+def test_models_from_kit_estimate(db, kit_estimate):
+    models = app.estimate_models(db, kit_estimate)["models"]
+    assert [(m["product_id"], m["type"], m["quantity"], m["spec"]["name"], m["spec"]["note"], m["revision"]) for m in models] == [
+        (1, "반복", 120, "제어", "1×1 · CTRL × 1", None), (3, "반복", 30, "전원", "1×1 · PWR × 1", None)]
 
 
 @pytest.fixture

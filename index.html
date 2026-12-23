@@ -181,7 +181,7 @@ input[type=number]{appearance:textfield}
 .specRow>td{background:#f6f9fd;white-space:normal;overflow-wrap:anywhere;padding:6px 18px 18px}.specRow:hover>td{background:#f6f9fd}
 .itemTable .specToggle,.specToggle{width:auto;min-width:180px;max-width:320px;padding:6px 9px;background:none;color:inherit;font-weight:400;text-align:left;white-space:normal;border-radius:6px}.specToggle:hover{background:#e6ecf5}
 .specToggle::after{content:' ▾';color:#526585}.specToggle[aria-expanded=true]::after{content:' ▴'}
-.models td{padding:14px}.models .name{white-space:normal;overflow-wrap:anywhere;min-width:170px}.models .name small{margin-top:4px}.models .name small a{color:inherit;font-weight:400}
+.models :is(td,th){padding:14px}.models .name{white-space:normal;overflow-wrap:anywhere;min-width:170px}.models .name small{margin-top:4px}.models .name small a{color:inherit;font-weight:400}
 #orderOwner{display:grid;gap:10px}#orderOwner label{display:grid;gap:8px;font-weight:bold}#orderOwner input{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%}#orderOwner>div:first-child:not(.found){display:flex;align-items:center;gap:12px;font-size:18px}#orderOwner button{width:auto;padding:8px 14px}
 #products #orderForm{display:grid;gap:18px;min-width:0}#products #orderForm input{padding:9px}#orderForm .tableActions,#orderForm .itemTable{margin:0}#products #orderForm input[type=number]{flex:none;width:100px;text-align:right}#products #orderForm input[type=date]{flex:none;width:150px}#orderForm>footer button{width:auto}
 #finder{width:min(620px,94%);max-height:88vh;padding:24px;border:0;border-radius:16px;color:inherit;overflow-wrap:anywhere}#finder::backdrop{background:#14203969}#finder form{display:grid;gap:15px}#finder form>label{display:grid;gap:7px;font-size:14px}#finder form>label input{border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit;width:100%;min-width:0}
@@ -1155,10 +1155,10 @@ function subject(r){
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
 // 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다.
 function orderPanel(e){
-  const linked=orders.filter(o=>o.models.some(m=>m.estimate_id===e.id)),ready=e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
+  const linked=orders.filter(o=>o.models.some(m=>m.estimate_id===e.id)),ready=orderable(e)
   if(!linked.length&&!ready)return ''
   return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(o=>orderLine(o,o.models.filter(m=>m.estimate_id===e.id),'')).join('')}
-    ${ready?`<a href="#orders/new?customer=${e.customer_id}">＋ 발주 모델 추가</a>`:''}</div></footer>`
+    ${ready?`<a href="#orders/new?estimate=${e.id}">＋ 발주 모델 추가</a>`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')
@@ -1287,7 +1287,7 @@ function renderSheet(e){
     const missing=missingOf(grid.all())
     const message=dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
       missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:''
-    completeNote.textContent=message||'완료하면 발주 모델을 추가할 수 있습니다.'
+    completeNote.textContent=message||'완료하면 발주 모델로 불러올 수 있습니다.'
     app.querySelector('[data-act=complete]').disabled=!!message
   }
   function update(){

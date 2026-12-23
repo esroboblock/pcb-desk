@@ -588,6 +588,44 @@ def product_row(db, eid, pid):
     return sheet.product_rows([product])[0]
 
 
+def estimate_models(db, eid):
+    """완료한 견적서의 모델을 발주 화면에 넣을 값으로 바꾼다. 별도 비용은 빼고, 읽지 못한 칸은 비우고 알린다."""
+    columns = ("name", "note", *PRODUCT_SPECS)
+    with db.cursor(row_factory=dict_row) as cursor:
+        estimate = cursor.execute(f"""
+            SELECT e.sheet,r.revision,coalesce(q.customer_id,e.customer_id) AS customer,{ESTIMATE_STATUS}
+            FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id {LATEST_REVISION} WHERE e.id=%s
+        """, (eid,)).fetchone()
+        if not estimate:
+            raise LookupError
+        if estimate["status"] == "취소" or estimate["sheet"] and estimate["status"] not in ("완료", "발신"):
+            raise Conflict("완료하거나 발신한 견적서만 불러올 수 있습니다. 새로고침해 확인해 주세요.")
+        products = {row.pop("id"): row for row in cursor.execute(
+            f"SELECT id,{','.join(columns)} FROM product WHERE customer_id=%s", (estimate["customer"],)).fetchall()}
+        kits = [] if estimate["sheet"] else cursor.execute(
+            "SELECT name,quantity,composition FROM estimate_item WHERE estimate_id=%s ORDER BY id", (eid,)).fetchall()
+    # 이전 키트 견적서의 구성은 특이사항에 적는다.
+    rows = estimate["sheet"]["rows"] if estimate["sheet"] else [
+        {"cells": {"model": kit["name"], "pcs": str(kit["quantity"]), "note": kit["composition"][:sheet.MAX_TEXT]}} for kit in kits]
+    models, notices = [], []
+    for i, row in enumerate(rows):
+        if row.get("fee"):
+            continue
+        pid = row.get("product")
+        if pid not in products:
+            # 제품이 이어지지 않은 줄은 같은 이름의 제품이 하나일 때만 잇는다.
+            same = [key for key, product in products.items() if product["name"] == sheet.text(row, "model").strip()]
+            pid = same[0] if len(same) == 1 else None
+        kind, spec, quantity, unread = sheet.order_model(rows, i, products.get(pid) or dict.fromkeys(columns))
+        models.append({"product_id": pid, "type": kind if kind in ITEM_TYPES else "반복" if pid else "신규", "spec": spec,
+                       "quantity": quantity, "estimate_id": eid, "revision": estimate["revision"]})
+        notices += [f"{i + 1}번 줄의 {name} 읽지 못해 비웠습니다: {value}" for name, value in unread]
+    for start, end in sheet.combo_blocks(rows):
+        if sheet.text(rows[start], "kit_size"):
+            notices.append(f"{start + 1}~{end}번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다.")
+    return {"models": models, "notices": notices}
+
+
 def today(db):
     return db.execute("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')").fetchone()[0]
 
@@ -710,7 +748,8 @@ def lock_current_order(db, oid, version):
 def read_model(raw):
     """발주 모델 한 줄. 사양(spec)은 제품과 같은 이름의 값에 ARRAY와 KIT 크기를 더한 것이다."""
     values, kind, pid, due = raw["spec"], item_type(raw), raw["product"], raw["due_date"]
-    if not kind or pid is not None and type(pid) is not int or type(raw["changed"]) is not bool:
+    estimate, revision = raw.get("estimate"), raw.get("revision")
+    if not kind or type(raw["changed"]) is not bool or any(n is not None and type(n) is not int for n in (pid, estimate, revision)):
         raise ValueError
     if due is not None and date.fromisoformat(due).isoformat() != due:
         raise ValueError
@@ -725,7 +764,7 @@ def read_model(raw):
     except Invalid as error:
         raise Invalid(f"‘{name}’ {error}") from None
     return {"id": raw.get("id"), "product": pid, "type": kind, "spec": spec, "quantity": quantity, "due": due,
-            "changed": raw["changed"]}
+            "changed": raw["changed"], "estimate": estimate, "revision": revision}
 
 
 def save_models(db, order, raws):
@@ -742,6 +781,12 @@ def save_models(db, order, raws):
                        (list(products), owner)).fetchall()
     if len(found) != len(products):
         raise Conflict(ITEM_GONE)
+    estimates = {model["estimate"] for model in models} - {None}
+    found = db.execute("""SELECT e.id FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+                          WHERE e.id=ANY(%s) AND coalesce(q.customer_id,e.customer_id)=%s ORDER BY 1 FOR KEY SHARE OF e""",
+                       (list(estimates), owner)).fetchall()
+    if len(found) != len(estimates):
+        raise Conflict("다른 화면에서 삭제한 견적서의 모델이 있습니다. 새로고침해 확인해 주세요.")
     waiting = {row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s AND status='대기'", (oid,))}
     kept = [model["id"] for model in models if model["id"] is not None]
     if len(set(kept)) != len(kept) or set(kept) - waiting:
@@ -757,8 +802,8 @@ def save_models(db, order, raws):
                        (*(spec[key] for key in columns), pid))
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
         if model["id"] is None:
-            db.execute("INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id) VALUES(%s,%s,%s,%s,%s,%s)",
-                       (*values, oid))
+            db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
+                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (*values, oid, model["estimate"], model["revision"]))
         else:
             db.execute("UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s WHERE id=%s",
                        (*values, model["id"]))
@@ -1158,6 +1203,15 @@ class App(BaseHTTPRequestHandler):
             except LookupError:
                 return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
             body = json.dumps(row).encode()
+            mime = "application/json"
+        elif found := re.fullmatch(r"/estimate-models/([0-9]{1,18})", self.path):
+            try:
+                with connect() as db:
+                    body = json.dumps(estimate_models(db, int(found[1]))).encode()
+            except LookupError:
+                return self.fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
+            except Conflict as error:
+                return self.fail(409, str(error))
             mime = "application/json"
         elif self.path == "/data":
             with connect() as db:

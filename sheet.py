@@ -270,3 +270,74 @@ def product_rows(items):
         above = item["combo"]
         rows.append(row)
     return read_rows(rows)
+
+
+def pair(value):
+    """100*80처럼 적은 크기나 개수. 읽을 수 없으면 None이다."""
+    found = re.fullmatch(r"\s*([0-9.]+)\s*[*×xX]\s*([0-9.]+)\s*(?:mm)?\s*", value)
+    try:
+        sizes = [float(part) for part in found.groups()] if found else []
+    except ValueError:
+        return None
+    return [int(size) if size.is_integer() else size for size in sizes] if sizes and min(sizes) > 0 else None
+
+
+def whole(value):
+    digits = re.sub(r"[\s,]|(?:층|개|EA|PCS)\s*$", "", value, flags=re.IGNORECASE)
+    return int(digits) if re.fullmatch(r"[0-9]{1,15}", digits) and int(digits) else None
+
+
+def order_model(rows, r, product):
+    """견적서의 한 줄을 발주 모델의 구분, 사양, 수량으로 바꾼다. 읽지 못해 비운 칸의 이름과 값도 돌려준다.
+
+    제품이 이어진 줄은 제품의 사양에 견적서에 적힌 값을 덮어쓴다. 견적서의 빈칸은 제품의 값을 지우지 않는다."""
+    row, unread = rows[r], []
+
+    def cell(key):
+        at = r
+        while is_merged(rows[at], key):
+            at -= 1
+        return text(rows[at], key).strip()
+
+    def read(name, value, reader):
+        result = reader(value) if value else None
+        if value and not result:
+            unread.append((name, value))
+        return result
+
+    def millimeters(value):
+        found = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:mm|t)?", value, flags=re.IGNORECASE)
+        return float(found[1]) if found else None
+
+    def counts(value):
+        found = pair(value)
+        return found if found and all(type(n) is int for n in found) else None
+
+    spec = {**product, "name": cell("model") or product["name"] or ""}
+    for key in ("material", "finish", "note"):
+        spec[key] = cell(key) or spec[key]
+    for key in ("cu_inner", "cu_outer"):
+        spec[key] = re.sub(r"\s*oz$", "", cell(key), flags=re.IGNORECASE) or spec[key]
+    if cell("layers"):
+        spec["layers"] = read("층수를", cell("layers"), whole)
+    if cell("thickness"):
+        spec["thickness"] = read("두께를", cell("thickness"), millimeters)
+    for key in ("psr", "silk"):
+        # 제품의 값과 같으면 그대로 두어 한쪽 면만 적은 것이 양면으로 바뀌지 않게 한다.
+        if cell(key) and cell(key) != sides(spec[key + "_top"], spec[key + "_bottom"]):
+            parts = [part.strip() for part in cell(key).split("/")]
+            spec[key + "_top"], spec[key + "_bottom"] = parts if len(parts) == 2 and all(parts) else [cell(key)] * 2
+    combo = row.get("combo")
+    array = array_of(row).strip() if combo else cell("array")
+    single = array == "무"
+    # 조합의 KIT 크기는 여러 모델이 함께 쓰는 값이라 한 모델에 넣지 않는다.
+    pcs_size, kit = cell("pcs_size"), "" if combo else cell("kit_size")
+    # 배열하지 않는 단품은 제품 크기를 KIT SIZE에 적는다.
+    if single and not combo and not pcs_size:
+        pcs_size, kit = kit, ""
+    if pcs_size:
+        spec["width"], spec["height"] = read("PCS 크기를", pcs_size, pair) or (None, None)
+    cols, lines = read("ARRAY를", "" if single else array, counts) or (None, None)
+    kit_width, kit_height = read("KIT 크기를", kit, pair) or (None, None)
+    spec.update(array_none=single, array_cols=cols, array_rows=lines, kit_width=kit_width, kit_height=kit_height)
+    return cell("type"), spec, read("수량을", cell("pcs"), whole), unread
