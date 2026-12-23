@@ -1346,10 +1346,10 @@ class App(BaseHTTPRequestHandler):
                 rows = PostgresMailbox(db, "staff").messages()
             body = json.dumps([r for r in rows if not r["sent"]], default=json_date).encode()
             mime = "application/json"
-        elif self.path == "/mail.css":
-            body = (root / "mail.css").read_bytes()
+        elif self.path in ("/mail.css", "/spec.css"):
+            body = (root / self.path[1:]).read_bytes()
             mime = "text/css"
-        elif self.path in ("/mail.js", "/order.js", "/related.js", "/search.js", "/sheet.js"):
+        elif self.path in ("/mail.js", "/order.js", "/related.js", "/search.js", "/sheet.js", "/spec.js"):
             body = (root / self.path[1:]).read_bytes()
             mime = "text/javascript"
         elif self.path == "/" or (self.path == "/guest" and self.server.mail_demo):

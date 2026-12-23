@@ -1,0 +1,20 @@
+#finder.wide{width:min(1240px,96%)}#finder.wide .found{max-height:56vh}
+.filterTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.filterTools button{width:auto;padding:8px 14px}
+.waitingModels{font-size:13px}.waitingModels thead{position:sticky;top:0;z-index:1;background:#f4f7fc}
+.waitingModels :is(td,th){padding:9px 8px}.waitingModels :is(td,th):first-child{width:1%;padding-left:14px;white-space:nowrap}
+.waitingModels td:nth-child(2){min-width:150px;overflow-wrap:anywhere}.waitingModels tbody tr:has(input){cursor:pointer}.waitingModels tr:has(td :checked){background:#edf4ff}
+.waitingModels th label{display:grid;gap:4px}.waitingModels select{width:100%;min-width:78px;max-width:130px;padding:5px;border:1px solid #ced8e6;border-radius:6px;background:white;font:inherit;font-weight:400}
+.waitingModels select.on{border-color:#265ddb;background:#e4edff}.waitingModels input{width:18px;height:18px;margin:0;vertical-align:middle}
+.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
+.specPaper{width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black}
+.specPaper table{width:100%;table-layout:fixed;border-collapse:collapse;font:11px/1.3 "Malgun Gothic",sans-serif}.specPaper table+table{margin-top:-1px}
+.specPaper :is(td,th){position:relative;height:21px;padding:2px;border:1px solid black;text-align:center;vertical-align:middle;overflow-wrap:anywhere;font-size:inherit}
+.specPaper th{background:#f2f2f2;color:black;font-weight:bold}.specPaper tr:hover{background:none}
+.specPaper .yellow,.specPaper .usual{background:#ff0}.specPaper .red,.specPaper .usual{color:red;font-weight:bold}
+.specPaper .tall>*{height:34px}.specPaper .print{font-size:17px;font-weight:bold}.specPaper .number{height:30px;font-size:18px;font-weight:bold}
+.specPaper .number small{font-weight:400}.specPaper .specSteps td{height:24px}
+.specPaper [contenteditable]{min-height:15px;white-space:pre-wrap;outline:none;cursor:text}.specPaper td:has([contenteditable]):hover{background:#eef4ff}
+.specPaper td:has([contenteditable]:focus){outline:2px solid #265ddb;outline-offset:-1px;background:white}
+.specPaper select{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}
+.specPaper .drop{position:absolute;top:50%;right:-27px;width:22px;height:22px;margin-top:-11px;padding:0;border-radius:6px;background:white;color:#b03b40;border:1px solid #edc6ca;font-size:14px;line-height:1}
+.specPaper [data-key=print]:empty::before{content:attr(aria-label);color:#9aa5b5;font-size:12px;font-weight:400}

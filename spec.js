@@ -1,0 +1,258 @@
+// 사양 탭. 수주 대기 모델을 골라 사양서 양식을 채운다. 양식의 값은 모두 글자다.
+// 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다.
+const sheetSetup={
+  prints:[],      // 인쇄 종류로 고를 값. 첫 값이 기본이고 비우면 글자로 적는다.
+  method:'',      // 도금 종류
+  special:'',     // 특이사항
+  gap:specs=>'',  // 모델들의 사양으로 정하는 제품 간격
+  loss:layers=>'',// 층수로 정하는 판넬 여백
+  processes:['드릴','도금','회로','표면처리','검사'],
+  steps:['작업자','받은 수량','받은 날','받은 시각','넘긴 수량','넘긴 날','넘긴 시각']
+}
+const ozText=value=>value&&value+'oz'
+// 불러오기의 필터로 쓰는 사양이다. [이름, 화면에 보일 값]
+const specFilters={
+  material:['재질',s=>s.material],layers:['층수',s=>s.layers&&s.layers+'층'],thickness:['두께',s=>s.thickness&&s.thickness+' mm'],
+  cu_inner:['내층',s=>s.layers&&s.layers<=2?'없음':ozText(s.cu_inner)],cu_outer:['외층',s=>ozText(s.cu_outer)],
+  psr:['PSR',s=>bothSides(s.psr_top,s.psr_bottom)],finish:['표면처리',s=>s.finish]
+}
+const sameSpecs=['layers','thickness','cu_inner','cu_outer']
+const specValue=(spec,key)=>specFilters[key][1](spec)||'미입력'
+// 1.6과 1.60, 1oz와 1 OZ, 대소문자만 다른 값은 같은 것으로 본다. 적지 않은 값은 빈 글자다.
+function specKey(spec,key){
+  const text=specFilters[key][1](spec)
+  return text?(nameKey(text)||plainText(text)).replace(/\d+(\.\d+)?/g,n=>String(Number(n))):''
+}
+
+// 1/3oz, 1oz, 1.2 mm처럼 수로 시작하면 그 크기로, 아니면 글자로 차례를 정한다. 적지 않은 값은 뒤에 둔다.
+const amountOf=key=>{
+  const [,top,bottom]=key.match(/^(\d+(?:\.\d+)?)(?:\/(\d+))?/)||[]
+  return top===undefined?Infinity:top/(bottom||1)
+}
+const compareKeys=(a,b)=>!a-!b||(amountOf(a)<amountOf(b)?-1:amountOf(a)>amountOf(b)?1:a.localeCompare(b,'ko'))
+
+/* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델을 넣는 함수다.
+   칸의 필터에는 찾는 말과 다른 칸의 필터에 맞는 모델이 가진 값만 보인다. */
+function findWaiting(first,used,add){
+  const filters={},chosen=new Set()
+  // 납기가 이른 순이고 미정은 뒤에 둔다.
+  const dueOf=m=>m.due_date||'9999-12-32'
+  const entries=orders.flatMap(o=>o.models).filter(m=>m.status==='대기')
+    .sort((a,b)=>dueOf(a).localeCompare(dueOf(b))||a.id-b.id)
+    .map(m=>({m,names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
+      keys:Object.fromEntries(Object.keys(specFilters).map(key=>[key,specKey(m.spec,key)]))}))
+  const passes=(entry,but)=>Object.entries(filters).every(([key,value])=>key===but||entry.keys[key]===value)
+  let shown=[]
+  function options(hits,key){
+    const values=new Map()
+    for(const entry of hits.filter(entry=>passes(entry,key))){
+      const value=values.get(entry.keys[key])||{text:specValue(entry.m.spec,key),count:0}
+      value.count++
+      values.set(entry.keys[key],value)
+    }
+    // 고른 값은 맞는 모델이 없어져도 남겨 풀 수 있게 한다.
+    if(key in filters&&!values.has(filters[key]))values.set(filters[key],
+      {text:specValue(entries.find(entry=>entry.keys[key]===filters[key])?.m.spec||first.spec,key),count:0})
+    const sorted=[...values].sort(([a],[b])=>compareKeys(a,b))
+    return `<option value="">전체</option>`+sorted.map(([value,{text,count}])=>
+      `<option value="=${safe(value)}" ${filters[key]===value?'selected':''}>${safe(text)} (${count})</option>`).join('')
+  }
+  const form=openFinder('수주 대기 모델 불러오기','제품명, 고객사, 발주 번호, 사양 (예: 4층 1.6 금도금)',words=>{
+    const hits=entries.filter(({m,names})=>matchesSpec(words,names,m.spec,[ozText(m.spec.cu_inner),ozText(m.spec.cu_outer)]))
+    shown=hits.filter(entry=>passes(entry))
+    return `<table class="waitingModels"><thead><tr><th><input type="checkbox" name="all" aria-label="보이는 모델 모두 고르기"></th><th>모델</th>
+        ${Object.entries(specFilters).map(([key,[name]])=>`<th><label>${name}<select name="${key}" class="${key in filters?'on':''}">${options(hits,key)}</select></label></th>`).join('')}
+        <th>ARRAY</th><th>수량</th><th>납기</th></tr></thead><tbody>
+      ${shown.map(({m})=>`<tr><td>${used.has(m.id)?'<small>들어 있음</small>':`<input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}>`}</td>
+        <td><b>${safe(m.spec.name)}</b><small>${safe(m.order.customer)} · ${orderNo(m.order)}</small></td>
+        ${Object.keys(specFilters).map(key=>`<td>${safe(specValue(m.spec,key))}</td>`).join('')}
+        <td>${arrayText(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.due_date||'미정'}</td></tr>`).join('')
+        ||`<tr><td colspan="12">${entries.length?'조건에 맞는 모델이 없습니다.':'수주 대기 모델이 없습니다.'}</td></tr>`}</tbody></table>`
+  },`<div role="status"></div><div class="productActions"><button type="button">닫기</button><button class="add">사양서에 넣기</button></div>`)
+  finder.classList.add('wide')
+  finder.onclose=()=>finder.classList.remove('wide')
+  const {words}=form.elements,found=form.querySelector('.found'),status=form.querySelector('[role=status]'),submit=form.querySelector('.add')
+  found.insertAdjacentHTML('beforebegin',`<div class="filterTools"><button type="button" class="quiet same">고른 모델과 같은 사양만</button>
+    <button type="button" class="quiet clear">필터 지우기</button><small></small></div>`)
+  const same=form.querySelector('.same'),clear=form.querySelector('.clear'),total=form.querySelector('.filterTools small')
+  const boxes=()=>[...found.querySelectorAll('tbody input')]
+  const base=()=>first||findModel([...chosen][0])
+  function update(){
+    const hidden=[...chosen].filter(id=>!shown.some(({m})=>m.id===id)).length
+    total.textContent=`대기 모델 ${entries.length}개 가운데 ${shown.length}개`
+    status.textContent=hidden?`고른 모델 가운데 ${hidden}개는 지금 조건에 맞지 않아 보이지 않습니다. 넣을 때는 함께 들어갑니다.`:''
+    submit.textContent=chosen.size?`사양서에 넣기 (${chosen.size})`:'사양서에 넣기'
+    submit.disabled=!chosen.size
+    same.disabled=!base()
+    clear.disabled=!Object.keys(filters).length
+    found.querySelector('[name=all]').checked=boxes().length>0&&boxes().every(box=>box.checked)
+    found.querySelector('[name=all]').disabled=!boxes().length
+  }
+  const show=words.oninput
+  words.oninput=()=>{
+    show()
+    update()
+  }
+  same.onclick=()=>{
+    for(const key of sameSpecs)filters[key]=specKey(base().spec,key)
+    words.oninput()
+  }
+  clear.onclick=()=>{
+    for(const key in filters)delete filters[key]
+    words.oninput()
+    words.focus()
+  }
+  found.onchange=event=>{
+    const input=event.target
+    if(input.matches('select')){
+      if(input.value)filters[input.name]=input.value.slice(1)
+      else delete filters[input.name]
+      words.oninput()
+      found.querySelector(`[name=${input.name}]`).focus()
+      return
+    }
+    for(const box of input.name==='all'?boxes():[input]){
+      box.checked=input.checked
+      chosen[input.checked?'add':'delete'](Number(box.value))
+    }
+    update()
+  }
+  // 줄의 어디를 눌러도 고른다.
+  found.onclick=event=>{
+    if(!event.target.closest('input,label'))event.target.closest('tbody tr')?.querySelector('input')?.click()
+  }
+  form.onsubmit=event=>{
+    event.preventDefault()
+    if(!chosen.size)return
+    finder.close()
+    add([...chosen].map(findModel).filter(Boolean))
+  }
+  update()
+}
+
+const setCount=s=>s.array_none?1:s.array_cols?s.array_cols*s.array_rows:null
+// 수량을 배열 개수로 나누어 올린다. 배열이나 수량을 모르면 빈칸이다.
+function kitText(spec,quantity){
+  const pcs=Number(String(quantity??'').replace(/,/g,'')),count=setCount(spec)
+  return pcs>0&&count?Math.ceil(pcs/count).toLocaleString('ko-KR'):''
+}
+const modelCells=({spec,quantity,due_date})=>({name:spec.name,quantity:quantity===null?'':quantityText(quantity),kit:kitText(spec,quantity),
+  cu_outer:ozText(spec.cu_outer)||'',psr_top:spec.psr_top||'',psr_bottom:spec.psr_bottom||'',silk_top:spec.silk_top||'',silk_bottom:spec.silk_bottom||'',
+  finish:spec.finish||'',due:due_date||''})
+// 넣은 모델로 채우는 머리 칸이다.
+function autoCells(models){
+  const first=models[0]?.spec||{},loss=String(sheetSetup.loss(first.layers)??'')
+  return {print:sheetSetup.prints[0]||'',layers:String(first.layers??''),thickness:String(first.thickness??''),
+    cu_inner:ozText(first.cu_inner)||'',cu_outer:ozText(first.cu_outer)||'',company:[...new Set(models.map(m=>m.order.customer))].join(', '),
+    due:models.map(m=>m.due_date).filter(Boolean).sort()[0]||'',special:sheetSetup.special,method:sheetSetup.method,
+    gap:models.length?String(sheetSetup.gap(models.map(m=>m.spec))):'',loss_width:loss,loss_height:loss}
+}
+// 한 장에 섞인 다른 사양을 알린다. 저장을 막지는 않는다.
+function mixedSpecs(models){
+  return ['material',...sameSpecs].flatMap(key=>{
+    const groups=Map.groupBy(models,m=>specKey(m.spec,key))
+    if(groups.size<2)return []
+    return [`${josa(specFilters[key][0],'이','가')} 다릅니다: ${[...groups.values()].map(([m,...rest])=>
+      `${specValue(m.spec,key)} ${m.spec.name}${rest.length?` 외 ${rest.length}개`:''}`).join(' / ')}`]
+  })
+}
+
+const headNames={print:'인쇄 종류',kind:'생산 구분',cut:'원판당 재단 수',per_panel:'판넬당 PCS',per_kit:'KIT당 PCS',per_sheet:'원판당 PCS',deliver:'납품 수량',put:'투입 수량',
+  panel_width:'판넬 크기 가로',panel_height:'판넬 크기 세로',company:'고객사',plating:'도금 여부',layers:'층수',thickness:'두께',cu_inner:'내층 동박',cu_outer:'외층 동박',
+  link:'내층 연결',special:'특이사항',gap:'제품 간격',loss_width:'판넬 여백 가로',loss_height:'판넬 여백 세로',panels:'판넬 수량',due:'납기',method:'도금 종류'}
+const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_outer:['외층 동박',9],psr_top:['PSR TOP',9],psr_bottom:['PSR BOT',9],
+  silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
+/* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. */
+function specPaper({number,made,cells,lines},edit){
+  const field=(key,name,text='')=>edit?`<div role="textbox" contenteditable="plaintext-only" data-key="${key}" aria-label="${safe(name)}" ${key==='special'?'aria-multiline="true"':''}>${safe(text)}</div>`:safe(text)
+  const cell=(span,key,look='',rows=1)=>`<td colspan="${span}" rowspan="${rows}" class="${look}">${field(key,headNames[key],cells[key])}</td>`
+  const label=(span,text,look='',rows=1)=>`<th colspan="${span}" rowspan="${rows}" class="${look}">${text}</th>`
+  const {prints,processes,steps}=sheetSetup
+  const print=edit&&prints.length?`<select data-key="print" aria-label="인쇄 종류">${[...new Set([...prints,cells.print||''])].map(text=>
+    `<option ${text===(cells.print||'')?'selected':''}>${safe(text)}</option>`).join('')}</select>`:field('print','인쇄 종류',cells.print)
+  return `<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
+    <tr><td colspan="4" rowspan="3"></td><td colspan="10" rowspan="3" class="print ${cells.print&&cells.print===prints[0]?'usual':''}">${print}</td>
+      <td colspan="18" class="number">${number?safe(number):edit?'<small>저장하면 작지번호가 붙습니다.</small>':''}</td></tr>
+    <tr>${label(4,'생산 번호')}<td colspan="6"></td>${label(4,'생산 구분')}${cell(4,'kind')}</tr>
+    <tr><td colspan="18">${safe(made)}</td></tr>
+    <tr>${label(3,'원판당<br>재단 수')}${label(3,'판넬당<br>PCS')}${label(3,'KIT당<br>PCS')}${label(3,'원판당<br>PCS')}${label(2,'납품<br>수량','',2)}${cell(2,'deliver','',2)}${label(2,'PCS','',2)}
+      ${label(2,'투입<br>수량','',2)}${cell(2,'put','',2)}${label(2,'PCS','',2)}${label(8,'판넬 크기')}</tr>
+    <tr>${cell(3,'cut')}${cell(3,'per_panel')}${cell(3,'per_kit')}${cell(3,'per_sheet')}${cell(3,'panel_width','red')}<td colspan="2" class="red">X</td>${cell(3,'panel_height','red')}</tr>
+    <tr>${label(4,'작지번호')}<td colspan="6" class="red">${safe(number||'')}</td>${label(6,'고객사')}${cell(6,'company')}${label(4,'도금 여부')}${cell(6,'plating')}</tr>
+    <tr class="tall">${label(4,'층수','yellow')}${cell(2,'layers','red')}${label(2,'층','yellow')}${label(2,'두께','yellow')}${cell(2,'thickness','red')}${label(2,'T','yellow')}
+      ${label(3,'내층 동박','yellow')}${cell(2,'cu_inner','red')}${label(3,'외층 동박','yellow')}${cell(2,'cu_outer','red')}${label(3,'내층 연결','yellow')}${cell(5,'link','red')}</tr>
+    <tr>${label(12,'특이사항')}${label(4,'제품 간격')}${cell(2,'gap','red')}${label(2,'mm')}${label(6,'판넬 여백')}${cell(2,'loss_width','red')}<td colspan="2" class="red">X</td>${cell(2,'loss_height','red')}</tr>
+    <tr class="tall">${cell(12,'special','red')}${label(3,'판넬 수량','yellow')}${cell(2,'panels','red')}${label(2,'장','yellow')}${label(2,'납기','yellow')}${cell(4,'due','red')}
+      ${label(3,'도금 종류','yellow')}${cell(4,'method','red')}</tr></table>
+    <table class="specModels"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
+      <thead><tr>${Object.values(rowNames).map(([name])=>`<th>${name}</th>`).join('')}</tr></thead><tbody>
+      ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
+        edit&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
+        ||`<tr><td colspan="10">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
+    <table class="specSteps"><tr><th>NO</th>${processes.map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.map(name=>`<th>${name}</th>`).join('')}</tr>
+      ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.length)}</tr>`).join('')}</table>`
+}
+
+function renderSpecs(id){
+  if(id){location.hash='specs';return}
+  // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
+  const sheet={number:null,made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:autoCells([]),manual:new Set(),lines:[]}
+  app.innerHTML=`<div class="productTitle"><h1>사양서</h1><button type="button" class="bring">수주 대기 모델 불러오기</button></div>
+    <div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
+  const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring')
+  const models=()=>sheet.lines.map(line=>line.m)
+  const content=()=>JSON.stringify([sheet.cells,sheet.lines.map(({m,cells})=>[m.id,cells])])
+  const saved=content()
+  unsaved=()=>paper.isConnected&&content()!==saved
+  function draw(){
+    const auto=autoCells(models()),mixed=mixedSpecs(models())
+    for(const key in auto)if(!sheet.manual.has(key))sheet.cells[key]=auto[key]
+    notes.innerHTML=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
+    paper.innerHTML=specPaper(sheet,true)
+  }
+  bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),added=>{
+    sheet.lines.push(...added.map(m=>({m,cells:modelCells(m)})))
+    draw()
+    bring.focus()
+  })
+  paper.oninput=event=>{
+    const box=event.target.closest('[data-key]'),{key}=box.dataset,line=sheet.lines[box.closest('[data-line]')?.dataset.line]
+    const text=box.matches('select')?box.value:(key==='special'?box.innerText:box.innerText.replace(/\s+/g,' ')).trim()
+    if(!line){
+      sheet.cells[key]=text
+      sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
+      if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
+      return
+    }
+    // KIT를 고치지 않았으면 고친 수량으로 다시 계산한다.
+    const follows=key==='quantity'&&line.cells.kit===kitText(line.m.spec,line.cells.quantity)
+    line.cells[key]=text
+    if(follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
+  }
+  paper.onclick=event=>{
+    const drop=event.target.closest('.drop')
+    if(!drop)return event.target.closest('td')?.querySelector('[data-key]')?.focus()
+    const line=sheet.lines[drop.closest('tr').dataset.line]
+    if(JSON.stringify(line.cells)!==JSON.stringify(modelCells(line.m))&&!confirm(`‘${line.cells.name}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
+    sheet.lines=sheet.lines.filter(other=>other!==line)
+    draw()
+    bring.focus()
+  }
+  // Enter는 다음 칸으로 간다. 한글을 정하는 Enter와 여러 줄을 적는 특이사항은 그대로 둔다.
+  paper.onkeydown=event=>{
+    const box=event.target.closest('[contenteditable]')
+    if(event.key!=='Enter'||event.isComposing||!box||box.dataset.key==='special')return
+    event.preventDefault()
+    const boxes=[...paper.querySelectorAll('[data-key]')],next=boxes[boxes.indexOf(box)+(event.shiftKey?-1:1)]
+    next?.focus()
+    if(next?.isContentEditable)getSelection().selectAllChildren(next)
+  }
+  // 붙여 넣은 줄바꿈 등은 칸을 떠날 때 저장할 모양으로 바꾼다.
+  paper.addEventListener('focusout',event=>{
+    const box=event.target.closest('[contenteditable]')
+    if(!box)return
+    const line=sheet.lines[box.closest('[data-line]')?.dataset.line]
+    box.textContent=(line||sheet).cells[box.dataset.key]||''
+  })
+  draw()
+}
