@@ -271,13 +271,15 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   }
   panel.querySelector('header button').onclick=()=>{
     const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
+      // 목록을 다시 그려도 고른 메일은 그대로 둔다.
+      const chosen=Number(finder.querySelector('[name=mail]:checked')?.value)
       const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
-      return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
+      return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required ${m.id===chosen?'checked':''}><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
         ||`<small>${words.trim()?`${safe(having(words.trim()))}메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
     },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>
       <div class="productActions"><button type="button">닫기</button><button>연결</button></div>`)
     const words=form.elements.words
-    readBodies(messages,'./messages/staff').then(read=>{if(read&&form.isConnected)words.oninput()},()=>words.parentElement.insertAdjacentHTML('afterend',noBodies))
+    readBodies(messages,'./messages/staff').then(read=>{if(read&&form.isConnected&&words.value.trim())words.oninput()},()=>words.parentElement.insertAdjacentHTML('afterend',noBodies))
     form.onsubmit=async event=>{
       event.preventDefault()
       const mail=Number(form.elements.mail?.value),note=form.elements.note.value.trim(),button=form.querySelector('.productActions button:last-child')
