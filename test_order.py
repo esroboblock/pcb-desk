@@ -462,6 +462,40 @@ def test_existing_orders(before_models, migrate):
     assert db.execute("SELECT count(*) FROM order_model WHERE product_id IS NULL AND order_id=1").fetchone() == (0,)
 
 
+@pytest.mark.parametrize("start", ["0015", "0014_mail"])
+def test_join_mail_and_orders(empty_database, migrate, start):
+    """수주까지만 올린 DB와 외부 메일까지만 올린 DB 모두 자료를 그대로 두고 같은 버전이 된다."""
+    config = Config(str(Path(__file__).with_name("alembic.ini")))
+    migrate(start)
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        db.execute("INSERT INTO customer(name) VALUES ('가 전자')")
+        db.execute("INSERT INTO mail(title,source,message_id) VALUES ('발주','legacy','1'), ('수집','external','[\"a\"]')")
+        db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (1,'E1',%s)", (json.dumps({"head": {}, "rows": ROWS[:1]}),))
+        if start == "0015":
+            db.execute("INSERT INTO sales_order(customer_id,number,memo) VALUES (1,'SO-1','메모')")
+            db.execute("INSERT INTO order_model(order_id,type,spec,quantity,status) VALUES (1,'신규','{\"name\": \"가\"}',3,'투입')")
+            db.execute("INSERT INTO order_mail(order_id,mid,note) VALUES (1,1,'첫 메일')")
+        else:
+            db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
+            db.execute("INSERT INTO sales_order(estimate_id,due_date,sheet,revision) SELECT id,'2027-01-05',sheet,1 FROM estimate")
+            db.execute("INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent) VALUES ('sample','sales','Inbox','1',2,true,false)")
+            db.execute("INSERT INTO mail_dispatch(request_id,source,account,payload) VALUES (gen_random_uuid(),'sample','sales','{}')")
+        tables = ["customer", "mail", "estimate"] + (["sales_order", "order_model", "order_mail"] if start == "0015" else ["external_mail", "mail_dispatch"])
+        read = lambda: [db.execute(f"SELECT to_jsonb(t) FROM {name} t").fetchall() for name in tables]  # noqa: E731
+        before = read()
+        migrate()
+        assert read() == before
+        app.check_database()
+        assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
+        assert db.execute("SELECT to_regclass('external_mail') IS NOT NULL").fetchone() == (True,)
+        if start == "0015":
+            # README의 순서대로 외부 메일만 되돌리면 이전 버전이 다시 열린다.
+            command.downgrade(config, "0015")
+            command.downgrade(config, "0014_mail@0013")
+            assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [("0015",)]
+            assert read() == before
+
+
 @pytest.mark.parametrize("change", [
     "UPDATE order_model SET status='투입' WHERE id=1",
     "UPDATE order_model SET quantity=1 WHERE id=1",
