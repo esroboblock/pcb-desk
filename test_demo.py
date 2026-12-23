@@ -35,7 +35,12 @@ def test_seed_once_and_reset(demo_db):
     demo.populate(db)
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
+    # 초기화하면 수집한 메일과 발송 요청, 대조 키도 비운다.
+    db.execute("INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent) VALUES ('sample','sales','Sent','1',2,true,true)")
+    db.execute("""WITH request AS (INSERT INTO mail_dispatch(request_id,source,account,payload,order_id) VALUES (gen_random_uuid(),'sample','sales','{}',1) RETURNING request_id)
+                  INSERT INTO dispatch_key SELECT request_id,1,'<key>' FROM request""")
     demo.populate(db, reset=True)
+    assert db.execute("SELECT (SELECT count(*) FROM external_mail),(SELECT count(*) FROM mail_dispatch),(SELECT count(*) FROM dispatch_key)").fetchone() == (0, 0, 0)
     assert db.execute("SELECT count(*) FROM process_place").fetchone() == (3,)
     assert db.execute("SELECT version FROM process_board").fetchone()[0] > board
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count,)

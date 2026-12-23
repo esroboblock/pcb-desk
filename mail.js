@@ -9,7 +9,7 @@ const channel=mailSettings?.dataset.channel||undefined
 const desk=mailSettings?.dataset.address||''
 const sendLabel={virtual:'가상 발송',external:'외부 발송 요청',off:'발송 불가'}[mailMode]
 const canSend=mailMode!=='off'
-const stateLabels={pending:'발송 대기',processing:'처리 중',failed:'실패',unknown:'결과 미확인'}
+const stateLabels={pending:'발송 대기',processing:'처리 중',success:'SMTP 접수 완료',failed:'실패',unknown:'결과 미확인'}
 function safe(value){
   const el=document.createElement('div')
   el.textContent=value
@@ -56,6 +56,18 @@ function compose(panel,url,identity,parent){
     <button>${sendLabel}</button>
   </form>`
   const form=panel.querySelector('form'), fields=form.elements
+  if(mailMode==='external'&&!identity){
+    const label=element('label','관련 업무'),select=element('select','',{name:'work'})
+    select.add(new Option('선택 안 함'))
+    select.options[0].value=''
+    for(const m of rows.filter(m=>m.qid)){
+      select.add(new Option(`견적요청 · ${m.number} · ${m.customer}`,'quote_id/'+m.qid,false,m.id===parent?.id))
+    }
+    for(const e of estimates)select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
+    for(const o of orders)select.add(new Option(`수주 · ${orderNo(o)} · ${o.customer}`,'order_id/'+o.id))
+    label.append(select)
+    form.querySelector('output').before(label)
+  }
   fields.to.value=identity?desk:parent?.sent?parent.recipients[0]:parent?.sender_address||''
   fields.to.readOnly=!!identity
   if(parent)fields.title.value='Re: '+parent.title
@@ -66,14 +78,22 @@ function compose(panel,url,identity,parent){
   form.onsubmit=async event=>{
     event.preventDefault()
     const button=form.querySelector('button')
-    button.disabled=true
+    if(button.disabled)return
+    const controls=form.querySelectorAll('input,textarea,select,button')
+    for(const control of controls)control.disabled=true
     button.textContent=sendLabel
     form.querySelector('[role=alert]').textContent=''
     try{
       const files=[...fields.files.files]
       if(files.reduce((sum,f)=>sum+f.size,0)>10*1024*1024)throw Error('첨부 합계가 10 MiB를 초과했습니다.')
       const draft={key,mode:mailMode,channel,name:identity?.name,to:fields.to.value,cc:fields.cc.value,
-        title:fields.title.value,body:fields.body.value,reply_to:parent?.id,files:await Promise.all(files.map(fileData))}
+        title:fields.title.value,body:fields.body.value,reply_to:parent?.id}
+      if(fields.work&&!fields.work.value)draft.quote_id=null
+      if(fields.work?.value){
+        const [kind,id]=fields.work.value.split('/')
+        draft[kind]=Number(id)
+      }
+      draft.files=await Promise.all(files.map(fileData))
       const id=await mailRequest(url,draft)
       delivery.postMessage('refresh')
       if(form.isConnected)location.hash=id.request_id?'sent':'sent/'+id
@@ -83,7 +103,7 @@ function compose(panel,url,identity,parent){
         button.textContent='새 메일로 발송'
       }
       form.querySelector('[role=alert]').textContent=error.message
-      button.disabled=false
+      for(const control of controls)control.disabled=false
     }
   }
 }
@@ -205,7 +225,7 @@ async function readBodies(list,url){
   return true
 }
 const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-async function showMailbox(messages,url,identity,actions,requests){
+async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
@@ -222,7 +242,8 @@ async function showMailbox(messages,url,identity,actions,requests){
     ${canSend?'<a href="#write">＋ 새 메일</a>':''}
     <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>
     </div><div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
-  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,requests)
+  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
+    history=>showMailbox(messages,url,identity,actions,history))
   const kind=sent?'sent':'mail'
   searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,
@@ -248,22 +269,118 @@ async function showMailbox(messages,url,identity,actions,requests){
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
-      ${m.provider?`<small>${safe(m.provider)} · ${safe(m.account)} · ${safe(m.folder)} · ${safe(m.uid)}
-        ${m.request_id?'외부 발송 성공 · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
+      ${m.provider?`<small>${safe(m.provider)} · ${safe(m.account)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
+        ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
       ${m.can_reply?`<a href="#reply/${id}">답장</a>`:`<small>${replyNotice}</small>`}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
+    if(sent&&actions&&m.provider){
+      showWork(panel,m)
+      if(!m.request_id)manualLink(panel,url,m,dispatch.requests)
+    }
     if(!sent&&actions)actions(panel,id)
   }catch(error){panel.textContent=error.message}
 }
 
-function showRequests(host,url,requests){
+function showWork(host,item){
+  if(item.quote_id)host.append(element('a','견적요청 '+rows.find(m=>m.qid===item.quote_id)?.number,
+    {href:'#quotes/'+item.quote_id}))
+  if(item.estimate_id)host.append(element('a','견적서 '+estimates.find(e=>e.id===item.estimate_id)?.number,
+    {href:'#estimates/'+item.estimate_id}))
+  if(item.order_id)host.append(element('a','수주 '+(orders.find(o=>o.id===item.order_id)?.number||item.order_id),
+    {href:'#orders/'+item.order_id}))
+}
+
+function manualLink(panel,url,m,requests){
+  const choices=requests.filter(r=>r.can_link&&r.source===m.provider&&r.account===m.account&&r.parent!==m.id)
+  if(!choices.length)return
+  const select=element('select'),button=element('button','원본 연결',{disabled:true})
+  const note=element('small'),info=element('div')
+  select.setAttribute('aria-label','발송 요청 선택')
+  select.add(new Option('연결할 발송 요청 선택',''))
+  for(const r of choices)select.add(new Option(`${r.updated} · ${r.title} · ${r.recipients.join(', ')} · ${r.request_id}`,r.request_id))
+  select.onchange=async()=>{
+    const r=choices.find(r=>r.request_id===select.value)
+    info.replaceChildren()
+    button.disabled=true
+    note.textContent=''
+    if(r){
+      info.append(element('p',`${stateLabels[r.state]} · ${r.sender_address} → ${r.recipients.join(', ')} · ${r.attempt}차`))
+      showWork(info,r)
+      try{
+        const check=await mailRequest(url,{mode:mailMode,channel,compare:r.request_id,attempt:r.attempt,mid:m.id})
+        if(select.value!==r.request_id)return
+        note.textContent=check.different.length?'요청과 다른 항목 · '+check.different.join(', '):'주소·제목·본문·첨부 일치'
+        button.disabled=false
+      }catch(error){if(select.value===r.request_id)note.textContent=error.message}
+    }
+  }
+  button.onclick=async()=>{
+    const r=choices.find(r=>r.request_id===select.value)
+    if(!r||!confirm(`이 원본을 ‘${r.title}’ 요청에 연결할까요? 발송 결과는 유지되며 연결은 변경할 수 없습니다.`))return
+    button.disabled=select.disabled=true
+    try{
+      await mailRequest(url,{mode:mailMode,channel,link:r.request_id,attempt:r.attempt,mid:m.id})
+      delivery.postMessage('refresh')
+      await load()
+    }catch(error){
+      note.textContent=error.message
+      select.disabled=false
+    }
+  }
+  panel.append(element('b','발송 요청과 수동 연결'),select,info,note,button)
+}
+
+function showRequests(host,url,{requests,more_requests,all},showHistory){
   const list=element('div')
-  host.replaceChildren(list)
+  host.replaceChildren()
+  if(!requests.length)return
+  const refresh=element('button','결과 새로고침',{onclick:load})
+  host.append(element('b',all?'외부 발송 요청 전체':'외부 발송 요청'),refresh)
+  if(all)host.append(element('small',' 전체 목록은 자동 갱신을 멈춥니다. 새로고침하면 최근 요청을 표시합니다.'))
+  if(more_requests){
+    const more=element('button','전체 요청 보기')
+    more.onclick=async()=>{
+      more.disabled=true
+      try{
+        const history=await mailRequest(url+'/history')
+        if(list.isConnected)await showHistory({...history,all:true})
+      }catch(error){
+        more.disabled=false
+        host.append(element('small',error.message))
+      }
+    }
+    host.append(more)
+  }
+  host.append(list)
+  // 최근 요청 목록만 갱신한다. 이전 화면에서 시작한 응답은 버린다.
+  const active=()=>list.isConnected&&route()[0]==='sent'&&!route()[1]&&!host.querySelector('button:disabled')
+  if(!all&&active()&&requests.some(r=>['pending','processing'].includes(r.state))){
+    const versions=JSON.stringify(requests.map(r=>[r.request_id,r.version,r.retry_blocked]))
+    setTimeout(async function poll(){
+      if(!active())return
+      try{
+        const progress=await mailRequest(url+'/progress')
+        if(!active())return
+        if(JSON.stringify(progress)===versions)return setTimeout(poll,2000)
+        const next=await mailRequest(url+'/requests')
+        if(active()){
+          const top=list.scrollTop
+          showRequests(host,url,next,showHistory)
+          host.querySelector('div')?.scrollTo(0,top)
+        }
+      }catch(error){if(active())host.append(element('small',error.message))}
+    },2000)
+  }
   for(const r of requests){
     const row=element('p')
-    row.append(element('b',stateLabels[r.state]+' · '+r.title),
+    const status=r.mid?' · 원본 연결 완료':r.state==='success'?' · 원본 수집 대기':''
+    row.append(element('b',stateLabels[r.state]+status+' · '+r.title),
       element('small',r.sender_address+' → '+r.recipients.join(', ')+' · '+r.updated+' · '+r.request_id),
       element('span',r.result))
+    if(r.mid)row.append(element('a','원본 열기',{href:'#sent/'+r.mid}))
+    else if(r.can_link)row.append(element('small','보낸 메일에서 미연결 원본을 열면 수동으로 연결할 수 있습니다.'))
+    showWork(row,r)
+    if(r.retry_blocked)row.append('발신 원본 후보가 있어 재시도를 차단했습니다. 접수 근거를 확인하세요.')
     if(r.state==='unknown')row.append('외부 접수 여부를 확인하세요. 자동으로 다시 보내지 않습니다.')
     if(r.can_retry){
       const button=element('button','다시 발송')

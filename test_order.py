@@ -487,6 +487,14 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         migrate("0016")
         assert read() == before
         migrate()
+        after = read()
+        if start == "0014_mail":
+            # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
+            before[3][0][0].update(uidvalidity="")
+            before[4][0][0].update(requester="staff", quote_id=None, estimate_id=None, order_id=None, link_method=None)
+        else:
+            assert after[4][0][0].pop("sheet_id") is None
+        assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
         assert db.execute("SELECT to_regclass('external_mail') IS NOT NULL").fetchone() == (True,)
