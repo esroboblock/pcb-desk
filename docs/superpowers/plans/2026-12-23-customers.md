@@ -51,7 +51,7 @@
 - [x] 전수 조사 분류와 임시 adapter의 이유·소비 업무·제거 단계·최종 인터페이스를 기록한다.
 - [x] 수집 node ID 대조, 전체/관련/명시/CLI 브라우저 검사, WSGI/외부 사용자, 독립 실행, Docker 양경로를 실행한다. Expected: 기존 항목 누락 0, 통과 또는 정확한 미검증 사유.
 - [x] 독립 리뷰어가 전체 diff와 #63/#65/개발 지침을 검토한다. P1/P2/P3 발견 사항 수정 후 관련 검사를 재실행한다.
-- [ ] 검증 근거와 잔여 위험을 문서/PR에 기록하고 커밋·push·draft PR 생성. Expected: 지정 제목, Closes #65, Refs #63, 머지 없음.
+- [x] 검증 근거와 잔여 위험을 문서/PR에 기록하고 커밋·push·draft PR 생성. Expected: 지정 제목, Closes #65, Refs #63, 머지 없음.
 
 ## Pre-flight
 
@@ -68,3 +68,6 @@ Task 3은 1/2의 결과를 검증하고, 없는 기능의 인수 항목은 신�
 Final review: 독립 리뷰 P2 테스트 화면 이동 동기화 1건을 두 번 재현 후 수정.
 동일 관련 구성 69 passed (20.99s). 제품 코드 P1/P2/P3 회귀 및 미해결 지적 없음.
 최종 전체 재검증: 390 passed in 115.38s (0:01:55). 지적 수정 완료 후 PR을 생성한다.
+
+Draft PR: https://github.com/esroboblock/pcb-desk/pull/73
+머지·배포·운영 DB 적용·저장소 설정 변경 없이 완료했다.

@@ -10,7 +10,7 @@ Playwright/Chromium 156을 사용했다. 새 테스트 전용 PostgreSQL 컨테�
 | 검사 | 변경 전 | 변경 후 |
 |---|---:|---:|
 | 기본 수집 | 380 | 390 |
-| 전체 실행 | 380 passed (95.52s) | 390 passed (116.20s) |
+| 전체 실행 | 380 passed (95.52s) | 390 passed (115.38s) |
 | 별도 수집 | 14 | 14 |
 | 별도 실행 | 14 passed (37.20s) | 14 passed (38.18s) |
 
@@ -28,7 +28,7 @@ python -m pytest -q test_customers.py test_deletion.py test_permissions.py test_
 ```
 
 선행 38개 관련 검사는 38 passed (7.02s). 이후 단건/정렬 자료와 제품 선택 연결 검사를
-보강한 최초 전체 실행이 위의 390 passed다. 마지막 관련 명령은 150 passed (28.13s)였다.
+보강한 최초 전체 실행은 390 passed (116.20s), 리뷰 수정 후 최종 전체 실행은 표의 390 passed다. 마지막 관련 명령은 150 passed (28.13s)였다.
 
 ## 새 업무 검사와 변경 전후 비교
 
