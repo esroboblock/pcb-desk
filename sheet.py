@@ -263,7 +263,7 @@ def product_rows(items):
         # 배열하지 않는 단품은 PCS 대신 KIT로 센다. 조합 안에서는 모두 PCS로 센다.
         single = item["array_none"] and not item["combo"]
         cells = {
-            "model": item["name"], "material": item["material"], "layers": plain_number(item["layers"]),
+            "model": item["name"], "type": item["type"], "material": item["material"], "layers": plain_number(item["layers"]),
             "thickness": "" if item["thickness"] is None else str(float(item["thickness"])),
             "cu_inner": item["cu_inner"] and item["cu_inner"] + "oz",
             "cu_outer": item["cu_outer"] and item["cu_outer"] + "oz",
@@ -271,7 +271,7 @@ def product_rows(items):
             "silk": sides(item["silk_top"], item["silk_bottom"]),
             "finish": item["finish"], "array": "" if item["combo"] else array,
             "pcs_size": "" if single else pcs_size, "kit_size": kit_size or (pcs_size if single else ""),
-            "kit" if single else "pcs": str(item["quantity"]),
+            "kit" if single else "pcs": str(item["quantity"]), "note": item["note"],
         }
         row = {"cells": {key: value for key, value in cells.items() if value}, "product": item["id"]}
         if single:

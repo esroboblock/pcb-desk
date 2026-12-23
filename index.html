@@ -62,6 +62,8 @@ button:disabled{background:#8897b3;cursor:default}
 .measure input{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%;min-width:0}
 .measure footer input{flex:1;min-width:150px}
 .measure select{max-width:100%;min-width:0}
+.measure textarea{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%;min-width:0;resize:vertical}
+.noteField{display:grid;gap:7px;font-size:14px}
 #composition .fields{margin-top:12px;align-items:center}
 #composition input{width:95px}
 #composition button{background:#edf2fa;color:#324361}
@@ -112,7 +114,7 @@ em.short{background:#fff0e7;color:#ab3a0c}
 .combo:has(i) input{padding-right:42px}.combo:has(select) input{padding-right:32px}.combo:has(select):has(i) input{padding-right:60px}
 #productDialog .combo select,#productSpecs .combo select{position:absolute;right:1px;width:30px;height:calc(100% - 2px);padding:0;border:0;background:none;color:#526585}
 .combo select option{color:#192941}
-input:disabled{background:#eef1f6;color:#5d6b80}
+:is(input,textarea):disabled{background:#eef1f6;color:#5d6b80}
 .pair{display:flex;gap:14px;align-items:end}.pair>label{flex:1;display:grid;gap:7px;font-size:14px;min-width:0}
 #productDialog .pair .check,.pair .check{flex:0 0 116px;display:flex;align-items:center;gap:7px;padding:12px 0;font-size:14px;white-space:nowrap}
 .check input{width:auto}
@@ -263,7 +265,8 @@ function specFields(kit=false){
     <label class="check"><input type="checkbox" data-plating>${plating}</label></div>
   <b>크기</b>
   ${size('PCS 크기')}${kit?size('KIT 크기','kit_'):''}
-  <small>가로와 세로를 함께 입력하세요. PCS 크기는 긴 변을 가로로 저장합니다.${kit?' KIT 크기는 적은 순서대로 저장합니다.':''}</small>`
+  <small>가로와 세로를 함께 입력하세요. 적은 순서대로 저장합니다.</small>
+  <label class="noteField">특이사항<textarea name="note" rows="3" maxlength="300"></textarea></label>`
 }
 function detailFields(){
   return `<details class="moreSpecs"><summary>세부 사양 <i aria-hidden="true">v</i></summary><div class="specFields">
@@ -295,7 +298,7 @@ function syncSpecs(form){
   for(const list of form.querySelectorAll('[data-fill]'))list.disabled=form.elements[list.dataset.fill].disabled
 }
 function bindSpecs(form,values){
-  for(const name of ['name','width','height','kit_width','kit_height','quantity','array_cols','array_rows',
+  for(const name of ['name','note','width','height','kit_width','kit_height','quantity','array_cols','array_rows',
     ...[...form.querySelectorAll('.combo input')].map(input=>input.name)]){
     if(form.elements[name])form.elements[name].value=values[name]??''
   }
@@ -384,6 +387,23 @@ async function submitProduct(form,url,extra){
   }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
   finally{button.disabled=false}
 }
+const itemTypes=['신규','반복','수정']
+// 이 견적요청에만 저장하는 값과 제품명, 특이사항은 고쳐도 사양을 고친 것으로 보지 않는다.
+const plainFields=['name','note','type','quantity','array_none','array_cols','array_rows','kit_width','kit_height']
+const specText=form=>JSON.stringify([...form.elements].filter(el=>el.name?!plainFields.includes(el.name):'plating' in el.dataset)
+  .map(el=>el.type==='checkbox'?el.checked:el.value.trim()))
+// 반복 제품의 사양을 고치면 구분이 수정으로 바뀌는 것을 미리 보여 준다. 직접 고르면 그 값을 둔다.
+function bindType(form,type,follows){
+  const field=form.elements.type
+  let picked=false
+  field.value=type
+  const before=specText(form)
+  form.addEventListener('input',event=>{
+    if(event.target===field)picked=true
+    else if(follows&&!picked)field.value=specText(form)===before?type:'수정'
+  })
+  return ()=>picked?field.value:undefined
+}
 // request가 있으면 견적요청의 품목을, 없으면 제품 목록에 제품을 등록한다. item과 copy로 수정과 복사를 구분한다.
 function openProductDialog({customer,request,item,copy=false}={}){
   const dialog=document.querySelector('#productDialog')
@@ -394,7 +414,8 @@ function openProductDialog({customer,request,item,copy=false}={}){
   const notes=[
     copy?`‘${product.name}’의 값을 복사했습니다. 저장하면 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
     locked?'취소한 견적요청이라 고칠 수 없습니다.':'',
-    others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
+    others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY, 요청 수량은 이 요청에만 저장됩니다.`:'',
+    editing&&item.type==='반복'&&!locked?'사양을 고치면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
@@ -405,6 +426,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
       <option value="">고객사 선택</option>${customers.map(c=>`<option value="${c.id}" ${c.id===customer?'selected':''}>${safe(c.name)}</option>`).join('')}
     </select></label>`}
     <label>제품명 (필수)<input name="name" maxlength="100" required></label>
+    ${request?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
     ${specFields(!!request)}
     ${request?`<b>ARRAY</b>
     <div class="pair">
@@ -431,6 +453,7 @@ function openProductDialog({customer,request,item,copy=false}={}){
   bindSpecs(form,values)
   // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
   if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
+  const pickedType=request&&bindType(form,editing?item.type:request.type||'신규',editing&&item.type==='반복')
   function previewKit(){
     const {cols,rows,width,height}=form.elements
     const count=cols.valueAsNumber*rows.valueAsNumber
@@ -440,24 +463,24 @@ function openProductDialog({customer,request,item,copy=false}={}){
       return
     }
     const x=width.valueAsNumber,y=height.valueAsNumber
-    const w=Math.max(x,y)*cols.valueAsNumber,h=Math.min(x,y)*rows.valueAsNumber
+    const w=x*cols.valueAsNumber,h=y*rows.valueAsNumber
     const label=`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 1개 · `
     preview.textContent=label+(w>0&&h>0&&Number.isFinite(w+h)
-      ?`${Number(Math.max(w,h).toPrecision(15))} × ${Number(Math.min(w,h).toPrecision(15))} mm`+(w<h?' (긴 변을 가로로 배열도 회전)':'')
+      ?`${Number(w.toPrecision(15))} × ${Number(h.toPrecision(15))} mm`
       :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
   }
   if(!request){
     form.addEventListener('input',previewKit)
     previewKit()
   }
-  if(locked)form.querySelectorAll('input,select').forEach(el=>el.disabled=true)
+  if(locked)form.querySelectorAll('input,select,textarea').forEach(el=>el.disabled=true)
   form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
   form.onsubmit=event=>{
     event.preventDefault()
     if(locked)return
     submitProduct(form,request?'./quote-items':'./products',
-      editing?{action:'update',quote:request.qid,item:item.id}:
-      request?{action:'create',quote:request.qid}:
+      editing?{action:'update',quote:request.qid,item:item.id,type:pickedType()}:
+      request?{action:'create',quote:request.qid,type:pickedType()}:
       customer?{customer_id:customer}:{})
   }
   dialog.showModal()
@@ -487,15 +510,15 @@ function productPanel(request){
   }
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
+    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th><th>요청 수량 (개)</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
     <tbody>${items.map((i,index)=>{
       const p=products.find(p=>p.id===i.product_id)
       return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
-        <td>${sizeText(p)}</td><td>${arrayText(i)}</td>
+        <td>${i.type}</td><td>${sizeText(p)}</td><td>${arrayText(i)}</td>
         <td><form data-item="${i.id}">${quantityInput((index+1)+'행 요청 수량',i.quantity,`data-draft="item/${i.id}/"`)}<button>저장</button></form></td>${kitCell(i)}
         <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
           <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="6">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
+    }).join('')||'<tr><td colspan="7">제품을 선택하고 요청 수량을 입력해 주세요.</td></tr>'}</tbody></table></div>
     ${choices.length?`<form id="add"><select aria-label="제품 선택" name="product" required><option value="">제품 선택</option>
     ${choices.map(p=>`<option value="${p.id}">${safe(p.code)} · ${safe(p.name)}</option>`).join('')}</select>
     ${quantityInput('추가할 수량')}<button>아이템 추가</button></form>`:''}
@@ -673,8 +696,10 @@ function kitDiagram(k){
   const dense=cw<3||ch<3||k.cols*k.rows>2000
   if(!dense)k.items.forEach((item,n)=>{
     const p=getProduct(item.product)
-    const [width,height]=cw<ch?[p.height,p.width]:[p.width,p.height]
-    const fit=width?Math.min(1,cw/(width*scale),ch/(height*scale)):1
+    // 예전에 가로와 세로를 바꿔 저장한 키트는 제품을 돌려야 칸에 맞는다.
+    const fitOf=(width,height)=>width?Math.min(1,cw/(width*scale),ch/(height*scale)):1
+    const [width,height]=fitOf(p.height,p.width)>fitOf(p.width,p.height)?[p.height,p.width]:[p.width,p.height]
+    const fit=fitOf(width,height)
     if(fit<0.999999)scaled=true
     const pw=width?width*scale*fit:cw*.9
     const ph=height?height*scale*fit:ch*.9
@@ -759,7 +784,7 @@ function renderKits(id,mode){
         <label>세로 개수<input type="number" name="rows" min="1" required value="${k?.rows??1}"></label>
         ${sizeFields(k||{})}
       </div>
-      <small>키트 크기를 직접 입력하세요. 세로가 더 길면 저장할 때 가로와 세로의 크기와 개수를 함께 맞바꿉니다.</small>
+      <small>키트 크기를 직접 입력하세요. 적은 순서대로 저장합니다.</small>
       <div id="composition"></div>
       <div class="fields"><select aria-label="추가 제품"></select><button type="button">제품 추가</button></div>
       <footer><input aria-label="키트명" name="name" maxlength="100" placeholder="키트명 (선택)"><button type="submit">키트 저장</button></footer>
@@ -1473,6 +1498,7 @@ function renderPage(){
 }
 function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
+  if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
   if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customerLink(m.sender_company_id,m.company))
   const linked=rows.find(r=>r.qid===(m.qid||m.extra)&&r.qid)
   if(linked){

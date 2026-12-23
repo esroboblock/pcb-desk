@@ -30,6 +30,7 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
                "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "width", "height")
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
+ITEM_TYPES = ("신규", "반복", "수정")
 
 # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
 ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
@@ -75,8 +76,7 @@ def product_specs(data):
     if thickness is not None and (type(thickness) not in (float, int) or not 0 < thickness < float("inf")):
         raise Invalid("두께는 0보다 크게 입력해 주세요.")
     if specs["width"] is not None or specs["height"] is not None:
-        w, h = dimensions(data)
-        specs["width"], specs["height"] = max(w,h), min(w,h)
+        dimensions(data)
     # 단위 oz는 화면과 견적서에서 붙인다. 내층이 없는 2층 이하는 내층 동박을 저장하지 않는다.
     for key in ("cu_inner", "cu_outer"):
         specs[key] = re.sub(r"\s*oz$", "", specs[key] or "", flags=re.IGNORECASE) or None
@@ -98,7 +98,16 @@ def product_name(data):
     return name.strip()
 
 
-def insert_product(db, owner, name, specs, code=None):
+def product_note(data):
+    note = data.get("note")
+    if note is None:
+        return None
+    if not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > sheet.MAX_TEXT:
+        raise Invalid(f"특이사항은 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
+    return note or None
+
+
+def insert_product(db, owner, name, specs, note, code=None):
     pid = db.execute("SELECT nextval(pg_get_serial_sequence('product','id'))").fetchone()[0]
     if code is None:
         # 예전에 직접 적은 코드와 겹치면 뒤에 번호를 더 붙인다.
@@ -108,9 +117,9 @@ def insert_product(db, owner, name, specs, code=None):
                          (owner, code)).fetchone():
             extra += 1
             code = f"{base}-{extra}"
-    db.execute(f"""INSERT INTO product(id,customer_id,code,name,{",".join(PRODUCT_SPECS)})
-                   OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s{",%s" * len(PRODUCT_SPECS)})""",
-               (pid, owner, code, name, *(specs[key] for key in PRODUCT_SPECS)))
+    db.execute(f"""INSERT INTO product(id,customer_id,code,name,note,{",".join(PRODUCT_SPECS)})
+                   OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s,%s{",%s" * len(PRODUCT_SPECS)})""",
+               (pid, owner, code, name, note, *(specs[key] for key in PRODUCT_SPECS)))
     return pid
 
 
@@ -127,9 +136,7 @@ def create_product(db, data, owner, code=None):
         w, h = float(Decimal(str(w)) * cols), float(Decimal(str(h)) * rows)
         if max(w, h) == float("inf"):
             raise ValueError
-        if w < h:
-            cols, rows, w, h = rows, cols, h, w
-    pid = insert_product(db, owner, name, specs, code)
+    pid = insert_product(db, owner, name, specs, product_note(data), code)
     kid = db.execute("INSERT INTO kit(customer_id,name,cols,rows,width,height) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",
                      (owner, name, cols, rows, w, h)).fetchone()[0]
     db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES(%s,%s,%s,%s)",
@@ -138,18 +145,22 @@ def create_product(db, data, owner, code=None):
 
 
 def update_specs(db, data):
-    specs = product_specs(data)
-    if type(data["product"]) is not int or not db.execute(
-            f"UPDATE product SET {','.join(key + '=%s' for key in PRODUCT_SPECS)} WHERE id=%s",
-            (*(specs[key] for key in PRODUCT_SPECS), data["product"])).rowcount:
+    """제품의 사양과 특이사항을 저장하고 사양이 바뀌었는지 돌려준다."""
+    pid, specs, note = data["product"], product_specs(data), product_note(data)
+    if type(pid) is not int or not db.execute("UPDATE product SET note=%s WHERE id=%s", (note, pid)).rowcount:
         raise ValueError
+    columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
+    values = [specs[key] for key in PRODUCT_SPECS]
+    return bool(db.execute(f"""UPDATE product SET ({columns})=ROW({marks})
+                               WHERE id=%s AND ({columns}) IS DISTINCT FROM ({marks})""",
+                           (*values, pid, *values)).rowcount)
 
 
 def save_size(db, data):
     w, h = dimensions(data)
     if type(data["product"]) is not int or not db.execute(
             "UPDATE product SET width=%s,height=%s WHERE id=%s",
-            (max(w,h), min(w,h), data["product"])).rowcount:
+            (w, h, data["product"])).rowcount:
         raise ValueError
 
 
@@ -173,8 +184,6 @@ def save_kit(db, data):
     name = data.get("name", "")
     if not isinstance(name, str) or len(name.strip()) > 100:
         raise ValueError
-    if w < h:
-        cols, rows, w, h = rows, cols, h, w
     owner = db.execute("SELECT customer_id FROM product WHERE id=%s", (items[0]["product"],)).fetchone()
     if not owner:
         raise ValueError
@@ -268,6 +277,26 @@ def kit_size(data):
     return w, h
 
 
+def item_type(data):
+    """제품 창에서 직접 고른 구분. 고르지 않았으면 None이다."""
+    value = data.get("type")
+    if value is not None and value not in ITEM_TYPES:
+        raise ValueError
+    return value
+
+
+def first_type(db, qid, pid):
+    """새 품목의 구분. 메일에 적어 둔 구분이 먼저이고, 없으면 수주한 적이 있는 제품만 반복이다."""
+    return db.execute("""
+        SELECT coalesce(m.type, CASE WHEN
+            EXISTS (SELECT 1 FROM sales_order
+                    WHERE sheet->'rows' @> jsonb_build_array(jsonb_build_object('product', %(product)s::bigint)))
+            OR EXISTS (SELECT 1 FROM sales_order_item JOIN kit_product USING(kit_id) WHERE product_id=%(product)s)
+            THEN '반복' ELSE '신규' END)
+        FROM quote q JOIN mail m ON m.id=q.mid WHERE q.id=%(quote)s
+    """, {"product": pid, "quote": qid}).fetchone()[0]
+
+
 def update_item(db, data):
     qid = data["quote"]
     pid = data.get("product")
@@ -304,19 +333,23 @@ def update_item(db, data):
                           (qty, *array, sized, kit[0], sized, kit[1], data["item"], qid)).fetchone()
         if not item:
             raise Conflict(gone)
-        update_specs(db, dict(data, product=item[0]))
+        changed = update_specs(db, dict(data, product=item[0]))
         db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), item[0]))
+        # 반복 제품의 사양을 고치면 수정이 된다. 창에서 직접 고른 구분은 그대로 저장한다.
+        db.execute("""UPDATE quote_item SET type=coalesce(%s,CASE WHEN %s AND type='반복' THEN '수정' ELSE type END)
+                      WHERE id=%s""", (item_type(data), changed, data["item"]))
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
-        pid = insert_product(db, owner, product_name(data), product_specs(data))
+        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data))
     if type(pid) is not int or action not in ("add", "create"):
         raise ValueError
     if not db.execute("SELECT 1 FROM product WHERE id=%s AND customer_id=%s", (pid, owner)).fetchone():
         raise ValueError
     db.execute("""INSERT INTO quote_item(quote_id,product_id,quantity,array_none,array_cols,array_rows,
-                                         kit_width,kit_height)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (qid, pid, qty, *array, *kit))
+                                         kit_width,kit_height,type)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+               (qid, pid, qty, *array, *kit, item_type(data) or first_type(db, qid, pid)))
 
 
 def save_combo(db, data):
@@ -480,7 +513,7 @@ def create_estimate(db, data):
     # 업체명과 담당자는 요청의 고객사와 보낸 사람으로 채워 두고 견적서에서 고친다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
-            SELECT p.id,p.name,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
+            SELECT p.id,p.name,p.note,i.type,i.quantity,{",".join("p." + key for key in BASIC_SPECS)},
                    i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
                    CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
                    CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height

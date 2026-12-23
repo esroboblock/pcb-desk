@@ -74,7 +74,7 @@ class PostgresMailbox:
     def messages(self):
         fields = joins = ""
         if self.box == "staff":
-            fields = """,m.sender_company_id,s.name AS company,x.quote_id AS extra,
+            fields = """,m.type,m.sender_company_id,s.name AS company,x.quote_id AS extra,
                 q.id AS qid,q.customer_id,c.name AS customer,q.created,q.number,
                 CASE WHEN q.canceled THEN '취소'
                      WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id AND NOT e.canceled) THEN '완료'
