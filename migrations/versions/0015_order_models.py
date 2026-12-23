@@ -74,7 +74,8 @@ def sheet_model(rows, r, products):
     kit_width, kit_height = pair(kit) or (None, None)
     spec.update(array_none=single, array_cols=cols, array_rows=lines, kit_width=kit_width, kit_height=kit_height)
     kind = cell("type") if cell("type") in ("신규", "반복", "수정") else "반복" if product else "신규"
-    return product and product["id"], kind, spec, whole(cell("pcs"))
+    # 배열하지 않는 단품은 수량을 KIT에 적기도 한다.
+    return product and product["id"], kind, spec, whole(cell("pcs") or (cell("kit") if single and not combo else ""))
 
 
 def old_models(db):

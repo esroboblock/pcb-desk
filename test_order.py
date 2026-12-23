@@ -233,6 +233,8 @@ ROWS = [
     {"cells": {"model": "나", "array": "무", "kit_size": "50 x 40", "layers": "4~6", "note": "급함", "price": "5"}, "merged": ["pcs"]},
     {"cells": {"model": "다", "array": "2종조합", "kit_size": "300*200", "kit": "10", "price": "5", "pcs": "없음"}, "combo": 1, "own": "1*2"},
     {"cells": {"model": "라", "price": "5", "pcs": "20"}, "combo": 1, "own": "이상함", "merged": ["array", "kit_size", "kit"]},
+    {"cells": {"model": "마", "array": "무", "kit_size": "30*20", "kit": "15", "price": "5"}, "manual": ["kit"]},
+    {"cells": {"model": "바", "array": "2*2", "kit": "8", "price": "5"}, "manual": ["kit"]},
     {"cells": {"model": "필름", "amount": "7"}, "fee": True},
 ]
 
@@ -253,10 +255,11 @@ def test_models_from_estimate(db, sheet_estimate, web):
     read = app.estimate_models(db, sheet_estimate)
     models = read["models"]
     assert [(m["product_id"], m["type"], m["quantity"], m["estimate_id"], m["revision"]) for m in models] == [
-        (1, "수정", 1200, 1, 2), (None, "신규", 1200, 1, 2), (None, "신규", None, 1, 2), (4, "반복", 20, 1, 2)]
+        (1, "수정", 1200, 1, 2), (None, "신규", 1200, 1, 2), (None, "신규", None, 1, 2), (4, "반복", 20, 1, 2),
+        (None, "신규", 15, 1, 2), (None, "신규", None, 1, 2)]
     assert read["notices"] == [
         "2번 줄의 층수를 읽지 못해 비웠습니다: 4~6", "3번 줄의 수량을 읽지 못해 비웠습니다: 없음",
-        "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다."]
+        "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "6번 줄의 수량을 읽지 못해 비웠습니다: KIT 8", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다."]
     # 적힌 값만 덮어쓰고 견적서에 없는 세부 사양과 빈칸은 제품에서 가져온다.
     assert models[0]["spec"] == {
         **dict.fromkeys(("min_line", "min_gap", "vcut", "via", "silk_method", "drill_holes")), "name": "가", "note": "원래 메모",
@@ -264,7 +267,8 @@ def test_models_from_estimate(db, sheet_estimate, web):
         "silk_top": "흰색", "silk_bottom": "검정", "finish": "HASL", "width": 100, "height": 80, "min_drill": 0.3,
         "array_none": False, "array_cols": 2, "array_rows": 3, "kit_width": 210, "kit_height": 250}
     assert [(m["spec"]["name"], m["spec"]["width"], m["spec"]["array_none"], m["spec"]["array_cols"], m["spec"]["kit_width"]) for m in models[1:]] == [
-        ("나", 50, True, None, None), ("다", None, False, 1, None), ("라", None, False, None, None)]
+        ("나", 50, True, None, None), ("다", None, False, 1, None), ("라", None, False, None, None),
+        ("마", 30, True, None, None), ("바", None, False, 2, None)]
     with urlopen(web + "/estimate-models/1", timeout=5) as response:
         assert json.load(response) == json.loads(json.dumps(read))
     # 고친 수량으로 올려도 견적서와 제품은 그대로다. 같은 견적서로 여러 번 올릴 수 있다.
@@ -339,6 +343,7 @@ def test_existing_orders(before_models, migrate):
     assert db.execute(f"SELECT {columns} FROM order_model ORDER BY id").fetchall() == [
         (1, 1, "수정", 1200, "대기", "", 1, 2, "2027-01-05"), (1, None, "신규", 1200, "대기", "", 1, 2, "2027-01-05"),
         (1, None, "신규", None, "대기", "", 1, 2, "2027-01-05"), (1, 2, "반복", 20, "대기", "", 1, 2, "2027-01-05"),
+        (1, None, "신규", 15, "대기", "", 1, 2, "2027-01-05"), (1, None, "신규", None, "대기", "", 1, 2, "2027-01-05"),
         (3, None, "반복", 30, "취소", "중복", 3, None, "2027-03-05")]
     assert db.execute("SELECT DISTINCT created FROM order_model WHERE order_id=3").fetchone()[0].isoformat()[:10] in ("2026-12-04",)
     # 제품에만 있는 세부 사양과 한쪽 면만 적은 PSR은 제품에서 가져온다.
@@ -348,8 +353,9 @@ def test_existing_orders(before_models, migrate):
     assert specs(db, "name", "width", "height", "array_none", "array_cols", "array_rows", "kit_width", "kit_height") == [
         ("가", 100, 80, False, 2, 3, 210, 250), ("나", 50, 40, True, None, None, None, None),
         ("다", None, None, False, 1, 2, None, None), ("라", None, None, False, None, None, None, None),
+        ("마", 30, 20, True, None, None, None, None), ("바", None, None, False, 2, 2, None, None),
         ("로봇 키트", None, None, False, None, None, None, None)]
-    assert specs(db, "layers", "note", "finish")[1:] == [(None, "급함", None), (None, None, None), (None, None, "OSP"), (None, "3×1 · A × 2, B × 1", None)]
+    assert specs(db, "layers", "note", "finish")[1:] == [(None, "급함", None), (None, None, None), (None, None, "OSP"), (None, None, None), (None, None, None), (None, "3×1 · A × 2, B × 1", None)]
     assert (db.execute("SELECT * FROM sales_order ORDER BY id").fetchall(), db.execute("SELECT * FROM sales_order_item").fetchall()) == old
     back()
     assert (db.execute("SELECT * FROM sales_order ORDER BY id").fetchall(), db.execute("SELECT * FROM sales_order_item").fetchall()) == old

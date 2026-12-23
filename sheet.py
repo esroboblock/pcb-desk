@@ -340,4 +340,8 @@ def order_model(rows, r, product):
     cols, lines = read("ARRAY를", "" if single else array, counts) or (None, None)
     kit_width, kit_height = read("KIT 크기를", kit, pair) or (None, None)
     spec.update(array_none=single, array_cols=cols, array_rows=lines, kit_width=kit_width, kit_height=kit_height)
-    return cell("type"), spec, read("수량을", cell("pcs"), whole), unread
+    pcs, kits = cell("pcs"), cell("kit")
+    if not pcs and kits:
+        # KIT로만 센 줄이다. 배열하지 않는 단품은 KIT 하나가 한 개이고, 배열한 제품은 낱개 수를 정하지 않는다.
+        pcs = kits if single and not combo else f"KIT {kits}"
+    return cell("type"), spec, read("수량을", pcs, whole), unread
