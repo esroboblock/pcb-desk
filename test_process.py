@@ -70,9 +70,10 @@ def test_read_number(typed, read):
 
 def test_move(db, sheets, web):
     code, first = scan(web, sheets[0], "P1")
+    made = db.execute("SELECT made::text FROM spec_sheet WHERE id=1").fetchone()[0]
     assert code == 200 and {**first, "entered": ""} == {
-        "sheet": 1, "number": sheets[0], "company": "고객", "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
-        "models": [{"name": "가", "quantity": "", "due": ""}, {"name": "나", "quantity": "", "due": ""}]}
+        "sheet": 1, "number": sheets[0], "made": made, "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
+        "head": {"cells": {"company": "고객"}, "manual": ["gap"]}, "rows": [{"model": 1, "cells": {"name": "가"}}, {"model": 2, "cells": {"name": "나"}}]}
     # 화면의 시각은 접속의 시간대와 관계없이 한국 시각이다.
     now, zone = db.execute("SELECT now() AT TIME ZONE 'Asia/Seoul',current_setting('timezone')").fetchone()
     assert abs((datetime.strptime(first["entered"], "%Y-%m-%d %H:%M") - now).total_seconds()) < 120, zone
@@ -114,6 +115,18 @@ def test_only_scanning_records(db, sheets, web):
     assert board["version"] == 1 and [(p["sheet"], p["number"], p["process"]) for p in board["places"]] == [(2, sheets[1], "P3")]
     assert send(web + "/products")[1]["processes"][0] == {"code": "P1", "name": process.PROCESSES["P1"]}
     assert (records(db), places(db), version(db)) == before
+
+
+def test_sheet_as_saved_now(db, models, sheets, web):  # noqa: F811
+    """찍기와 찾기는 사양서 목록과 같은 칸을 주고, 고쳐 저장하면 고친 값을 준다."""
+    listed = lambda: next(s for s in send(web + "/products")[1]["specs"] if s["id"] == 1)  # noqa: E731
+    for special in ("", "고친 특이사항\n둘째 줄"):
+        data = body(db, *models[:2], sheet=1, version=listed()["version"])
+        data["head"]["cells"]["special"] = special
+        assert send(web + "/specs", data)[0] == 204
+        for answer in (send(web + "/process-find/" + sheets[0])[1], scan(web, sheets[0], "P1")[1]):
+            assert {key: answer[key] for key in ("number", "made", "head", "rows")} == {key: listed()[key] for key in ("number", "made", "head", "rows")}
+            assert answer["head"]["cells"].get("special", "") == special
 
 
 def test_qr(db, sheets, web):
@@ -272,7 +285,7 @@ def test_scan_and_save_together(db, models, sheets, web):  # noqa: F811
         saved, scanned = pool.submit(send, web + "/specs", body(db, models[0], sheet=1, version=1)), pool.submit(scan, web, sheets[0], "P1")
         assert scanned.result()[0] == 200
         left = 1 if saved.result()[0] == 204 else 2
-    assert len(scanned.result()[1]["models"]) == left
+    assert len(scanned.result()[1]["rows"]) == left
     assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id=1").fetchone() == (left,)
 
 
@@ -299,7 +312,7 @@ def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
             assert rows == [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=1 ORDER BY id")]
             if places(db):
                 kept += 1
-                assert len(scanned[1]["models"]) == len(rows)
+                assert len(scanned[1]["rows"]) == len(rows)
                 assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 409
                 assert take_out() == 204
             else:

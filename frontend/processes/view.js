@@ -1,11 +1,12 @@
-// 공정 탭. 사양서의 QR을 찍거나 작지번호를 입력해 지금 있는 공정을 기록하고, 공정마다 있는 사양서를 보인다.
+// 공정 탭. 사양서의 QR을 찍거나 작지번호를 입력해 지금 있는 공정을 기록하고, 공정마다 있는 사양서와 찍은 사양서의 양식을 보인다.
 const shortTime=text=>text.slice(5)
 const deviceKey='pcb-desk-process'
 const notRecorded={look:'no',title:'기록하지 못했습니다. 다시 찍어 주세요.',note:'서버의 답을 받지 못했습니다.'}
 const scanLimit=8000,boardGap=2000,boardLimit=4000
 
 // 공정의 이름과 순서는 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
-export function createProcessesView({host:page,dialog,safe,can,reason}){
+// paper는 사양서의 양식을 그리는 함수다.
+export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
   let processes=[]
   const processName=code=>processes.find(p=>p.code===code)?.name||code
   // 사양서가 지금 있는 공정과 들어온 시각
@@ -20,13 +21,15 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
           <button class="record">기록</button><button type="button" class="quiet">찾기</button></form></div>
         <small class="switched" role="status"></small>
         <div class="scanResult" role="status"></div></section>
-      <p class="boardNote" role="status"></p><div class="board"></div>`
+      <p class="boardNote" role="status"></p><div class="board"></div><section class="foundSheet" hidden></section>`
     const here=page.querySelector('.scanPanel select'),switched=page.querySelector('.switched'),form=page.querySelector('.scanForm')
     const box=form.querySelector('input'),record=form.querySelector('.record'),answers=page.querySelector('.scanResult')
-    const host=page.querySelector('.board'),note=page.querySelector('.boardNote')
+    const host=page.querySelector('.board'),note=page.querySelector('.boardNote'),found=page.querySelector('.foundSheet')
     let places,version,latest,composing=false,sending=Promise.resolve(),watching=0,timer
     // 맨 앞이 지금 크게 보이는 결과다. 잇달아 찍어 밀려난 결과는 아래에 작게 남긴다.
     let results=[]
+    // 아래에 양식으로 보이는 사양서와 그린 내용
+    let shown,drawn
     const oldest=(...looks)=>results.findLastIndex((r,i)=>i>0&&looks.includes(r.look))
 
     // 기록할 권한이 없으면 공정을 고르지 못하게 해 찾기와 현황만 남긴다. 이 기기에서 고른 공정은 지우지 않는다.
@@ -63,8 +66,24 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
       const [now,...earlier]=results
       const s=now.sheet
       answers.innerHTML=`<div class="${now.look}"><header><b>${safe(now.title)}</b><strong>${safe(s?.number||now.typed)}</strong>${s?`<a href="#specs/${s.sheet}">사양서 열기 →</a>`:''}</header><p>${safe(now.note||'')}</p>
-        ${s?`<div class="scanned"><table><tr><th>고객사</th><th>모델</th><th>수량</th><th>납기</th></tr>${s.models.map((m,i)=>`<tr><td>${i?'':safe(s.company)}</td><td>${safe(m.name)}</td><td>${safe(m.quantity)}</td><td>${safe(m.due)}</td></tr>`).join('')}</table></div>`:''}</div>
+        ${s?`<div class="scanned"><table><tr><th>고객사</th><th>모델</th><th>수량</th><th>납기</th></tr>${s.rows.map(({cells:m},i)=>`<tr><td>${i?'':safe(s.head.cells.company||'')}</td><td>${safe(m.name||'')}</td><td>${safe(m.quantity||'')}</td><td>${safe(m.due||'')}</td></tr>`).join('')}</table></div>`:''}</div>
         ${earlier.length?`<ol>${earlier.map(r=>`<li class="${r.look}">${safe(r.sheet?.number||r.typed)}　${safe(r.title)}　${safe(r.note||'')}</li>`).join('')}</ol>`:''}`
+      drawSheet(now)
+    }
+    // 크게 보이는 결과의 사양서를 보인다. 답을 기다리는 동안은 앞의 것을 흐리게 두고, 찾지 못했거나 거절되면 지운다.
+    function drawSheet({look,sheet,taken}){
+      found.classList.toggle('waiting',look==='wait')
+      if(look==='wait'||taken&&taken===shown?.sheet)return
+      shown=sheet
+      found.hidden=!shown
+      const next=shown?`<div class="foundHead"><strong>${safe(shown.number)}</strong><p></p><a href="#specs/${shown.sheet}">사양서 열기 →</a>
+        <a href="#specs/${shown.sheet}/print" target="_blank">사양서 보기 · PDF ↗</a></div><div class="specArea"><div class="specPaper">${paper(shown)}</div></div>`:''
+      if(next!==drawn)found.innerHTML=drawn=next
+      drawPlace()
+    }
+    // 현황이 바뀌면 지금 공정만 고친다. 양식은 다시 그리지 않는다.
+    function drawPlace(){
+      if(shown)found.querySelector('p').innerHTML=`<b>지금 공정</b> ${shown.process?place(shown):'없음'}`
     }
     // 서버가 적은 까닭이 있으면 그대로, 없으면 결과를 모르는 것이므로 기록하지 못한 것으로 보인다.
     async function ask(url,options,failed){
@@ -150,7 +169,14 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
         if(!result.ok)throw Error()
         const board=result.status===204?null:await result.json()
         if(!current())return
-        if(board)({places,version}=board)
+        if(board){
+          ({places,version}=board)
+          if(shown){
+            const {process=null,entered=null}=places.find(p=>p.sheet===shown.sheet)||{}
+            Object.assign(shown,{process,entered})
+            drawPlace()
+          }
+        }
         if(board||scanned)drawBoard(scanned)
         note.textContent=''
       }catch{
@@ -180,7 +206,16 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
         <p>${safe(name)}에서 뺍니다. 빼면 어느 공정에도 없게 되고, 맞는 공정에서 다시 찍으면 들어옵니다.</p>
         <div class="detailActions"><button type="button" autofocus>취소</button><button type="button" class="confirmDelete">빼기</button></div>`
       const [close,confirmButton]=dialog.querySelectorAll('button')
-      close.onclick=()=>dialog.close()
+      // close 이벤트는 다음 화면을 그릴 때 온다. 그사이에 찍은 글자를 잃지 않게 닫자마자 찍는 칸으로 돌린다.
+      const leave=()=>{
+        document.removeEventListener('keydown',catchScan,true)
+        box.focus()
+      }
+      const shut=()=>{
+        dialog.close()
+        leave()
+      }
+      close.onclick=shut
       // 묻는 중에 찍으면 초점이 단추에 있든 창 밖에 있든 빼지도 기록하지도 않고 닫은 뒤 크게 알린다.
       let typed=''
       const catchScan=event=>{
@@ -189,17 +224,14 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
           event.preventDefault()
           results.unshift({typed:typed.slice(0,40),look:'no',title:'기록하지 않았습니다. 다시 찍어 주세요.',note:'빼기를 묻는 창이 열려 있어 받지 못했습니다. 빼지도 않았습니다.'})
           drawResults()
-          dialog.close()
+          shut()
         }else if(letter.length===1&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(typed||letter!==' ')){
           event.preventDefault()
           typed+=letter
         }
       }
       document.addEventListener('keydown',catchScan,true)
-      dialog.addEventListener('close',()=>{
-        document.removeEventListener('keydown',catchScan,true)
-        box.focus()
-      },{once:true})
+      dialog.addEventListener('close',leave,{once:true})
       dialog.showModal()
       confirmButton.onclick=async()=>{
         confirmButton.disabled=true
@@ -209,8 +241,8 @@ export function createProcessesView({host:page,dialog,safe,can,reason}){
           if(!result.ok)answer={look:'no',title:'빼지 않았습니다.',note:await reason(result,'새로고침해 확인해 주세요.')}
         }catch{answer={look:'no',title:'뺐는지 알 수 없습니다.',note:`${notRecorded.note} 아래 현황에서 확인해 주세요.`}}
         if(!form.isConnected)return
-        dialog.close()
-        results.unshift({typed:taken.number,...answer})
+        shut()
+        results.unshift({typed:taken.number,taken:taken.sheet,...answer})
         drawResults()
         await watch()
       }

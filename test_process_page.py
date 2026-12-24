@@ -1,7 +1,10 @@
 """공정 탭 화면 검사. 이 기기의 공정을 고르고 작지번호를 찍는다."""
 
+import re
+
 import pytest
 
+import app
 import identity
 from backend.processes import service as process
 
@@ -11,6 +14,7 @@ from browser_permissions import serve  # noqa: E402
 from test_history import reject  # noqa: E402
 from test_process import models, places, records, scan, sheets  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
+from test_spec_sheet import body  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
@@ -19,7 +23,7 @@ pytestmark = pytest.mark.browser
 def tab(page, web, sheets):  # noqa: F811
     page.goto("about:blank")
     page.goto(f"{web}/#process")
-    expect(page.locator(".board section")).to_have_count(5)
+    expect(page.locator(".board section")).to_have_count(len(process.PROCESSES))
     return page
 
 
@@ -77,6 +81,142 @@ def test_scan(tab, db, sheets, web):  # noqa: F811
     tab.go_back()
     expect(box).to_be_focused()
     assert records(db) == [(1, None, "P1"), (1, "P1", "P3")]
+
+
+def test_sheet_under_board(tab, db, models, sheets, web):  # noqa: F811
+    """찍거나 찾은 사양서의 양식을 현황 아래에 지금 저장된 값으로 보인다. 찾지 못했거나 거절되면 지운다."""
+    found = tab.locator(".foundSheet")
+    paper, place = found.locator(".specPaper"), found.locator(".foundHead p")
+    expect(found).to_be_hidden()
+    choose(tab, "P1")
+    type_in(tab, sheets[0])
+    expect(paper.locator(".specModels tbody tr")).to_have_count(2)
+    expect(paper.locator(".specHead .number")).to_have_text(sheets[0])
+    expect(place).to_have_text(re.compile("^지금 공정 드릴 20"))
+    expect(paper.locator("[contenteditable],select,button")).to_have_count(0)
+    expect(found.get_by_role("link", name="사양서 열기")).to_have_attribute("href", "#specs/1")
+    opened = found.get_by_role("link", name="사양서 보기 · PDF")
+    with tab.expect_popup() as popup:
+        opened.click()
+    expect(popup.value.locator("#papers .specPaper")).to_be_visible()
+    # 인쇄하는 양식과 같다.
+    assert popup.value.locator("#papers .specPaper").inner_html() == paper.inner_html()
+    popup.value.close()
+    tops = tab.evaluate("['.scanForm','.scanResult','.board','.foundSheet'].map(name => document.querySelector(name).getBoundingClientRect().top)")
+    assert tops == sorted(tops) and len(set(tops)) == 4
+    # 다른 것을 찾으면 바뀌고, 찾지 못하면 지운다.
+    tab.keyboard.type(sheets[1])
+    tab.locator(".scanForm .quiet").click()
+    expect(found.locator(".foundHead strong")).to_have_text(sheets[1])
+    expect(paper.locator(".specModels tbody tr")).to_have_count(1)
+    expect(place).to_have_text("지금 공정 없음")
+    type_in(tab, "8801234567893")
+    expect(result(tab)).to_have_class("no")
+    expect(found).to_be_hidden()
+    expect(paper).to_have_count(0)
+    # 이미 있는 것도 보인다. 이 화면을 연 뒤에 다른 기기에서 고치거나 새로 저장한 값이다.
+    with db.transaction():
+        data = body(db, *models[:2], sheet=1, version=1)
+        data["head"]["cells"]["special"] = "다른 기기에서 고침"
+        app.save_spec(db, data)
+    type_in(tab, sheets[0])
+    expect(result(tab)).to_have_class("same")
+    expect(paper).to_contain_text("다른 기기에서 고침")
+    # 답이 거절이면 지운다.
+    tab.route("**/process-scan", lambda route: route.abort(), times=1)
+    type_in(tab, sheets[1])
+    expect(result(tab)).to_have_class("no")
+    expect(found).to_be_hidden()
+    # 잇달아 찍으면 마지막에 찍은 것이 남는다.
+    for number in sheets:
+        type_in(tab, number)
+    expect(result(tab).locator("strong")).to_have_text(sheets[2])
+    expect(found.locator(".foundHead strong")).to_have_text(sheets[2])
+    expect(place).to_contain_text("드릴")
+    # 다른 사양서를 빼면 지우고, 보이는 사양서를 빼면 남기고 공정만 고친다.
+    def take_out(number):
+        column(tab, "P1").get_by_role("button", name=f"{number} 빼기").click()
+        tab.locator("#deleteDialog .confirmDelete").click()
+        expect(result(tab)).to_contain_text("드릴에서 뺐습니다.")
+        expect(result(tab).locator("strong")).to_have_text(number)
+
+    take_out(sheets[2])
+    expect(place).to_have_text("지금 공정 없음")
+    expect(paper.locator(".specHead .number")).to_have_text(sheets[2])
+    take_out(sheets[1])
+    expect(found).to_be_hidden()
+    expect(column(tab, "P1").locator("li")).to_have_count(1)
+    # 창을 닫는 바로 그때 찍은 글자도 잃지 않는다.
+    column(tab, "P1").locator(".takeOut").click()
+    tab.evaluate("""text => {
+        document.querySelector('#deleteDialog button').click()
+        for (const key of text) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})) && document.execCommand('insertText', false, key)
+    }""", sheets[2])
+    expect(tab.locator(".scanForm input")).to_have_value(sheets[2])
+
+
+def test_sheet_stays(tab, db, sheets, web):  # noqa: F811
+    """현황이 갱신돼도 양식을 다시 그리거나 스크롤을 옮기지 않고 지금 공정만 고친다."""
+    choose(tab, "P1")
+    type_in(tab, sheets[0])
+    place = tab.locator(".foundHead p")
+    expect(place).to_contain_text("드릴")
+    expect(column(tab, "P1").locator("li")).to_have_count(1)
+    tab.evaluate("""() => {
+        window.redrawn = 0
+        new MutationObserver(all => redrawn += all.length).observe(document.querySelector('.foundSheet .specArea'), {childList: true, subtree: true, attributes: true})
+        scrollTo(0, 500)
+    }""")
+    at = tab.evaluate("scrollY")
+    assert at > 300
+    scan(web, sheets[1], "P1")
+    expect(column(tab, "P1").locator("li")).to_have_count(2)
+    scan(web, sheets[0], "P2")
+    expect(place).to_contain_text("도금")
+    expect(column(tab, "P2").locator("li")).to_have_count(1)
+    assert tab.evaluate("[redrawn, scrollY]") == [0, at]
+    # 답을 기다리는 동안은 앞의 양식을 흐리게 둔다.
+    waiting = []
+    tab.route("**/process-scan", lambda route: waiting.append(route), times=1)
+    type_in(tab, sheets[1])
+    expect(tab.locator(".foundSheet")).to_have_class("foundSheet waiting")
+    tab.wait_for_timeout(50)
+    waiting[0].continue_()
+    expect(tab.locator(".foundSheet")).to_have_class("foundSheet")
+    expect(tab.locator(".foundHead strong")).to_have_text(sheets[1])
+
+
+def test_many_processes(page, db, sheets, web, monkeypatch):  # noqa: F811
+    """이름이 긴 공정이 열 개여도 현황은 순서대로 다섯씩 두 줄이고 양식의 이름은 잘리지 않는다. 모델 30개는 A4 한 장이다."""
+    names = ["가나다라마 하나", "둘", "셋 WXYZ(ABCDEF)", "넷째로 하는 일이다", "다섯", "여섯(R-STU)", "일곱 가나다라마", "WXYZ-ABCDEF", "아홉", "열번째(마지막)"]
+    monkeypatch.setattr(process, "PROCESSES", {f"P{i}": name for i, name in enumerate(names, 1)})
+    db.execute("""UPDATE spec_sheet SET rows=(SELECT jsonb_agg(jsonb_build_object('model',1,'cells',jsonb_build_object('name','보드 '||n))) FROM generate_series(1,30) n)
+                  WHERE id=1""")
+    page.set_viewport_size({"width": 1500, "height": 900})
+    page.goto("about:blank")
+    page.goto(f"{web}/#process")
+    columns = page.locator(".board section")
+    expect(columns).to_have_count(10)
+    assert [text.rsplit(" ", 1)[0] for text in columns.locator("h2").all_text_contents()] == names
+    spots = columns.evaluate_all("all => all.map(one => [one.getBoundingClientRect().top, one.getBoundingClientRect().left])")
+    assert spots == sorted(spots) and [len([1 for top, _ in spots if top == line]) for line in sorted({top for top, _ in spots})] == [5, 5]
+    choose(page, "P10")
+    type_in(page, sheets[0])
+    expect(column(page, "P10").locator("li")).to_have_count(1)
+    # 표의 칸은 넘친 글자를 scrollWidth로 알리지 않으므로 글자가 놓인 자리를 칸과 견준다.
+    clipped = """() => [...document.querySelectorAll('.board h2, .specSteps th')].filter(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        const box = cell.getBoundingClientRect()
+        return [...range.getClientRects()].some(text => text.left < box.left || text.right > box.right || text.top < box.top || text.bottom > box.bottom)
+    }).map(cell => cell.textContent)"""
+    steps = page.locator(".specSteps tr").nth(1).locator("th")
+    expect(steps).to_have_text(["공정", *names])
+    assert not page.evaluate(clipped)
+    page.goto(f"{web}/#specs/1/print")
+    expect(page.locator("#papers").locator(steps)).to_have_text(["공정", *names])
+    assert not page.evaluate(clipped)
+    assert len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True))) == 1
 
 
 def test_look_before_choosing(tab, db, sheets, web):  # noqa: F811
@@ -208,6 +348,7 @@ def test_permissions(tab, db, sheets, web):  # noqa: F811
         type_in(tab, sheets[1])
         expect(result(tab)).to_have_class("find")
         expect(note).to_contain_text("기록할 권한이 없습니다.")
+        expect(tab.locator(".foundSheet .specHead .number")).to_have_text(sheets[1])
         assert kept() == before
         assert tab.evaluate("localStorage.getItem('pcb-desk-process')") == "P1"
         scan(web, sheets[2], "P2")

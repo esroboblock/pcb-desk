@@ -14,8 +14,12 @@
 .scanResult ol{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:13px}.scanResult li{padding:4px 12px;border-radius:6px;overflow-wrap:anywhere}.scanResult li.no{font-weight:bold}
 .boardNote{padding:12px 18px;border-radius:10px;background:#fde7e9;color:#a82131;font-weight:bold}
 .board{display:grid;grid-template-columns:repeat(auto-fit,minmax(214px,1fr));gap:12px;margin:18px 0}
-.board h2{padding:12px 14px;font-size:17px;border-bottom:1px solid #e6ebf2}.board ol{position:relative;margin:0;padding:0;list-style:none;min-height:80px;max-height:52vh;overflow:auto}
+.board h2{padding:12px 14px;font-size:17px;border-bottom:1px solid #e6ebf2}.board ol{position:relative;margin:0;padding:0;list-style:none;min-height:80px;max-height:26vh;overflow:auto}
 .board li{display:flex;align-items:center;gap:4px;padding:8px 6px 8px 14px;border-bottom:1px solid #edf0f5;font-size:14px;white-space:nowrap}.board li small{margin-left:auto;font-size:11px}
 .board .own{border:2px solid #265ddb}.board .own h2{background:#e4edff}.board .latest{background:#fff4d6;box-shadow:inset 4px 0 #e0a100}
 .board.stopped{opacity:.45}.placeText{background:#e4edff;color:#143fa9;font-size:13px}
 .board .takeOut{width:auto;padding:2px 6px;background:none;color:#8a3337;font-size:18px;line-height:1.2}.board .takeOut:hover,.board .takeOut:focus-visible{background:#fde7e9}
+.foundSheet{padding:20px 24px;margin:18px 0}.foundSheet.waiting{opacity:.35}
+.foundHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 20px;margin-bottom:16px}.foundHead strong{margin:0}.foundHead p{margin:0 auto 0 0}
+/* 종이의 둘레 여백과 아래 빈 곳은 뺀다. 표의 너비는 종이와 같다. */
+.foundSheet .specPaper{width:194mm;min-height:0;padding:0}

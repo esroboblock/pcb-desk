@@ -18,6 +18,8 @@
 /* 둘레 여백을 뺀 무늬만 15mm다. */
 .specPaper .qr{padding:0}.specPaper .qr img{display:block;width:20.8mm;height:20.8mm;margin:auto}
 .specPaper .specSteps td{height:24px}
+/* 긴 공정 이름은 띄어 쓴 곳이나 괄호 앞에서 두 줄로 나눈다. */
+.specPaper .specSteps th{white-space:normal;word-break:keep-all;text-wrap:balance}.specPaper .specSteps b{display:inline-block}
 .specPaper [contenteditable]{min-height:15px;white-space:pre-wrap;outline:none;cursor:text}.specPaper td:has([contenteditable]):hover{background:#eef4ff}
 .specPaper td:has([contenteditable]:focus){outline:2px solid #265ddb;outline-offset:-1px;background:white}
 .specPaper select{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}

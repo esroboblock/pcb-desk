@@ -202,9 +202,12 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
         ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${fixed&&['quantity','kit'].includes(key)?safe(line.cells[key]||''):field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
           edit&&!fixed&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
           ||`<tr><td colspan="10">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
-      <table class="specSteps"><tr><th>NO</th>${processes.list().map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.list().map(p=>`<th>${safe(p.name)}</th>`).join('')}</tr>
+      <table class="specSteps"><tr><th>NO</th>${processes.list().map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.list().map(p=>`<th>${safe(p.name).replace(/\([^)]*\)/g,'<b>$&</b>')}</th>`).join('')}</tr>
         ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.list().length)}</tr>`).join('')}</table>`
   }
+
+  // 저장한 사양서를 읽기만 하는 양식. 인쇄와 공정 화면이 함께 쓴다.
+  const paper=({number,made,head,rows})=>specPaper({number,made,cells:head.cells,lines:rows})
 
   // 저장한 사양서만 새 탭에 연다.
   function printSheet(id){
@@ -213,11 +216,11 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       host.innerHTML='<h1>사양서 보기</h1><section class="empty">사양서를 찾을 수 없습니다. <a href="#orders">수주 목록 →</a></section>'
       return
     }
-    const {number,made,head:{cells}}=s
-    document.title=['사양서',number,cells.company].filter(Boolean).join('_')
+    const {number}=s
+    document.title=['사양서',number,s.head.cells.company].filter(Boolean).join('_')
     host.innerHTML=`<style>@page{size:A4 portrait;margin:0}</style>
       <div class="printBar"><b>사양서 ${safe(number)}</b><small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
-        <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${specPaper({number,made,cells,lines:s.rows})}</section></div>`
+        <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${paper(s)}</section></div>`
     host.querySelector('.printBar button').onclick=async()=>{
       // QR이 빠진 종이를 뽑지 않는다.
       try{await host.querySelector('.qr img').decode()}catch{return alert('QR을 불러오지 못했습니다. 새로고침한 뒤 인쇄해 주세요.')}
@@ -354,5 +357,5 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     draw()
   }
 
-  return {replace:list=>{specs=list},get,link,render}
+  return {replace:list=>{specs=list},get,link,paper,render}
 }

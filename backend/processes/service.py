@@ -31,18 +31,17 @@ def read_number(text):
 
 
 def find_sheet(db, text):
-    """찍은 글자의 사양서. 요약은 종이에 인쇄된 사양서의 값이다."""
+    """찍은 글자의 사양서. 화면이 양식을 그대로 보이도록 지금 저장된 칸을 모두 준다."""
     number = read_number(text)
     if not number:
         raise Invalid("작지번호가 비어 있습니다.")
     # 기록하는 사이에 사양서가 지워지거나 바뀌지 않게 한다.
-    found = db.execute("SELECT id,head,rows FROM spec_sheet WHERE number=%s FOR KEY SHARE", (number,)).fetchone()
+    found = db.execute("SELECT id,made,head,rows FROM spec_sheet WHERE number=%s FOR KEY SHARE", (number,)).fetchone()
     if not found:
         shown = number if len(number) <= 40 else number[:40] + "…"
         raise Invalid(f"‘{shown}’ 번호로 저장한 사양서가 없습니다.")
-    sid, head, rows = found
-    return {"sheet": sid, "number": number, "company": head["cells"].get("company", ""),
-            "models": [{key: row["cells"].get(key, "") for key in ("name", "quantity", "due")} for row in rows]}
+    sid, made, head, rows = found
+    return {"sheet": sid, "number": number, "made": made, "head": head, "rows": rows}
 
 
 def korean(column):

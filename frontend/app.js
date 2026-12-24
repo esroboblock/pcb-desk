@@ -10,7 +10,8 @@ customers=createCustomersView({host:document.querySelector('#app'),
 
 // 아직 옮기지 않은 업무의 함수와 자료는 여기서 넘긴다. 자료는 쓸 때마다 최신 것을 읽는다.
 const host=document.querySelector('#app')
-processes=createProcessesView({host,dialog:document.querySelector('#deleteDialog'),safe,can,reason})
+processes=createProcessesView({host,dialog:document.querySelector('#deleteDialog'),safe,can,reason,
+  paper:sheet=>specs.paper(sheet)})
 specs=createSpecificationsView({host,finder:document.querySelector('#finder'),processes,getOrders:()=>orders,findModel,orderLine,orderNo,safe,can,josa,
   nameKey,plainText,matchesSpec,openFinder,bothSides,arrayText,quantityText,reason,load,refresh,setUnsaved:check=>{unsaved=check}})
 
