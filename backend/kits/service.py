@@ -1,6 +1,7 @@
 """KIT의 구성·배치·치수·조합. 요청 잠금과 트랜잭션은 상위 호출자가 소유한다."""
 from decimal import Decimal
 from psycopg.rows import dict_row, tuple_row
+from backend.common import documents
 from backend.common.documents import Conflict, Invalid
 from backend.products import service as products
 from backend.products.service import MAX_INTEGER, dimensions
@@ -191,18 +192,13 @@ def deletion_info(db, rid, *, lock=False):
     return {"links": links, "count": count}
 
 
+def _remove(db, rid):
+    db.execute("DELETE FROM kit_product WHERE kit_id=%s", (rid,))
+    db.execute("DELETE FROM kit WHERE id=%s", (rid,))
+
+
 def delete_kit(db, rid, count, *, record=None):
-    with db.transaction():
-        info = deletion_info(db, rid, lock=True)
-        if info is None:
-            return 404, {}
-        if info["links"] or info["count"] != count:
-            return 409, info
-        db.execute("DELETE FROM kit_product WHERE kit_id=%s", (rid,))
-        db.execute("DELETE FROM kit WHERE id=%s", (rid,))
-        if record is not None:
-            record(db, "kit", rid, "delete")
-        return 200, {}
+    return documents.delete_document(db, "kit", rid, count, inspect=deletion_info, remove=_remove, record=record)
 
 
 def release_incomplete_combos(db, qid):

@@ -1,6 +1,8 @@
 """고객사 조회와 기존 샘플 생성·삭제. 연결과 트랜잭션은 호출자가 소유한다."""
 from psycopg.rows import dict_row, tuple_row
 
+from backend.common import documents
+
 
 def list_customers(db):
     with db.cursor(row_factory=dict_row) as cursor:
@@ -51,15 +53,10 @@ def deletion_info(db, cid, *, lock=False):
     return {"links": links, "count": 0}
 
 
+def _remove(db, cid):
+    db.execute("DELETE FROM customer WHERE id=%s", (cid,))
+
+
 def delete_customer(db, cid, count, *, record=None):
     """기존 삭제 결과를 반환한다. HTTP 권한과 사용자 이력 문맥은 진입점에서 전달한다."""
-    with db.transaction():
-        info = deletion_info(db, cid, lock=True)
-        if info is None:
-            return 404, {}
-        if info["links"] or info["count"] != count:
-            return 409, info
-        db.execute("DELETE FROM customer WHERE id=%s", (cid,))
-        if record is not None:
-            record(db, "customer", cid, "delete")
-        return 200, {}
+    return documents.delete_document(db, "customer", cid, count, inspect=deletion_info, remove=_remove, record=record)
