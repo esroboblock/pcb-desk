@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from flask import Blueprint, Response, abort, current_app, request, url_for
+from flask import Blueprint, Response, abort, current_app, request
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from werkzeug.serving import WSGIRequestHandler, run_simple
@@ -22,31 +22,27 @@ import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from backend import EstimateId, create_application, history_failure
-from backend.common.documents import Conflict, next_number
-from backend.common.request import connect, read_json, record, require_change
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_memo, read_text
+from backend.common.request import connect, read_json, record, require_change, save
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
 from backend.customers import service as customers
 from backend.products import service as products
 from backend.kits import service as kits
 from backend.products.service import (MAX_INTEGER, BASIC_SPECS, DETAIL_SPECS, PRODUCT_SPECS,
-                                      MODEL_FIELDS, dimensions, product_specs, product_name,
-                                      product_note, model_edits)
-from backend.kits.service import parts, kit_snapshot, validate_grid, kit_size
+                                      ITEM_GONE, ITEM_TYPES, MODEL_FIELDS, dimensions, item_type,
+                                      product_specs, product_name, product_note, model_edits)
+from backend.kits.service import check_single_size, item_array, parts, kit_snapshot, validate_grid, kit_size
 from backend.products.routes import create_blueprint as product_routes
 from backend.kits.routes import create_blueprint as kit_routes
 from backend.processes import routes as process_routes, service as processes
 from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
-from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
 
 
-ITEM_TYPES = ("신규", "반복", "수정")
-MAX_MEMO = 5000
 RECENT_REQUESTS = 25
-ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
 
 # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
 ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
@@ -124,15 +120,6 @@ def set_canceled(db, data):
         record(db, "quote", qid, "cancel" if canceled else "resume")
 
 
-def read_memo(memo):
-    if not isinstance(memo, str):
-        raise ValueError
-    memo = memo.replace("\r\n", "\n").strip()
-    if len(memo) > MAX_MEMO:
-        raise Invalid(f"업무 메모는 {MAX_MEMO:,}자 이내로 적어 주세요.")
-    return memo
-
-
 def save_memo(db, data):
     """견적요청이나 수주의 업무 메모를 저장한다. 화면이 읽은 메모(before)가 그대로일 때만 바꾼다."""
     memo, before = read_memo(data["memo"]), data["before"]
@@ -148,29 +135,6 @@ def save_memo(db, data):
         raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
     if memo != before:
         record(db, table, rid, "memo")
-
-
-def item_array(data):
-    """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
-    none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
-    if type(none) is not bool:
-        raise ValueError
-    if none:
-        return True, None, None
-    if cols is None and rows is None:
-        return False, None, None
-    if cols is None or rows is None:
-        raise Invalid("ARRAY는 가로와 세로 개수를 모두 입력해 주세요.")
-    validate_grid(cols, rows)
-    return False, cols, rows
-
-
-def item_type(data):
-    """제품 창이 보여 준 구분. 보내지 않았으면 None이다."""
-    value = data.get("type")
-    if value is not None and value not in ITEM_TYPES:
-        raise ValueError
-    return value
 
 
 def update_item(db, data):
@@ -384,8 +348,8 @@ def link_mail(db, data):
     mid, action, note = data["mail"], data["action"], data.get("note", "")
     if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
         raise ValueError
-    if len(note.strip()) > sheet.MAX_TEXT:
-        raise Invalid(f"메모는 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
+    if len(note.strip()) > MAX_TEXT:
+        raise Invalid(f"메모는 {MAX_TEXT}자 이내로 입력해 주세요.")
     if "order" in data:
         table, key, rid = "order_mail", "order_id", data["order"]
         lock_order(db, rid)
@@ -516,7 +480,7 @@ def estimate_models(db, eid):
             "SELECT name,quantity,composition FROM estimate_item WHERE estimate_id=%s ORDER BY id", (eid,)).fetchall()
     # 이전 키트 견적서의 구성은 특이사항에 적는다.
     rows = estimate["sheet"]["rows"] if estimate["sheet"] else [
-        {"cells": {"model": kit["name"], "pcs": str(kit["quantity"]), "note": kit["composition"][:sheet.MAX_TEXT]}} for kit in kits]
+        {"cells": {"model": kit["name"], "pcs": str(kit["quantity"]), "note": kit["composition"][:MAX_TEXT]}} for kit in kits]
     models, notices = [], []
     for i, row in enumerate(rows):
         if row.get("fee"):
@@ -825,7 +789,7 @@ def change_model(db, data):
         raise Conflict("이미 바뀐 모델입니다. 새로고침해 확인해 주세요.")
     if used:
         raise Conflict(f"사양서 {used}에 들어 있는 모델입니다. 사양서 {used}에서 빼 주세요.")
-    reason = sheet.read_text(data["reason"], sheet.MAX_TEXT, "취소 사유는") if status == "취소" else ""
+    reason = read_text(data["reason"], MAX_TEXT, "취소 사유는") if status == "취소" else ""
     if status == "취소" and not reason:
         raise Invalid("취소 사유를 적어 주세요.")
     if status == "투입" and quantity is None:
@@ -1128,59 +1092,25 @@ def edit_models(db, data):
     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
 
 
-def save(action, resource, area):
-    require_change(area)
-    try:
-        data = read_json()
-        if not isinstance(data, dict):
-            raise TypeError
-        if action in (save_memo, link_mail):
-            targets = {"order", "quote", "estimate"}
-            if targets.intersection(data) != {area.removesuffix("s")}:
-                return fail(400, "저장 경로와 대상 문서가 일치하지 않습니다.")
-        with connect() as db:
-            result = action(db, data)
-    except Conflict as error:
-        return fail(409, str(error))
-    except psycopg.errors.UniqueViolation:
-        return fail(409, "이미 요청에 추가한 제품입니다." if resource == "quote-items" else
-                    "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
-    except Invalid as error:
-        return fail(400, str(error))
-    except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
-        abort(400)
-    if result is not None and resource in ("products", "kits", "orders", "estimates"):
-        return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
-    response = empty_response(204)
-    if action is link_mail and result is not None:
-        response.headers["Mail-Version"] = result
-    return response
+def add_change(area, resource, action, **options):
+    """업무를 저장하는 POST 경로. options는 save가 응답과 대상 문서를 정하는 인자다."""
+    web.add_url_rule("/" + resource, resource, partial(save, action, resource, area, **options), methods=["POST"])
 
 
-for area, actions in {
-    "orders": {
-        "orders": create_order,
-        "order-models": edit_models,
-        "order-status": change_model,
-        "order-mails": link_mail,
-        "order-memo": save_memo,
-    },
-    "estimates": {
-        "estimates": create_estimate,
-        "estimate-sheet": save_sheet,
-        "estimate-status": change_status,
-        "estimate-mails": link_mail,
-        "prices": save_prices,
-    },
-    "quotes": {
-        "quotes": register_quote,
-        "quote-items": update_item,
-        "quote-memo": save_memo,
-        "quote-status": set_canceled,
-    },
-}.items():
-    for resource, action in actions.items():
-        web.add_url_rule("/" + resource, resource, partial(save, action, resource, area), methods=["POST"])
+add_change("orders", "orders", create_order, created=True)
+add_change("orders", "order-models", edit_models)
+add_change("orders", "order-status", change_model)
+add_change("orders", "order-mails", link_mail, target="order", header="Mail-Version")
+add_change("orders", "order-memo", save_memo, target="order")
+add_change("estimates", "estimates", create_estimate, created=True)
+add_change("estimates", "estimate-sheet", save_sheet)
+add_change("estimates", "estimate-status", change_status)
+add_change("estimates", "estimate-mails", link_mail, target="estimate", header="Mail-Version")
+add_change("estimates", "prices", save_prices)
+add_change("quotes", "quotes", register_quote)
+add_change("quotes", "quote-items", update_item, duplicate="이미 요청에 추가한 제품입니다.")
+add_change("quotes", "quote-memo", save_memo, target="quote")
+add_change("quotes", "quote-status", set_canceled)
 
 
 @web.get("/products")

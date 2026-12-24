@@ -2,10 +2,9 @@
 import psycopg
 from flask import Blueprint, abort
 
-from backend.common.documents import Conflict
+from backend.common.documents import Conflict, Invalid
 from backend.common.request import connect, read_json, record, require_change
 from backend.common.responses import empty_response, fail, json_response
-from sheet import Invalid
 
 from . import service
 

@@ -1,9 +1,9 @@
 """KIT의 구성·배치·치수·조합. 요청 잠금과 트랜잭션은 상위 호출자가 소유한다."""
 from decimal import Decimal
 from psycopg.rows import dict_row, tuple_row
+from backend.common.documents import Invalid
 from backend.products import service as products
 from backend.products.service import MAX_INTEGER, dimensions
-from sheet import Invalid
 
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
@@ -98,6 +98,27 @@ def kit_size(data):
     if any(type(v) not in (float, int) or not 0 < v < float("inf") for v in (w, h)):
         raise Invalid("KIT 크기는 가로와 세로를 모두 0보다 크게 입력해 주세요.")
     return w, h
+
+
+def item_array(data):
+    """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
+    none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
+    if type(none) is not bool:
+        raise ValueError
+    if none:
+        return True, None, None
+    if cols is None and rows is None:
+        return False, None, None
+    if cols is None or rows is None:
+        raise Invalid("ARRAY는 가로와 세로 개수를 모두 입력해 주세요.")
+    validate_grid(cols, rows)
+    return False, cols, rows
+
+
+def check_single_size(spec):
+    # 단품의 KIT SIZE만 채우면 발주로 불러올 때 그 값을 PCS 크기로 읽는다.
+    if spec.get("array_none") and spec.get("kit_width") and not spec.get("width"):
+        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
 
 
 def save_combo(db, data, *, lock_open_quote, conflict, record=None):
