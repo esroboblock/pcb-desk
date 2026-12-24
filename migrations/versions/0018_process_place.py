@@ -42,7 +42,8 @@ def upgrade():
 
 
 def downgrade():
-    # 0017에는 공정 기록을 둘 곳이 없으므로 자료를 지우지 않고 멈춘다.
+    # 0017에는 공정 기록을 둘 곳이 없으므로 자료를 지우지 않고 멈춘다. 세는 사이에 찍은 기록을 놓치지 않게 먼저 잠근다.
+    op.execute("LOCK TABLE process_scan IN ACCESS EXCLUSIVE MODE")
     left = op.get_bind().execute(text("SELECT count(*) FROM process_scan")).scalar()
     if left:
         raise RuntimeError(f"공정 기록이 {left}건 있어 이전 버전으로 되돌릴 수 없습니다.")

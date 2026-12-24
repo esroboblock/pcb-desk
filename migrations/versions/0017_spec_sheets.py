@@ -27,7 +27,8 @@ def upgrade():
 
 
 def downgrade():
-    # 0016에는 사양서를 둘 곳이 없으므로 자료를 지우지 않고 멈춘다.
+    # 0016에는 사양서를 둘 곳이 없으므로 자료를 지우지 않고 멈춘다. 세는 사이에 저장한 사양서를 놓치지 않게 먼저 잠근다.
+    op.execute("LOCK TABLE spec_sheet IN ACCESS EXCLUSIVE MODE")
     left = op.get_bind().execute(text("SELECT count(*) FROM spec_sheet")).scalar()
     if left:
         raise RuntimeError(f"저장한 사양서가 {left}장 있어 이전 버전으로 되돌릴 수 없습니다. 사양서를 삭제한 뒤 되돌려 주세요.")

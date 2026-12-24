@@ -1,6 +1,8 @@
 """사양서·공정(0017, 0018)이 발신 원본 연결(0017_sent)과 0019에서, 업무 이력(0018_history)과 0020에서 만난다."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
@@ -11,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 
 import app
 from backend.processes import service as process
+from database import connect
 
 pytestmark = pytest.mark.common
 
@@ -142,3 +145,27 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
         command.downgrade(CONFIG, target)
     assert version(db) == ["0020"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
+
+
+@pytest.mark.parametrize("target,reason", [("0017", "공정 기록이 1건"), ("0016", "사양서가 1장")])
+def test_back_waits_for_writers(db, target, reason):
+    """되돌리기를 시작할 때 저장하던 것이 있으면 끝나기를 기다린 뒤 세어, 그 자료를 지우지 않는다."""
+    add_order(db)
+    if target == "0017":
+        add_sheet(db, scanned=False)
+    else:
+        command.downgrade(CONFIG, "0017")
+    with ThreadPoolExecutor(1) as pool:
+        with connect() as writer:
+            if target == "0017":
+                process.scan(writer, {"text": "W-1", "process": "P1"}, record=lambda *_, **__: None)
+            else:
+                writer.execute("INSERT INTO spec_sheet(number,made,head,rows) VALUES ('W-1','2026-12-23','{}','[]')")
+            back = pool.submit(command.downgrade, CONFIG, target)
+            limit = time.monotonic() + 20
+            while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (writer.info.backend_pid,)).fetchone()[0]:
+                assert not back.done() and time.monotonic() < limit
+                time.sleep(.01)
+        with pytest.raises(RuntimeError, match=reason):
+            back.result(20)
+    assert db.execute(f"SELECT count(*) FROM {'process_place' if target == '0017' else 'spec_sheet'}").fetchone() == (1,)

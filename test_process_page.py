@@ -271,11 +271,11 @@ def test_scan_while_taking_out(tab, db, sheets, web, ending):  # noqa: F811
     dialog.locator(".confirmDelete").click()
     wait_for(tab, held)
     # 답이 올 때까지 닫히지 않고, 뺐는지 아직 모르므로 그것은 말하지 않는다.
-    for _ in range(2):
-        type_in(tab, sheets[1])
-        expect(result(tab).locator("strong")).to_have_text(sheets[1])
+    for number in (sheets[2], sheets[1]):
+        type_in(tab, number)
+        expect(result(tab).locator("strong")).to_have_text(number)
         expect(result(tab).locator("p")).to_have_text("빼는 중이라 받지 못했습니다.")
-        expect(dialog.locator(".missed")).to_contain_text(f"‘{sheets[1]}’ 번호를 받지 못했습니다.")
+        expect(dialog.locator(".missed")).to_contain_text(f"‘{number}’ 번호를 받지 못했습니다.")
         tab.keyboard.press("Escape")
     expect(dialog).to_be_visible()
     expect(dialog.locator("button")).to_have_text(["취소", "빼는 중…"])
@@ -299,13 +299,14 @@ def test_scan_while_taking_out(tab, db, sheets, web, ending):  # noqa: F811
         expect(earlier).to_have_text([re.compile(why), re.compile(why), re.compile("들어왔습니다")])
     expect(tab.locator(".scanResult")).not_to_contain_text("빼지도 않았습니다")
     assert places(db) == {"뺌": [], "거절": [(1, "P4")], "답 없음": [(1, "P1")]}[ending]
-    assert not [row for row in records(db) if row[0] == 2]
+    assert not [row for row in records(db) if row[0] != 1]
     # 다시 찍으면 기록하고 못 받았다는 안내는 사라진다. 빼기 결과는 남는다.
-    type_in(tab, sheets[1])
-    expect(result(tab)).to_have_class("in")
+    for number in (sheets[2], sheets[1]):
+        type_in(tab, number)
+        expect(result(tab)).to_have_class("in")
     expect(tab.locator(".scanResult")).not_to_contain_text(why)
-    expect(earlier.first).to_contain_text(sheets[0])
-    expect(earlier.first).to_contain_text({"뺌": "에서 뺐습니다", "거절": "빼지 않았습니다", "답 없음": "알 수 없습니다"}[ending])
+    expect(earlier.nth(1)).to_contain_text(sheets[0])
+    expect(earlier.nth(1)).to_contain_text({"뺌": "에서 뺐습니다", "거절": "빼지 않았습니다", "답 없음": "알 수 없습니다"}[ending])
 
 
 def test_answer_without_reason(tab, db, sheets):  # noqa: F811
@@ -363,6 +364,164 @@ def test_answer_while_scanning(tab, db, sheets, web):  # noqa: F811
         # 다음 차례를 위해 비운다.
         send(web + "/process-removal", {"scan": records(db, "id")[-1][0]})
         expect(column(tab, "P1").locator("li")).to_have_count(0)
+
+
+def test_failures_stay(tab, db, sheets):  # noqa: F811
+    """기록하지 못한 찍기는 몇 장이든 남는다. 같은 번호를 기록하면 사라지고 쓸모없는 것은 사람이 지운다."""
+    shown, numbers = tab.locator(".scanResult"), ["X-1", "X-2", "X-3", *sheets[:2], sheets[2].replace("W", "ㅈ")]
+    choose(tab, "P1")
+    tab.route("**/process-scan", lambda route: route.abort())
+    for number in [*numbers, numbers[-1]]:
+        type_in(tab, number)
+    expect(result(tab).locator("strong")).to_have_text(numbers[-1])
+    expect(result(tab)).to_have_class("no")
+    expect(shown.locator("li")).to_have_count(4)
+    expect(shown.locator(".packed")).to_contain_text("그 밖에 기록하지 못한 번호 2개")
+    # 거듭 실패한 번호는 한 번만 보인다.
+    assert [shown.inner_text().count(number) for number in numbers] == [1] * 6
+    tab.unroute("**/process-scan")
+    # 연결이 돌아온 뒤 성공이 이어져도 남은 실패는 그대로다. 한글로 찍힌 실패도 같은 번호를 기록하면 사라진다.
+    for number in [*sheets, *sheets]:
+        type_in(tab, number)
+    expect(result(tab)).to_have_class("same")
+    expect(result(tab).locator("strong")).to_have_text(sheets[2])
+    expect(shown.locator("li.no")).to_have_count(3)
+    expect(shown).not_to_contain_text("ㅈ")
+    for number in numbers[:3]:
+        shown.get_by_role("button", name=f"{number} 지우기").click()
+        expect(shown).not_to_contain_text(number)
+        expect(tab.locator(".scanForm input")).to_be_focused()
+    expect(shown.locator(".no")).to_have_count(0)
+    assert records(db) == [(1, None, "P1"), (2, None, "P1"), (3, None, "P1")]
+
+
+@pytest.mark.parametrize("way", ["마우스", " ", "Alt+ArrowDown"])
+def test_scan_while_picking(tab, db, sheets, way):  # noqa: F811
+    """공정 목록을 펼친 동안에는 찍은 글자를 받지 못하므로 앞의 결과 대신 크게 알리고, 다음에 찍을 때까지 남긴다."""
+    here = tab.locator(".scanPanel select")
+    choose(tab, "P1")
+    type_in(tab, sheets[0])
+    expect(result(tab)).to_have_class("in")
+    if way == "마우스":
+        here.click()
+    else:
+        here.focus()
+        tab.keyboard.press(way)
+    notice = "공정을 고르는 동안 찍은 것은 받지 않습니다."
+    expect(result(tab).locator("b")).to_have_text(notice)
+    expect(tab.locator(".scanResult li")).to_have_text(re.compile(f"{sheets[0]}.*들어왔습니다"))
+    assert tab.evaluate("document.querySelector('.scanPanel select').matches(':open')")
+    type_in(tab, sheets[1])
+    expect(here).to_have_value("P1")
+    tab.wait_for_function("!document.querySelector('.scanPanel select').matches(':open')")
+    expect(result(tab).locator("b")).to_have_text(notice)
+    assert records(db) == [(1, None, "P1")]
+    type_in(tab, sheets[1])
+    expect(result(tab)).to_have_class("in")
+    expect(tab.locator(".scanResult")).not_to_contain_text(notice)
+    assert records(db) == [(1, None, "P1"), (2, None, "P1")]
+
+
+def leave(tab):
+    tab.evaluate("location.hash='#orders'")
+    expect(tab.locator(".scanPanel")).to_have_count(0)
+
+
+def come_back(tab):
+    tab.evaluate("location.hash='#process'")
+    expect(tab.locator(".scanForm input")).to_be_focused()
+
+
+def test_leave_while_recording(tab, db, sheets):  # noqa: F811
+    """기록하는 중에 다른 화면에 가 있는 동안 답이 와도 돌아오면 결과가 보인다."""
+    held = []
+    tab.route("**/process-scan", lambda route: held.append(route), times=2)
+    choose(tab, "P1")
+    for number, look in ((sheets[1], "no"), (sheets[0], "in")):
+        type_in(tab, number)
+        wait_for(tab, held)
+        leave(tab)
+        with tab.expect_event("requestfailed" if look == "no" else "requestfinished", lambda request: "process-scan" in request.url):
+            route = held.pop()
+            route.abort() if look == "no" else route.continue_()
+        come_back(tab)
+        expect(result(tab)).to_have_class(look)
+        expect(result(tab).locator("strong")).to_have_text(number)
+        # 그 뒤에 고쳤을 수 있는 모델과 양식은 다시 찍을 때 보인다.
+        expect(result(tab).locator("table")).to_have_count(0)
+        expect(tab.locator(".foundSheet")).to_be_hidden()
+    expect(tab.locator(".scanResult li.no")).to_contain_text(sheets[1])
+    assert records(db) == [(1, None, "P1")]
+
+
+def test_one_queue(tab, db, sheets, web):  # noqa: F811
+    """화면을 나갔다 와서 찍은 것은 앞의 답을 기다렸다 가므로 앞의 찍기가 되돌리지 않는다. 답은 돌아온 화면에 보인다."""
+    held = []
+    tab.route("**/process-scan", lambda route: held.append(route), times=1)
+    choose(tab, "P1")
+    type_in(tab, sheets[0])
+    wait_for(tab, held)
+    leave(tab)
+    come_back(tab)
+    choose(tab, "P2")
+    type_in(tab, sheets[0])
+    # 현황이 한 번 바뀔 만큼 지나도 보내지 않고 기다린다.
+    scan(web, sheets[2], "P3")
+    expect(column(tab, "P3").locator("li")).to_have_count(1)
+    assert records(db) == [(3, None, "P3")]
+    held.pop().continue_()
+    expect(result(tab)).to_have_class("move")
+    expect(tab.locator(".foundHead strong")).to_have_text(sheets[0])
+    expect(column(tab, "P2").locator("li.latest")).to_have_count(1)
+    assert records(db)[1:] == [(1, None, "P1"), (1, "P1", "P2")]
+
+
+def test_ask_before_closing(tab, sheets):  # noqa: F811
+    """찍은 것의 답을 모르는 동안에는 다른 화면에 있어도 새로고침하거나 닫을 때 묻는다."""
+    held, asks = [], "!dispatchEvent(new Event('beforeunload',{cancelable:true}))"
+    tab.route("**/process-scan", lambda route: held.append(route), times=1)
+    choose(tab, "P1")
+    assert not tab.evaluate(asks)
+    type_in(tab, sheets[0])
+    wait_for(tab, held)
+    assert tab.evaluate(asks)
+    leave(tab)
+    assert tab.evaluate(asks)
+    held[0].continue_()
+    come_back(tab)
+    expect(result(tab)).to_have_class("in")
+    assert not tab.evaluate(asks)
+
+
+def test_scan_without_board(tab, db, sheets):  # noqa: F811
+    """현황의 답이 없어도 다음 찍기를 바로 보낸다."""
+    choose(tab, "P1")
+    held = []
+    tab.route(re.compile("/process-board"), lambda route: held.append(route))
+    for number in sheets:
+        type_in(tab, number)
+    expect(result(tab).locator("strong")).to_have_text(sheets[2])
+    expect(result(tab)).to_have_class("in", timeout=3000)
+    assert len(records(db)) == 3
+
+
+def test_scan_held_too_long(tab, db, sheets, web):  # noqa: F811
+    """앞의 답이 늦어 5초 넘게 밀린 찍기는 보내지 않아, 그사이 다른 기기가 옮긴 것을 되돌리지 않는다."""
+    held = []
+    choose(tab, "P1")
+    tab.route("**/process-scan", lambda route: held.append(route), times=1)
+    for number in sheets[:2]:
+        type_in(tab, number)
+    wait_for(tab, held)
+    scan(web, sheets[1], "P2")
+    tab.evaluate("{const now=Date.now;Date.now=()=>now()+5100}")
+    held[0].continue_()
+    expect(result(tab).locator("b")).to_have_text("기록하지 않았습니다. 다시 찍어 주세요.")
+    expect(result(tab).locator("p")).to_contain_text("앞에 찍은 것의 답이 늦어")
+    expect(tab.locator(".scanResult li")).to_have_text(re.compile(f"{sheets[0]}.*들어왔습니다"))
+    assert places(db) == [(1, "P1"), (2, "P2")]
+    type_in(tab, sheets[1])
+    expect(result(tab)).to_have_class("move")
 
 
 def test_many_processes(page, db, sheets, web, monkeypatch):  # noqa: F811
@@ -536,6 +695,11 @@ def test_take_out(tab, db, sheets, web):  # noqa: F811
     expect(column(tab, "P2").locator("li")).to_have_count(0)
     expect(box).to_be_focused()
     assert places(db) == [(1, "P4")]
+    # 다른 기기가 다시 찍은 뒤에도 남는 글이므로 지금 어디에 있는지는 말하지 않는다.
+    scan(web, sheets[1], "P5")
+    expect(column(tab, "P5").locator("li")).to_have_count(1)
+    expect(result(tab)).to_contain_text("도금에서 뺐습니다.")
+    expect(result(tab)).not_to_contain_text("지금")
 
 
 def test_permissions(tab, db, sheets, web):  # noqa: F811
@@ -626,6 +790,11 @@ def test_other_device(tab, db, sheets, web):  # noqa: F811
     expect(column(tab, "P2").locator("a")).to_have_count(1)
     tab.unroute("**/process-board/*")
     expect(column(tab, "P5").locator("a")).to_have_text([sheets[0]])
+    expect(note).to_be_empty()
+    # 서버가 거절한 까닭이 있으면 연결이 끊겼다고 하지 않고 그 까닭을 보인다.
+    tab.route("**/process-board/*", lambda route: route.fulfill(status=401, json={"message": "인증이 필요합니다."}))
+    expect(note).to_have_text("인증이 필요합니다. 현황은 멈춰 있습니다.")
+    tab.unroute("**/process-board/*")
     expect(note).to_be_empty()
     # 빼기를 묻는 창도 갱신 때문에 닫히지 않는다.
     scan(web, sheets[1], "P2")

@@ -8,10 +8,14 @@
 .scanResult{min-height:96px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}.scanResult>div{padding:14px 20px;border-radius:12px;border-left:8px solid}
 .scanResult header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;background:none;border:0}.scanResult b{font-size:28px}.scanResult strong{margin:0;color:inherit;font-size:24px;overflow-wrap:anywhere}.scanResult header a{margin-left:auto}
 .scanResult p{margin:4px 0 0;font-size:15px;overflow-wrap:anywhere}.scanResult p:empty{display:none}
-.scanResult .in{background:#dcf8ee;color:#04553f}.scanResult .move{background:#e4edff;color:#143fa9}.scanResult .same{background:#fff4d6;color:#704900}
+.scanResult .in{background:#dcf8ee;color:#04553f}.scanResult .move{background:#e4edff;color:#143fa9}.scanResult :is(.same,.picking){background:#fff4d6;color:#704900}
 .scanResult .no{background:#fde7e9;color:#a82131}.scanResult :is(.find,.wait){background:#f0f3f8;color:#324361}
 .scanned{max-height:172px;overflow:auto;margin-top:10px;border-radius:8px;background:white;color:#192941}.scanned :is(td,th){padding:6px 12px}
 .scanResult ol{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:13px}.scanResult li{padding:4px 12px;border-radius:6px;overflow-wrap:anywhere}.scanResult li.no{font-weight:bold}
+.scanResult .forget{width:auto;padding:0 7px;margin-left:4px;background:none;color:inherit;font-size:17px;line-height:1.2}.scanResult .forget:is(:hover,:focus-visible){background:white}
+.scanResult .packed{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px}.scanResult .packed span{background:white;color:inherit}
+/* 펼친 공정 목록이 왼쪽을 가리므로 오른쪽에 둔다. */
+.scanResult .picking{text-align:right}.scanResult .picking header{justify-content:flex-end}
 .boardNote{padding:12px 18px;border-radius:10px;background:#fde7e9;color:#a82131;font-weight:bold}
 .board{display:grid;grid-template-columns:repeat(auto-fit,minmax(214px,1fr));gap:12px;margin:18px 0}
 .board h2{padding:12px 14px;font-size:17px;border-bottom:1px solid #e6ebf2}.board ol{position:relative;margin:0;padding:0;list-style:none;min-height:80px;max-height:26vh;overflow:auto}
