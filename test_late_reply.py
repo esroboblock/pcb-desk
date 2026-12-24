@@ -421,6 +421,174 @@ def test_typed_kit_size(desk, db):
     expect(desk).to_have_url(f"{desk.base}/#estimates/3")
 
 
+def open_combo_size(desk, db, width=100, height=80):
+    app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
+    app.save_combo(db, {"action": "size", "quote": 1, "combo": 1, "kit_width": width, "kit_height": height})
+    visit(desk, "quotes/1")
+    return desk.locator('[data-combo="1"]')
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("initial,method,field,typed", [
+    ((100, 80), "POST", "kit_width", "100"),
+    ((100, 80), "POST", "kit_width", "110"),
+    ((100, 80), "POST", "kit_width", None),
+    ((None, None), "POST", "kit_width", ""),
+    ((100, 80), "GET", "kit_width", "100"),
+    ((100, 80), "GET", "kit_height", "80"),
+], ids=["restore-width", "new-width", "untouched", "restore-empty", "width-during-get", "height-during-get"])
+def test_combo_size_edited_while_saving(desk, db, initial, method, field, typed):
+    form = open_combo_size(desk, db, *initial)
+    width, height = form.locator("[name=kit_width]"), form.locator("[name=kit_height]")
+    edited = form.locator(f"[name={field}]")
+    status = desk.locator("#products [role=status]")
+    issue = desk.locator("#issue")
+    sizes = "SELECT kit_width,kit_height FROM quote_combo"
+    expect(width).to_have_value("" if initial[0] is None else str(initial[0]))
+    expect(height).to_have_value("" if initial[1] is None else str(initial[1]))
+    width.fill("120")
+    height.fill("90")
+    held = hold(desk, "**/quote-combos")
+    reading = hold(desk, "**/products", "GET") if method == "GET" else None
+    height.press("Enter")
+    wait_for(desk, held)
+    reply = held[0].fetch()
+    assert reply.ok
+    assert db.execute(sizes).fetchone() == (120, 90)
+
+    if reading is not None:
+        held[0].fulfill(response=reply)
+        wait_for(desk, reading)
+        edited.fill(typed)
+        reading[0].continue_()
+    else:
+        if typed is not None:
+            edited.fill(typed)
+        held[0].fulfill(response=reply)
+
+    expect(status).to_have_text("조합의 KIT 사이즈를 저장했습니다.")
+    expected_width = typed if field == "kit_width" and typed is not None else "120"
+    expected_height = typed if field == "kit_height" else "90"
+    expect(width).to_have_value(expected_width)
+    expect(height).to_have_value(expected_height)
+    if typed is not None:
+        expect(edited).to_be_focused()
+    expect(width).to_have_js_property("defaultValue", "120")
+    expect(height).to_have_js_property("defaultValue", "90")
+    assert db.execute(sizes).fetchone() == (120, 90)
+
+    if typed is not None:
+        issue.click()
+        assert desk.asked == ["조합의 KIT 사이즈를 먼저 저장해 주세요."]
+        expect(desk).to_have_url(f"{desk.base}/#quotes/1")
+        desk.asked.clear()
+        if typed == "":
+            # 가로와 세로를 함께 적어야 저장할 수 있다.
+            expected_width = "105"
+            width.fill(expected_width)
+        with reads(desk):
+            form.get_by_role("button", name="저장").click()
+        expect(width).to_have_js_property("defaultValue", expected_width)
+        expect(height).to_have_js_property("defaultValue", expected_height)
+        assert db.execute(sizes).fetchone() == (int(expected_width), int(expected_height))
+    issue.click()
+    expect(desk).to_have_url(f"{desk.base}/#estimates/3")
+    assert not desk.asked
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_combo_size_save_keeps_other_drafts(desk, db):
+    first = open_combo_size(desk, db)
+    for name in ("셋째", "넷째", "다섯째"):
+        app.update_item(db, {"action": "create", "quote": 1, "name": name})
+    app.save_combo(db, {"action": "create", "quote": 1, "items": [3, 4]})
+    app.save_combo(db, {"action": "size", "quote": 1, "combo": 2, "kit_width": 75, "kit_height": 65})
+    visit(desk, "quotes/1")
+    other = desk.locator('[data-combo="2"] [name=kit_width]')
+    pick = desk.locator("[data-pick]")
+    other.fill("95")
+    pick.check()
+
+    width = first.locator("[name=kit_width]")
+    width.fill("120")
+    held = hold(desk, "**/quote-combos")
+    width.press("Enter")
+    wait_for(desk, held)
+    other.fill("96")
+    held[0].continue_()
+
+    expect(desk.locator("#products [role=status]")).to_have_text("조합의 KIT 사이즈를 저장했습니다.")
+    expect(other).to_have_value("96")
+    expect(other).to_have_js_property("defaultValue", "75")
+    expect(other).to_be_focused()
+    expect(pick).to_be_checked()
+    assert db.execute("SELECT kit_width,kit_height FROM quote_combo ORDER BY id").fetchall() == [(120, 80), (75, 65)]
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("lost", [False, True], ids=["rejected", "disconnected"])
+def test_combo_size_save_failure_keeps_draft_and_baseline(desk, db, lost):
+    form = open_combo_size(desk, db)
+    width, height = form.locator("[name=kit_width]"), form.locator("[name=kit_height]")
+    held = hold(desk, "**/quote-combos")
+    width.fill("120")
+    if not lost:
+        height.fill("")
+    width.press("Enter")
+    wait_for(desk, held)
+    width.fill("100")
+    height.fill("85")
+    with desk.expect_event("dialog"):
+        if lost:
+            held[0].abort()
+        else:
+            reply = held[0].fetch()
+            assert reply.status == 400
+            held[0].fulfill(response=reply)
+
+    expect(form.get_by_role("button", name="저장")).to_be_enabled()
+    expect(width).to_have_value("100")
+    expect(width).to_have_js_property("defaultValue", "100")
+    expect(height).to_have_value("85")
+    expect(height).to_have_js_property("defaultValue", "80")
+    expect(height).to_be_focused()
+    assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == (100, 80)
+    assert desk.asked == [(
+        "서버 연결을 확인하고 새로고침해 주세요." if lost else "KIT 크기는 가로와 세로를 모두 0보다 크게 입력해 주세요."
+    )]
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("method", ["POST", "GET"])
+def test_combo_size_save_keeps_destination_screen(desk, db, method):
+    form = open_combo_size(desk, db)
+    width = form.locator("[name=kit_width]")
+    width.fill("120")
+    held = hold(desk, "**/quote-combos")
+    reading = hold(desk, "**/products", "GET") if method == "GET" else None
+    width.press("Enter")
+    wait_for(desk, held)
+    if reading is not None:
+        held[0].continue_()
+        wait_for(desk, reading)
+
+    memo = leave(desk)
+    original = memo.element_handle()
+    if reading is None:
+        with reads(desk):
+            held[0].continue_()
+    else:
+        with desk.expect_event("requestfinished", lambda request: request == reading[0].request):
+            reading[0].continue_()
+        settle(desk)
+
+    kept(desk, memo)
+    assert memo.evaluate("(el, original) => el === original", original)
+    expect(desk.locator("#orderForm footer [role=status]")).to_be_empty()
+    assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == (120, 80)
+    assert not desk.asked
+
+
 def test_searching_while_status_changes(desk, db):
     """목록에서 상태를 바꾸고 찾기 칸에 이어 쳐도 바뀐 상태가 보이고, 치던 자리도 그대로다."""
     visit(desk, "estimates")

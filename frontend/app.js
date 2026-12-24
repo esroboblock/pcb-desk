@@ -21,7 +21,7 @@ kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searc
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,openSaved})
 quoteRequests=createQuoteRequestsView({host:document.querySelector('#app'),safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   memoPanel,bindMemo,memoOf,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
-  getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
+  getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 estimates=createEstimatesView({host:document.querySelector('#app'),finder:document.querySelector('#finder'),safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,

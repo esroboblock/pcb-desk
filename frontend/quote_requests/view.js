@@ -1,7 +1,7 @@
 // 견적요청의 목록과 상세, 품목, 상태. 요청 자체는 받은 메일의 목록(getRows)에 실려 오고 여기에는 품목만 보관한다.
 export function createQuoteRequestsView({host,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
-  getRows,unsaved,setUnsaved}){
+  getRows,unsaved,setUnsaved,shownHash}){
 let data=[]
 const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
 const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
@@ -26,14 +26,17 @@ function keepDrafts(){
   }
 }
 // 저장한 칸은 다시 그릴 때 새 값을 보여 준다. 보낸 뒤에 고친 칸은 적던 값으로 남긴다. key로 시작하는 칸을 함께 보낸다.
-function sentDrafts(key){
-  const sent=[...host.querySelectorAll(`[data-draft^="${key}"]`)].map(({dataset,checked,value})=>({draft:dataset.draft,checked,value}))
+function sentDrafts(panel,key){
+  const sent=[...panel.querySelectorAll(`[data-draft^="${key}"]`)].map(el=>({el,checked:el.checked,value:el.value}))
   return ()=>{
-    for(const {draft,checked,value} of sent){
-      const el=host.querySelector(`[data-draft="${draft}"]`)
-      if(!el)continue
+    for(const {el,checked,value} of sent){
       if(el.type==='checkbox')el.checked=el.checked&&!checked
-      else if(el.value===value)el.defaultValue=value
+      else{
+        const current=el.value
+        el.defaultValue=value
+        // 기본값을 바꾸면 현재값도 바뀔 수 있으므로 답을 기다리던 동안의 입력을 유지한다.
+        if(el.value!==current)el.value=current
+      }
     }
   }
 }
@@ -84,13 +87,13 @@ function bindItems(request){
   if(!can('products'))panel.querySelectorAll('.newProduct,.copy').forEach(el=>el.disabled=true)
   if(!can('quotes')||request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
   async function save(data,message,{url='./quote-items',saved}={}){
-    const redraw=redrawHere(),keepSent=saved&&sentDrafts(saved)
+    const redraw=redrawHere(),keepSent=saved&&sentDrafts(panel,saved)
     const buttons=[...panel.querySelectorAll('button:enabled')]
     buttons.forEach(b=>b.disabled=true)
     try{
       const result=await fetch(url,{method:'POST',body:JSON.stringify({quote,...data})})
       if(!result.ok)return alert(await reason(result,'제품 정보를 확인해 주세요.'))
-      keepSent?.()
+      if(panel.isConnected&&location.hash===shownHash())keepSent?.()
       if(!await redraw())return
       const status=host.querySelector('#products [role="status"]')
       if(status)status.textContent=message
