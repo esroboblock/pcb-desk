@@ -55,4 +55,6 @@
 - [x] Run browser_mail CLI at both paths, Docker build/run and WSGI checks using isolated synthetic data.
 - [x] Complete ownership/function/API/transaction mapping and acceptance evidence.
 - [x] Request a separate reviewer to assess full branch and independently run relevant checks; fix findings and rerun affected/full checks.
-- [ ] Commit, push codex/66-products-kits and create draft PR with Closes #66, Refs #63, evidence and limitations. Attach PR and report SHA. Do not merge.
+- [x] Commit, push codex/66-products-kits and create draft PR with Closes #66, Refs #63, evidence and limitations. Attach PR and report SHA. Do not merge.
+
+완료 PR: [#75](https://github.com/esroboblock/pcb-desk/pull/75) (draft).
