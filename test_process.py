@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
-import process
+from backend.processes import service as process
 from test_history import reject, stored
 from test_permissions import client
 from test_spec_sheet import body, models  # noqa: F401

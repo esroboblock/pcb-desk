@@ -10,7 +10,7 @@ from alembic.config import Config
 from sqlalchemy.exc import DBAPIError
 
 import app
-import process
+from backend.processes import service as process
 
 pytestmark = pytest.mark.common
 

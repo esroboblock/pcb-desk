@@ -10,32 +10,29 @@ from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from flask import Blueprint, Response, abort, current_app, has_request_context, request, url_for
+from flask import Blueprint, Response, abort, current_app, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from werkzeug.routing import PathConverter
 from werkzeug.serving import WSGIRequestHandler, run_simple
 
 import history
 import identity
 import preview
-import process
 import sheet
 import mail_sync
-import spec as spec_form
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from backend import EstimateId, create_application, history_failure
+from backend.common.documents import Conflict, next_number
+from backend.common.request import connect, read_json, record, require_change
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
+from backend.processes import routes as process_routes, service as processes
+from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
 from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
-
-
-class Conflict(Exception):
-    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
 
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
@@ -123,18 +120,6 @@ def product_note(data):
     if not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > sheet.MAX_TEXT:
         raise Invalid(f"특이사항은 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
     return note or None
-
-
-def require_change(area):
-    # 요청 밖 샘플 생성 등 기존 Python 호출에는 웹 사용자가 없다.
-    if has_request_context() and area not in identity.current_user().permissions:
-        abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
-
-
-def record(db, kind, target, action, *, related=None):
-    # 같은 내부 함수를 사용하는 요청 밖의 샘플 입력은 사용자 업무가 아니다.
-    if has_request_context():
-        history.record(db, kind, target, action, related=related)
 
 
 def insert_product(db, owner, name, specs, note, code=None, *, copy=False):
@@ -250,16 +235,6 @@ def save_kit(db, data):
     if changed:
         record(db, "kit", kid, "save")
     return kid
-
-
-def next_number(db, counter, prefix):
-    """한국 시간 날짜와 그날의 순번으로 번호를 만든다. counter는 날짜별 마지막 순번을 둔 테이블이다."""
-    # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다. 삭제한 번호도 다시 쓰지 않는다.
-    day, last = db.execute(f"""
-        INSERT INTO {counter}(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
-        ON CONFLICT(day) DO UPDATE SET last={counter}.last+1 RETURNING day,last
-    """).fetchone()
-    return f"{prefix}{day:%y%m%d}{last:04}"
 
 
 def create_quote(db, mid, customer_id):
@@ -1103,62 +1078,8 @@ def move_models(db, models, status, sid):
         record(db, "sales_order", oid, MODEL_ACTIONS[status], related=mid)
 
 
-def refused_model(raw, found):
-    """사양서에 넣을 수 없는 까닭. seen은 화면이 불러올 때 읽은 수주의 값이다."""
-    name, seen = raw["cells"].get("name") or "제품명 없음", raw["seen"]
-    if not found:
-        return f"‘{name}’ 모델은 다른 화면에서 삭제했습니다."
-    if found["number"]:
-        return f"‘{name}’ 모델은 사양서 {found['number']}에 들어 있습니다."
-    if found["status"] != "대기":
-        return f"‘{name}’ 모델은 이미 {found['status']} 상태입니다."
-    if found["quantity"] is None:
-        return f"‘{name}’ 모델은 수주에 수량이 없습니다."
-    due = found["due_date"] and found["due_date"].isoformat()
-    if (seen["spec"], seen["quantity"], seen["due_date"]) != (found["spec"], found["quantity"], due):
-        return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
-
-
 def save_spec(db, data):
-    """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다."""
-    head, rows, sid = spec_form.read_head(data["head"]), spec_form.read_rows(data["rows"]), data.get("sheet")
-    wanted, before = {row["model"] for row in rows}, set()
-    if sid is not None:
-        if type(sid) is not int:
-            raise ValueError
-        found = db.execute("SELECT version,rows FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
-        if not found:
-            raise Conflict("다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
-        if found[0] != data["version"]:
-            raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
-        before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
-        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 잠기지 않는다. 빼기는 겹쳐도 풀기만 한다.
-        if process.locked(db, sid) and spec_form.amounts(rows) != spec_form.amounts(found[1]):
-            raise Conflict("공정에 들어간 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
-    added, removed = wanted - before, before - wanted
-    # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
-    lock_model_orders(db, added | removed)
-    with db.cursor(row_factory=dict_row) as cursor:
-        models = {model["id"]: model for model in cursor.execute("""
-            SELECT m.id,m.status,m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
-            WHERE m.id=ANY(%s)""", (list(added),))}
-    refused = [reason for raw in data["rows"] if raw["model"] in added and (reason := refused_model(raw, models.get(raw["model"])))]
-    if refused:
-        raise Conflict("\n".join([*refused, "줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."]))
-    if sid is None:
-        created = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
-                                VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s) RETURNING id""",
-                             (next_number(db, "spec_counter", "W-"), Jsonb(head), Jsonb(rows))).fetchone()[0]
-        record(db, "spec_sheet", created, "create")
-    else:
-        created = None
-        changed, = db.execute("""UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s
-                                 RETURNING (old.head,old.rows) IS DISTINCT FROM (new.head,new.rows)""", (Jsonb(head), Jsonb(rows), sid)).fetchone()
-        if changed:
-            record(db, "spec_sheet", sid, "edit")
-    move_models(db, removed, "대기", None)
-    move_models(db, added, "투입", created or sid)
-    return created
+    return specifications.save(db, data, lock_models=lock_model_orders, move_models=move_models, record=record)
 
 
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
@@ -1195,11 +1116,13 @@ RECORDS = {
                       UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""")]),
     "orders": ("sales_order", ("order_model", "order_id"), [
         ("specs", "SELECT DISTINCT sheet_id FROM order_model WHERE order_id=%s AND sheet_id IS NOT NULL ORDER BY 1")]),
-    "specs": ("spec_sheet", None, []),
+    "specs": ("spec_sheet", None, []),  # 삭제는 사양서 서비스가 맡는다.
 }
 
 
 def deletion_info(db, kind, rid, *, lock=False):
+    if kind == "specs":
+        return specifications.deletion_info(db, rid, lock=lock)
     table, child, checks = RECORDS[kind]
     clause = " FOR UPDATE" if lock else ""
     if not db.execute(f"SELECT 1 FROM {table} WHERE id=%s{clause}", (rid,)).fetchone():
@@ -1225,12 +1148,12 @@ def deletion_info(db, kind, rid, *, lock=False):
             info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
     if kind == "orders" and db.execute("SELECT 1 FROM order_model WHERE order_id=%s AND status='투입'", (rid,)).fetchone():
         info["blocked"] = "투입한 모델이 있는 수주는 삭제할 수 없습니다. 대기로 되돌린 뒤 삭제해 주세요."
-    if kind == "specs" and process.recorded(db, rid):
-        info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info
 
 
 def delete_record(db, kind, rid, count):
+    if kind == "specs":
+        return specifications.delete(db, rid, count, lock_models=lock_model_orders, move_models=move_models, record=record)
     with db.transaction():
         info = deletion_info(db, kind, rid, lock=True)
         if info is None:
@@ -1250,26 +1173,12 @@ def delete_record(db, kind, rid, count):
             db.execute(f"DELETE FROM {child_table} WHERE {key}=%s", (rid,))
         if kind == "orders":
             db.execute("DELETE FROM sales_order_item WHERE order_id=%s", (rid,))
-        if kind == "specs":
-            models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (rid,))]
-            lock_model_orders(db, models)
-            move_models(db, models, "대기", None)
         db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
         record(db, table, rid, "delete")
         return 200, {}
 
 
-class Rest(PathConverter):
-    """주소의 나머지 글자 모두. 사람이 적은 글자를 담으므로 비었거나 /로 시작해도 된다."""
-    regex = ".*"
-
-
 web = Blueprint("desk", __name__)
-web.record_once(lambda state: state.app.url_map.converters.update(rest=Rest))
-
-
-def connect():
-    return psycopg.connect(current_app.config["DATABASE_URL"])
 
 
 @web.after_request
@@ -1412,11 +1321,6 @@ def mail_requests(db, box, service, section):
     return result
 
 
-def read_json():
-    # 화면이 Content-Type을 지정하지 않고 JSON.stringify() 결과를 보낸다.
-    return json.loads(request.get_data(cache=False))
-
-
 @web.post(MAILBOX_PATH)
 @mailbox
 def mail_send(db, box, service):
@@ -1460,15 +1364,6 @@ def edit_models(db, data):
     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
 
 
-def scan(db, data):
-    return process.scan(db, data, record=record)
-
-
-def take_out(db, data):
-    if refused := process.remove(db, data, record=record):
-        raise Conflict(refused)
-
-
 def save(action, resource, area):
     require_change(area)
     try:
@@ -1490,9 +1385,7 @@ def save(action, resource, area):
         return fail(400, str(error))
     except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
         abort(400)
-    if resource == "process-scan":
-        return json_response(result)
-    if result is not None and resource in ("products", "kits", "orders", "estimates", "specs"):
+    if result is not None and resource in ("products", "kits", "orders", "estimates"):
         return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
     response = empty_response(204)
     if action is link_mail and result is not None:
@@ -1528,13 +1421,6 @@ for area, actions in {
         "quote-memo": save_memo,
         "quote-status": set_canceled,
     },
-    "specifications": {
-        "specs": save_spec,
-    },
-    "processes": {
-        "process-scan": scan,
-        "process-removal": take_out,
-    },
 }.items():
     for resource, action in actions.items():
         web.add_url_rule("/" + resource, resource, partial(save, action, resource, area), methods=["POST"])
@@ -1558,8 +1444,8 @@ def catalog():
             "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
             "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
             "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
-            "specs": process.with_places(db),
-            "processes": [{"code": code, "name": name} for code, name in process.PROCESSES.items()],
+            "specs": processes.with_places(db),
+            "processes": [{"code": code, "name": name} for code, name in processes.PROCESSES.items()],
         }
         kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
         for item in db.execute("""
@@ -1603,38 +1489,6 @@ def models(eid):
         return fail(409, str(error))
 
 
-@web.get("/process-board")
-@web.get("/process-board/<id18:seen>")
-def process_board(seen=None):
-    with connect() as db:
-        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        places = process.board(db, seen)
-    return empty_response(204) if places is None else json_response(places)
-
-
-@web.get("/process-find/<rest:text>")
-def process_find(text):
-    try:
-        with connect() as db:
-            return json_response(process.find(db, text))
-    except Invalid as error:
-        return fail(400, str(error))
-    except psycopg.DataError:
-        abort(400)
-
-
-@web.get("/spec-qr/<rest:number>")
-def spec_qr(number):
-    try:
-        with connect() as db:
-            image = process.qr(db, number)
-    except psycopg.DataError:  # 번호에 NUL이 든 주소
-        image = None
-    if image is None:
-        abort(404)
-    return Response(image, mimetype="image/svg+xml")
-
-
 @web.get("/data")
 def data():
     with connect() as db:
@@ -1642,14 +1496,15 @@ def data():
     return json_response([r for r in rows if not r["sent"]], charset=True)
 
 
-@web.get('/<any("mail.css","mail.js","order.js","process.css","process.js","related.js","search.js","sheet.js","spec.css","spec.js"):filename>')
+@web.get('/<any("mail.css","mail.js","order.js","related.js","search.js","sheet.js"):filename>')
 def asset(filename):
     mime = "text/css" if filename.endswith(".css") else "text/javascript"
     return Response((root / filename).read_bytes(), mimetype=mime)
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css")
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css",
+                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 
 
 @web.get('/frontend/<path:filename>')
@@ -1732,7 +1587,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
-    app = create_application(config, base_path=base_path, blueprints=[web],
+    app = create_application(config, base_path=base_path, blueprints=[web, specification_routes.create_blueprint(save_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 
     return app

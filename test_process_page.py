@@ -3,7 +3,7 @@
 import pytest
 
 import identity
-import process
+from backend.processes import service as process
 
 expect = pytest.importorskip("playwright.sync_api").expect
 

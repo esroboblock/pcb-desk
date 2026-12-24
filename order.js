@@ -38,7 +38,7 @@ const sourceLink=m=>estimatesOf(m).map(e=>{
   const revision=e.id===m.estimate_id?m.revision:null
   return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimateNo(e))}${revisionName(revision)} ↗</a>`
 }).join('　')
-const modelTexts=({spec,order,...m})=>[spec.name,order.number,sheetOf(m)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
+const modelTexts=({spec,order,...m})=>[spec.name,order.number,specs.get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
   spec.finish,spec.width&&sizeText(spec),spec.note,order.memo]
 // 완료하거나 보낸 견적서만 발주로 불러온다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
 const orderable=e=>e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
@@ -105,7 +105,7 @@ function renderOrders(id){
     const m=findModel(button.closest('tr').dataset.id)
     toggleSpec(button,`${specTable(m.spec)}<h4>발주</h4><dl><div><dt>발주 번호</dt><dd><a href="#orders/${m.order.id}">${orderNo(m.order)}</a></dd></div>
       <div><dt>납기</dt><dd>${m.due_date||'미정'}</dd></div><div><dt>견적서</dt><dd>${sourceLink(m)||'없음'}</dd></div>
-      ${m.sheet_id?`<div><dt>사양서</dt><dd>${sheetLink(m)}</dd></div>`:''}
+      ${m.sheet_id?`<div><dt>사양서</dt><dd>${specs.link(m.sheet_id)}</dd></div>`:''}
       ${m.cancel_reason?`<div><dt>취소 사유</dt><dd>${safe(m.cancel_reason)}</dd></div>`:''}</dl>`)
   }
 }
@@ -143,7 +143,7 @@ function renderOrder(o){
   function draw(){
     app.querySelector('#products>b span').textContent=lines.length
     body.innerHTML=lines.map((line,i)=>{
-      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),sheetLink(line)].filter(Boolean).join('　')
+      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),specs.link(line.sheet_id)].filter(Boolean).join('　')
       return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}</td>
         <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
         <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>

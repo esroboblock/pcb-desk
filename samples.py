@@ -3,7 +3,7 @@
 import os
 
 import app
-import process
+from backend.processes import service as processes
 from database import connect
 
 MAIL = [
@@ -280,11 +280,11 @@ def insert_sheets(db):
                     letter("아래 네 모델을 발주합니다. 릴레이 보드만 새 모델입니다.", STARTED, "조명 보드를 먼저 납품해 주세요."), "13:20")
     order = place(db, owner, [mail], with_products(db, owner, STARTED))
     models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
-    for lines, processes in SHEETS:
+    for lines, codes in SHEETS:
         sheet = make_sheet(db, [models[i] for i in lines])
         number = db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sheet,)).fetchone()[0]
-        for code in processes:
-            process.scan(db, {"text": number, "process": code}, record=app.record)
+        for code in codes:
+            processes.scan(db, {"text": number, "process": code}, record=app.record)
 
 
 def insert(db):

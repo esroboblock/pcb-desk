@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
-<link rel="stylesheet" href="./mail.css"><link rel="stylesheet" href="./spec.css"><link rel="stylesheet" href="./process.css">
+<link rel="stylesheet" href="./mail.css"><link rel="stylesheet" href="./frontend/specifications/style.css"><link rel="stylesheet" href="./frontend/processes/style.css">
 <link rel="stylesheet" href="./frontend/common/common.css">
 <style>
 #products{border:1px solid #dce4f1;padding:18px;border-radius:12px}
@@ -217,7 +217,7 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
   <label>취소 사유<textarea name="reason" rows="3" maxlength="300" required></textarea></label><small role="status"></small>
   <div class="productActions"><button type="button">닫기</button><button>모델 취소</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"></div>
-<script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script><script src="./order.js"></script><script src="./spec.js"></script><script src="./process.js"></script>
+<script src="./search.js"></script><script src="./sheet.js"></script><script src="./related.js"></script><script src="./order.js"></script>
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
@@ -227,7 +227,9 @@ if(location.pathname!=='/'){
 const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다.
 let unsaved=()=>false
-let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[],specs=[],processes=[]
+let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[],customers=[]
+// app.js가 처음 자료를 읽기 전에 사양서와 공정 화면을 넣는다.
+let specs,processes
 async function reason(result,fallback){
   return (await import('./frontend/common/api.js')).reason(result,fallback)
 }
@@ -848,8 +850,8 @@ async function readData(){
   combos=catalog.combos
   quoteItems=catalog.items
   customers=catalog.customers
-  specs=catalog.specs
-  processes=catalog.processes
+  specs.replace(catalog.specs)
+  processes.replace(catalog.processes)
   // 메일 없이 작성한 견적서는 견적요청(request)이 없고 고객사를 직접 갖는다.
   estimates=catalog.estimates.map(e=>{
     const request=e.quote_id?rows.find(r=>r.qid===e.quote_id):undefined
@@ -1526,7 +1528,7 @@ function recordTitle(kind,id){
     case 'kits': return kitNo({id})
     case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
     case 'estimates': return find(estimates)?.number||'견적서 '+id
-    case 'specs': return find(specs)?.number||'사양서 '+id
+    case 'specs': return specs.get(id)?.number||'사양서 '+id
     case 'orders': {
       const o=find(orders)
       return o?orderNo(o)+' · '+o.customer:'수주 '+id
@@ -1627,8 +1629,8 @@ function renderPage(){
   processNav.className=page==='process'?'on':''
   if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
-  if(page==='process')return renderProcess()
-  if(page==='specs')return mode==='print'?printSpec(id):renderSpecs(id)
+  if(page==='process')return processes.render()
+  if(page==='specs')return specs.render(id,mode)
   if(page==='print')return renderPrint(id,mode)
   if(page==='estimates')return renderEstimates(id,mode)
   if(page==='customers')return renderCustomers(id,list)

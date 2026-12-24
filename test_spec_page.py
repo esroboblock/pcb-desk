@@ -174,7 +174,8 @@ def test_setup_values_and_keys(sheet):
     """회사마다 다른 값은 sheetSetup만 채우면 양식에 나온다."""
     sheet.keyboard.press("Escape")
     expect(field(sheet, "print")).to_have_attribute("contenteditable", "plaintext-only")
-    sheet.evaluate("""()=>{
+    sheet.evaluate("""async()=>{
+        const {sheetSetup}=await import(new URL('./frontend/specifications/view.js',document.baseURI))
         Object.assign(sheetSetup,{prints:['첫째','둘째'],method:'방식',special:'주의\\n둘째 줄',gap:specs=>specs.length,loss:layers=>layers&&layers*2})
         render()
     }""")
@@ -325,7 +326,8 @@ def test_permissions(sheet, db):
         sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
         remove.click()
         rights.clear()
-        sheet.locator(".confirmDelete").click()
+        with sheet.expect_event("dialog"):
+            sheet.locator(".confirmDelete").click()
         expect(sheet.locator("#deleteDialog")).to_be_hidden()
         assert "권한이 없습니다" in messages[0] and seen() == (before[0] + 1, "12", before[2] + 1)
         rights.add("specifications")

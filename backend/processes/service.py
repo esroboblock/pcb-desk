@@ -1,10 +1,8 @@
 """공정 이동. 찍은 작지번호를 읽어 사양서가 지금 있는 공정을 기록한다."""
 
-import io
 import unicodedata
 
-import segno
-
+from backend.common.documents import Conflict
 from sheet import Invalid
 
 # 공정의 부호와 이름을 순서대로 둔다. 기록에는 부호만 남으므로 이름은 바꿔도 되고, 쓴 부호는 다른 공정에 다시 쓰지 않는다.
@@ -45,16 +43,6 @@ def find_sheet(db, text):
     sid, head, rows = found
     return {"sheet": sid, "number": number, "company": head["cells"].get("company", ""),
             "models": [{key: row["cells"].get(key, "") for key in ("name", "quantity", "due")} for row in rows]}
-
-
-def qr(db, number):
-    """작지번호만 담은 QR 그림(SVG). 둘레의 여백 네 칸을 넣고 바탕은 비운다. 저장한 사양서의 번호가 아니면 None이다."""
-    if not db.execute("SELECT 1 FROM spec_sheet WHERE number=%s", (number,)).fetchone():
-        return None
-    image = io.BytesIO()
-    # 작은 형식(Micro QR)은 읽지 못하는 스캐너가 있어 쓰지 않는다.
-    segno.make_qr(number, error="m").save(image, kind="svg", border=4, omitsize=True)
-    return image.getvalue()
 
 
 def korean(column):
@@ -101,7 +89,7 @@ def scan(db, data, *, record):
 
 
 def remove(db, data, *, record):
-    """화면에서 본 자리에 그대로 있으면 공정에서 뺀다. 빼지 못하면 그 까닭을 돌려준다."""
+    """화면에서 본 자리에 그대로 있으면 공정에서 뺀다. 그사이 옮겨졌으면 빼지 않는다."""
     sid = data["scan"]
     if type(sid) is not int:
         raise ValueError
@@ -112,17 +100,17 @@ def remove(db, data, *, record):
     if removed:
         db.execute("UPDATE process_board SET version=version+1")
         record(db, "process_place", removed[0], "remove", related=sid)
-        return None
+        return
     found = db.execute("SELECT sheet_id,process FROM process_scan WHERE id=%s", (sid,)).fetchone()
     if not found:
         raise ValueError
     now, entered = place_of(db, found[0])
     if not now:
-        return "다른 화면에서 이미 뺀 사양서입니다."
+        raise Conflict("다른 화면에서 이미 뺀 사양서입니다.")
     name = PROCESSES.get(now, now)
     if now == found[1]:
-        return f"빼지 않았습니다. 그사이 {name}에 다시 들어왔습니다. ({entered})"
-    return f"빼지 않았습니다. 그사이 다른 공정으로 옮겨져 지금은 {name}에 있습니다. ({entered})"
+        raise Conflict(f"빼지 않았습니다. 그사이 {name}에 다시 들어왔습니다. ({entered})")
+    raise Conflict(f"빼지 않았습니다. 그사이 다른 공정으로 옮겨져 지금은 {name}에 있습니다. ({entered})")
 
 
 def recorded(db, sheet):
