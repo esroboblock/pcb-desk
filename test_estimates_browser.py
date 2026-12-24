@@ -109,6 +109,39 @@ def test_saving_keeps_the_sheet(desk, db):
     assert sheet_of(db)["rows"][0]["cells"]["model"] == "제어"
 
 
+@both
+@pytest.mark.parametrize("button", ["저장", "견적서 보기 · PDF"])
+@pytest.mark.parametrize("find,hit", [(".findRow", '[data-product="3"]'), (".findOrder", "[data-order-model]")])
+def test_line_added_while_saving(desk, db, button, find, hit):
+    """저장하는 동안 찾기 창으로 넣은 줄은 남고, 아직 저장하지 않았다고 알린다. 다시 저장하면 함께 저장된다."""
+    order_from(db, None, model("전원", quantity=40))
+    desk.visit("estimates/1")
+    type_cell(desk, "적은 보드")
+    held = hold(desk, "**/estimate-sheet")
+    desk.locator("#sheetForm footer").get_by_role("button", name=button, exact=True).click()
+    wait_for(desk, held)
+    desk.locator(find).click()
+    desk.locator(f"#finder {hit}").click()
+    expect(desk.locator("#finder [role=status]")).to_contain_text("3번 줄에 넣었습니다.")
+    desk.locator("#finder .productActions button").click()
+    held[0].continue_()
+    expect(said(desk)).to_have_text("저장했습니다. 저장하는 동안 바뀐 내용은 아직 저장하지 않았습니다. 다시 저장해 주세요.")
+    expect(state(desk)).to_have_text("작성중")
+    models = desk.locator(".grid [data-key=model]")
+    expect(models.nth(2)).to_have_text("전원")
+    expect(desk.locator("#completeNote")).to_have_text("변경된 견적서를 먼저 저장해 주세요.")
+    expect(desk.locator("[data-act=complete]")).to_be_disabled()
+    assert desk.evaluate("unsaved()") is True and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원"]
+    desk.agree = False
+    desk.evaluate("location.hash='estimates'")
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
+    assert desk.asked == ["저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?"]
+    desk.locator("#sheetForm [type=submit]").click()
+    expect(said(desk)).to_have_text("저장했습니다.")
+    expect(models.nth(2)).to_have_text("전원")
+    assert not desk.evaluate("unsaved()") and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원", "전원"]
+
+
 def test_print_tab_opens_before_saving(desk, db):
     """[견적서 보기 · PDF]는 누른 즉시 새 탭을 열고 저장한 뒤 견적서를 보인다. 저장하지 못하면 그 탭을 닫는다."""
     desk.visit("estimates/1")

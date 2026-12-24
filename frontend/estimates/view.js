@@ -283,12 +283,16 @@ function renderSheet(e){
         await refresh().catch(()=>{})
         return true
       }
-      grid.tidy()
-      saved=content()
+      // 답을 기다리는 동안 찾기 창으로 넣은 줄은 보내지 않았으므로 저장한 것으로 보지 않는다.
+      const added=content()!==sent
+      if(!added){
+        grid.tidy()
+        saved=content()
+      }
       update()
       const now=data.find(o=>o.id===e.id)
       if(now)host.querySelector('#estimateState').innerHTML=estimateControl(Object.assign(now,{version,status:'작성중'}))
-      status.textContent='저장했습니다.'
+      status.textContent=added?'저장했습니다. 저장하는 동안 바뀐 내용은 아직 저장하지 않았습니다. 다시 저장해 주세요.':'저장했습니다.'
       // 지운 줄의 수주 모델은 연결이 끊긴다.
       if(await refresh().catch(()=>{})&&form.isConnected)host.querySelector('#orderLinks').innerHTML=orderPanel(data.find(now=>now.id===e.id)||e)
       return true
