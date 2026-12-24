@@ -13,6 +13,7 @@ import {createKitsView} from './kits/view.js'
 import {createQuoteRequestsView} from './quote_requests/view.js'
 import {createEstimatesView} from './estimates/view.js'
 import {createOrdersView,setKeys} from './orders/view.js'
+import {createRecords,recordNames} from './records.js'
 import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
@@ -29,13 +30,6 @@ const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다. 남은 것이 보내고 답을 기다리는 값뿐이면 'saving'을 돌려준다.
 let unsaved=()=>false
 let rows=[]
-// #71에서 지울 짧은 이름. 구현은 각 업무에 있다.
-function renderCatalog(...args){return products.render(...args)}
-const kitNo=k=>kits.no(k)
-const kitTitle=k=>kits.title(k)
-const arrayText=i=>kits.arrayText(i)
-function renderKits(...args){return kits.render(...args)}
-function customerLink(id,name){return customers.link(id,name)}
 const number=r=>r.number
 const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
@@ -106,7 +100,7 @@ function madeNote(kind,id){
     estimates:['견적서','만들었습니다',estimates.all(),estimates.number],
     orders:['발주','올렸습니다',orders.all(),orders.number],
     products:['제품','등록했습니다',products.all(),p=>p.code+' · '+p.name],
-    kits:['키트','만들었습니다',kits.all(),k=>kitNo(k)+' · '+kitTitle(k)]}[kind]
+    kits:['키트','만들었습니다',kits.all(),k=>kits.no(k)+' · '+kits.title(k)]}[kind]
   const text=list.filter(r=>r.id===id).map(title)[0]
   return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${recordNames[kind]} 목록을 새로고침해 확인해 주세요.`
 }
@@ -161,29 +155,6 @@ async function readData(){
   return true
 }
 const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${recordNames[kind]} 목록</a>`
-// 삭제의 답을 기다리는 한도(밀리초). 답이 없으면 창을 닫고 결과를 확인하라고 알린다.
-const deleteLimit=30000
-const recordNames={mail:'메일',sent:'보낸 메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주',specs:'사양서'}
-function recordTitle(kind,id){
-  const find=list=>list.find(r=>r.id===id)
-  switch(kind){
-    case 'sent': return find(messages)?.title||'메일 '+id
-    case 'mail': return find(rows)?.title||'메일 '+id
-    case 'customers': return customers.get(Number(id))?.name||'고객사 '+id
-    case 'products': {
-      const p=products.get(id)
-      return p?p.code+' · '+p.name:'제품 '+id
-    }
-    case 'kits': return kitNo({id})
-    case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
-    case 'estimates': return find(estimates.all())?.number||'견적서 '+id
-    case 'specs': return specs.get(id)?.number||'사양서 '+id
-    case 'orders': {
-      const o=find(orders.all())
-      return o?orders.number(o)+' · '+o.customer:'수주 '+id
-    }
-  }
-}
 // 같은 화면을 다시 그릴 때 찾기 칸이나 업무 메모에 적고 있었으면 초점과 커서를 돌려준다.
 function keepFocus(){
   const el=document.activeElement,{selectionStart,selectionEnd}=el
@@ -202,88 +173,13 @@ async function render(){
   unsaved=()=>false
   for(const dialog of [productDialog,memoDialog,cancelDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
-  const modal=deleteDialog
-  if(modal.open)modal.close()
+  if(deleteDialog.open)deleteDialog.close()
   const version=loadVersion,drawn=renderPage()
   restoreFocus()
   await drawn
   if(version!==loadVersion)return
   if(finder.open)finder.redraw()
-  let [kind,key,mode]=route()
-  if(!kind)kind='mail'
-  const id=Number(key)
-  const section=app.querySelector('section.detail')
-  if(!section||!id||mode||!recordNames[kind])return
-  if(kind==='sent')return
-  if(kind==='mail'&&!section.querySelector('article'))return
-  const bar=document.createElement('div')
-  bar.className='detailActions'
-  const first=section.firstElementChild
-  section.prepend(bar)
-  if(kind!=='mail'&&first?.matches('a'))bar.append(first)
-  const button=document.createElement('button')
-  button.type='button'
-  button.className='deleteRecord'
-  const allowed=can({kits:'products',specs:'specifications'}[kind]||kind)
-  button.textContent=recordNames[kind]+(allowed?' 삭제':' 삭제 영향 조회')
-  bar.append(button)
-  button.onclick=async()=>{
-    const url='./records/'+kind+'/'+id
-    const title=recordTitle(kind,id)
-    button.disabled=true
-    try{
-      const check=await fetch(url)
-      if(!check.ok)throw Error()
-      const info=await check.json()
-      if(!button.isConnected)return
-      const blocked=!allowed||info.links.length>0||!!info.blocked
-      const revisions=info.revisions||0,items=info.count-revisions
-      const message=info.links.length?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':info.blocked||
-        (info.count?`소속 ${[items?`${kind==='kits'?'구성 제품 연결':'아이템'} ${items}건`:'',revisions?`리비전 ${revisions}건`:''].filter(Boolean).join(', ')}도 함께 삭제됩니다. `:'')+
-        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'이어진 메일과 견적서는 유지됩니다. ',specs:'넣은 모델은 수주 대기로 돌아갑니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
-        '삭제 후에는 되돌릴 수 없습니다.'
-      modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${!allowed?' 영향 조회':blocked?' 불가':' 확인'}</h2>
-        <p><b>${safe(title)}</b></p><p>${message}</p>
-        <div class="dependencies">${info.links.map(r=>`<a href="#${r.kind}/${r.id}">${recordNames[r.kind]} · ${safe(recordTitle(r.kind,r.id))} ↗</a>`).join('')}</div>
-        <p role="status"></p><div class="detailActions"><button type="button" autofocus>${blocked?'닫기':'취소'}</button>
-        ${blocked?'':'<button type="button" class="confirmDelete">삭제하기</button>'}</div>`
-      modal.querySelector('button').onclick=()=>modal.close()
-      modal.showModal()
-      if(blocked)return
-      const confirmButton=modal.querySelector('.confirmDelete')
-      confirmButton.onclick=async()=>{
-        // 답이 올 때까지 닫지 못하게 한다. 뒤로 가기로 떠날 수는 있어 그 뒤에 연 창은 닫지 않는다.
-        const redraw=redrawHere()
-        modal.querySelectorAll('button').forEach(b=>b.disabled=true)
-        modal.querySelector('[role=status]').textContent='삭제하는 중입니다.'
-        modal.setAttribute('closedby','none')
-        modal.oncancel=event=>event.preventDefault()
-        modal.addEventListener('close',()=>{
-          modal.removeAttribute('closedby')
-          modal.oncancel=null
-        },{once:true})
-        let deleted=false
-        try{
-          const result=await fetch(url,{method:'DELETE',headers:{'X-Item-Count':String(info.count)},signal:AbortSignal.timeout(deleteLimit)})
-          redraw.close()
-          if(!result.ok){
-            alert(await reason(result,'연결 상태나 항목이 바뀌어 삭제하지 않았습니다. 새로고침 후 다시 확인해 주세요.'))
-            return
-          }
-          deleted=true
-          if(redraw.here()){
-            history.replaceState(null,'','#'+kind+(searched[kind]||''))
-            setShown(location.hash)
-          }
-          await redraw()
-        }catch{
-          redraw.close()
-          alert(deleted?'삭제했습니다. 새로고침해 목록을 확인해 주세요.':'삭제 결과를 확인하려면 새로고침해 주세요.')
-        }
-      }
-    }catch{alert('삭제 가능 여부를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.')}
-    finally{button.disabled=false}
-  }
+  records.addDeletion()
 }
 function renderPage(){
   const [page,id,mode]=route()
@@ -301,21 +197,21 @@ function renderPage(){
   orderNav.className=page==='orders'?'on':''
   specNav.className=page==='specs'?'on':''
   processNav.className=page==='process'?'on':''
-  if(page==='kits')return renderKits(id,mode)
+  if(page==='kits')return kits.render(id,mode)
   if(page==='orders')return orders.render(id)
   if(page==='process')return processes.render()
   if(page==='specs')return specs.render(id,mode)
   if(page==='print')return estimates.print(id,mode)
   if(page==='estimates')return estimates.render(id,mode)
   if(page==='customers')return customers.render(id,list)
-  if(page==='products')return renderCatalog(id,list)
+  if(page==='products')return products.render(id,list)
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
   return quoteRequests.render(id)
 }
 function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
   if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
-  if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customerLink(m.sender_company_id,m.company))
+  if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customers.link(m.sender_company_id,m.company))
   const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===id)),received=orders.all().filter(o=>o.mails.some(l=>l.mid===id))
   panel.insertAdjacentHTML('beforeend',`${m.qid?`<footer><b>견적요청</b><div>
       <a href="#quotes/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
@@ -347,7 +243,7 @@ const customers=createCustomersView({host:app,
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
   openProductDialog:options=>products.openEditor(options)})
-const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,
+const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders.all(),getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
   reason,redrawHere,openSaved,tell,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo:o=>orders.number(o),
@@ -357,7 +253,7 @@ const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
 const quoteRequests=createQuoteRequestsView({host:app,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
-const estimates=createEstimatesView({host:app,finder,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
+const estimates=createEstimatesView({host:app,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf:e=>orders.ordersOf(e),orderLine:(...args)=>orders.line(...args),orderable:e=>orders.orderable(e),orderNo:o=>orders.number(o),estimatesOf:(...args)=>orders.estimatesOf(...args),
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),
@@ -368,7 +264,9 @@ const orders=createOrdersView({host:app,finder,cancelDialog,safe,can,customers,p
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
 const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,
-  nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText,quantityText:orders.quantityText,reason,load,refresh,setUnsaved:check=>{unsaved=check}})
+  nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,setUnsaved:check=>{unsaved=check}})
+const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
+  sources:()=>({messages,rows,customers,products,kits,estimates,orders,specs})})
 
 startNavigation({load,unsaved:()=>unsaved()})
 

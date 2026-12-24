@@ -3,7 +3,7 @@
 import {sheetColumns,numberKeys,sheetLimit,leastRows,toNumber,cellOf,isManual,blocksOf,spreadOf,sheetSums,missingOf,
   sheetTable,sheetFrame,showHead,showTotal,sheetPages,sheetGrid} from './sheet.js'
 
-export function createEstimatesView({host,finder,safe,can,customers,products,kits,hasWords,having,searchList,backLink,number,stateBadge,
+export function createEstimatesView({host,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,number,stateBadge,
   openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,
   getRows,getOrders,shownHash,unsaved,setUnsaved}){
@@ -207,7 +207,7 @@ function renderSheet(e){
     else el.value=e.sheet.head[el.name]
   }
   let version=e.version
-  const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update())
+  const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
   const content=()=>JSON.stringify([head(),grid.rows()])
   let saved=content(),sent
   const dirty=()=>content()!==saved

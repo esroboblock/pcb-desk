@@ -1,6 +1,6 @@
 import {createProductEditor} from './editor.js'
 
-export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
+export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,quoteTable,
   getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,
   reason,redrawHere,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
 let data=[]

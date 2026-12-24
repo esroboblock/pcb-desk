@@ -97,3 +97,48 @@ def test_every_screen_file_is_served(db):
     client = app.create_app().test_client()
     for filename in runtime("*.js") | runtime("*.css"):
         assert client.get("/" + filename).status_code == 200, filename
+
+
+# 업무의 서비스가 부르는 다른 업무. 조립하는 app.py와 backend/desk.py는 여기에 들지 않는다.
+BUSINESS = {
+    "customers": set(),
+    "mail": set(),
+    "processes": set(),
+    "products": set(),
+    "kits": {"products"},
+    "specifications": {"processes"},
+    "quote_requests": {"customers", "kits", "products"},
+    "estimates": {"customers", "kits", "mail", "products", "quote_requests"},
+    "orders": {"customers", "kits", "mail", "products"},
+}
+
+
+def test_business_dependencies():
+    """docs/module-split-acceptance.md의 의존 표와 같아야 한다. 새 의존은 표와 함께 바꾼다."""
+    found = {name: set() for name in BUSINESS}
+    for name in MODULES:
+        parts = name.split(".")
+        if name.startswith("backend.") and parts[1] not in ("common", "desk"):
+            found[parts[1]] |= {used.split(".")[1] for used in imports(name) if used.startswith("backend.")} - {"common", parts[1]}
+    assert found == BUSINESS
+
+
+def test_app_only_assembles():
+    """app.py는 앱을 만들고 실행한다. SQL과 경로는 담당 모듈에 있다."""
+    source = (ROOT / "app.py").read_text()
+    assert not re.search(r"\.execute\(|\.route\(|@\w+\.(get|post)\(", source)
+
+
+def test_screens_are_modules():
+    for page in ("index.html", "guest.html"):
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", (ROOT / page).read_text(), re.DOTALL)
+        assert len(scripts) == 1 and all('type="module"' in tag and "src=" in tag and not body for tag, body in scripts), page
+    assert not runtime("*.js") | runtime("*.css")
+
+
+def test_screens_do_not_import_each_other():
+    """업무 화면은 자기 폴더와 common만 부른다. 다른 업무의 함수는 app.js가 넘긴다."""
+    for path in (ROOT / "frontend").glob("*/*.js"):
+        for source in re.findall(r"""(?:from|import)\s*\(?\s*['"]([^'"]+)['"]""", path.read_text()):
+            folder = (path.parent / source).resolve().parent.name
+            assert folder == "common" or folder == path.parent.name, (path.name, source)

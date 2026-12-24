@@ -415,7 +415,7 @@ const cellColors={red:['빨강','#c22a35'],orange:['주황','#c25a00'],green:['�
 const cellSizes=['9','10','11','12','14','16','18']
 
 // 엑셀처럼 쓰는 입력 표다. 바뀔 때마다 onchange를 부른다.
-function sheetGrid(host,tools,source,onchange){
+function sheetGrid(host,tools,source,onchange,memoDialog){
   const last=sheetKeys.length-1
   const blank=()=>({cells:{},merged:[],manual:[]})
   const pad=()=>{while(rows.length<leastRows)rows.push(blank())}

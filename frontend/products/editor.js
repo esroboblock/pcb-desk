@@ -284,5 +284,5 @@ function bindSameName(form,screen){
   }
   show()
 }
-return {specFields,detailFields,bindSpecs,readSpecs,submitProduct,open:openProductDialog}
+return {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}
 }
