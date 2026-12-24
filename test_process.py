@@ -92,6 +92,24 @@ def test_move(db, sheets, web):
     assert version(db) == before + 2
 
 
+def test_code_no_longer_listed(db, sheets, web, monkeypatch):
+    """목록에서 없앤 공정의 기록은 다른 공정의 것으로 바뀌지 않는다. 찾기, 옮기기, 빼기는 되고 새로 찍지는 못한다."""
+    monkeypatch.setattr(process, "PROCESSES", {"P21": "옛 일", "P22": "그대로인 일"})
+    assert [scan(web, number, "P21")[0] for number in sheets[:2]] == [200, 200]
+    monkeypatch.setattr(process, "PROCESSES", {"P22": "그대로인 일", "P23": "새 일"})
+    assert [(p["sheet"], p["process"]) for p in send(web + "/process-board")[1]["places"]] == [(1, "P21"), (2, "P21")]
+    assert send(web + "/process-find/" + sheets[0])[1]["process"] == "P21"
+    listed = send(web + "/products")[1]
+    assert [s["process"] for s in listed["specs"]] == [None, "P21", "P21"]
+    assert [p["code"] for p in listed["processes"]] == ["P22", "P23"]
+    status, answer = scan(web, sheets[2], "P21")
+    assert status == 400 and "모르는 공정" in answer["message"]
+    answer = scan(web, sheets[0], "P23")[1]
+    assert (answer["result"], answer["came_from"], answer["process"]) == ("옮김", "P21", "P23")
+    assert send(web + "/process-removal", {"scan": 2})[0] == 204
+    assert places(db) == [(1, "P23")] and records(db) == [(1, None, "P21"), (2, None, "P21"), (1, "P21", "P23")]
+
+
 def test_refused(db, sheets, web):
     for text, code, why in ((sheets[0] + "9", "P1", "저장한 사양서가 없습니다"), ("8801234567893", "P1", "8801234567893"), ("없는 글자" * 30, "P1", "…’ 번호"),
                             ("", "P1", "비어"), (" \n", "P1", "비어"), (sheets[0], "P9", "모르는 공정"), (sheets[0], "", "모르는 공정"), (sheets[0], None, "모르는 공정")):

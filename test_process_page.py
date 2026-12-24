@@ -245,6 +245,31 @@ def test_look_before_choosing(tab, db, sheets, web):  # noqa: F811
     expect(tab.locator(".scanPanel select")).to_have_value("")
 
 
+def test_code_no_longer_listed(tab, db, sheets, web, monkeypatch):  # noqa: F811
+    """목록에서 없앤 공정에 남은 사양서는 현황 끝에 부호로 보이고, 지금 있는 공정에서 찍으면 옮겨진다."""
+    monkeypatch.setattr(process, "PROCESSES", {"P21": "옛 일", "P22": "그대로인 일"})
+    scan(web, sheets[0], "P21")
+    monkeypatch.setattr(process, "PROCESSES", {"P22": "그대로인 일", "P23": "새 일"})
+    # 없앤 공정을 기억하던 기기는 다시 고르게 한다.
+    tab.evaluate("localStorage.setItem('pcb-desk-process','P21')")
+    tab.reload()
+    names = tab.locator(".board h2")
+    expect(names).to_have_text(["그대로인 일 0", "새 일 0", "P21 1"])
+    expect(tab.locator(".scanPanel select")).to_have_value("")
+    expect(tab.locator(".scanForm .record")).to_be_hidden()
+    type_in(tab, sheets[0])
+    expect(result(tab)).to_contain_text("지금 P21에 있습니다.")
+    expect(tab.locator(".foundHead p")).to_contain_text("지금 공정 P21")
+    choose(tab, "P23")
+    type_in(tab, sheets[0])
+    expect(result(tab)).to_contain_text("P21 → 새 일")
+    expect(names).to_have_text(["그대로인 일 0", "새 일 1"])
+    tab.locator(".takeOut").click()
+    tab.locator("#deleteDialog .confirmDelete").click()
+    expect(result(tab)).to_contain_text("새 일에서 뺐습니다.")
+    expect(names).to_have_text(["그대로인 일 0", "새 일 0"])
+
+
 def test_not_recorded(tab, db, sheets):  # noqa: F811
     choose(tab, "P1")
     type_in(tab, "8801234567893")
