@@ -11,8 +11,8 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | estimate, estimate_revision, estimate_item, estimate_counter의 작성·저장·상태·삭제 | estimates |
 | estimate_mail과 order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 제품을 견적서의 줄로 바꾸기 | estimates. 제품은 읽기만 한다 |
-| 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다(#69) |
-| 모델이 어느 견적서에 이어졌는지, 발주에 넣을 수 있는 견적서인지 | 아직 옮기지 않은 수주 화면(#69) |
+| 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다 |
+| 모델이 어느 견적서에 이어졌는지, 발주에 넣을 수 있는 견적서인지 | [수주](orders-module.md) 화면 |
 | 메일의 보관과 수집, 메일 상세 | 메일(#70) |
 
 의존은 `estimates → quote_requests → kits → products → common`,
@@ -91,7 +91,5 @@ index.html에 남겼다.
 
 | 남은 것 | 옮길 곳 |
 |---|---|
-| index의 `estimateNo`·`revisionName`·`modelsOf`·`subject`·`itemCount`, 모델마다 만든 견적서를 찾는 `made` 계산, 견적서 화면이 넘겨받는 수주의 함수(`ordersOf`·`orderLine`·`orderable`·`confirmQuoted` 등) | #69 |
-| 서비스가 SQL로 읽고 잠그는 수주 테이블, app `link_mail`의 수주 부분 | #69 |
 | related.js의 메일 연결(`mailPanel`·`bindMails`), index의 `mailActions`, `sheet.js`가 읽는 classic의 `safe` | #70 |
 | `.sheet`·`.paper`·인쇄 스타일, index의 `estimates`, app의 옛 이름과 남은 import(`kit_snapshot`·`parts`는 검사만 읽고, `BASIC_SPECS`·`ITEM_TYPES`는 쓰는 곳이 없다) | #71 |

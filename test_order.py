@@ -11,6 +11,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+import identity
 from test_transactions import post, simultaneous
 
 
@@ -229,6 +230,64 @@ def test_mail_links(db, mails, web):
     for wrong in ({}, {"action": "add"}, {"action": "update"}, {"action": "link", "note": None}, {"action": "link", "note": "가" * 301}):
         assert post(url, {**now, **wrong}) == 400
     assert db.execute("SELECT mid,note FROM order_mail").fetchall() == [(2, "발주서")]
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_history_failure_undoes_everything(db, mails, path):
+    """이력을 남기지 못하면 수주의 변경도 모두 취소한다. 이력을 다시 남길 수 있으면 같은 요청이 그대로 저장된다."""
+    from test_permissions import snapshot  # 그 파일이 이 파일을 부른다.
+
+    with db.transaction():
+        app.create_order(db, new_order(model("가"), model("나", product=1), model("다", product=3), mails=[2]))
+        app.create_order(db, new_order(model("라")))
+    change(db, 3, "투입")
+    actor = identity.Actor("tester", "검사자", {"orders", "products"})
+    desk = app.create_app(path, user_provider=lambda: actor).test_client()
+
+    def rows():
+        kept = snapshot(db)
+        kept.pop("sequences")  # 되돌려도 다음 번호는 건너뛴다.
+        return kept
+
+    def version(order):
+        return db.execute("SELECT version FROM sales_order WHERE id=%s", (order,)).fetchone()[0]
+
+    def state(order, mid, status, action, reason=""):
+        return "order-status", lambda: {"model": mid, "status": status, "version": version(order), "reason": reason}, [action]
+
+    def delete():
+        return desk.delete(f"{path}records/orders/2", headers={"X-Item-Count": "1"})
+
+    kept = [model("가 고침", product=4, id=1, layers=6), model("새 모델", copy=True)]
+    changes = [
+        ("orders", lambda: new_order(model("마"), model("바", product=1), memo="메모", mails=[3]),
+         ["create", "mail_link", "model_add", "model_add"]),
+        ("order-models", lambda: {"order": 1, "version": version(1), "models": kept}, ["model_remove", "model_edit", "model_add"]),
+        state(1, 1, "투입", "model_release"),
+        state(1, 3, "대기", "model_resume"),
+        state(2, 4, "취소", "model_cancel", "중복"),
+        ("order-memo", lambda: {"order": 1, "memo": "고친 메모", "before": ""}, ["memo"]),
+        ("order-mails", lambda: {"order": 1, "action": "link", "mail": 1, "note": "새로"}, ["mail_link"]),
+        ("order-mails", lambda: {**current_link(db, 1, 2), "action": "update", "note": "고침"}, ["mail_note"]),
+        ("order-mails", lambda: {**current_link(db, 1, 2), "action": "remove"}, ["mail_remove"]),
+    ]
+    db.execute("CREATE FUNCTION reject_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '합성'; END $$")
+    db.execute("CREATE TRIGGER reject_history BEFORE INSERT ON business_history FOR EACH ROW EXECUTE FUNCTION reject_history()")
+    before = rows()
+    for resource, data, _ in changes:
+        data = data()
+        response = desk.post(path + resource, json=data)
+        assert (response.status_code, response.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."}), (resource, data)
+        assert rows() == before, (resource, data)
+    assert delete().status_code == 500 and rows() == before
+    db.execute("DROP TRIGGER reject_history ON business_history")
+    for resource, data, _ in changes:
+        data = data()
+        response = desk.post(path + resource, json=data)
+        assert response.status_code == (201 if resource == "orders" else 204), (resource, data, response.json)
+    assert delete().status_code == 200
+    saved = [action for action, in db.execute("SELECT action FROM business_history WHERE target_kind='sales_order' ORDER BY id")]
+    assert saved == [action for *_, actions in changes for action in actions] + ["delete"]
 
 
 SPEC = {"material": "FR-4", "layers": "4", "thickness": "1.6T", "cu_inner": "1oz", "cu_outer": "1/3oz", "psr": "GREEN", "silk": "흰색/검정"}
