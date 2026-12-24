@@ -8,5 +8,6 @@ def create_blueprint(save, create, specs, size):
     actions = {"products": lambda db, data: create(db, data, data["customer_id"]),
                "product-specs": specs, "product-size": size}
     for resource, action in actions.items():
-        web.add_url_rule("/" + resource, resource, partial(save, action, resource, "products"), methods=["POST"])
+        change = partial(save, action, resource, "products", created=resource == "products")
+        web.add_url_rule("/" + resource, resource, change, methods=["POST"])
     return web

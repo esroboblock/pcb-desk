@@ -2,8 +2,7 @@
 
 import unicodedata
 
-from backend.common.documents import Conflict
-from sheet import Invalid
+from backend.common.documents import Conflict, Invalid
 
 # 공정의 부호와 이름을 순서대로 둔다. 기록에는 부호만 남으므로 이름은 바꿔도 되고, 쓴 부호는 다른 공정에 다시 쓰지 않는다.
 PROCESSES = {"P1": "드릴", "P2": "도금", "P3": "회로", "P4": "표면처리", "P5": "검사"}

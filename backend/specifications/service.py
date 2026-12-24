@@ -6,9 +6,8 @@ import segno
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from backend.common.documents import Conflict, next_number
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_text
 from backend.processes import service as processes
-from sheet import MAX_TEXT, Invalid, read_text
 
 HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
         "layers", "thickness", "cu_inner", "cu_outer", "link", "special", "gap", "loss_width", "loss_height", "panels", "due", "method")

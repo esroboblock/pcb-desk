@@ -1,8 +1,7 @@
 """제품 데이터 소유자. Flask 없이 호출자의 연결·권한·이력 문맥을 사용한다."""
 import re
 from psycopg.rows import dict_row, tuple_row
-import sheet
-from sheet import Invalid
+from backend.common.documents import MAX_TEXT, Invalid
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
 
@@ -11,6 +10,9 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 MODEL_FIELDS = ("name", "note", *PRODUCT_SPECS)
+ITEM_TYPES = ("신규", "반복", "수정")
+ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
+
 
 def dimensions(data):
     w, h = data["width"], data["height"]
@@ -62,9 +64,17 @@ def product_note(data):
     note = data.get("note")
     if note is None:
         return None
-    if not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > sheet.MAX_TEXT:
-        raise Invalid(f"특이사항은 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
+    if not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > MAX_TEXT:
+        raise Invalid(f"특이사항은 {MAX_TEXT}자 이내로 입력해 주세요.")
     return note or None
+
+
+def item_type(data):
+    """제품 창이 보여 준 구분. 보내지 않았으면 None이다."""
+    value = data.get("type")
+    if value is not None and value not in ITEM_TYPES:
+        raise ValueError
+    return value
 
 
 def insert_product(db, owner, name, specs, note, code=None, *, copy=False, authorize=None, record=None):

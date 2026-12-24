@@ -6,5 +6,6 @@ from flask import Blueprint
 def create_blueprint(save, kit, combo):
     web = Blueprint("kits", __name__)
     for resource, action, area in [("kits", kit, "products"), ("quote-combos", combo, "quotes")]:
-        web.add_url_rule("/" + resource, resource, partial(save, action, resource, area), methods=["POST"])
+        change = partial(save, action, resource, area, created=resource == "kits")
+        web.add_url_rule("/" + resource, resource, change, methods=["POST"])
     return web

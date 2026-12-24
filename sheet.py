@@ -7,11 +7,9 @@
 import re
 from datetime import date
 
+from backend.common.documents import MAX_TEXT, Invalid, read_text
+from backend.kits.service import check_single_size
 from migrations.order_numbers_0015 import counts, layers, millimeters, pair, whole
-
-
-class Invalid(ValueError):
-    """입력값이 잘못된 이유를 화면에 그대로 보여 준다."""
 
 
 COLUMNS = ("model", "type", "material", "layers", "thickness", "cu_inner", "cu_outer", "psr", "silk", "finish",
@@ -23,7 +21,6 @@ FORMATS = {"size": ("9", "10", "11", "12", "14", "16", "18"),
            "color": ("red", "orange", "green", "blue", "gray"),
            "align": ("left", "center", "right")}
 MAX_ROWS = 300
-MAX_TEXT = 300
 MAX_HEAD = 200
 
 
@@ -136,14 +133,6 @@ def missing(rows):
     return found
 
 
-def read_text(value, limit, what):
-    if type(value) is not str:
-        raise ValueError
-    if len(value) > limit:
-        raise Invalid(f"{what} {limit}자까지 적을 수 있습니다.")
-    return value.replace("\r\n", "\n").strip()
-
-
 def read_head(raw):
     if not isinstance(raw, dict) or raw.keys() != {*HEAD, "valid_off"} or type(raw["valid_off"]) is not bool:
         raise ValueError
@@ -242,12 +231,6 @@ def size(width, height):
 
 def sides(top, bottom):
     return f"{top}/{bottom}" if top and bottom and top != bottom else top or bottom or ""
-
-
-def check_single_size(spec):
-    # 단품의 KIT SIZE만 채우면 발주로 불러올 때 그 값을 PCS 크기로 읽는다.
-    if spec.get("array_none") and spec.get("kit_width") and not spec.get("width"):
-        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
 
 
 def product_rows(items):
