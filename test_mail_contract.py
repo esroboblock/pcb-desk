@@ -11,7 +11,7 @@ import app
 import mail_store
 import mail_sync
 import virtual_mail
-import app as routes
+from backend.mail import routes
 from test_mail_sync import external, submit  # noqa: F401
 from test_virtual_mail import draft, read
 
