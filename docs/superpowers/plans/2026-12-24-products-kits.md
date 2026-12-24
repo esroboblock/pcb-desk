@@ -1,6 +1,6 @@
 # Products and KIT Module Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** #66 제품과 KIT의 기존 서버·화면·검사를 업무별로 이전한다.
 
@@ -31,9 +31,9 @@
 
 **Interfaces:** products.product_specs/name/note, insert_product, write_product_fields, update_specs, save_size, model_edits, list_products, deletion_info/delete_product. kits.parts/kit_snapshot/validate_grid/kit_size/save_kit/save_combo/list_kits/list_combos; create_default_kit composes products.insert_product. app.create_product/save_combo and existing Python names remain compatible wrappers. routes use injected existing save adapter; no app imports.
 
-- [ ] Write service isolation/roundtrip/rollback/permission/history regression tests; run and observe missing-module failures.
-- [ ] Move existing implementations and SQL, preserve shared transaction/lock order and HTTP contracts.
-- [ ] Run products/KIT/combo/order/deletion/permissions/history/transactions regression; commit.
+- [x] Write service isolation/roundtrip/rollback/permission/history regression tests; run and observe missing-module failures.
+- [x] Move existing implementations and SQL, preserve shared transaction/lock order and HTTP contracts.
+- [x] Run products/KIT/combo/order/deletion/permissions/history/transactions regression; commit.
 
 ### Task 2: Frontend ownership
 
@@ -41,9 +41,9 @@
 
 **Interfaces:** createProductsView exposes replace/get/all/table/label/render/openEditor/find; createKitsView exposes replace/all/get/table/name/title/no/summary/diagram/render and combo display/binding. Editor accepts explicit live data getters and existing navigation/draft callbacks. customers uses public live functions. Existing classic consumers use minimal delegating wrappers until #67~#71.
 
-- [ ] Add browser tests for module interfaces/latest reload, KIT rejected save input preservation and product editor entry/reopen at / and /next/; observe missing module failures.
-- [ ] Move single editor and product selection, rendering, KIT display/editor; move product matching and presentation out of shared search/related; connect live getters and register explicit assets.
-- [ ] Run browser and static/contract tests, ensure no duplicated state or implementation; commit.
+- [x] Add browser tests for module interfaces/latest reload, KIT rejected save input preservation and product editor entry/reopen at / and /next/; observe missing module failures.
+- [x] Move single editor and product selection, rendering, KIT display/editor; move product matching and presentation out of shared search/related; connect live getters and register explicit assets.
+- [x] Run browser and static/contract tests, ensure no duplicated state or implementation; commit.
 
 ### Task 3: Acceptance and independent review
 
