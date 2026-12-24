@@ -75,3 +75,72 @@ test_transactions, test_deletion, test_permissions, test_history, test_order,
 test_related, test_customers(_browser), test_foundation(_browser), test_demo,
 test_new_estimate/estimate/preview, contract 및 별도 14개를 포함한다.
 실제 수집/실행 기준선과 이후 결과는 products-kits-validation에 기록한다.
+
+## 최종 공개 인터페이스와 호출 방법
+
+서버 products.service:
+`list_products(db)` (기존 정렬 dict 목록), `dimensions/product_specs/product_name/product_note(data)`,
+`insert_product(db, owner, name, specs, note, code=None, *, copy=False, authorize=None, record=None)`,
+`write_product_fields(db, pid, values, action='edit', *, record=None)`,
+`update_specs/save_size(db, data, *, record=None)`, `model_edits(product,before,spec)`,
+`deletion_info(db,id,lock=False)` / `delete_product(db,id,count,record=None)`.
+keyword-only 인자는 실제 함수 signature를 따른다.
+
+서버 kits.service:
+`parts/kit_snapshot(db,kid)`, `list_kits/list_combos(db)`, `validate_grid(cols,rows)` / `kit_size(data)`,
+`create_product(db,data,owner,code=None,authorize=None,record=None)` (기존 제품+기본 KIT 생성 조립),
+`save_kit(db,data,record=None)`, `save_combo(db,data,lock_open_quote=...,conflict=...,record=None)`,
+`release_incomplete_combos(db,qid)`, `deletion_info(db,id,lock=False)` / `delete_kit(db,id,count,record=None)`.
+기본 KIT 생성은 kits에서 products 공개 insert를 호출한다. products는 kits/app/Flask를
+import하지 않는다. 양쪽 routes는 기존 save 어댑터를 주입받고 신규 Blueprint를 공통 factory에 등록한다.
+API 경로·응답은 유지되며 새 Blueprint의 내부 endpoint 이름만 products/kits로 바뀐다.
+Location은 기존 desk.index로 생성하여 접두사 계약을 유지한다.
+
+HTTP 호출은 기존 app.require_change/record callback으로 보호한다. 서비스 직접 호출은
+기존 샘플과 마찬가지로 호출자가 권한/이력 문맥을 소유한다. 일반 업무는 이미 문맥을
+전달하는 app 호환 함수를 재사용하거나 동일 callback을 명시적으로 전달한다. 예:
+
+```python
+with db.transaction():
+    # HTTP의 기존 연결 안에서 실행. 독립 연결이나 내부 commit을 만들지 않는다.
+    app.write_product_fields(db, pid, validated_values)
+    app.save_combo(db, payload)  # 기존 요청 잠금 후 kits 공개 함수 호출
+```
+
+프론트 products의 `createProductsView` 반환 객체:
+`replace/all/get/table/label/ownerName/ownerLink/sizeText/uses/render/openEditor/find/findForEstimate/facts/specTable/nameKey/matches/requestPanel`.
+편집 구현은 editor.js의 createProductEditor 한 곳에 있고
+`openEditor({customer,request,order,item,copy=false,name=''})`는 종전 호출 계약을 그대로 사용한다.
+요청은 quoteScreen의 add/create/used, 수주는 order.keep와 발주 초안을 주입한다.
+신규/수정/복사/잠금/조회 전용, same-name 선택, 검증 및 서버 오류의 입력 보존과
+keepDrafts/load/취소·저장 후 복귀는 원래 구현을 이동했다.
+
+프론트 kits의 `createKitsView` 반환 객체:
+`replace(kits,combos)/all/get/combos/table/no/title/name/summary/diagram/render/arrayText/sizeText/comboCells/bindCombos`.
+KIT와 조합 목록은 kits 안에만 보관한다. 배치 편집용 extra는 해당 편집 화면의 초안이다.
+제품 목록은 products.all/get으로 읽고 수정하지 않는다. getter가 반환한 목록과 레코드는
+소비자가 읽기 전용으로 취급한다. 배열의 filter/map으로 파생 표시만 만든다.
+products의 KIT 표/조합/치수 표시 callback은 지연 호출되므로 생성 중 순환 초기화가 없다.
+모든 import는 app → view, products/view → products/editor이고 kits → products는 주입 객체다.
+common은 업무를 import하지 않는다. 신규 HTTP 조회나 브라우저 전역은 만들지 않았다.
+
+## 유지 코드·임시 연결과 #67 인계
+
+| 잔여 위치 | 이유 | 제거/인계 단계 |
+|---|---|---|
+| app 공개 products/KIT 이름 | 기존 테스트·samples·미이전 업무 import 호환. 모두 서비스 위임/재수출 | 공개 경로는 보존; 후속 업무는 서비스 또는 호환 함수 사용 |
+| app.create_product/save_combo | 기본 KIT 복합 생성/기존 요청 잠금 callback 조립 | #67에서 요청 잠금 조립을 quote_requests로 이전 |
+| app.update_item/prepare_models/write_models | 요청/수주의 소속·권한·잠금·복합 트랜잭션 | #67/#69에서 그대로 이전; 제품 변경은 products 공개 함수, 조합 정리는 kits |
+| app.product_row/estimate_product | 견적 초안 잠금 및 sheet row 스냅샷 | #68 |
+| app.catalog 및 index.readData | 견적/수주까지 포함한 통합 API와 오래된 응답 폐기 | #71 조립으로 이전, replace는 조립 전용 |
+| index productPanel adapter/bindProducts/quoteScreen | 실제 표는 products.requestPanel, 조합 칸/이벤트는 kits. 요청 품목 추가/삭제와 미저장 초안 복귀는 요청 책임 | #67 quote_requests로 이동; 공개 products.openEditor/find 및 kits.bindCombos 연결 |
+| index의 기존 products/kits binding 및 표시 wrappers | 미이전 classic 소비자가 기존 함수명 사용 | #67~#70 각 업무에서 주입, #71 불필요한 binding/wrapper 제거 |
+| related/search의 최소 wrapper | 견적 행 삽입/사양 popover 및 검색 소비자 계약 | #68/#71; 검색·사양·제품 선택 구현은 products 한 곳 |
+| order.js/related.js 문서 초안/선택 후 저장 | 문서 처리 규칙은 후속 범위 | #68/#69. 제품 창은 products.openEditor 한 곳 재사용 |
+| index 공용 measure/fields/요청 표 CSS | 요청/수주/견적도 공유하며 업무 전용이 아님 | #71 실제 공용 스타일 정리 |
+
+신규 업무 전용 제품 편집 스타일과 KIT composition/drawing 스타일만 별도 CSS로 이동했다.
+원래 cascade 위치에 link를 넣고 나머지 공용/미이전 스타일 순서를 유지한다.
+KIT 화면 안의 편집은 단일 함수이므로 빈 editor.js/queries.py를 만들지 않았다.
+Docker 재귀 COPY 및 .dockerignore가 새 디렉터리를 포함하여 수정할 필요가 없다.
+정적 파일은 5개 실제 신규 JS/CSS만 허용한다. Python·미등록 파일은 계속 404다.

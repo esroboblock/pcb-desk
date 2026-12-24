@@ -92,20 +92,7 @@ function bindRelated(e,{editable=false,lines,show,insert}){
   return draw
 }
 
-const kitSizeText=i=>i.kit_width?`${i.kit_width} × ${i.kit_height} mm`:'미입력'
-const bothSides=(top,bottom)=>top&&bottom&&top!==bottom?`${top}/${bottom}`:top||bottom
-// 발주 모델의 사양에는 ARRAY와 KIT 크기도 있다.
-function specTable(p){
-  const unit=(value,text)=>value===null?null:value+text
-  const table=facts=>`<dl>${facts.map(([name,value])=>`<div><dt>${name}</dt><dd>${safe(value||'—')}</dd></div>`).join('')}</dl>`
-  return `<h4>기본 사양</h4>${table([['재질',p.material],['층수',unit(p.layers,'층')],['두께',unit(p.thickness,' mm')],
-      ['내층 동박',unit(p.cu_inner,'oz')],['외층 동박',unit(p.cu_outer,'oz')],['PSR',bothSides(p.psr_top,p.psr_bottom)],
-      ['SILK',bothSides(p.silk_top,p.silk_bottom)],['표면처리',p.finish],['PCS 크기',sizeText(p)],
-      ...('array_none' in p?[['ARRAY',arrayText(p)],['KIT 크기',kitSizeText(p)]]:[])])}
-    <h4>세부 사양</h4>${table([['드릴 타수',p.drill_holes?.toLocaleString('ko-KR')],['최소드릴',unit(p.min_drill,' mm')],['최소회로',p.min_line],
-      ['최소간격',p.min_gap],['Vcut',unit(p.vcut,' line up')],['비아공법',p.via],['SILK 방식',p.silk_method]])}
-    ${p.note?`<h4>특이사항</h4><p>${safe(p.note)}</p>`:''}`
-}
+const kitSizeText=i=>kits.sizeText(i)
 function openBubble(chip,group,rows,show){
   specBubble.innerHTML=group.map(r=>{
     const p=getProduct(rows[r].product)
@@ -129,18 +116,11 @@ function openBubble(chip,group,rows,show){
   specBubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
 }
 
-const productFacts=p=>safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))
+// #68까지 유지하는 문서 연결 adapter. 제품 검색/표시는 products 한 곳에 있다.
+const productFacts=p=>products.facts(p)
 const productHint='제품명, 제품 코드, 사양 (예: 4층 1.6 100x80)'
-function findProduct(e,insert,show){
-  const form=openFinder('제품 찾기',productHint,words=>{
-    const list=products.filter(p=>p.customer_id===e.customer_id&&matchesProduct(words,p))
-    return list.slice(0,foundLimit).map(p=>`<div class="hit"><div><b>${safe(p.name)}</b>
-        <small>${productFacts(p)}</small></div>
-        <button type="button" data-product="${p.id}">넣기</button></div>`).join('')+moreFound(list.length)
-      ||`<small>${words.trim()?`${safe(having(words.trim()))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>`
-  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 지난 요청의 ARRAY, KIT 크기를 넣습니다. 수량과 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
-  bindRows(form,e,'product','',insert,row=>show(row,'pcs'))
-}
+const specTable=p=>products.specTable(p)
+function findProduct(e,insert,show){return products.findForEstimate(e,insert,show)}
 // 같은 고객사의 취소하지 않은 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다.
 function findOrdered(e,lines,insert,show){
   const models=orders.filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>m.status!=='취소')

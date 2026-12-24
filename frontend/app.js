@@ -1,11 +1,18 @@
 import {startNavigation} from './common/navigation.js'
 import {createCustomersView} from './customers/view.js'
+import {createProductsView} from './products/view.js'
+import {createKitsView} from './kits/view.js'
 
-// 점진 이전 조립: legacy 배열을 복사하지 않고 렌더링할 때 최신 연결 자료를 읽는다.
+// 생성 중에는 상대 모듈을 읽지 않는다. callback은 최초 load 이후에만 호출된다.
 customers=createCustomersView({host:document.querySelector('#app'),
-  getRelatedData:()=>({rows,products,kits}),safe,hasWords,searchList,backLink,
-  quoteTable,productTable,kitTable,can,openProductDialog})
+  getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
+  quoteTable,productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
+  openProductDialog:options=>products.openEditor(options)})
+products=createProductsView({host:document.querySelector('#app'),safe,can,customers,plainText,hasWords,searchList,backLink,quoteTable,
+  getQuoteItems:()=>quoteItems,getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders,getKits:()=>kits.all(),
+  kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),comboCells:items=>kits.comboCells(items),
+  reason,load,keepDrafts,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
+kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searchList,backLink,quoteTable,
+  getRows:()=>rows,getEstimates:()=>estimates,reason,load})
 
-// 임시 어댑터: classic script의 lexical state는 #65~#70에서 각 view로 이전한다.
-// module은 모든 classic script 평가 후 실행되므로 기존 함수가 준비된 상태다.
 startNavigation({load,unsaved:()=>unsaved(),shownHash:()=>shownHash})

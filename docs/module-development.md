@@ -139,6 +139,16 @@ browser_mail.py는 pytest 수집 검사가 아닌 CLI 검사다. README의 별�
 초기화·합성 자료 준비 후 `python browser_mail.py / 18781`와
 `python browser_mail.py /next/ 18782`를 각각 실행한다. 실제 메일 전송은 하지 않는다.
 
+## 제품·KIT 이전 사례
+
+#66의 책임·함수 대응표·공개 인터페이스·트랜잭션·편집창 재사용 및 #67 인계는
+[제품·KIT 모듈](products-kits-module.md), 실제 검사 결과와 미검증 범위는
+[검증 기록](products-kits-validation.md)을 참고한다. 제품/KIT의 서버는 Flask 없는
+service와 기존 save 어댑터를 주입한 routes로 구성한다. products는 제품 필드를,
+kits는 KIT/구성/조합을 변경한다. 기본 KIT와 제품 생성은 kits → products로 조립한다.
+서비스 직접 호출은 호출자의 연결/권한/이력 문맥을 전달한다. 화면은 기존 생성자
+주입 방식을 유지하고 products의 단일 editor와 kits의 단일 저장소를 사용한다.
+
 ## 점진 이전과 고객사 인계
 
 #65에서 customers의 서버·화면·검사를 함께 옮겼다. 고객사 목록·선택·표시·기존

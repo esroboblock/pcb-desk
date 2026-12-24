@@ -10,19 +10,9 @@ function hasWords(words,texts){
   const text=plainText(texts.filter(Boolean).join('\n'))
   return plainText(words).split(/\s+/).every(word=>text.includes(word))
 }
-// 제품 찾기의 규칙. 제품명, 코드, 재질은 띄어쓰기와 붙임표, 밑줄이 달라도 같은 것으로 보고 칸마다 따로 비교한다.
-const crossed=text=>plainText(text).replace(/[×*]/g,'x')
-const nameKey=text=>crossed(text).replace(/[\s_-]+/g,'')
-// 층수, 두께, 크기는 앞에서부터 맞아야 한다. '4층'으로 14층을, '1.6'으로 11.6 mm를 찾지 않는다.
-// 제품명에 숫자가 많으므로 크기는 '100x'처럼 x를 적은 낱말만 비교한다.
-function matchesProduct(words,p){
-  const names=[p.name,p.code,p.material].filter(Boolean)
-  const specs=[p.layers&&p.layers+'층',p.thickness&&p.thickness+'mm'].filter(Boolean),size=p.width?`${p.width}x${p.height}mm`:''
-  return crossed(words).trim().replace(/(\d)\s*x\s*(?=\d|$)/g,'$1x').replace(/(\d)\s+(?=층|mm)/g,'$1').split(/\s+/).every(word=>{
-    const key=nameKey(word)
-    return specs.some(text=>text.startsWith(word))||word.includes('x')&&size.startsWith(word)||names.some(text=>key?nameKey(text).includes(key):crossed(text).includes(word))
-  })
-}
+// #67~#71 classic 소비자의 공개 제품 검색 adapter.
+const nameKey=text=>products.nameKey(text)
+const matchesProduct=(words,p)=>products.matches(words,p)
 // 마지막 글자에 받침이 있으면 앞의 조사를, 없으면 뒤의 조사를 붙인다.
 function josa(word,closed,open){
   const last=word.normalize('NFC').at(-1),code=last.charCodeAt(0)-0xac00
