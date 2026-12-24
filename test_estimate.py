@@ -5,8 +5,10 @@ import psycopg
 import pytest
 
 import app
+import identity
 import sheet
 from test_order import model, order_from
+from test_permissions import snapshot
 from test_transactions import post, simultaneous
 
 
@@ -436,6 +438,77 @@ def test_kit_estimate_status(db, kit_estimate):
     for action in ("cancel", "send", "revise"):
         with pytest.raises(app.Conflict):
             change(db, action, kit_estimate)
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_history_failure_undoes_everything(db, request_items, kit_estimate, path):
+    """이력을 남기지 못하면 견적서의 변경도 모두 취소한다. 이력을 다시 남길 수 있으면 같은 요청이 그대로 저장된다."""
+    draft, received, canceled, completed, revised = (app.create_estimate(db, {"quote": request_items}) for _ in range(5))
+    lines = [row(model="가", pcs=1, price=100)]
+    for eid in (draft, completed, revised):
+        save(db, lines, eid)
+    change(db, "cancel", canceled)
+    for action, eid in (("complete", completed), ("complete", revised), ("revise", revised)):
+        change(db, action, eid)
+    order_from(db, draft, model("발주한 보드", product=1))
+    mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('합성','이을 메일') RETURNING id").fetchone()
+    actor = identity.Actor("tester", "검사자", {"estimates"})
+    desk = app.create_app(path, user_provider=lambda: actor).test_client()
+
+    def rows():
+        kept = snapshot(db)
+        kept.pop("sequences")  # 되돌려도 다음 번호는 건너뛴다.
+        return kept
+
+    def versions():
+        return dict(db.execute("SELECT id,version FROM estimate"))
+
+    def linked():
+        return db.execute("SELECT xmin::text FROM estimate_mail WHERE estimate_id=%s AND mid=1", (draft,)).fetchone()[0]
+
+    def delete(eid, count):
+        return desk.delete(f"{path}records/estimates/{eid}", headers={"X-Item-Count": str(count)})
+
+    def state(action, eid):
+        return "estimate-status", lambda: {"estimate": eid, "version": versions()[eid], "action": action}, action
+
+    prices = [{"kit_id": kid, "quantity": 5, "price": 10}
+              for kid, in db.execute("SELECT kit_id FROM estimate_item WHERE estimate_id=%s ORDER BY id", (kit_estimate,))]
+    head = sheet_of(db, draft)["head"]
+    changes = [
+        ("estimates", lambda: {"quote": request_items}, "create"),
+        ("estimates", lambda: {"customer": 1}, "create"),
+        ("estimates", lambda: {"copy": draft}, "copy"),
+        ("estimates", lambda: {"order_models": [1]}, "create"),
+        ("estimate-sheet", lambda: {"estimate": draft, "version": versions()[draft], "head": head, "rows": [row(model="나", pcs=2, price=3)]}, "sheet"),
+        ("prices", lambda: {"estimate": kit_estimate, "version": versions()[kit_estimate], "lines": prices}, "prices"),
+        ("estimate-mails", lambda: {"estimate": draft, "action": "link", "mail": mid, "note": "새로"}, "mail_link"),
+        ("estimate-mails", lambda: {"estimate": draft, "action": "update", "mail": 1, "version": linked(), "note": "고침"}, "mail_note"),
+        ("estimate-mails", lambda: {"estimate": draft, "action": "remove", "mail": 1, "version": linked()}, "mail_remove"),
+        state("resume", canceled),
+        state("cancel", received),
+        state("send", completed),
+        state("revise", completed),
+        state("discard", revised),
+        state("complete", draft),
+    ]
+    db.execute("CREATE FUNCTION reject_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '합성'; END $$")
+    db.execute("CREATE TRIGGER reject_history BEFORE INSERT ON business_history FOR EACH ROW EXECUTE FUNCTION reject_history()")
+    before = rows()
+    for resource, data, _ in changes:
+        data = data()
+        response = desk.post(path + resource, json=data)
+        assert (response.status_code, response.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."}), (resource, data)
+        assert rows() == before, (resource, data)
+    # 요청에서 만든 그대로여서 품목이 세 줄이다.
+    assert delete(canceled, 3).status_code == 500 and rows() == before
+    db.execute("DROP TRIGGER reject_history ON business_history")
+    for resource, data, _ in changes:
+        data = data()
+        response = desk.post(path + resource, json=data)
+        assert response.status_code == (201 if resource == "estimates" else 204), (resource, data, response.json)
+    assert delete(canceled, 3).status_code == 200
+    assert [action for action, in db.execute("SELECT action FROM business_history ORDER BY id")] == [action for *_, action in changes] + ["delete"]
 
 
 def test_products_in_sheets_are_kept(db, request_items):
