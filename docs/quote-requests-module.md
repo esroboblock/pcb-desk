@@ -89,7 +89,5 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 | 남은 것 | 옮길 곳 |
 |---|---|
-| index의 `estimateLinks`·`issueEstimate`, app의 `create_estimate`가 읽는 품목, `lock_estimate`의 요청 잠금 | #68 |
-| index의 업무 메모 칸(`memoPanel`·`bindMemo`), app `save_memo`의 수주 부분, `prepare_models` | #69 |
 | mail_store의 요청 상태 계산과 `lock_incoming`, mail_sync의 요청 잠금, index의 `mailActions`, related.js의 `letterEntry`·`keepLetter` | #70 |
 | index의 `quoteRequests`(`products`·`kits`와 같은 임시 연결), 상태 메뉴, `redrawHere` 안의 견적요청 예외, `#products` 스타일, app의 통합 조회, 고객사·제품·KIT에 따로 있는 삭제 순서 | #71 |
