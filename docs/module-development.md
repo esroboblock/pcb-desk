@@ -18,6 +18,8 @@ backend/common/documents.py   # 문서 번호, 예외, 글 검사, 메모 저장
 backend/products/             # 제품: routes.py, service.py
 backend/kits/                 # KIT와 조합: routes.py, service.py
 backend/quote_requests/       # 견적요청: routes.py, service.py
+backend/estimates/            # 견적서: routes.py, service.py, sheet.py(표의 규칙)
+backend/mail/                 # 견적서와 수주에 메일 잇기: service.py (나머지 메일은 #70)
 backend/specifications/       # 사양서: routes.py, service.py
 backend/processes/            # 공정: routes.py, service.py
 frontend/app.js               # 앱 초기화 및 classic script 연결
@@ -27,6 +29,7 @@ frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진
 frontend/products/            # 제품 화면: view.js, editor.js, style.css
 frontend/kits/                # KIT 화면: view.js, style.css
 frontend/quote_requests/      # 견적요청 화면: view.js (전용 CSS 없음)
+frontend/estimates/           # 견적서 화면: view.js, sheet.js(표와 계산), style.css
 frontend/specifications/      # 사양서 화면: view.js, style.css
 frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 미이전 업무 CSS/JS
@@ -88,7 +91,7 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 조회/변경은 명시적 공개 함수 또는 등록한 콜백으로 연결한다.
 
 `frontend/app.js`는 마지막 classic script가 정의된 뒤 실행되는 module 진입점이다.
-현재의 classic 순서(search/sheet/related/order/mail/inline)를 유지하며, 공통 초기화만
+현재의 classic 순서(search/related/order/mail/inline)를 유지하며, 공통 초기화만
 여기서 시작한다. 앱 초기 load와 hashchange/beforeunload 설치는 navigation이 한 번
 담당한다. import를 여러 번 해도 module은 한 번 평가된다.
 
@@ -138,7 +141,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
@@ -183,6 +186,13 @@ kits는 KIT/구성/조합을 변경한다. 기본 KIT와 제품 생성은 kits �
 `backend.common.request`의 save를 바로 부르고, 201과 응답 헤더처럼 경로마다 다른 것은 인자로 적는다.
 service에 Flask가 없는지, common이 업무를 부르지 않는지, 업무 사이에 순환이 없는지, 모듈이 따로
 import되는지, 이미지와 허용 목록에 실제 파일이 모두 있는지는 test_architecture가 확인한다.
+
+## 견적서 이전 사례
+
+#68의 책임, 공개 함수, 남은 임시 연결은 [견적서 모듈](estimates-module.md), 실행한 검사는
+[검증 기록](estimates-validation.md)을 참고한다. index의 `estimates`는 배열이 아니라 모듈이므로
+다른 화면은 `estimates.all()`로 읽는다. 계산 규칙은 서버와 화면에 모두 있고 test_sheet_rules가
+같은 표로 두 곳을 견준다. 규칙을 고칠 때는 두 곳을 함께 고친다.
 
 ## 점진 이전과 고객사 인계
 
