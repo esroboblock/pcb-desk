@@ -39,7 +39,17 @@ def sheet(page, web, db):  # noqa: F811
     page.goto("about:blank")
     page.goto(f"{web}/#specs")
     page.locator(".bring").click()
+    page.base = web
     return page
+
+
+def wait_for(page, held):  # noqa: F811
+    """붙잡을 요청이 올 때까지 기다린다."""
+    for _ in range(500):
+        if held:
+            return
+        page.wait_for_timeout(10)
+    raise AssertionError("요청이 오지 않았습니다.")
 
 
 def names(page):  # noqa: F811
@@ -206,6 +216,83 @@ def test_setup_values_and_keys(sheet):
     assert field(sheet, "special").inner_text() == "가\n나"
 
 
+def test_typed_kit(sheet):
+    """손으로 고친 KIT는 수량을 치는 도중에 계산값과 같아져도 그대로다. 고치지 않은 KIT는 따라 바뀐다."""
+    pick(sheet, "제어 보드", "<b>긴</b> 14층")
+    field(sheet, "kit", 0).fill("20")
+    for line, kit in ((0, "20"), (1, "200")):
+        field(sheet, "quantity", line).click()
+        sheet.keyboard.press("Control+a")
+        for letter in "1200":
+            sheet.keyboard.type(letter)
+        expect(field(sheet, "kit", line)).to_have_text(kit)
+
+
+@pytest.mark.parametrize("width", [1366, 600])
+def test_cells_not_under_tools(sheet, width):
+    """위로 옮겨 가도 적는 칸이 도구 줄 뒤에 숨지 않는다. 좁아서 도구 줄이 두 줄이어도 같다."""
+    pick(sheet, "제어 보드", "센서 보드", "전원 보드", "<b>긴</b> 14층")
+    sheet.set_viewport_size({"width": width, "height": 500})
+    hidden = """() => {
+        const tools = document.querySelector('.specTools'), box = document.activeElement
+        return !tools.contains(box) && box.getBoundingClientRect().top < tools.getBoundingClientRect().bottom ? box.dataset.key || box.className : ''
+    }"""
+    for key in ("Shift+Enter", "Shift+Tab"):
+        field(sheet, "due", 3).focus()
+        sheet.evaluate("scrollTo(0, 99999)")
+        covered = []
+        for _ in range(60):
+            sheet.keyboard.press(key)
+            covered.append(sheet.evaluate(hidden))
+        assert not any(covered), covered
+
+
+def test_finder_fits(sheet, db):
+    """대기 모델이 많고 화면이 낮아도 단추 줄은 창 안에 보이고 목록만 줄어든다."""
+    order(db, 1, *((f"많은 보드 {n}", 10, "2027-04-01", {}) for n in range(20)))
+    sheet.reload()
+    sheet.locator(".bring").click()
+    expect(sheet.locator(".waitingModels tbody tr")).to_have_count(24)
+    sheet.locator(".waitingModels tbody input").first.check()
+    for width, height in ((1366, 768), (1366, 650), (1366, 620), (1280, 600), (1500, 780), (1500, 1000)):
+        sheet.set_viewport_size({"width": width, "height": height})
+        seen, room = sheet.evaluate("""() => {
+            const add = document.querySelector('#finder .add'), box = add.getBoundingClientRect(), x = box.left + box.width / 2
+            return [[box.top + 2, box.bottom - 2].every(y => document.elementFromPoint(x, y) === add), document.querySelector('#finder .found').clientHeight]
+        }""")
+        assert seen and room > 120, (width, height, seen, room)
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(1)
+
+
+def test_finder_rereads(sheet, db):
+    """불러오기 창은 열 때 다시 읽어 그 뒤에 올라온 모델도 보인다. 고른 것과 필터는 남고, 읽지 못하면 있던 목록을 쓴다."""
+    held, status = [], sheet.locator("#finder [role=status]")
+    sheet.keyboard.press("Escape")
+    sheet.route("**/products", lambda route: held.append(route), times=1)
+    order(db, 2, ("뒤에 올린 보드", 7, "2027-01-02", {}), ("뒤에 올린 얇은 보드", 7, "2027-01-02", {"thickness": 0.8}))
+    sheet.locator(".bring").click()
+    assert names(sheet) == ["센서 보드", "제어 보드", "<b>긴</b> 14층", "전원 보드"]
+    sheet.locator("[name=thickness]").select_option("1.6 mm (2)")
+    for name in ("제어 보드", "전원 보드"):
+        sheet.locator(".waitingModels tbody tr", has_text=name).locator("input").check()
+    wait_for(sheet, held)
+    db.execute("UPDATE order_model SET status='투입' WHERE spec->>'name'='제어 보드'")
+    held[0].continue_()
+    expect(sheet.locator(".waitingModels tbody b")).to_have_text(["뒤에 올린 보드", "전원 보드"])
+    expect(sheet.locator("[name=thickness] option:checked")).to_have_text("1.6 mm (2)")
+    expect(status).to_have_text("고른 모델 가운데 1개는 그사이 대기 모델이 아니게 되어 뺐습니다.")
+    expect(sheet.locator(".waitingModels tr:has(:checked) b")).to_have_text(["전원 보드"])
+    expect(sheet.locator(".waitingModels tbody tr:has(:checked) input")).to_be_focused()
+    sheet.locator("#finder .add").click()
+    expect(field(sheet, "name", 0)).to_have_text("전원 보드")
+    order(db, 2, ("못 읽은 보드", 7, "2027-01-02", {}))
+    sheet.route("**/products", lambda route: route.abort(), times=1)
+    with sheet.expect_event("requestfailed"):
+        sheet.locator(".bring").click()
+    assert len(names(sheet)) == 5 and "못 읽은 보드" not in names(sheet)
+
+
 def test_save_edit_and_delete(sheet, db):
     save, status = sheet.locator(".save"), sheet.locator(".specTools [role=status]")
     pick(sheet, "제어 보드", "센서 보드")
@@ -299,10 +386,10 @@ def test_late_save(sheet, web, db, saving, answer):
         db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='제어 보드'")
     field(sheet, "panels").fill("12")
     sheet.route("**/specs", lambda route: held.append(route), times=1)
-    save = sheet.locator(".save").element_handle()
-    save.click()
-    while not held:
-        sheet.wait_for_timeout(10)
+    status = sheet.locator(".specTools [role=status]").element_handle()
+    sheet.locator(".save").click()
+    wait_for(sheet, held)
+    before = status.text_content()
     # 답을 기다리는 사이 수주로 가서 수량을 고친다.
     sheet.evaluate("location.hash='#orders/2'")
     quantity = sheet.locator("#orderForm [name=quantity]:enabled").first
@@ -310,8 +397,8 @@ def test_late_save(sheet, web, db, saving, answer):
     asked.clear()
     sheet.on("request", lambda request: reads.append(request.url))
     held[0].continue_()
-    # 저장 단추는 답을 모두 처리한 뒤에 풀린다.
-    sheet.wait_for_function("save=>!save.disabled", arg=save)
+    # 떠난 화면의 안내는 답을 모두 처리한 뒤에 바뀐다.
+    sheet.wait_for_function("([status,before])=>status.textContent!==before", arg=[status, before])
     assert sheet.evaluate("location.hash") == "#orders/2"
     expect(quantity).to_have_value("777")
     assert (asked, reads) == ([], [])
@@ -329,6 +416,111 @@ def test_late_save(sheet, web, db, saving, answer):
     sheet.evaluate(f"location.hash='#specs{'/1' if saved else ''}'")
     expect(sheet.locator("h1")).to_have_text(re.compile("사양서 W-" if saved else "^사양서$"))
     expect(field(sheet, "panels")).to_have_text("12" if answer == "저장" else "")
+
+
+@pytest.mark.parametrize("saving", ["새 사양서", "있던 사양서"])
+def test_locked_after_save(sheet, db, saving):
+    """저장한 뒤 새 화면을 그릴 때까지는 적을 수 없다. 다시 읽지 못하면 저장했다고 알리고 잠가 둔다."""
+    status, save, bring = sheet.locator(".specTools [role=status]"), sheet.locator(".save"), sheet.locator(".bring")
+    locked = "document.querySelector('.specPaper').inert"
+    pick(sheet, "제어 보드")
+    if saving == "있던 사양서":
+        save.click()
+        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        field(sheet, "panels").fill("12")
+    held = []
+    sheet.route("**/products", lambda route: held.append(route), times=1)
+    save.click()
+    wait_for(sheet, held)
+    assert sheet.evaluate(locked)
+    expect(save).to_be_disabled()
+    expect(bring).to_be_disabled()
+    held[0].continue_()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(bring).to_be_enabled()
+    assert not sheet.evaluate(locked) and sheet.evaluate("location.hash") == "#specs/1"
+    # 저장은 됐는데 다시 읽기만 실패한다.
+    if saving == "새 사양서":
+        sheet.evaluate("location.hash='#specs'")
+        expect(sheet.locator("h1")).to_have_text("사양서")
+        bring.click()
+        pick(sheet, "센서 보드")
+    field(sheet, "panels").fill("13")
+    sheet.route("**/products", lambda route: route.abort())
+    save.click()
+    expect(status).to_have_text("저장했습니다. 새로고침해 주세요.")
+    assert sheet.evaluate(locked)
+    expect(save).to_be_disabled()
+    sheet.unroute("**/products")
+    sheet.reload()
+    expect(sheet.locator("h1")).to_contain_text("0002" if saving == "새 사양서" else "0001")
+    expect(field(sheet, "panels")).to_have_text("13")
+
+
+def test_view_after_failed_reread(sheet, db):
+    """[사양서 보기]로 저장했으면 이 화면을 다시 읽지 못해도 새 탭에는 저장한 것이 보인다. 저장하지 못했으면 새 탭을 닫는다."""
+    status = sheet.locator(".specTools [role=status]")
+    pick(sheet, "제어 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    field(sheet, "panels").fill("12")
+    sheet.route("**/products", lambda route: route.abort())
+    with sheet.expect_popup() as popup:
+        sheet.locator(".view").click()
+    expect(popup.value.locator("#papers .specHead")).to_contain_text("12")
+    expect(status).to_have_text("저장했습니다. 새로고침해 주세요.")
+    popup.value.close()
+    sheet.unroute("**/products")
+    sheet.reload()
+    field(sheet, "panels").fill("13")
+    db.execute("UPDATE spec_sheet SET version=version+1")
+    with sheet.expect_popup() as popup:
+        with sheet.expect_response("**/specs"):
+            sheet.locator(".view").click()
+    expect(status).to_contain_text("먼저 저장했습니다")
+    if not popup.value.is_closed():
+        popup.value.wait_for_event("close")
+
+
+@pytest.mark.parametrize("page_of,button,address,changed", [
+    ("#orders", "[data-model]", "order-status", "투입"),
+    ("#quotes", "[data-state]", "quote-status", "취소"),
+    ("#estimates", "[data-estimate]", "estimate-status", "취소")])
+def test_late_status_change(sheet, db, page_of, button, address, changed):
+    """상태를 바꾼 답이 늦게 와도 그사이 옮겨 간 사양 탭에 넣은 모델과 적은 값은 그대로다."""
+    if page_of == "#estimates":
+        app.create_estimate(db, {"customer": 1})
+    held = []
+    sheet.goto("about:blank")
+    sheet.goto(f"{sheet.base}/{page_of}")
+    sheet.route(f"**/{address}", lambda route: held.append(route), times=1)
+    if page_of == "#orders":
+        sheet.locator("tr[data-id]", has_text="전원 보드").locator(button).click()
+    else:
+        sheet.locator(button).first.click()
+    sheet.get_by_role("menuitem", name=changed).click()
+    wait_for(sheet, held)
+    sheet.evaluate("location.hash='#specs'")
+    sheet.locator(".bring").click()
+    pick(sheet, "제어 보드")
+    field(sheet, "panels").fill("33")
+    draws = sheet.evaluate("lastDraw")
+    with sheet.expect_response("**/products"):
+        held[0].continue_()
+    # 읽은 자료를 다 쓸 때까지 기다린다.
+    sheet.evaluate("async()=>{await lastRead;await new Promise(done=>setTimeout(done))}")
+    assert sheet.evaluate("lastDraw") == draws
+    expect(sheet.locator("tr[data-line]")).to_have_count(1)
+    expect(field(sheet, "panels")).to_have_text("33")
+    expect(field(sheet, "panels")).to_be_focused()
+    # 바뀐 상태는 불러오기와 다음 화면에 보인다.
+    if page_of == "#orders":
+        sheet.locator(".bring").click()
+        assert "전원 보드" not in names(sheet)
+        sheet.keyboard.press("Escape")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    sheet.evaluate(f"location.hash='{page_of}'")
+    expect(sheet.locator(".state em", has_text=changed).first).to_be_visible()
 
 
 def test_unknown_save(sheet, db):

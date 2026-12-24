@@ -1,4 +1,6 @@
-#finder.wide{width:min(1240px,96%)}#finder.wide .found{max-height:56vh}
+/* 대기 모델이 많거나 화면이 낮으면 목록만 줄어들고 단추는 늘 보인다. */
+#finder.wide{width:min(1240px,96%)}#finder.wide form{display:flex;flex-direction:column;max-height:max(88vh - 48px,380px)}
+#finder.wide form>*{flex:none}#finder.wide form>.found{flex:0 1 auto;min-height:0;max-height:56vh}
 .filterTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.filterTools button{width:auto;padding:8px 14px}
 .waitingModels{font-size:13px}.waitingModels thead{position:sticky;top:0;z-index:1;background:#f4f7fc}
 .waitingModels :is(td,th){padding:9px 8px}.waitingModels :is(td,th):first-child{width:1%;padding-left:14px;white-space:nowrap}
@@ -20,6 +22,7 @@
 .specPaper .specSteps td{height:24px}
 /* 긴 공정 이름은 띄어 쓴 곳이나 괄호 앞에서 두 줄로 나눈다. */
 .specPaper .specSteps th{white-space:normal;word-break:keep-all;text-wrap:balance}.specPaper .specSteps b{display:inline-block}
+.specPaper [data-key]{scroll-margin-top:calc(var(--tools,70px) + 8px)}
 .specPaper [contenteditable]{min-height:15px;white-space:pre-wrap;outline:none;cursor:text}.specPaper td:has([contenteditable]):hover{background:#eef4ff}
 .specPaper td:has([contenteditable]:focus){outline:2px solid #265ddb;outline-offset:-1px;background:white}
 .specPaper select{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}

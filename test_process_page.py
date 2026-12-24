@@ -14,6 +14,7 @@ from browser_permissions import serve  # noqa: E402
 from test_history import reject  # noqa: E402
 from test_process import models, places, records, scan, send, sheets  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
+from test_spec_page import wait_for  # noqa: E402
 from test_spec_sheet import body  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -195,11 +196,6 @@ def hold(tab, address):
         route, answer = held.pop()
         route.fulfill(response=answer)
     return held, release
-
-
-def wait_for(tab, held):
-    while not held:
-        tab.wait_for_timeout(10)
 
 
 def unchanged(tab):

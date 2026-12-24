@@ -24,10 +24,16 @@ def amounts(rows):
     return {row["model"]: [row["cells"].get(key, "") for key in AMOUNTS] for row in rows}
 
 
+def read_cell(value):
+    # 너무 길면 앞의 글자로 어느 칸인지 알린다.
+    start = " ".join(str(value)[:40].split())[:20]
+    return read_text(value, MAX_TEXT, f"사양서의 ‘{start}…’ 칸은")
+
+
 def read_cells(raw, keys):
     if not isinstance(raw, dict) or raw.keys() - set(keys):
         raise ValueError
-    cells = {key: read_text(value, MAX_TEXT, "사양서의 칸은") for key, value in raw.items()}
+    cells = {key: read_cell(value) for key, value in raw.items()}
     return {key: value for key, value in cells.items() if value}
 
 

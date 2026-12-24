@@ -61,10 +61,11 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     const filters={},chosen=new Set()
     // 납기가 이른 순이고 미정은 뒤에 둔다.
     const dueOf=m=>m.due_date||'9999-12-32'
-    const entries=getOrders().flatMap(o=>o.models).filter(m=>m.status==='대기'||own&&m.sheet_id===own)
+    const gather=()=>getOrders().flatMap(o=>o.models).filter(m=>m.status==='대기'||own&&m.sheet_id===own)
       .sort((a,b)=>dueOf(a).localeCompare(dueOf(b))||a.id-b.id)
       .map(m=>({m,names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
         keys:Object.fromEntries(Object.keys(specFilters).map(key=>[key,specKey(m.spec,key)]))}))
+    let entries=gather(),gone=0
     const passes=(entry,but)=>Object.entries(filters).every(([key,value])=>key===but||entry.keys[key]===value)
     let shown=[]
     function options(hits,key){
@@ -75,8 +76,10 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
         values.set(entry.keys[key],value)
       }
       // 고른 값은 맞는 모델이 없어져도 남겨 풀 수 있게 한다.
-      if(key in filters&&!values.has(filters[key]))values.set(filters[key],
-        {text:specValue(entries.find(entry=>entry.keys[key]===filters[key])?.m.spec||first.spec,key),count:0})
+      if(key in filters&&!values.has(filters[key])){
+        const m=[...entries.map(entry=>entry.m),first].find(m=>m&&specKey(m.spec,key)===filters[key])
+        values.set(filters[key],{text:m?specValue(m.spec,key):filters[key]||'미입력',count:0})
+      }
       const sorted=[...values].sort(([a],[b])=>compareKeys(a,b))
       return `<option value="">전체</option>`+sorted.map(([value,{text,count}])=>
         `<option value="=${safe(value)}" ${filters[key]===value?'selected':''}>${safe(text)} (${count})</option>`).join('')
@@ -104,7 +107,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     function update(){
       const hidden=[...chosen].filter(id=>!shown.some(({m})=>m.id===id)).length
       total.textContent=`대기 모델 ${entries.length}개 가운데 ${shown.length}개`
-      status.textContent=hidden?`고른 모델 가운데 ${hidden}개는 지금 조건에 맞지 않아 보이지 않습니다. 넣을 때는 함께 들어갑니다.`:''
+      status.textContent=(gone?`고른 모델 가운데 ${gone}개는 그사이 대기 모델이 아니게 되어 뺐습니다. `:'')+(hidden?`고른 모델 가운데 ${hidden}개는 지금 조건에 맞지 않아 보이지 않습니다. 넣을 때는 함께 들어갑니다.`:'')
       submit.textContent=chosen.size?`사양서에 넣기 (${chosen.size})`:'사양서에 넣기'
       submit.disabled=!chosen.size
       same.disabled=!base()
@@ -151,7 +154,25 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       finder.close()
       add([...chosen].map(findModel).filter(Boolean))
     }
+    // 화면을 연 뒤에 올라온 모델도 보이게 다시 읽고, 달라졌으면 고른 것과 필터를 남긴 채 목록만 바꾼다. 읽지 못하면 있던 목록을 쓴다.
+    async function reread(){
+      try{while(!await refresh());}catch{return}
+      if(!finder.open||!form.isConnected)return
+      const facts=()=>JSON.stringify(entries.map(({m,names})=>[m.id,m.quantity,m.due_date,m.spec,names])),before=facts()
+      entries=gather()
+      if(facts()===before)return
+      for(const id of chosen)if(!entries.some(({m})=>m.id===id&&m.quantity!==null)){
+        chosen.delete(id)
+        gone++
+      }
+      const at=document.activeElement,top=found.scrollTop,kept=found.contains(at)&&(at.name?`[name="${at.name}"]`:at.value&&`[value="${at.value}"]`)
+      finder.redraw()
+      update()
+      found.scrollTop=top
+      if(kept)found.querySelector(kept)?.focus({preventScroll:true})
+    }
     update()
+    reread()
   }
 
   const modelCells=({spec,quantity,due_date})=>({name:spec.name,quantity:quantity===null?'':quantityText(quantity),kit:kitText(spec,quantity),
@@ -246,6 +267,8 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
     const paper=host.querySelector('.specPaper'),notes=host.querySelector('.specNotes'),bring=host.querySelector('.bring'),save=host.querySelector('.save'),view=host.querySelector('.view')
     const status=host.querySelector('.specTools [role=status]')
+    // 위로 옮겨 가도 적는 칸이 도구 줄에 가리지 않게 한다. 도구 줄은 좁은 화면에서 두 줄이 된다.
+    new ResizeObserver(([{target}])=>paper.style.setProperty('--tools',target.offsetHeight+'px')).observe(host.querySelector('.specTools'))
     const models=()=>sheet.lines.map(line=>line.m)
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
@@ -273,37 +296,43 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     }
     bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),
       added=>change([...sheet.lines,...added.map(m=>({m,cells:modelCells(m)}))]),s?.id)
+    // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
         rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
       const unknown='저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'
       // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
       const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
-      paper.inert=bring.disabled=save.disabled=view.disabled=true
+      const lock=on=>{
+        paper.inert=save.disabled=on
+        bring.disabled=on||!!sheet.fixed
+        view.disabled=on||!s
+      }
+      let result,message=unknown
+      lock(true)
       try{
-        const result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
-        if(!result.ok){
-          const why=await reason(result,'')
-          // 까닭이 없는 5xx는 중간에서 온 답일 수 있어 저장됐는지 모른다.
-          if(!why&&result.status>=500)return unknown
+        result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
+        const why=result.ok?'':await reason(result,'')
+        // 까닭이 없는 5xx는 중간에서 온 답일 수 있어 저장됐는지 모른다.
+        if(!result.ok&&(why||result.status<500)){
+          message=why||'저장하지 못했습니다. 적은 값을 확인해 주세요.'
           // 다시 불러올 때 최신 모델이 보이게 한다. 적은 값은 그대로 둔다.
           if(!left())await refresh().catch(()=>false)
-          return why||'저장하지 못했습니다. 적은 값을 확인해 주세요.'
         }
-        saved=content()
-        if(left())return
-        if(!s){
-          location.hash=new URL(result.headers.get('Location'),location.href).hash
-          return
-        }
+      }catch{}
+      if(!result?.ok){
+        lock(false)
+        return message
+      }
+      // 저장했으면 새 화면을 그릴 때까지 잠가 두어 그사이 적은 값을 잃지 않게 한다. 다시 읽지 못했으면 잠근 채로 알린다.
+      saved=content()
+      const stale='저장했습니다. 새로고침해 주세요.'
+      if(left())return stale
+      try{
+        if(!s)history.pushState(null,'',new URL(result.headers.get('Location'),location.href).hash)
         await load()
         if(location.hash===at)host.querySelector('.specTools [role=status]').textContent='저장했습니다.'
-      }catch{return unknown}
-      finally{
-        paper.inert=save.disabled=false
-        bring.disabled=!!sheet.fixed
-        view.disabled=!s
-      }
+      }catch{return stale}
     }
     save.onclick=async()=>{
       const message=await submit()
@@ -314,11 +343,17 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       const tab=open('about:blank')
       if(!tab)return alert('새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요.')
       const message=dirty()&&await submit()
-      if(message){
-        tab.close()
-        status.textContent=message
-      }else tab.location=new URL(`#specs/${s.id}/print`,location.href)
+      if(message)status.textContent=message
+      // 저장했으면 이 화면을 다시 읽지 못했어도 새 탭에는 보인다.
+      if(dirty())tab.close()
+      else tab.location=new URL(`#specs/${s.id}/print`,location.href)
     }
+    // KIT를 고치지 않은 줄은 고친 수량으로 다시 계산한다. 치는 도중의 수량과 우연히 같아질 수 있어 수량 칸에 들어올 때 한 번만 본다.
+    let follows=false
+    paper.addEventListener('focusin',event=>{
+      const line=event.target.matches('[data-key=quantity]')&&sheet.lines[event.target.closest('[data-line]').dataset.line]
+      if(line)follows=(line.cells.kit||'')===kitText(line.m.spec,line.cells.quantity)
+    })
     paper.oninput=event=>{
       const box=event.target.closest('[data-key]'),{key}=box.dataset,line=sheet.lines[box.closest('[data-line]')?.dataset.line]
       const text=box.matches('select')?box.value:(key==='special'?box.innerText:box.innerText.replace(/\s+/g,' ')).trim()
@@ -327,10 +362,8 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
         sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
         if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
       }else{
-        // KIT를 고치지 않았으면 고친 수량으로 다시 계산한다.
-        const follows=key==='quantity'&&(line.cells.kit||'')===kitText(line.m.spec,line.cells.quantity)
         line.cells[key]=text
-        if(follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
+        if(key==='quantity'&&follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
       }
       update()
     }
