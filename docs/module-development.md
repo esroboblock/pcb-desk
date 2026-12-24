@@ -13,10 +13,16 @@ backend/common/responses.py   # HTTP 응답
 backend/common/serialization.py # JSON 날짜 변환
 backend/customers/service.py  # 실제 고객사 조회·샘플 생성·삭제
 frontend/customers/view.js    # 실제 고객사 화면·데이터·공개 표시/선택 함수
+backend/common/request.py     # 요청의 DB 연결·입력, 변경 권한, 업무 이력
+backend/common/documents.py   # 문서 번호와 저장 충돌 예외 (Flask 없음)
+backend/specifications/       # 사양서: routes.py, service.py
+backend/processes/            # 공정: routes.py, service.py
 frontend/app.js               # 앱 초기화 및 classic script 연결
 frontend/common/api.js        # 통신과 오류 메시지
 frontend/common/navigation.js # 화면 전환과 미저장 보호
 frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진 분리)
+frontend/specifications/      # 사양서 화면: view.js, style.css
+frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 미이전 업무 CSS/JS
 ```
 
@@ -31,8 +37,8 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 | 견적요청 | quote_requests | #67 |
 | 견적서 | estimates | #68 |
 | 수주 | orders | #69 |
-| 제조사양 | specifications | 기능 개발 시 |
-| 공정 | processes | 기능 개발 시 |
+| 제조사양 | specifications | #50 |
+| 공정 | processes | #50 |
 
 업무를 실제 이전할 때만 디렉터리를 만든다. 기존 HTTP 경로(`/quotes` 등)는
 디렉터리 이름 변경과 무관하게 유지한다.
@@ -54,6 +60,12 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 - `queries.py`: 복잡하거나 반복되는 조회에만 사용한다. 모든 SQL을 나누지 않는다.
 - common은 업무 모듈을 import하지 않는다. 검색과 관련 업무 연결은 등록/주입으로
   연결한다. 업무 간 순환 의존도 금지한다.
+
+사양서와 공정의 의존은 specifications → processes 한 방향이다. 사양서 서비스는 공정에서 찍은
+기록이 있는지와 모델이 잠겼는지를 공정 서비스에 묻고, 공정 서비스는 사양서 행을 읽고 잠그기만
+한다. 수주 모델을 투입과 대기로 바꾸는 일은 app.py가 수주의 함수(lock_model_orders, move_models)를
+사양서 서비스에 넘겨 맡긴다. #69에서 수주 서비스의 공개 함수로 바꾼다.
+화면도 같다. 공정 화면은 사양서 모듈을 import하지 않고, 양식을 그리는 함수(paper)를 app.js에서 넘겨받는다.
 
 조회 JOIN은 허용하되 권한과 업무 판단은 담당 서비스가 보장한다. 다른 업무의
 변경은 공개 서비스 함수를 호출하며 타 업무 테이블을 우회해 변경하지 않는다.
@@ -83,6 +95,9 @@ index.html                    # 골격과 미이전 업무 CSS/JS
   진입점을 module로 이전하고 #71에서 불필요한 wrapper를 제거한다.
 - window.onhashchange는 mail.js의 BroadcastChannel에서 직접 호출하므로 유지한다.
   #70에서 콜백 등록으로 바꾸고 #71에서 정리한다.
+- index.html의 specs와 processes는 app.js가 넣는 사양서와 공정 화면이다. 아직 옮기지 않은
+  수주 화면과 inline script가 돌려받은 함수(get, link, list, render, replace)만 쓴다. #69와
+  #71에서 import로 바꾼다.
 
 새로운 전역은 만들지 않는다. 기존 전역 상태는 이전할 때 해당 view 내부로 옮기고
 타 화면 DOM이나 내부 배열을 직접 바꾸지 않는다. 핸들러는 화면 수명에 맞춰 설치하고,
@@ -108,10 +123,10 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 
 | 마커 | 현재 파일 |
 |---|---|
-| common | test_database, test_identity, test_permissions, test_history; test_foundation의 이력 트랜잭션 검사 |
+| common | test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers |
-| integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser |
+| integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_spec_page, test_process_page |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),

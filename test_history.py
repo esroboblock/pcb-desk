@@ -286,8 +286,10 @@ def test_reconcile_savepoint(db, external):
         ("system:mail-sender",)]
 
 
-def test_upgrade_and_preservation(empty_database, migrate):
+def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     migrate("0017_sent")
+    # 이 버전에는 사양서와 공정 기록을 둘 곳이 없다.
+    monkeypatch.setattr(samples, "insert_sheets", lambda db: None)
     with database.connect() as db:
         samples.insert(db)
         mid, = db.execute("INSERT INTO mail(source,title) VALUES ('external','보낸 메일') RETURNING id").fetchone()
@@ -308,7 +310,9 @@ def test_upgrade_and_preservation(empty_database, migrate):
     assert not after.pop("business_history")
     for state in (before, after):
         state.pop("alembic_version")
-    assert after == before
+    # 사양서·공정의 표와 발주 모델의 빈 칸이 더해질 뿐이다.
+    assert {row.pop("sheet_id") for row, in after["order_model"]} == {None}
+    assert {name: after[name] for name in before} == before
     client = app.create_app().test_client()
     assert client.post("/products", json=dict(customer_id=1, name="신규")).status_code == 201
     saved = stored()

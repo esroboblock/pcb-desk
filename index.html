@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>QuoteDesk · 견적 관리</title>
-<link rel="stylesheet" href="./mail.css">
+<link rel="stylesheet" href="./mail.css"><link rel="stylesheet" href="./frontend/specifications/style.css"><link rel="stylesheet" href="./frontend/processes/style.css">
 <link rel="stylesheet" href="./frontend/common/common.css">
 <style>
 #products{border:1px solid #dce4f1;padding:18px;border-radius:12px}
@@ -210,7 +210,7 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
 #stateMenu button{display:block;width:100%;min-width:92px;padding:9px 13px;background:white;color:inherit;font-weight:400;font-size:14px;text-align:left;border-radius:6px}
 #stateMenu button:hover,#stateMenu button:focus-visible{background:#eff4fc}
 </style>
-<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주 <span id="waiting" title="대기 모델"></span></a><a id="catalogNav" href="#products">제품</a><a id="kitNav" href="#kits">키트</a><a id="customerNav" href="#customers">고객사</a><!--guest-link--></nav></header>
+<header><nav><strong>◈ QuoteDesk</strong><a id="mail" href="#mail">받은 메일</a><a id="quotes" href="#quotes">견적요청 <span id="count"></span></a><a id="estimateNav" href="#estimates">견적서</a><a id="orderNav" href="#orders">수주 <span id="waiting" title="대기 모델"></span></a><a id="specNav" href="#specs">사양</a><a id="processNav" href="#process">공정</a><a id="customerNav" href="#customers">고객사</a><a id="catalogNav" href="#products">제품</a><!--guest-link--></nav></header>
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="cancelDialog" aria-labelledby="cancelHeading"><form><h2 id="cancelHeading">모델 취소</h2><b></b>
@@ -230,6 +230,8 @@ let unsaved=()=>false
 let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[]
 // app.js가 첫 load 전에 공개 고객사 인터페이스를 연결한다.
 let customers
+// app.js가 처음 자료를 읽기 전에 사양서와 공정 화면을 넣는다.
+let specs,processes
 async function reason(result,fallback){
   return (await import('./frontend/common/api.js')).reason(result,fallback)
 }
@@ -785,32 +787,44 @@ app.addEventListener('click',event=>{
   stateMenu.firstChild.focus()
 })
 addEventListener('scroll',()=>stateMenu.hidePopover(),true)
+// 상태를 바꾼 답이 오면 보낼 때의 화면만 다시 그린다. 그사이 다른 화면으로 갔거나 다시 그린 화면에 적고 있으면 자료만 새로 읽는다.
+// 돌려주는 함수는 다시 그렸으면 참이다.
+function redrawHere(){
+  const at=location.hash,draw=lastDraw
+  return async()=>{
+    const same=location.hash===at&&(draw===lastDraw||!unsaved())
+    await (same?load():refresh())
+    return same&&location.hash===at
+  }
+}
 async function changeState(qid,canceled){
+  const redraw=redrawHere()
   try{
     const result=await fetch('./quote-status',{method:'POST',body:JSON.stringify({quote:qid,canceled})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
-    if(result.status!==403)await load()
+    const drawn=result.status!==403&&await redraw()
     if(message)alert(message)
-    else app.querySelector(`[data-state="${qid}"]`)?.focus()
+    else if(drawn)app.querySelector(`[data-state="${qid}"]`)?.focus()
   }catch{alert('새로고침해 견적요청 상태를 확인해 주세요.')}
 }
 async function changeEstimate(e,action,version){
+  const redraw=redrawHere()
   try{
     const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     // 거부되면 입력하던 값을 화면에 남긴다.
-    if(result.ok||result.status!==403&&!unsaved())await load()
+    const drawn=(result.ok||result.status!==403&&!unsaved())&&await redraw()
     if(message)alert(message)
-    else app.querySelector(`[data-estimate="${e.id}"]`)?.focus()
+    else if(drawn)app.querySelector(`[data-estimate="${e.id}"]`)?.focus()
     return result.ok
   }catch{alert('새로고침해 견적서 상태를 확인해 주세요.')}
 }
 // 바꾸지 못했으면 그 까닭을 돌려준다.
 async function changeModel(m,status,why=''){
+  const redraw=redrawHere()
   const result=await fetch('./order-status',{method:'POST',body:JSON.stringify({model:m.id,version:m.order.version,status,reason:why})})
   if(!result.ok)return reason(result,'상태를 바꾸지 못했습니다. 새로고침해 확인해 주세요.')
-  await load()
-  app.querySelector(`[data-model="${m.id}"]`)?.focus()
+  if(await redraw())app.querySelector(`[data-model="${m.id}"]`)?.focus()
 }
 function cancelModel(m){
   const form=cancelDialog.querySelector('form'),status=form.querySelector('small'),[close,submit]=form.querySelectorAll('button')
@@ -850,6 +864,8 @@ async function readData(){
   combos=catalog.combos
   quoteItems=catalog.items
   customers.replace(catalog.customers)
+  specs.replace(catalog.specs)
+  processes.replace(catalog.processes)
   // 메일 없이 작성한 견적서는 견적요청(request)이 없고 고객사를 직접 갖는다.
   estimates=catalog.estimates.map(e=>{
     const request=e.quote_id?rows.find(r=>r.qid===e.quote_id):undefined
@@ -1473,7 +1489,7 @@ function renderEstimates(id,revision){
   }
 }
 const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${recordNames[kind]} 목록</a>`
-const recordNames={mail:'메일',sent:'보낸 메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주'}
+const recordNames={mail:'메일',sent:'보낸 메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주',specs:'사양서'}
 function recordTitle(kind,id){
   const find=list=>list.find(r=>r.id===id)
   switch(kind){
@@ -1487,6 +1503,7 @@ function recordTitle(kind,id){
     case 'kits': return kitNo({id})
     case 'quotes': return rows.find(r=>r.qid===id)?.number||'견적요청 '+id
     case 'estimates': return find(estimates)?.number||'견적서 '+id
+    case 'specs': return specs.get(id)?.number||'사양서 '+id
     case 'orders': {
       const o=find(orders)
       return o?orderNo(o)+' · '+o.customer:'수주 '+id
@@ -1520,7 +1537,7 @@ async function render(){
   const button=document.createElement('button')
   button.type='button'
   button.className='deleteRecord'
-  const allowed=can(kind==='kits'?'products':kind)
+  const allowed=can({kits:'products',specs:'specifications'}[kind]||kind)
   button.textContent=recordNames[kind]+(allowed?' 삭제':' 삭제 영향 조회')
   bar.append(button)
   button.onclick=async()=>{
@@ -1536,7 +1553,7 @@ async function render(){
       const revisions=info.revisions||0,items=info.count-revisions
       const message=info.links.length?'다음 기록에서 사용 중입니다. 연결을 먼저 해제해 주세요.':info.blocked||
         (info.count?`소속 ${[items?`${kind==='kits'?'구성 제품 연결':'아이템'} ${items}건`:'',revisions?`리비전 ${revisions}건`:''].filter(Boolean).join(', ')}도 함께 삭제됩니다. `:'')+
-        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'이어진 메일과 견적서는 유지됩니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
+        ({mail:'외부·가상 메일은 직원 메일함에서만 삭제됩니다. ',quotes:'원본 메일과 제품은 유지됩니다. ',estimates:'견적요청과 제품, 키트는 유지됩니다. ',orders:'이어진 메일과 견적서는 유지됩니다. ',specs:'넣은 모델은 수주 대기로 돌아갑니다. ',kits:'제품은 유지됩니다. '}[kind]||'')+
         '삭제 후에는 되돌릴 수 없습니다.'
       modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${!allowed?' 영향 조회':blocked?' 불가':' 확인'}</h2>
         <p><b>${safe(title)}</b></p><p>${message}</p>
@@ -1571,20 +1588,24 @@ async function render(){
 }
 function renderPage(){
   const [page,id,mode]=route()
-  const inbox=!['quotes','products','customers','estimates','orders','kits'].includes(page)
+  const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=rows.filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
   count.textContent=list.length
   waiting.textContent=orders.flatMap(o=>o.models).filter(m=>m.status==='대기').length
   waiting.hidden=waiting.textContent==='0'
   mail.className=inbox?'on':''
   quotes.className=page==='quotes'?'on':''
-  catalogNav.className=page==='products'?'on':''
+  // 키트는 메뉴가 없고 제품과 고객사 상세에서 연다.
+  catalogNav.className=['products','kits'].includes(page)?'on':''
   customerNav.className=page==='customers'?'on':''
   estimateNav.className=page==='estimates'?'on':''
   orderNav.className=page==='orders'?'on':''
-  kitNav.className=page==='kits'?'on':''
+  specNav.className=page==='specs'?'on':''
+  processNav.className=page==='process'?'on':''
   if(page==='kits')return renderKits(id,mode)
   if(page==='orders')return renderOrders(id)
+  if(page==='process')return processes.render()
+  if(page==='specs')return specs.render(id,mode)
   if(page==='print')return renderPrint(id,mode)
   if(page==='estimates')return renderEstimates(id,mode)
   if(page==='customers')return customers.render(id,list)

@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from flask import Blueprint, Response, abort, current_app, has_request_context, request, url_for
+from flask import Blueprint, Response, abort, current_app, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from werkzeug.serving import WSGIRequestHandler, run_simple
@@ -23,17 +23,17 @@ import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
 from backend import EstimateId, create_application, history_failure
+from backend.common.documents import Conflict, next_number
+from backend.common.request import connect, read_json, record, require_change
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
 from backend.customers import service as customers
+from backend.processes import routes as process_routes, service as processes
+from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
 from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
-
-
-class Conflict(Exception):
-    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
 
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
@@ -121,18 +121,6 @@ def product_note(data):
     if not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > sheet.MAX_TEXT:
         raise Invalid(f"특이사항은 {sheet.MAX_TEXT}자 이내로 입력해 주세요.")
     return note or None
-
-
-def require_change(area):
-    # 요청 밖 샘플 생성 등 기존 Python 호출에는 웹 사용자가 없다.
-    if has_request_context() and area not in identity.current_user().permissions:
-        abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
-
-
-def record(db, kind, target, action, *, related=None):
-    # 같은 내부 함수를 사용하는 요청 밖의 샘플 입력은 사용자 업무가 아니다.
-    if has_request_context():
-        history.record(db, kind, target, action, related=related)
 
 
 def insert_product(db, owner, name, specs, note, code=None, *, copy=False):
@@ -248,16 +236,6 @@ def save_kit(db, data):
     if changed:
         record(db, "kit", kid, "save")
     return kid
-
-
-def next_number(db, counter, prefix):
-    """한국 시간 날짜와 그날의 순번으로 번호를 만든다. counter는 날짜별 마지막 순번을 둔 테이블이다."""
-    # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다. 삭제한 번호도 다시 쓰지 않는다.
-    day, last = db.execute(f"""
-        INSERT INTO {counter}(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
-        ON CONFLICT(day) DO UPDATE SET last={counter}.last+1 RETURNING day,last
-    """).fetchone()
-    return f"{prefix}{day:%y%m%d}{last:04}"
 
 
 def create_quote(db, mid, customer_id):
@@ -1060,19 +1038,24 @@ def create_order(db, data):
     return oid
 
 
+MODEL_ACTIONS = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
+
+
 def change_model(db, data):
     """모델을 대기에서 투입이나 취소로 바꾸거나 대기로 되돌린다."""
     mid, status = data["model"], data["status"]
-    actions = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
-    if type(mid) is not int or status not in actions:
+    if type(mid) is not int or status not in MODEL_ACTIONS:
         raise ValueError
     found = db.execute("SELECT order_id FROM order_model WHERE id=%s", (mid,)).fetchone()
     if not found:
         raise Conflict("다른 화면에서 삭제한 모델입니다. 새로고침해 확인해 주세요.")
     lock_current_order(db, found[0], data["version"])
-    before, quantity = db.execute("SELECT status,quantity FROM order_model WHERE id=%s", (mid,)).fetchone()
+    before, quantity, used = db.execute("""SELECT status,quantity,(SELECT number FROM spec_sheet WHERE id=sheet_id)
+                                           FROM order_model WHERE id=%s""", (mid,)).fetchone()
     if before == status or "대기" not in (before, status):
         raise Conflict("이미 바뀐 모델입니다. 새로고침해 확인해 주세요.")
+    if used:
+        raise Conflict(f"사양서 {used}에 들어 있는 모델입니다. 사양서 {used}에서 빼 주세요.")
     reason = sheet.read_text(data["reason"], sheet.MAX_TEXT, "취소 사유는") if status == "취소" else ""
     if status == "취소" and not reason:
         raise Invalid("취소 사유를 적어 주세요.")
@@ -1080,7 +1063,24 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
-    record(db, "sales_order", found[0], actions[status], related=mid)
+    record(db, "sales_order", found[0], MODEL_ACTIONS[status], related=mid)
+
+
+def lock_model_orders(db, models):
+    """사양서에 넣거나 뺄 모델의 수주를 번호 순서로 잠근다. 수주 화면의 상태 변경처럼 version을 올린다."""
+    orders = [row[0] for row in db.execute("""SELECT id FROM sales_order WHERE id IN (SELECT order_id FROM order_model WHERE id=ANY(%s))
+                                              ORDER BY id FOR UPDATE""", (list(models),))]
+    db.execute("UPDATE sales_order SET version=version+1 WHERE id=ANY(%s)", (orders,))
+
+
+def move_models(db, models, status, sid):
+    moved = db.execute("UPDATE order_model SET status=%s,sheet_id=%s WHERE id=ANY(%s) RETURNING order_id,id", (status, sid, list(models))).fetchall()
+    for oid, mid in sorted(moved):
+        record(db, "sales_order", oid, MODEL_ACTIONS[status], related=mid)
+
+
+def save_spec(db, data):
+    return specifications.save(db, data, lock_models=lock_model_orders, move_models=move_models, record=record)
 
 
 # 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
@@ -1109,13 +1109,17 @@ RECORDS = {
     "estimates": ("estimate", ("estimate_item", "estimate_id"), [
         ("orders", """SELECT id FROM sales_order WHERE estimate_id=%s
                       UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""")]),
-    "orders": ("sales_order", ("order_model", "order_id"), []),
+    "orders": ("sales_order", ("order_model", "order_id"), [
+        ("specs", "SELECT DISTINCT sheet_id FROM order_model WHERE order_id=%s AND sheet_id IS NOT NULL ORDER BY 1")]),
+    "specs": ("spec_sheet", None, []),  # 삭제는 사양서 서비스가 맡는다.
 }
 
 
 def deletion_info(db, kind, rid, *, lock=False):
     if kind == "customers":
         return customers.deletion_info(db, rid, lock=lock)
+    if kind == "specs":
+        return specifications.deletion_info(db, rid, lock=lock)
     table, child, checks = RECORDS[kind]
     clause = " FOR UPDATE" if lock else ""
     if not db.execute(f"SELECT 1 FROM {table} WHERE id=%s{clause}", (rid,)).fetchone():
@@ -1147,6 +1151,8 @@ def deletion_info(db, kind, rid, *, lock=False):
 def delete_record(db, kind, rid, count):
     if kind == "customers":
         return customers.delete_customer(db, rid, count, record=record)
+    if kind == "specs":
+        return specifications.delete(db, rid, count, lock_models=lock_model_orders, move_models=move_models, record=record)
     with db.transaction():
         info = deletion_info(db, kind, rid, lock=True)
         if info is None:
@@ -1174,10 +1180,6 @@ def delete_record(db, kind, rid, count):
 web = Blueprint("desk", __name__)
 
 
-def connect():
-    return psycopg.connect(current_app.config["DATABASE_URL"])
-
-
 @web.after_request
 def disable_cache(response):
     # Legacy deletion checks remain uncached even when they return an error.
@@ -1195,7 +1197,7 @@ def record_action(kind, raw_id):
         rid = int(raw_id)
         with connect() as db:
             if request.method == "DELETE":
-                require_change("products" if kind == "kits" else kind)
+                require_change(history.AREAS[RECORDS[kind][0]])
                 count = int(request.headers.get("X-Item-Count"))
                 code, info = delete_record(db, kind, rid, count)
             else:
@@ -1316,11 +1318,6 @@ def mail_requests(db, box, service, section):
     if section == "overview":
         result["messages"] = service.messages()
     return result
-
-
-def read_json():
-    # 화면이 Content-Type을 지정하지 않고 JSON.stringify() 결과를 보낸다.
-    return json.loads(request.get_data(cache=False))
 
 
 @web.post(MAILBOX_PATH)
@@ -1446,6 +1443,8 @@ def catalog():
             "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
             "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
             "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
+            "specs": processes.with_places(db),
+            "processes": [{"code": code, "name": name} for code, name in processes.PROCESSES.items()],
         }
         kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
         for item in db.execute("""
@@ -1503,7 +1502,8 @@ def asset(filename):
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css", "customers/view.js")
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css", "customers/view.js",
+                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 
 
 @web.get('/frontend/<path:filename>')
@@ -1586,7 +1586,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
-    app = create_application(config, base_path=base_path, blueprints=[web],
+    app = create_application(config, base_path=base_path, blueprints=[web, specification_routes.create_blueprint(save_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 
     return app

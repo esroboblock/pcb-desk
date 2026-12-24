@@ -38,6 +38,12 @@ def checked(db, area, path, data, status=204):
     return response.json if response.data else None
 
 
+def new_sheet(db, mid):
+    """모델 하나를 넣은 새 사양서."""
+    spec, quantity = db.execute("SELECT spec,quantity FROM order_model WHERE id=%s", (mid,)).fetchone()
+    return dict(head=dict(cells={}, manual=[]), rows=[dict(model=mid, cells={}, seen=dict(spec=spec, quantity=quantity, due_date=None))])
+
+
 def test_registered_actions(db, kit_estimate):
     db.execute("INSERT INTO mail(sender,title) VALUES ('합성','요청'), ('합성','참고')")
     actions = {
@@ -68,6 +74,13 @@ def test_registered_actions(db, kit_estimate):
             "order-mails": dict(order=1, action="link", mail=3),
             "order-status": dict(model=1, version=3, status="투입"),
         },
+        "specifications": {
+            "specs": None,
+        },
+        "processes": {
+            "process-scan": None,
+            "process-removal": dict(scan=1),
+        },
     }
     registered = {rule.rule for rule in app.create_app().url_map.iter_rules()
                   if rule.methods - {"GET", "HEAD", "OPTIONS"}}
@@ -77,7 +90,13 @@ def test_registered_actions(db, kit_estimate):
         for key, data in group.items():
             if key == "estimate-sheet":
                 data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
-            status = 201 if key in ("products", "kits", "estimates", "orders") else 204
+            if key == "specs":
+                # 앞의 모델은 투입해 사양서에 넣을 수 없으므로 대기 모델을 하나 더 둔다.
+                app.create_order(db, new_order(model("전원")))
+                data = new_sheet(db, 2)
+            if key == "process-scan":
+                data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
+            status = 201 if key in ("products", "kits", "estimates", "orders", "specs") else 200 if key == "process-scan" else 204
             checked(db, area, "/" + key, data, status)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
@@ -85,6 +104,9 @@ def test_registered_actions(db, kit_estimate):
             ("quotes", "receive item_add combo_create memo cancel"),
             ("estimates", "create sheet mail_link cancel prices"),
             ("orders", "create model_add model_edit memo mail_link model_release"),
+            ("specifications", "create"),
+            ("orders", "model_release"),
+            ("processes", "enter remove"),
         ] for action in names.split()]
     assert client("orders").post("/order-models", json=actions["orders"]["order-models"]).status_code == 409
     assert client("quotes").post("/quote-memo", json=actions["quotes"]["quote-memo"]).status_code == 409
@@ -95,11 +117,13 @@ def test_registered_actions(db, kit_estimate):
 def test_delete(db, quote):
     app.create_estimate(db, {"quote": 1})
     app.create_order(db, new_order(model("제어", 1)))
-    kinds = ["orders", "estimates", "quotes", "mail", "kits", "products", "customers"]
-    assert set(kinds) == app.RECORDS.keys()
+    app.save_spec(db, new_sheet(db, 1))
+    kinds = ["specs", "orders", "estimates", "quotes", "mail", "kits", "products", "customers"]
+    areas = {"kits": "products", "specs": "specifications"}
+    assert {*kinds} == app.RECORDS.keys()
     db.execute("INSERT INTO customer(name) VALUES ('미사용')")
     for kind in kinds:
-        area = "products" if kind == "kits" else kind
+        area = areas.get(kind, kind)
         path = f"/records/{kind}/{3 if kind == 'customers' else 1}"
         info = client().get(path)
         assert info.status_code == 200
@@ -113,7 +137,9 @@ def test_delete(db, quote):
         assert db.execute("""SELECT area,target_kind,target_id,actor_id FROM business_history
                              WHERE action='delete' ORDER BY id DESC LIMIT 1""").fetchone() == (
             area, app.RECORDS[kind][0], path.split("/")[-1], "tester")
-    assert db.execute("SELECT count(*) FROM business_history").fetchone() == (len(kinds),)
+    # 사양서를 삭제하면 넣은 모델이 대기로 돌아간다.
+    assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
+        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds)]
 
 
 def test_shared_targets(db, quote):

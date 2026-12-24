@@ -1,0 +1,153 @@
+"""사양서 저장과 삭제, 작지번호의 QR. 칸의 이름은 화면(frontend/specifications/view.js)의 headNames, rowNames와 같다."""
+
+import io
+
+import segno
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from backend.common.documents import Conflict, next_number
+from backend.processes import service as processes
+from sheet import MAX_TEXT, Invalid, read_text
+
+HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
+        "layers", "thickness", "cu_inner", "cu_outer", "link", "special", "gap", "loss_width", "loss_height", "panels", "due", "method")
+ROW = ("name", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
+
+
+# 공정에 들어간 뒤에는 바꾸지 않는 줄의 칸
+AMOUNTS = ("quantity", "kit")
+
+
+def amounts(rows):
+    """모델마다의 수량. 줄의 차례는 가리지 않는다."""
+    return {row["model"]: [row["cells"].get(key, "") for key in AMOUNTS] for row in rows}
+
+
+def read_cell(value):
+    # 너무 길면 앞의 글자로 어느 칸인지 알린다.
+    start = " ".join(str(value)[:40].split())[:20]
+    return read_text(value, MAX_TEXT, f"사양서의 ‘{start}…’ 칸은")
+
+
+def read_cells(raw, keys):
+    if not isinstance(raw, dict) or raw.keys() - set(keys):
+        raise ValueError
+    cells = {key: read_cell(value) for key, value in raw.items()}
+    return {key: value for key, value in cells.items() if value}
+
+
+def read_head(raw):
+    """머리 칸과 사람이 고쳐서 다시 계산하지 않는 칸(manual)."""
+    manual = raw["manual"]
+    if not isinstance(manual, list) or set(manual) - set(HEAD):
+        raise ValueError
+    return {"cells": read_cells(raw["cells"], HEAD), "manual": [key for key in HEAD if key in manual]}
+
+
+def read_rows(raws):
+    """넣은 차례대로 모델 번호와 줄의 값."""
+    if not isinstance(raws, list) or any(type(raw["model"]) is not int for raw in raws):
+        raise ValueError
+    if len({raw["model"] for raw in raws}) != len(raws):
+        raise ValueError
+    if not raws:
+        raise Invalid("수주 대기 모델을 하나 이상 넣어 주세요.")
+    return [{"model": raw["model"], "cells": read_cells(raw["cells"], ROW)} for raw in raws]
+
+
+def refused_model(raw, found):
+    """사양서에 넣을 수 없는 까닭. seen은 화면이 불러올 때 읽은 수주의 값이다."""
+    name, seen = raw["cells"].get("name") or "제품명 없음", raw["seen"]
+    if not found:
+        return f"‘{name}’ 모델은 다른 화면에서 삭제했습니다."
+    if found["number"]:
+        return f"‘{name}’ 모델은 사양서 {found['number']}에 들어 있습니다."
+    if found["status"] != "대기":
+        return f"‘{name}’ 모델은 이미 {found['status']} 상태입니다."
+    if found["quantity"] is None:
+        return f"‘{name}’ 모델은 수주에 수량이 없습니다."
+    due = found["due_date"] and found["due_date"].isoformat()
+    if (seen["spec"], seen["quantity"], seen["due_date"]) != (found["spec"], found["quantity"], due):
+        return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
+
+
+def save(db, data, *, lock_models, move_models, record):
+    """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다.
+
+    lock_models와 move_models는 수주 업무가 모델의 수주를 잠그고 상태를 바꾸는 함수, record는 업무 이력을 남기는 함수다.
+    """
+    head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
+    wanted, before = {row["model"] for row in rows}, set()
+    if sid is not None:
+        if type(sid) is not int:
+            raise ValueError
+        found = db.execute("SELECT version,rows FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
+        if not found:
+            raise Conflict("다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
+        if found[0] != data["version"]:
+            raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
+        before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
+        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 잠기지 않는다. 빼기는 겹쳐도 풀기만 한다.
+        if processes.locked(db, sid) and amounts(rows) != amounts(found[1]):
+            raise Conflict("공정에 들어간 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
+    added, removed = wanted - before, before - wanted
+    # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
+    lock_models(db, added | removed)
+    with db.cursor(row_factory=dict_row) as cursor:
+        models = {model["id"]: model for model in cursor.execute("""
+            SELECT m.id,m.status,m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
+            WHERE m.id=ANY(%s)""", (list(added),))}
+    refused = [reason for raw in data["rows"] if raw["model"] in added and (reason := refused_model(raw, models.get(raw["model"])))]
+    if refused:
+        raise Conflict("\n".join([*refused, "줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."]))
+    if sid is None:
+        created = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
+                                VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s) RETURNING id""",
+                             (next_number(db, "spec_counter", "W-"), Jsonb(head), Jsonb(rows))).fetchone()[0]
+        record(db, "spec_sheet", created, "create")
+    else:
+        created = None
+        changed, = db.execute("""UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s
+                                 RETURNING (old.head,old.rows) IS DISTINCT FROM (new.head,new.rows)""", (Jsonb(head), Jsonb(rows), sid)).fetchone()
+        if changed:
+            record(db, "spec_sheet", sid, "edit")
+    move_models(db, removed, "대기", None)
+    move_models(db, added, "투입", created or sid)
+    return created
+
+
+def deletion_info(db, sid, *, lock=False):
+    clause = " FOR UPDATE" if lock else ""
+    if not db.execute(f"SELECT 1 FROM spec_sheet WHERE id=%s{clause}", (sid,)).fetchone():
+        return None
+    info = {"links": [], "count": 0}
+    if processes.recorded(db, sid):
+        info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
+    return info
+
+
+def delete(db, sid, count, *, lock_models, move_models, record):
+    """넣은 모델을 모두 대기로 되돌리고 지운다. 상태 코드와 삭제할 수 없는 까닭을 돌려준다."""
+    with db.transaction():
+        info = deletion_info(db, sid, lock=True)
+        if info is None:
+            return 404, {}
+        if info.get("blocked") or info["count"] != count:
+            return 409, info
+        models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))]
+        lock_models(db, models)
+        move_models(db, models, "대기", None)
+        db.execute("DELETE FROM spec_sheet WHERE id=%s", (sid,))
+        record(db, "spec_sheet", sid, "delete")
+        return 200, {}
+
+
+def qr(db, number):
+    """작지번호만 담은 QR 그림(SVG). 둘레의 여백 네 칸을 넣고 바탕은 비운다. 저장한 사양서의 번호가 아니면 None이다."""
+    if not db.execute("SELECT 1 FROM spec_sheet WHERE number=%s", (number,)).fetchone():
+        return None
+    image = io.BytesIO()
+    # 작은 형식(Micro QR)은 읽지 못하는 스캐너가 있어 쓰지 않는다.
+    segno.make_qr(number, error="m").save(image, kind="svg", border=4, omitsize=True)
+    return image.getvalue()

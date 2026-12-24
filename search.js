@@ -15,10 +15,12 @@ const crossed=text=>plainText(text).replace(/[×*]/g,'x')
 const nameKey=text=>crossed(text).replace(/[\s_-]+/g,'')
 // 층수, 두께, 크기는 앞에서부터 맞아야 한다. '4층'으로 14층을, '1.6'으로 11.6 mm를 찾지 않는다.
 // 제품명에 숫자가 많으므로 크기는 '100x'처럼 x를 적은 낱말만 비교한다.
-function matchesProduct(words,p){
-  const names=[p.name,p.code,p.material].filter(Boolean)
-  const specs=[p.layers&&p.layers+'층',p.thickness&&p.thickness+'mm'].filter(Boolean),size=p.width?`${p.width}x${p.height}mm`:''
-  return crossed(words).trim().replace(/(\d)\s*x\s*(?=\d|$)/g,'$1x').replace(/(\d)\s+(?=층|mm)/g,'$1').split(/\s+/).every(word=>{
+const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
+// names는 글자 어디든, 층수와 두께, more는 앞에서부터 비교한다.
+function matchesSpec(words,names,p,more=[]){
+  names=names.filter(Boolean)
+  const specs=[p.layers&&p.layers+'층',p.thickness&&p.thickness+'mm',...more].filter(Boolean).map(crossed),size=p.width?`${p.width}x${p.height}mm`:''
+  return crossed(words).trim().replace(/(\d)\s*x\s*(?=\d|$)/g,'$1x').replace(/(\d)\s+(?=층|mm|oz)/g,'$1').split(/\s+/).every(word=>{
     const key=nameKey(word)
     return specs.some(text=>text.startsWith(word))||word.includes('x')&&size.startsWith(word)||names.some(text=>key?nameKey(text).includes(key):crossed(text).includes(word))
   })

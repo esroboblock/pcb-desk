@@ -34,7 +34,7 @@ def test_module_start_and_navigation(web, db, quote):
             page.evaluate("import('./frontend/app.js')")
             assert len(requests) == before
             for _ in range(2):
-                for name in ['customers', 'products', 'kits', 'quotes', 'estimates', 'orders', 'mail']:
+                for name in ['customers', 'products', 'quotes', 'estimates', 'orders', 'specs', 'process', 'mail']:
                     start = len(requests)
                     page.locator(f'nav a[href="#{name}"]').click()
                     page.wait_for_function('shownHash === location.hash')

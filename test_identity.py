@@ -21,7 +21,7 @@ def test_standalone(db):
     with create_app().test_client() as client:
         assert client.get("/").status_code == 200
         assert current_user() == Actor("standalone", "기본 사용자", {
-            "customers", "products", "quotes", "estimates", "orders", "mail",
+            "customers", "products", "quotes", "estimates", "orders", "mail", "specifications", "processes",
         })
         assert assignee_candidates() == []
     with pytest.raises(RuntimeError):
