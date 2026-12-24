@@ -27,6 +27,7 @@ from backend.common.documents import Conflict, next_number
 from backend.common.request import connect, read_json, record, require_change
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
+from backend.customers import service as customers
 from backend.processes import routes as process_routes, service as processes
 from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
@@ -759,10 +760,10 @@ def create_estimate(db, data):
         customer = data["customer"]
         if type(customer) is not int:
             raise ValueError
-        company = db.execute("SELECT name FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone()
+        company = customers.get_customer(db, customer, lock=True)
         if not company:
             raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
-        return insert_estimate(db, None, new_document(db, company[0], "", []), customer)
+        return insert_estimate(db, None, new_document(db, company["name"], "", []), customer)
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
@@ -1026,7 +1027,7 @@ def create_order(db, data):
         if used:
             raise Conflict(f"이어 둔 메일로 이미 올린 발주({used[0] or '번호 없음'})가 있습니다. 그 발주에 모델을 추가하거나 "
                            "이 화면에서 메일을 뺀 뒤 올려 주세요.")
-    if not db.execute("SELECT 1 FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone():
+    if not customers.get_customer(db, customer, lock=True):
         raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
     prepared = prepare_models(db, customer, None, data["models"])
     oid = db.execute("INSERT INTO sales_order(customer_id,memo) VALUES(%s,%s) RETURNING id", (customer, memo)).fetchone()[0]
@@ -1090,13 +1091,7 @@ RECORDS = {
         ("orders", "SELECT order_id FROM order_mail WHERE mid=%s ORDER BY 1"),
         ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
                     WHERE m.id=%s AND m.source='legacy'""")]),
-    "customers": ("customer", None, [
-        ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
-        ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
-        ("estimates", "SELECT id FROM estimate WHERE customer_id=%s"),
-        ("orders", "SELECT id FROM sales_order WHERE customer_id=%s"),
-        ("products", "SELECT id FROM product WHERE customer_id=%s"),
-        ("kits", "SELECT id FROM kit WHERE customer_id=%s")]),
+    "customers": ("customer", None, []),  # 처리와 관계 검사는 customers 서비스가 소유한다.
     "products": ("product", None, [
         ("kits", "SELECT kit_id FROM kit_product WHERE product_id=%s"),
         ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=%s"),
@@ -1121,6 +1116,8 @@ RECORDS = {
 
 
 def deletion_info(db, kind, rid, *, lock=False):
+    if kind == "customers":
+        return customers.deletion_info(db, rid, lock=lock)
     if kind == "specs":
         return specifications.deletion_info(db, rid, lock=lock)
     table, child, checks = RECORDS[kind]
@@ -1152,6 +1149,8 @@ def deletion_info(db, kind, rid, *, lock=False):
 
 
 def delete_record(db, kind, rid, count):
+    if kind == "customers":
+        return customers.delete_customer(db, rid, count, record=record)
     if kind == "specs":
         return specifications.delete(db, rid, count, lock_models=lock_model_orders, move_models=move_models, record=record)
     with db.transaction():
@@ -1354,10 +1353,10 @@ def mail_send(db, box, service):
 
 
 def register_quote(db, data):
-    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
+    owner = customers.find_customer(db, data["customer"])
     if not owner:
         raise ValueError
-    create_quote(db, data["id"], owner[0])
+    create_quote(db, data["id"], owner)
 
 
 def edit_models(db, data):
@@ -1435,7 +1434,7 @@ def catalog():
             "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
             "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
             "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
-            "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
+            "customers": customers.list_customers(db),
             "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
                                         ORDER BY e.id DESC""").fetchall(),
             "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
@@ -1503,7 +1502,7 @@ def asset(filename):
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css",
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css", "customers/view.js",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 
 
