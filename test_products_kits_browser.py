@@ -210,7 +210,8 @@ def test_product_deletion_and_impact_lookup(web, db, deletion_page):
         assert [url for method, url in calls if method == 'DELETE'] == [web + f'/records/products/{pid}']
     # 참조된 제품의 영향 조회는 이름을 표시하고 실제 삭제를 제한한다.
     page.goto(web + '/#products/1')
-    expect(page.locator('.deleteRecord')).to_be_visible()
+    # 앞 제품의 단추를 누르지 않도록 새 제품이 보인 뒤에 누른다.
+    expect(page.locator('#app h2')).to_have_text('제어')
     page.locator('.deleteRecord').click()
     expect(modal).to_be_visible()
     expect(modal.locator('p b')).to_have_text('CTRL · 제어')
