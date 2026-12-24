@@ -2,7 +2,7 @@
 const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
 const kitSizeText=i=>i.kit_width?`${i.kit_width} × ${i.kit_height} mm`:'미입력'
 
-export function createKitsView({host:app,products,safe,can,searchList,backLink,quoteTable,getRows,getEstimates,reason,load}){
+export function createKitsView({host:app,products,safe,can,searchList,backLink,quoteTable,getRows,getEstimates,reason,redrawHere,openSaved}){
 let data=[],combos=[]
 const getProduct=id=>products.get(id)
 const productLabel=p=>products.label(p)
@@ -72,14 +72,12 @@ async function saveDimensions(form,url,extra){
   const width=Number(fields.width),height=Number(fields.height)
   if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
   const button=form.querySelector('[type=submit]')
+  const redraw=redrawHere()
   button.disabled=true
   try{
     const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height})})
     if(!res.ok)return alert(await reason(res,'입력한 크기와 수량을 확인해 주세요.'))
-    const target=res.headers.get('Location')
-    await load()
-    if(target)location.hash=new URL(target,location.href).hash
-    else document.querySelector('#sizeStatus').textContent='저장했습니다.'
+    await openSaved(res,redraw,!extra.id)
   }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
   finally{button.disabled=false}
 }

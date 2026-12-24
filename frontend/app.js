@@ -13,9 +13,9 @@ customers=createCustomersView({host:document.querySelector('#app'),
 products=createProductsView({host:document.querySelector('#app'),safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
   getQuoteItems:()=>quoteItems,getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders,getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),comboCells:items=>kits.comboCells(items),
-  reason,load,keepDrafts,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
+  reason,redrawHere,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
 kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searchList,backLink,quoteTable,
-  getRows:()=>rows,getEstimates:()=>estimates,reason,load})
+  getRows:()=>rows,getEstimates:()=>estimates,reason,redrawHere,openSaved})
 
 // 아직 옮기지 않은 업무의 함수와 자료는 여기서 넘긴다. 자료는 쓸 때마다 최신 것을 읽는다.
 const host=document.querySelector('#app')

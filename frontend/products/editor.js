@@ -1,6 +1,6 @@
 // 제품 사양 입력과 공용 편집창. 호출 업무는 저장/복귀 callback을 제공한다.
 export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getQuoteItems,getCombos,
-  reason,load,keepDrafts,quoteScreen,findItem,nameKey,productFacts}){
+  reason,redrawHere,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
 const productDialog=document.querySelector('#productDialog')
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
@@ -128,24 +128,21 @@ async function submitProduct(form,url,extra){
   const button=form.querySelector('[type=submit]')
   let data
   try{data=readSpecs(form)}catch(error){notice.textContent=error.message;return}
+  const redraw=redrawHere()
   button.disabled=true
   try{
     const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...extra})})
     if(!result.ok){
-      notice.textContent=await reason(result,'제품 정보를 확인해 주세요.')
+      tell(notice,await reason(result,'제품 정보를 확인해 주세요.'))
       return
     }
-    const target=result.headers.get('Location')
-    const restore=keepDrafts()
-    await load()
-    if(target)location.hash=new URL(target,location.href).hash
-    else{
-      restore()
+    if(result.headers.get('Location'))return await openSaved(result,redraw)
+    if(await redraw()){
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
       if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
         extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
-    }
-  }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
+    }else if(extra.action==='create')alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
+  }catch{tell(notice,'새로고침 후 저장 여부를 확인해 주세요.')}
   finally{button.disabled=false}
 }
 const itemTypes=['신규','반복','수정']

@@ -300,7 +300,8 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
       const version=await save({action:'link',mail,note},'메일을 연결했습니다.')
       if(version){
         add(mail,note,version)
-        finder.close()
+        // 그사이 창을 닫고 다른 찾기를 열었으면 그 창은 둔다.
+        if(form.isConnected)finder.close()
       }
       button.disabled=false
     }

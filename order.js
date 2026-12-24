@@ -90,12 +90,12 @@ function renderOrders(id){
   }
   quoteModels.onclick=async()=>{
     if(!confirmQuoted([...chosen].map(findModel).filter(Boolean)))return
+    const redraw=redrawHere()
     quoteModels.disabled=true
     try{
       const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:[...chosen]})})
       if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
-      await refresh()
-      location.hash=new URL(result.headers.get('Location'),location.href).hash
+      await openSaved(result,redraw)
     }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
     finally{if(host.isConnected)choose()}
   }
@@ -136,7 +136,7 @@ function renderOrder(o){
   const waiting=()=>lines.filter(line=>line.status==='대기')
   const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
   const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],waiting().map(toModel)])
-  let saved=content()
+  let saved=content(),sent
   const dirty=()=>content()!==saved
   const cells=o?7:6
   const detail=line=>specTable(line.spec)+(line.cancel_reason?`<h4>취소 사유</h4><p>${safe(line.cancel_reason)}</p>`:'')
@@ -279,27 +279,33 @@ function renderOrder(o){
       return
     }
     const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models}
-    form.inert=true
+    // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
+    const redraw=redrawHere(),locked=o?[form]:[form,host,memo.form,app.querySelector('#related')]
+    locked.forEach(el=>{el.inert=true})
+    sent=content()
     try{
       const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
       if(!result.ok){
-        status.textContent=await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.')
+        tell(status,await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.'))
         return
       }
-      if(!o){
-        unsaved=()=>false
-        location.hash=new URL(result.headers.get('Location'),location.href).hash
-        return
-      }
-      await load()
-      app.querySelector('#orderForm [role=status]').textContent='저장했습니다.'
-    }catch{status.textContent='저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
-    finally{form.inert=false}
+      saved=sent
+      if(!o)return await openSaved(result,redraw)
+      if(await redraw())app.querySelector('#orderForm [role=status]').textContent='저장했습니다.'
+    }catch{tell(status,'저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.')}
+    finally{
+      locked.forEach(el=>{el.inert=false})
+      sent=undefined
+    }
   }
   if(host)drawOwner()
   draw()
   const memoDirty=o?bindMemo('order',o.id,()=>orders.find(now=>now.id===o.id),previousMemo):()=>false
-  unsaved=()=>dirty()||memoDirty()
+  // 보내고 답을 기다리는 값과 따로 적은 메모를 구분한다.
+  unsaved=()=>{
+    const left=[dirty()&&(content()!==sent||'saving'),memoDirty()]
+    return left.includes(true)||left.find(Boolean)||false
+  }
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)

@@ -273,7 +273,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
     const content=()=>JSON.stringify([filled(sheet.cells),sheet.lines.map(({m,cells})=>[m.id,filled(cells)])])
-    let saved
+    let saved,sent
     const dirty=()=>content()!==saved
     function update(){
       save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
@@ -310,6 +310,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       }
       let result,message=unknown
       lock(true)
+      sent=content()
       try{
         result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
         const why=result.ok?'':await reason(result,'')
@@ -322,6 +323,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       }catch{}
       if(!result?.ok){
         lock(false)
+        sent=undefined
         return message
       }
       // 저장했으면 새 화면을 그릴 때까지 잠가 두어 그사이 적은 값을 잃지 않게 한다. 다시 읽지 못했으면 잠근 채로 알린다.
@@ -392,7 +394,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     })
     if(!s)sheet.cells=autoCells([])
     saved=content()
-    setUnsaved(()=>paper.isConnected&&dirty())
+    setUnsaved(()=>paper.isConnected&&dirty()&&(content()!==sent||'saving'))
     draw()
   }
 
