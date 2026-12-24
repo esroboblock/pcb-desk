@@ -1,0 +1,95 @@
+# 견적요청 모듈
+
+견적요청의 접수, 품목, 업무 메모, 상태, 삭제를 `backend/quote_requests`와
+`frontend/quote_requests`로 나눈 기록이다(#67). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
+DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-validation.md)에 있다.
+
+## 맡는 것
+
+| 자료와 일 | 주인 |
+|---|---|
+| quote, quote_item, quote_counter의 접수·품목·메모·상태·삭제, `/quote-combos` 경로 | quote_requests |
+| quote_combo의 저장과 KIT 크기 계산 | kits |
+| 품목 창에서 함께 고친 제품 값 | products의 저장 함수를 부른다 |
+| 견적서 만들기, 요청 상세의 견적서 칸 | 아직 옮기지 않은 견적서 업무(#68). 화면에는 함수로 넘긴다 |
+| 메일 목록에 실려 오는 요청 정보와 상태 계산 | 메일(#70). SQL로 읽는 것을 그대로 두었다 |
+
+의존은 `quote_requests → kits → products → common`과 `quote_requests → customers → common`이고,
+메일을 잠글 때 mail_store의 `lock_incoming`을 쓴다. 견적서와 수주 메일은 SQL로 읽기만 한다.
+거꾸로 이 모듈을 부르는 것은 조립하는 `app.py`뿐이다.
+
+## 서버
+
+| HTTP | 함수 | 응답 |
+|---|---|---|
+| POST /quotes | `register` | 204. 번호를 만들어도 돌려주지 않는다 |
+| POST /quote-items | `update_item` | 204. 같은 제품을 또 넣으면 409 |
+| POST /quote-combos | `save_combo` | 204 |
+| POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
+| POST /quote-status | `set_canceled` | 204 |
+| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(app.py)가 부른다 |
+
+다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 제품을 등록하거나 제품 값이
+실제로 바뀔 때만 `authorize("products")`로 제품 권한을 한 번 더 본다.
+
+서비스에는 Flask가 없다. 연결은 호출자가 넘기고, 권한 확인(`authorize`)과 이력(`record`)도 넘겨받는다.
+넘기지 않으면 권한을 보지 않고 이력도 남기지 않으므로, 요청 안에서 부를 때는 `app.py`에 남긴 옛 이름
+(`create_quote`, `register_quote`, `update_item`, `set_canceled`, `save_combo`, `save_memo`)을 쓴다.
+이 이름들은 `record`를 넣어 서비스를 부르기만 한다(`save_memo`는 수주의 메모도 함께 받는다).
+
+그 밖의 공개 함수는 `receive(db, mid, customer_id)`(번호를 돌려주는 접수), `lock_quote`,
+`lock_open_quote`(견적서를 만들 때도 쓴다), `list_items`(통합 조회의 품목)이다.
+
+지켜야 하는 차례
+- 품목 저장: 요청 잠금 → 품목 → 제품 잠금 → 제품 저장(바뀌었을 때만) → 품목. 이력은 제품, 품목 순이다.
+- 품목 삭제: 이력을 남긴 다음 하나만 남은 조합을 푼다.
+- 접수: 메일 잠금 → 이미 접수했으면 그 번호 → 수주에 이어진 메일이면 409 → 번호 매기기.
+
+## 함께 쓰려고 공통으로 옮긴 것
+
+| 자리 | 내용 |
+|---|---|
+| backend/common/documents.py | `Invalid`, `Conflict`, `next_number`, `read_text`, `read_memo`, `save_memo`(견적요청과 수주의 메모), `delete_document`(잠그고 영향 확인 → 비교 → 삭제 → 이력) |
+| backend/common/request.py | `save(action, resource, area, *, created, duplicate, target, header)`. JSON 저장 한 건의 권한, 입력, 연결, 오류 응답 |
+| backend/kits/service.py | `check_single_size`, `item_array` |
+| backend/products/service.py | `item_type`, `ITEM_TYPES`, `ITEM_GONE` |
+
+`save`는 어느 함수를 부르는지 보고 응답을 정하지 않는다. 201과 주소(`created`), 이미 있을 때의 글
+(`duplicate`), 받을 문서(`target`), 응답 헤더(`header`)는 경로를 등록하는 곳에서 적는다.
+제품, KIT, 사양서, 공정은 이제 견적서 표(sheet)를 부르지 않는다. 옛 이름은 sheet와 app에 남아 있다.
+
+## 화면
+
+`createQuoteRequestsView({...})`가 돌려주는 것이다. 요청의 목록은 받은 메일 목록에 실려 오므로
+`getRows()`로 읽고, 이 모듈은 품목만 보관한다. 전용 CSS는 없다. 요청 표의 규칙을 발주 표도 쓴다.
+
+| 이름 | 하는 일과 쓰는 곳 |
+|---|---|
+| `replace(items)`, `items()` | 품목을 새로 받고 내놓는다. 자료를 읽는 곳, 제품 화면 |
+| `list()` | 번호가 큰 것부터 늘어놓은 견적요청. 메뉴의 건수, 고객사와 제품 상세 |
+| `table(list)` | 견적요청 표. 고객사, 제품, KIT 상세. 상태를 바꾸는 단추는 없다 |
+| `render(id)` | 목록 또는 상세를 그린다 |
+| `menu(qid)` | 함께 쓰는 상태 메뉴에 넣을 [이름, 할 일] |
+| `register(mid, customerId)` | 메일 상세의 [견적요청 등록] |
+| `screen(request)` | 제품 찾기와 제품 창이 제품을 넣을 곳(used, create, add, onClose) |
+| `typed()` | 품목 표에 적고 저장하지 않은 값이 있는지. 저장한 문서로 넘어가기 전에 본다 |
+
+제품, KIT 모듈과 서로를 쓰므로 `frontend/app.js`는 함수를 화살표로 감싸 넘긴다. 만드는 동안에는
+상대 모듈을 읽지 않는다.
+
+다시 그릴 때 지키는 것
+- 그리기 바로 전에 저장하지 않은 칸을 적어 두고, 그린 뒤 돌려주며 change를 다시 알린다.
+  자료를 읽는 동안 적은 값까지 남는다.
+- 저장한 칸만 새 값으로 바꾼다. 보낸 뒤에 고친 칸은 적던 값으로 남는다.
+- 조합하려고 고른 제품, 업무 메모, 펼친 메일과 읽던 자리가 남는다.
+- 상태를 바꾸면 그 단추로, 제품 찾기를 닫으면 [제품 찾기]로 초점이 돌아온다.
+- 견적서를 만들기 전에 KIT 크기, 업무 메모의 순서로 저장하지 않은 값을 묻는다.
+
+## 남은 임시 연결
+
+| 남은 것 | 옮길 곳 |
+|---|---|
+| index의 `estimateLinks`·`issueEstimate`, app의 `create_estimate`가 읽는 품목, `lock_estimate`의 요청 잠금 | #68 |
+| index의 업무 메모 칸(`memoPanel`·`bindMemo`), app `save_memo`의 수주 부분, `prepare_models` | #69 |
+| mail_store의 요청 상태 계산과 `lock_incoming`, mail_sync의 요청 잠금, index의 `mailActions`, related.js의 `letterEntry`·`keepLetter` | #70 |
+| index의 `quoteRequests`(`products`·`kits`와 같은 임시 연결), 상태 메뉴, `redrawHere` 안의 견적요청 예외, `#products` 스타일, app의 통합 조회, 고객사·제품·KIT에 따로 있는 삭제 순서 | #71 |
