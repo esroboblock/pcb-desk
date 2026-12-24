@@ -3,6 +3,7 @@ import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
 import {createKitsView} from './kits/view.js'
 import {createQuoteRequestsView} from './quote_requests/view.js'
+import {createEstimatesView} from './estimates/view.js'
 import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
@@ -14,12 +15,17 @@ customers=createCustomersView({host:document.querySelector('#app'),
 products=createProductsView({host:document.querySelector('#app'),safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders,getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
-  reason,redrawHere,openSaved,tell,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
+  reason,redrawHere,openSaved,tell,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,
+  bindRows:(...args)=>estimates.bindRows(...args)})
 kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searchList,backLink,
-  quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates,reason,redrawHere,openSaved})
+  quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,openSaved})
 quoteRequests=createQuoteRequestsView({host:document.querySelector('#app'),safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
+  memoPanel,bindMemo,memoOf,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
+estimates=createEstimatesView({host:document.querySelector('#app'),finder:document.querySelector('#finder'),safe,can,customers,products,kits,hasWords,having,searchList,backLink,
+  number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
+  ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,
+  getRows:()=>rows,getOrders:()=>orders,shownHash:()=>shownHash,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 
 // 아직 옮기지 않은 업무의 함수와 자료는 여기서 넘긴다. 자료는 쓸 때마다 최신 것을 읽는다.
 const host=document.querySelector('#app')

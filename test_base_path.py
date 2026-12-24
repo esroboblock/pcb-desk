@@ -23,7 +23,7 @@ def test_mounted_routes(web, quote):
         assert response.headers["Location"] == urlsplit(web).path + "#estimates/1"
     with urlopen(web + "products", timeout=3) as response:
         assert len(json.load(response)["estimates"][0]["sheet"]["rows"]) == 2
-    with urlopen(web + "sheet.js", timeout=3) as response:
+    with urlopen(web + "frontend/estimates/sheet.js", timeout=3) as response:
         assert response.headers["Content-Type"] == "text/javascript; charset=utf-8"
     url = web + "records/estimates/1"
     with urlopen(url, timeout=3) as response:

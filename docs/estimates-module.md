@@ -1,0 +1,96 @@
+# 견적서 모듈
+
+견적서의 작성과 복사, 표와 단가, 상태와 리비전, 인쇄, 삭제를 `backend/estimates`와
+`frontend/estimates`로 나눈 기록이다(#68). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
+DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validation.md)에 있다.
+
+## 맡는 것
+
+| 자료와 일 | 주인 |
+|---|---|
+| estimate, estimate_revision, estimate_item, estimate_counter의 작성·저장·상태·삭제 | estimates |
+| estimate_mail과 order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
+| 제품을 견적서의 줄로 바꾸기 | estimates. 제품은 읽기만 한다 |
+| 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다(#69) |
+| 모델이 어느 견적서에 이어졌는지, 발주에 넣을 수 있는 견적서인지 | 아직 옮기지 않은 수주 화면(#69) |
+| 메일의 보관과 수집, 메일 상세 | 메일(#70) |
+
+의존은 `estimates → quote_requests → kits → products → common`,
+`estimates → customers → common`, `estimates → mail → common`이다. 새로 만든 `backend/mail`은
+메일을 문서에 잇는 것만 하고 mail_store와 mail_sync를 부르지 않는다. 거꾸로 견적서를 부르는 것은
+조립하는 `app.py`뿐이다. `sheet.py`가 쓰는 `migrations/order_numbers_0015.py`는 이미 적용한
+마이그레이션도 함께 쓰므로 옮기거나 고치지 않는다.
+
+## 서버
+
+| HTTP | 함수 | 응답 |
+|---|---|---|
+| POST /estimates | `create` | 201과 주소. 견적요청, 고객사, 복사, 발주 모델 가운데 하나로 만든다 |
+| POST /estimate-sheet | `save_sheet` | 204. 먼저 저장한 사람이 있으면 409 |
+| POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
+| POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록, 새 리비전, 새 리비전 취소 |
+| POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |
+| GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
+| GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404 |
+| GET /estimate-models/번호 | `models` | 200. 완료하지 않은 견적서면 409 |
+| GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 공통 삭제 경로(app.py)가 부른다 |
+
+POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그인한 사람이면 읽는다.
+
+서비스에는 Flask가 없다. 연결은 호출자가 넘기고 이력(`record`)도 넘겨받는다. 넘기지 않으면 이력을
+남기지 않으므로 요청 안에서 부를 때는 `app.py`에 남긴 옛 이름(`create_estimate`, `copy_estimate`,
+`insert_estimate`, `save_sheet`, `save_prices`, `change_status`, `link_mail`)을 쓴다. 이 이름들은 `record`를
+넣어 서비스를 부르기만 한다. 이력을 남기지 않는 `insert_line`, `product_row`, `order_model_row`,
+`estimate_models`, `ESTIMATE_STATUS`, `LATEST_REVISION`은 app에서 그대로 다시 내보낸다.
+
+그 밖의 공개 함수는 `catalog(db)`(통합 조회에 담는 견적서, 리비전, 이은 메일, 키트 견적서의 품목),
+`lock_estimate`, `lock_editable`, `lock_draft`이다.
+
+지켜야 하는 차례
+- 고치기: 견적요청 잠금(FOR SHARE) → 견적서 잠금(FOR UPDATE) → 상태와 버전 확인 → 저장 → 이력.
+- 발주 모델로 만들기: 고른 모델의 발주를 번호 순서로 잠근 뒤 모델을 읽는다.
+- 메일 연결: 문서 잠금 → 연결의 버전 확인 → 저장 → 이력. 새로 이을 때만 메일도 FOR SHARE로 잠근다.
+  연결은 견적서의 내용이 아니므로 견적서의 버전을 올리지 않는다.
+- 삭제: 견적서 잠금 → 발주와의 연결 → 줄과 리비전의 수, 발신한 기록 → 삭제 → 이력.
+
+## 계산이 두 곳에 있는 까닭
+
+ARRAY와 KIT 수량, 공급가액의 규칙은 `backend/estimates/sheet.py`와 `frontend/estimates/sheet.js`에
+모두 있다. 하나로 합치지 않았다. 화면은 적는 동안 바로 계산해 보여 주어야 하고, 서버는 화면이 보낸
+자동 계산 값을 쓰지 않고 다시 계산하기 때문이다. 대신 같은 표를 두 곳에 넣어 값과 합계, 빠진 칸이
+같은지 견주는 검사(test_sheet_rules)를 두었다. 한쪽의 규칙만 고쳐 값이 달라지면 이 검사가 떨어진다.
+
+## 화면
+
+`createEstimatesView({...})`가 돌려주는 것이다. index의 `estimates`는 이제 배열이 아니라 이 모듈이다.
+
+| 이름 | 하는 일과 쓰는 곳 |
+|---|---|
+| `replace(catalog)`, `all()` | 견적서를 새로 받고 내놓는다. 받은 메일과 고객사를 새로 읽은 다음에 받는다. 메일, 수주, KIT 화면이 읽는다 |
+| `render(id, revision)` | 목록, 상세, 지난 리비전을 그린다 |
+| `print(id, revision)` | 견적서 보기와 PDF |
+| `menu(id)` | 함께 쓰는 상태 메뉴에 넣을 [이름, 할 일] |
+| `links(request, ready)`, `issue(qid, button)` | 견적요청 상세의 견적서 칸과 [견적서 생성] |
+| `bindRows(...)` | 찾기 창에서 고른 것을 서버에서 한 줄로 받아 표에 넣는다. 제품 찾기도 쓴다 |
+| `number`, `revisionName`, `modelsOf`, `subject`, `itemCount` | 번호, 리비전 이름, 모델명, 건명, 종류 수. 수주 화면이 쓴다 |
+
+`sheet.js`는 계산, 읽기 전용 표, 입력 표, 쪽 나누기이고 이 모듈만 쓴다. `style.css`에는 견적서만 쓰는
+스타일이 있다. 양식(`.sheet`)과 종이(`.paper`, `.printBar`), 사양 표(`.specs`)는 사양서와 수주도 쓰므로
+index.html에 남겼다.
+
+저장할 때 지키는 것
+- 표를 다시 그리지 않는다. 고른 칸과 되돌리기가 남고, 상태 표시와 아래의 수주 칸만 바꾼다.
+- 다른 곳에서 먼저 저장했으면 적은 값을 두고 [최신 내용 확인]과 [최신 내용으로 다시 열기]를 보인다.
+- [견적서 보기 · PDF]는 누른 즉시 새 탭을 열고 저장한다. 저장한 뒤에 열면 브라우저가 팝업으로 보고 막는다.
+- 답이 오기 전에 떠났으면 옮겨 간 견적서의 상태와 단추를 건드리지 않는다.
+- 찾기 창은 넣은 뒤에도 열려 있고, 닫으면 마지막에 넣은 줄로 간다.
+- 인쇄 화면의 제목은 파일 이름이 된다. 떠나면 제목과 가로 방향이 돌아온다.
+
+## 남은 임시 연결
+
+| 남은 것 | 옮길 곳 |
+|---|---|
+| index의 `estimateNo`·`revisionName`·`modelsOf`·`subject`·`itemCount`, 모델마다 만든 견적서를 찾는 `made` 계산, 견적서 화면이 넘겨받는 수주의 함수(`ordersOf`·`orderLine`·`orderable`·`confirmQuoted` 등) | #69 |
+| 서비스가 SQL로 읽고 잠그는 수주 테이블, app `link_mail`의 수주 부분 | #69 |
+| related.js의 메일 연결(`mailPanel`·`bindMails`), index의 `mailActions`, `sheet.js`가 읽는 classic의 `safe` | #70 |
+| `.sheet`·`.paper`·인쇄 스타일, index의 `estimates`, app의 옛 이름과 남은 import(`kit_snapshot`·`parts`는 검사만 읽고, `BASIC_SPECS`·`ITEM_TYPES`는 쓰는 곳이 없다) | #71 |

@@ -1,0 +1,57 @@
+"""견적서의 HTTP 경로. 저장은 견적서 변경 권한을 확인하고 업무 이력을 남긴다. 조회는 로그인한 사용자 모두가 쓴다."""
+from functools import partial
+
+from flask import Blueprint
+
+from backend.common.documents import Conflict, Invalid
+from backend.common.request import connect, record, save
+from backend.common.responses import fail, json_response
+
+from . import service
+
+
+def create_blueprint():
+    web = Blueprint("estimates", __name__)
+
+    def add(resource, action, **options):
+        change = partial(save, partial(action, record=record), resource, "estimates", **options)
+        web.add_url_rule("/" + resource, resource, change, methods=["POST"])
+
+    add("estimates", service.create, created=True)
+    add("estimate-sheet", service.save_sheet)
+    add("estimate-status", service.change_status)
+    add("estimate-mails", service.link_mail, target="estimate", header="Mail-Version")
+    add("prices", service.save_prices)
+    web.get("/estimate-rows/<id18:eid>/<id18:pid>")(product)
+    web.get("/estimate-rows/<id18:eid>/orders/<id18:mid>")(order_model)
+    web.get("/estimate-models/<id18:eid>")(models)
+    return web
+
+
+def product(eid, pid):
+    return row(service.product_row, eid, pid, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
+
+
+def order_model(eid, mid):
+    return row(service.order_model_row, eid, mid, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
+
+
+def row(find, eid, target, missing):
+    """제품이나 수주 모델을 견적서의 한 줄로 바꿔 돌려준다."""
+    try:
+        with connect() as db:
+            return json_response(find(db, eid, target), charset=True)
+    except Invalid as error:
+        return fail(400, str(error))
+    except LookupError:
+        return fail(404, missing)
+
+
+def models(eid):
+    try:
+        with connect() as db:
+            return json_response(service.models(db, eid), charset=True)
+    except LookupError:
+        return fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
+    except Conflict as error:
+        return fail(409, str(error))
