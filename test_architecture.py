@@ -69,7 +69,7 @@ def test_common_does_not_know_business():
 def test_modules_have_no_cycles():
     # 샘플과 데모는 서비스를 모두 쓰는 실행용 파일이라 서로를 부른다.
     graph = {name: imports(name) & MODULES.keys() for name in MODULES if name not in ("samples", "demo")}
-    assert graph["sheet"] >= {"backend.common.documents", "backend.kits.service"}
+    assert graph["backend.estimates.sheet"] >= {"backend.common.documents", "backend.kits.service"}
     TopologicalSorter(graph).prepare()
 
 

@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-import sheet
+from backend.estimates import sheet
 
 pytest.importorskip("playwright.sync_api")
 

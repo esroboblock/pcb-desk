@@ -17,7 +17,6 @@ from werkzeug.serving import WSGIRequestHandler, run_simple
 import history
 import identity
 import preview
-import sheet
 import mail_sync
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
@@ -28,6 +27,7 @@ from backend.common.request import connect, read_json, record, require_change, s
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
 from backend.customers import service as customers
+from backend.estimates import sheet
 from backend.products import service as products
 from backend.kits import service as kits
 from backend.mail import service as mail
@@ -1028,7 +1028,7 @@ def data():
     return json_response([r for r in rows if not r["sent"]], charset=True)
 
 
-@web.get('/<any("mail.css","mail.js","order.js","related.js","search.js","sheet.js"):filename>')
+@web.get('/<any("mail.css","mail.js","order.js","related.js","search.js"):filename>')
 def asset(filename):
     mime = "text/css" if filename.endswith(".css") else "text/javascript"
     return Response((root / filename).read_bytes(), mimetype=mime)
@@ -1037,7 +1037,7 @@ def asset(filename):
 # Explicit allowlist: never expose the repository or the whole frontend tree.
 FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css", "customers/view.js",
                    "products/view.js", "products/editor.js", "products/style.css",
-                   "kits/view.js", "kits/style.css", "quote_requests/view.js",
+                   "kits/view.js", "kits/style.css", "quote_requests/view.js", "estimates/sheet.js",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 
 
