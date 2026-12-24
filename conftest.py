@@ -8,6 +8,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from psycopg.conninfo import make_conninfo
+from werkzeug.serving import make_server
 
 
 @pytest.fixture
@@ -81,11 +82,11 @@ def web(db, request):
     import app
 
     path = getattr(request, "param", "/")
-    with app.create_server(port=0, base_path=path) as server:
+    with make_server("127.0.0.1", 0, app.create_app(base_path=path), threaded=True) as server:
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}{server.prefix}"
+            yield f"http://127.0.0.1:{server.server_port}{path.rstrip('/')}"
         finally:
             server.shutdown()
             thread.join()

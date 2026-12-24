@@ -1,3 +1,6 @@
+// 직원 화면과 가상 고객 화면 모두 서버가 식별한 사용자의 권한을 쓴다.
+const permissions=new Set(document.querySelector('meta[name=permissions]').content.split(' '))
+const can=area=>permissions.has(area)
 const delivery=new BroadcastChannel('mail:'+new URL('./',location.href).pathname)
 delivery.onmessage=()=>{
   if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
@@ -7,8 +10,8 @@ const mailSettings=document.querySelector('meta[name=delivery]')
 const mailMode=mailSettings?.content||'off'
 const channel=mailSettings?.dataset.channel||undefined
 const desk=mailSettings?.dataset.address||''
-const sendLabel={virtual:'가상 발송',external:'외부 발송 요청',off:'발송 불가'}[mailMode]
-const canSend=mailMode!=='off'
+const sendLabel=!can('mail')?'메일 조회 전용':{virtual:'가상 발송',external:'외부 발송 요청',off:'발송 불가'}[mailMode]
+const canSend=can('mail')&&mailMode!=='off'
 const stateLabels={pending:'발송 대기',processing:'처리 중',success:'SMTP 접수 완료',failed:'실패',unknown:'결과 미확인'}
 function safe(value){
   const el=document.createElement('div')
@@ -17,15 +20,10 @@ function safe(value){
   return el.innerHTML.replaceAll('"','&quot;')
 }
 async function mailRequest(url,data){
-  const response=await fetch(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
-  if(!response.ok){
-    const info=await response.json().catch(()=>({}))
-    const error=Error(info.message||'메일을 확인할 수 없습니다.')
-    error.status=response.status
-    throw error
-  }
-  return response.json()
+  const {requestJSON}=await import('./frontend/common/api.js')
+  return requestJSON(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
 }
+
 function fileData(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()
@@ -291,7 +289,7 @@ function showWork(host,item){
 }
 
 function manualLink(panel,url,m,requests){
-  const choices=requests.filter(r=>r.can_link&&r.source===m.provider&&r.account===m.account&&r.parent!==m.id)
+  const choices=requests.filter(r=>r.can_compare&&r.source===m.provider&&r.account===m.account&&r.parent!==m.id)
   if(!choices.length)return
   const select=element('select'),button=element('button','원본 연결',{disabled:true})
   const note=element('small'),info=element('div')
@@ -310,7 +308,7 @@ function manualLink(panel,url,m,requests){
         const check=await mailRequest(url,{mode:mailMode,channel,compare:r.request_id,attempt:r.attempt,mid:m.id})
         if(select.value!==r.request_id)return
         note.textContent=check.different.length?'요청과 다른 항목 · '+check.different.join(', '):'주소·제목·본문·첨부 일치'
-        button.disabled=false
+        button.disabled=!r.can_link
       }catch(error){if(select.value===r.request_id)note.textContent=error.message}
     }
   }
@@ -327,7 +325,7 @@ function manualLink(panel,url,m,requests){
       select.disabled=false
     }
   }
-  panel.append(element('b','발송 요청과 수동 연결'),select,info,note,button)
+  panel.append(element('b',can('mail')?'발송 요청과 수동 연결':'발송 요청과 비교'),select,info,note,button)
 }
 
 function showRequests(host,url,{requests,more_requests,all},showHistory){

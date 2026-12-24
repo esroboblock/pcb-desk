@@ -2,6 +2,9 @@ import psycopg
 import pytest
 
 
+pytestmark = pytest.mark.integration
+
+
 @pytest.fixture
 def demo_db(db):
     db.execute(
@@ -12,6 +15,7 @@ def demo_db(db):
 
 
 def test_seed_once_and_reset(demo_db):
+    import app
     import demo
 
     db = demo_db
@@ -30,16 +34,20 @@ def test_seed_once_and_reset(demo_db):
     assert db.execute("""SELECT bool_and(m.sheet_id=s.id AND m.status='투입' AND r->'cells'->>'name'=m.spec->>'name' AND r->'cells'->>'quantity'=m.quantity::text)
                          FROM spec_sheet s, jsonb_array_elements(rows) r JOIN order_model m ON m.id=(r->>'model')::int""").fetchone() == (True,)
     board = db.execute("SELECT version FROM process_board").fetchone()[0]
+    assert not db.execute("SELECT 1 FROM business_history").fetchall()
+    assert app.create_app().test_client().post("/product-size", json=dict(product=1, width=1, height=2)).status_code == 204
     db.execute("DELETE FROM mail WHERE id=1")
     db.execute("UPDATE product SET layers=8")
     demo.populate(db)
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
+    assert db.execute("SELECT action FROM business_history").fetchall() == [("resize",)]
     # 초기화하면 수집한 메일과 발송 요청, 대조 키도 비운다.
     db.execute("INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent) VALUES ('sample','sales','Sent','1',2,true,true)")
     db.execute("""WITH request AS (INSERT INTO mail_dispatch(request_id,source,account,payload,order_id) VALUES (gen_random_uuid(),'sample','sales','{}',1) RETURNING request_id)
                   INSERT INTO dispatch_key SELECT request_id,1,'<key>' FROM request""")
     demo.populate(db, reset=True)
+    assert not db.execute("SELECT 1 FROM business_history").fetchall()
     assert db.execute("SELECT (SELECT count(*) FROM external_mail),(SELECT count(*) FROM mail_dispatch),(SELECT count(*) FROM dispatch_key)").fetchone() == (0, 0, 0)
     assert db.execute("SELECT count(*) FROM process_place").fetchone() == (3,)
     assert db.execute("SELECT version FROM process_board").fetchone()[0] > board

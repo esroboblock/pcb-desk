@@ -10,6 +10,8 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_product_dialog import page  # noqa: E402,F401
 
+pytestmark = pytest.mark.browser
+
 SPEC = {"material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1", "psr_top": "GREEN", "psr_bottom": "GREEN",
         "silk_top": "WHITE", "silk_bottom": "WHITE", "finish": "금도금", "array_cols": 3, "array_rows": 2}
 UNKNOWN = {"array_cols": None, "array_rows": None}

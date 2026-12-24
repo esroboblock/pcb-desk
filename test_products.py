@@ -4,6 +4,9 @@ import pytest
 import app
 
 
+pytestmark = pytest.mark.module
+
+
 def test_products(db, quote):
     data = {
         "name": "시험 제품",

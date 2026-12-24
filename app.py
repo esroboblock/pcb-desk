@@ -2,18 +2,22 @@ import argparse
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
-from functools import partial
+from functools import partial, wraps
 from html import escape
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import psycopg
+from flask import Blueprint, Response, abort, current_app, has_request_context, request, url_for
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from werkzeug.routing import PathConverter
+from werkzeug.serving import WSGIRequestHandler, run_simple
 
+import history
+import identity
 import preview
 import process
 import sheet
@@ -21,7 +25,10 @@ import mail_sync
 import spec as spec_form
 import virtual_mail
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
-from database import check_database, connect
+from backend import EstimateId, create_application, history_failure
+from backend.common.responses import empty_response, fail, json_response
+from backend.common.serialization import json_date
+from database import check_database
 from sheet import Invalid, check_single_size
 
 root = Path(__file__).resolve().parent
@@ -118,7 +125,20 @@ def product_note(data):
     return note or None
 
 
-def insert_product(db, owner, name, specs, note, code=None):
+def require_change(area):
+    # 요청 밖 샘플 생성 등 기존 Python 호출에는 웹 사용자가 없다.
+    if has_request_context() and area not in identity.current_user().permissions:
+        abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
+
+
+def record(db, kind, target, action, *, related=None):
+    # 같은 내부 함수를 사용하는 요청 밖의 샘플 입력은 사용자 업무가 아니다.
+    if has_request_context():
+        history.record(db, kind, target, action, related=related)
+
+
+def insert_product(db, owner, name, specs, note, code=None, *, copy=False):
+    require_change("products")
     pid = db.execute("SELECT nextval(pg_get_serial_sequence('product','id'))").fetchone()[0]
     if code is None:
         # 예전에 직접 적은 코드와 겹치면 뒤에 번호를 더 붙인다.
@@ -131,6 +151,7 @@ def insert_product(db, owner, name, specs, note, code=None):
     db.execute(f"""INSERT INTO product(id,customer_id,code,name,note,{",".join(PRODUCT_SPECS)})
                    OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s,%s{",%s" * len(PRODUCT_SPECS)})""",
                (pid, owner, code, name, note, *(specs[key] for key in PRODUCT_SPECS)))
+    record(db, "product", pid, "copy" if copy else "create")
     return pid
 
 
@@ -155,20 +176,32 @@ def create_product(db, data, owner, code=None):
     return pid
 
 
+def write_product_fields(db, pid, values, action="edit"):
+    """검사한 제품 필드만 정규화된 값 그대로 저장한다."""
+    fields = [key for key in MODEL_FIELDS if key in values]
+    assignments = ",".join(f"{key}=%s" for key in fields)
+    row = db.execute(f"UPDATE product SET {assignments} WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*",
+                     (*(values[key] for key in fields), pid)).fetchone()
+    if not row:
+        raise ValueError
+    if row[0]:
+        record(db, "product", pid, action)
+
+
 def update_specs(db, data):
     """제품의 사양과 특이사항을 저장한다."""
     pid, specs, note = data["product"], product_specs(data), product_note(data)
-    columns, marks = ",".join(PRODUCT_SPECS), ",".join(["%s"] * len(PRODUCT_SPECS))
-    if type(pid) is not int or not db.execute(f"UPDATE product SET note=%s,({columns})=ROW({marks}) WHERE id=%s",
-                                              (note, *(specs[key] for key in PRODUCT_SPECS), pid)).rowcount:
+    if type(pid) is not int:
         raise ValueError
+    write_product_fields(db, pid, {"note": note, **specs})
 
 
 def save_size(db, data):
     w, h = dimensions(data)
     pid = data["product"]
-    if type(pid) is not int or not db.execute("UPDATE product SET width=%s,height=%s WHERE id=%s", (w, h, pid)).rowcount:
+    if type(pid) is not int:
         raise ValueError
+    write_product_fields(db, pid, {"width": w, "height": h}, "resize")
 
 
 def validate_grid(cols, rows):
@@ -196,18 +229,26 @@ def save_kit(db, data):
         raise ValueError
     values = (name.strip(), cols, rows, w, h, owner[0])
     kid = data.get("id")
+    changed = True
     if kid is None:
         kid = db.execute("INSERT INTO kit(name,cols,rows,width,height,customer_id) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", values).fetchone()[0]
     else:
-        if type(kid) is not int or not db.execute(
-                "UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s WHERE customer_id=%s AND id=%s", (*values,kid)).rowcount:
+        if type(kid) is not int:
             raise ValueError
+        row = db.execute("""UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s
+                            WHERE customer_id=%s AND id=%s RETURNING old.* IS DISTINCT FROM new.*""",
+                         (*values, kid)).fetchone()
+        if not row:
+            raise ValueError
+        changed = row[0] or parts(db, kid) != [{"product": i["product"], "quantity": i["quantity"]} for i in items]
         db.execute("DELETE FROM kit_product WHERE kit_id=%s", (kid,))
     with db.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO kit_product(kit_id,product_id,quantity,customer_id,position)
             VALUES(%s,%s,%s,%s,%s)
         """, ((kid, i["product"], i["quantity"], owner[0], pos) for pos, i in enumerate(items)))
+    if changed:
+        record(db, "kit", kid, "save")
     return kid
 
 
@@ -228,8 +269,10 @@ def create_quote(db, mid, customer_id):
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
-    return db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
+    qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
                       (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
+    record(db, "quote", qid, "receive", related=mid)
+    return qid
 
 
 def lock_quote(db, qid):
@@ -253,10 +296,12 @@ def set_canceled(db, data):
     qid, canceled = data["quote"], data["canceled"]
     if type(canceled) is not bool:
         raise ValueError
-    lock_quote(db, qid)
+    _, before = lock_quote(db, qid)
     if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
         raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
-    db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+    if before != canceled:
+        db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+        record(db, "quote", qid, "cancel" if canceled else "resume")
 
 
 def read_memo(memo):
@@ -281,6 +326,8 @@ def save_memo(db, data):
         lock_open_quote(db, rid)
     if not db.execute(f"UPDATE {table} SET memo=%s WHERE id=%s AND memo=%s", (memo, rid, before)).rowcount:
         raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
+    if memo != before:
+        record(db, table, rid, "memo")
 
 
 def item_array(data):
@@ -326,6 +373,7 @@ def update_item(db, data):
     if action == "remove":
         if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
             raise Conflict(ITEM_GONE)
+        record(db, "quote", qid, "item_remove", related=data["item"])
         # 하나만 남은 조합은 푼다.
         db.execute("""DELETE FROM quote_combo c WHERE quote_id=%s
                       AND (SELECT count(*) FROM quote_item WHERE combo_id=c.id)<2""", (qid,))
@@ -339,25 +387,36 @@ def update_item(db, data):
         if not item:
             raise Conflict(ITEM_GONE)
         pid, combo, old_kit_width = item
+        # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
+        with db.cursor(row_factory=dict_row) as cursor:
+            current = cursor.execute(f"SELECT {','.join(MODEL_FIELDS)} FROM product WHERE id=%s FOR UPDATE",
+                                     (pid,)).fetchone()
+        values = current
+        if current.keys() & data.keys():
+            values = {"name": product_name(data), "note": product_note(data), **product_specs(data)}
         if combo is None:
-            check_single_size({**data, "kit_width": data.get("kit_width", old_kit_width)})
-        update_specs(db, dict(data, product=pid))
-        db.execute("UPDATE product SET name=%s WHERE id=%s", (product_name(data), pid))
+            check_single_size({**data, **values, "kit_width": data.get("kit_width", old_kit_width)})
+        if values != current:
+            require_change("products")
+            write_product_fields(db, pid, values)
         # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
         # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
         sized = "kit_width" in data
-        db.execute("""
+        changed, = db.execute("""
             UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
                 kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
                 kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
                 type=coalesce(%s,type)
-            WHERE id=%s
-        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"]))
+            WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*
+        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()
+        if changed:
+            record(db, "quote", qid, "item_edit", related=data["item"])
         return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
         check_single_size(data)
-        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data))
+        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data),
+                             copy=data.get("copy") is True)
     elif action == "add" and type(pid) is int:
         product = db.execute("SELECT name,width FROM product WHERE id=%s AND customer_id=%s FOR SHARE", (pid, owner)).fetchone()
         if not product:
@@ -366,9 +425,10 @@ def update_item(db, data):
     else:
         raise ValueError
     # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
-    db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
-               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규")))
+    item_id, = db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규"))).fetchone()
+    record(db, "quote", qid, "item_add", related=item_id)
 
 
 def save_combo(db, data):
@@ -392,17 +452,21 @@ def save_combo(db, data):
         cid = db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES(%s,%s,%s) RETURNING id",
                          (qid, *size)).fetchone()[0]
         db.execute("UPDATE quote_item SET combo_id=%s WHERE quote_id=%s AND id=ANY(%s)", (cid, qid, ids))
+        record(db, "quote", qid, "combo_create", related=cid)
         return
     cid = data["combo"]
     if type(cid) is not int or action not in ("size", "release"):
         raise ValueError
     if action == "size":
-        done = db.execute("UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s",
-                          (*kit_size(data), cid, qid)).rowcount
+        done = db.execute("""UPDATE quote_combo SET kit_width=%s,kit_height=%s WHERE id=%s AND quote_id=%s
+                             RETURNING old.* IS DISTINCT FROM new.*""", (*kit_size(data), cid, qid)).fetchone()
+        if done and not done[0]:
+            return
     else:
         done = db.execute("DELETE FROM quote_combo WHERE id=%s AND quote_id=%s", (cid, qid)).rowcount
     if not done:
         raise Conflict("다른 화면에서 해제한 조합입니다. 새로고침해 확인해 주세요.")
+    record(db, "quote", qid, "combo_" + action, related=cid)
 
 
 def insert_line(db, eid, kid, qty, price=None):
@@ -411,12 +475,13 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert_estimate(db, qid, document, customer=None):
+def insert_estimate(db, qid, document, customer=None, *, copied_from=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
     eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
                      (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
     # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
+    record(db, "estimate", eid, "copy" if copied_from is not None else "create", related=copied_from)
     return eid
 
 
@@ -479,6 +544,7 @@ def change_status(db, data):
         db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES(%s,%s,%s)",
                    (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"])))
         db.execute("UPDATE estimate SET drafting=false,version=version+1 WHERE id=%s", (eid,))
+        record(db, "estimate", eid, action)
         return
     estimate = lock_estimate(db, eid, data["version"])
     status, revision = estimate["status"], estimate["revision"]
@@ -502,6 +568,7 @@ def change_status(db, data):
     # 취소와 재개는 내용을 바꾸지 않으므로 버전을 그대로 두어 접수와 작성중을 구분한다.
     if action in ("cancel", "resume"):
         db.execute("UPDATE estimate SET canceled=%s WHERE id=%s", (action == "cancel", eid))
+        record(db, "estimate", eid, action)
         return
     if action == "send":
         db.execute("UPDATE estimate_revision SET sent=CURRENT_TIMESTAMP WHERE estimate_id=%s AND revision=%s",
@@ -510,6 +577,7 @@ def change_status(db, data):
         db.execute("""UPDATE estimate SET sheet=r.sheet FROM estimate_revision r
                       WHERE id=%s AND r.estimate_id=id AND r.revision=%s""", (eid, revision))
     db.execute("UPDATE estimate SET drafting=%s,version=version+1 WHERE id=%s", (action == "revise", eid))
+    record(db, "estimate", eid, action)
 
 
 def copy_estimate(db, eid):
@@ -529,7 +597,7 @@ def copy_estimate(db, eid):
     # 복사한 견적서는 수주 모델과 잇지 않는다.
     for row in document["rows"]:
         row.pop("order_model", None)
-    return insert_estimate(db, found[0], document, found[1])
+    return insert_estimate(db, found[0], document, found[1], copied_from=eid)
 
 
 def lock_mail(db, mid, clause="FOR UPDATE"):
@@ -554,6 +622,7 @@ def link_mail(db, data):
         table, key, rid = "estimate_mail", "estimate_id", data["estimate"]
         if not lock_editable(db, rid)["sheet"]:
             raise ValueError
+    kind = "sales_order" if "order" in data else "estimate"
     # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
     if action != "link":
         version = data.get("version")
@@ -562,13 +631,16 @@ def link_mail(db, data):
         if action == "remove":
             if not db.execute(f"DELETE FROM {table} WHERE {key}=%s AND mid=%s AND xmin::text=%s", (rid, mid, version)).rowcount:
                 raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
+            record(db, kind, rid, "mail_remove", related=mid)
             return
         if "note" not in data:
             raise ValueError
-        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text",
+        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text,old.note IS DISTINCT FROM new.note",
                              (note.strip(), rid, mid, version)).fetchone()
         if not updated:
             raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
+        if updated[1]:
+            record(db, kind, rid, "mail_note", related=mid)
         return updated[0]
     # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
     lock_mail(db, mid, "FOR SHARE")
@@ -576,6 +648,7 @@ def link_mail(db, data):
                             ON CONFLICT({key},mid) DO NOTHING RETURNING xmin::text""", (rid, mid, note.strip())).fetchone()
     if not linked:
         raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
+    record(db, kind, rid, "mail_link", related=mid)
     return linked[0]
 
 
@@ -757,6 +830,8 @@ def save_sheet(db, data):
                            (list(products), draft["customer"])).fetchall()
         if len(found) != len(products):
             raise ValueError
+        if draft["sheet"] != document or draft["status"] == "접수":
+            record(db, "estimate", eid, "sheet")
 
 
 def save_prices(db, data):
@@ -769,7 +844,8 @@ def save_prices(db, data):
         if estimate["changed"] or estimate["sheet"] or estimate["status"] == "취소":
             raise Conflict
         db.execute("UPDATE estimate SET version=version+1 WHERE id=%s", (eid,))
-        save_lines(db, eid, estimate["customer"], lines)
+        if save_lines(db, eid, estimate["customer"], lines) or estimate["status"] == "접수":
+            record(db, "estimate", eid, "prices")
 
 
 def line_values(line):
@@ -782,7 +858,9 @@ def line_values(line):
 
 
 def save_lines(db, eid, customer_id, lines):
-    existing = dict(db.execute("SELECT kit_id,id FROM estimate_item WHERE estimate_id=%s", (eid,)))
+    existing = {kid: (line, qty, price) for kid, line, qty, price in db.execute(
+        "SELECT kit_id,id,quantity,price FROM estimate_item WHERE estimate_id=%s", (eid,))}
+    changed = False
     used = set()
     for line in lines:
         kid = line["kit_id"]
@@ -791,7 +869,10 @@ def save_lines(db, eid, customer_id, lines):
             raise ValueError
         used.add(kid)
         if kid in existing:
-            db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (qty,price,existing[kid]))
+            line_id, old_qty, old_price = existing[kid]
+            if (qty, price) != (old_qty, old_price):
+                db.execute("UPDATE estimate_item SET quantity=%s,price=%s WHERE id=%s", (qty, price, line_id))
+                changed = True
         else:
             if not db.execute("SELECT 1 FROM kit WHERE id=%s AND customer_id=%s FOR SHARE",
                               (kid, customer_id)).fetchone():
@@ -799,8 +880,10 @@ def save_lines(db, eid, customer_id, lines):
             if line["parts"] != parts(db,kid):
                 raise ValueError
             insert_line(db,eid,kid,qty,price)
+            changed = True
     for kid in existing.keys()-used:
-        db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid],))
+        db.execute("DELETE FROM estimate_item WHERE id=%s", (existing[kid][0],))
+    return changed or used != existing.keys()
 
 
 def lock_order(db, oid):
@@ -847,11 +930,11 @@ def read_model(raw):
         raise Invalid(f"‘{name}’ {error}") from None
     check_single_size(spec)
     return {"id": raw.get("id"), "product": pid, "type": kind, "spec": spec, "quantity": quantity, "due": due,
-            "initial": initial, "estimate": estimate, "revision": revision}
+            "initial": initial, "copy": raw.get("copy") is True, "estimate": estimate, "revision": revision}
 
 
-def apply_model_edits(db, product, before, spec):
-    """잠근 제품에 이 발주에서 바꾼 항목만 반영한다. 같은 제품의 다음 줄도 이 결과에서 시작한다."""
+def model_edits(product, before, spec):
+    """잠근 제품에 이 발주에서 반영할 항목만 계산한다."""
     # 예전 자료의 공백이나 단위가 저장 형식에 맞춰 정리된 것은 수정으로 세지 않는다.
     edits = {}
     for key in MODEL_FIELDS:
@@ -867,27 +950,20 @@ def apply_model_edits(db, product, before, spec):
     if spec["layers"] is not None and spec["layers"] <= 2:
         edits.pop("cu_inner", None)
     if not edits:
-        return
+        return {}
     merged = {**product, **edits}
     checked = {"name": product_name(merged), "note": product_note(merged), **product_specs(merged)}
     # 층수가 바뀌면 내층 동박도 최종 층수에 맞춘다.
     if "layers" in edits and checked["layers"] in (1, 2):
         edits["cu_inner"] = None
-    fields = [key for key in edits if checked[key] != product[key]]
-    if fields:
-        assignments = ",".join(f"{key}=%s" for key in fields)
-        db.execute(f"UPDATE product SET {assignments} WHERE id=%s", (*(checked[key] for key in fields), product["id"]))
-        product.update({key: checked[key] for key in fields})
+    return {key: checked[key] for key in edits if checked[key] != product[key]}
 
 
-def save_models(db, order, raws):
-    """대기 모델을 화면에서 받은 것으로 바꾼다. 투입하거나 취소한 모델은 그대로 둔다.
-
-    제품이 없는 모델은 제품으로 등록해 잇고, 이번에 사양을 고친 모델은 그 제품도 고친다."""
+def prepare_models(db, owner, oid, raws):
+    """수주·모델 번호를 발급하기 전에 모든 줄의 제품 변경을 잠근 원본과 비교한다."""
     if not isinstance(raws, list):
         raise ValueError
     models = [read_model(raw) for raw in raws]
-    oid, owner = order["id"], order["customer_id"]
     # 같은 제품을 고치는 다른 발주와 서로 기다리지 않도록 번호 순서로 잠근다.
     products = {model["product"] for model in models} - {None}
     with db.cursor(row_factory=dict_row) as cursor:
@@ -907,7 +983,7 @@ def save_models(db, order, raws):
     kept = [model["id"] for model in models if model["id"] is not None]
     if len(set(kept)) != len(kept) or set(kept) - waiting.keys():
         raise ValueError
-    db.execute("DELETE FROM order_model WHERE id=ANY(%s)", (list(waiting.keys() - set(kept)),))
+    edits = {}
     for model in models:
         spec, pid = model["spec"], model["product"]
         # 기존 줄은 잠근 발주의 사양, 새 줄은 화면에 처음 담은 사양이 비교 기준이다.
@@ -917,16 +993,44 @@ def save_models(db, order, raws):
             if old_pid != pid:
                 raise ValueError
         if pid is None:
-            pid = insert_product(db, owner, spec["name"], spec, spec["note"])
+            require_change("products")
         elif before is not None:
-            apply_model_edits(db, current[pid], before, spec)
+            changes = model_edits(current[pid], before, spec)
+            if changes:
+                require_change("products")
+                current[pid].update(changes)
+                edits.setdefault(pid, {}).update(changes)
+    return models, list(waiting.keys() - set(kept)), edits
+
+
+def save_models(db, order, raws):
+    """대기 모델만 교체한다. 투입하거나 취소한 모델은 그대로 둔다."""
+    prepared = prepare_models(db, order["customer_id"], order["id"], raws)
+    write_models(db, order, *prepared)
+
+
+def write_models(db, order, models, removed, edits):
+    oid, owner = order["id"], order["customer_id"]
+    for mid, in db.execute("DELETE FROM order_model WHERE id=ANY(%s) RETURNING id", (removed,)):
+        record(db, "sales_order", oid, "model_remove", related=mid)
+    for pid, changes in edits.items():
+        write_product_fields(db, pid, changes)
+    for model in models:
+        spec, pid = model["spec"], model["product"]
+        if pid is None:
+            pid = insert_product(db, owner, spec["name"], spec, spec["note"], copy=model["copy"])
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
         if model["id"] is None:
-            db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
-                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (*values, oid, model["estimate"], model["revision"]))
+            mid, = db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,order_id,estimate_id,revision)
+                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                              (*values, oid, model["estimate"], model["revision"])).fetchone()
+            record(db, "sales_order", oid, "model_add", related=mid)
         else:
-            db.execute("UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s WHERE id=%s",
-                       (*values, model["id"]))
+            changed, = db.execute("""UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s
+                                     WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
+                                  (*values, model["id"])).fetchone()
+            if changed:
+                record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():
         raise Invalid("모델을 하나 이상 추가해 주세요.")
     # 번호는 모델을 처음 올릴 때 붙는다.
@@ -949,17 +1053,20 @@ def create_order(db, data):
                            "이 화면에서 메일을 뺀 뒤 올려 주세요.")
     if not db.execute("SELECT 1 FROM customer WHERE id=%s FOR KEY SHARE", (customer,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    prepared = prepare_models(db, customer, None, data["models"])
     oid = db.execute("INSERT INTO sales_order(customer_id,memo) VALUES(%s,%s) RETURNING id", (customer, memo)).fetchone()[0]
+    record(db, "sales_order", oid, "create")
     for link in mails:
         link_mail(db, {"order": oid, "action": "link", "mail": link["mail"], "note": link["note"]})
-    save_models(db, {"id": oid, "customer_id": customer, "number": None}, data["models"])
+    write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared)
     return oid
 
 
 def change_model(db, data):
     """모델을 대기에서 투입이나 취소로 바꾸거나 대기로 되돌린다."""
     mid, status = data["model"], data["status"]
-    if type(mid) is not int or status not in ("대기", "투입", "취소"):
+    actions = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
+    if type(mid) is not int or status not in actions:
         raise ValueError
     found = db.execute("SELECT order_id FROM order_model WHERE id=%s", (mid,)).fetchone()
     if not found:
@@ -978,6 +1085,7 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
+    record(db, "sales_order", found[0], actions[status], related=mid)
 
 
 def lock_model_orders(db, models):
@@ -1127,6 +1235,7 @@ def delete_record(db, kind, rid, count):
                (source!='legacy' OR EXISTS(SELECT 1 FROM mail_dispatch WHERE parent=mail.id))""", (rid,)
         ).fetchone():
             db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff' AND mid=%s", (rid,))
+            record(db, table, rid, "delete")
             return 200, {}
         if child:
             child_table, key = child
@@ -1138,385 +1247,454 @@ def delete_record(db, kind, rid, count):
             lock_model_orders(db, models)
             move_models(db, models, "대기", None)
         db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
+        if kind != "specs":
+            record(db, table, rid, "delete")
         return 200, {}
 
 
-def json_date(value):
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M:%S")
-    if isinstance(value, date):
-        return value.isoformat()
-    raise TypeError
+class Rest(PathConverter):
+    """주소의 나머지 글자 모두. 사람이 적은 글자를 담으므로 비었거나 /로 시작해도 된다."""
+    regex = ".*"
 
 
-class App(BaseHTTPRequestHandler):
-    timeout = 15
+web = Blueprint("desk", __name__)
+web.record_once(lambda state: state.app.url_map.converters.update(rest=Rest))
 
-    def parse_request(self):
-        if not super().parse_request():
-            return False
-        prefix = self.server.prefix
-        path, separator, query = self.path.partition("?")
-        if prefix and path == prefix:
-            self.send_response(308)
-            self.send_header("Location", prefix + "/" + separator + query)
-            self.end_headers()
-            return False
-        if not path.startswith(prefix + "/"):
-            self.send_error(404)
-            return False
-        self.path = path[len(prefix):]
-        return True
 
-    def record_action(self, remove):
-        try:
-            _, route, kind, raw_id = self.path.split("/")
-            if route != "records" or kind not in RECORDS:
-                return self.send_error(404)
-            rid = int(raw_id)
-            with connect() as db:
-                if remove:
-                    count = int(self.headers["X-Item-Count"])
-                    code, info = delete_record(db, kind, rid, count)
-                else:
-                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    info = deletion_info(db, kind, rid)
-                    code = 200 if info else 404
-        except (TypeError, ValueError, OverflowError):
-            return self.send_error(400)
-        except psycopg.IntegrityError:
-            return self.send_error(409)
-        body = json.dumps(info).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+def connect():
+    return psycopg.connect(current_app.config["DATABASE_URL"])
 
-    def do_DELETE(self):
-        self.record_action(True)
 
-    def fail(self, code, message):
-        self.answer(code, {"message": message})
+@web.after_request
+def disable_cache(response):
+    # Legacy deletion checks remain uncached even when they return an error.
+    # Successful responses on every business blueprint use the app-wide policy.
+    if request.endpoint == "desk.record_action":
+        response.cache_control.no_store = True
+    return response
 
-    def answer(self, code, data):
-        body = json.dumps(data).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
-    def mail_action(self):
-        parts = self.path.split("/")[2:]
-        box = unquote(parts[0])
-        if box != "staff" and not self.server.mail_demo:
-            return self.send_error(404)
+@web.route("/records/<kind>/<string(minlength=0):raw_id>", methods=["GET", "DELETE"])
+def record_action(kind, raw_id):
+    if kind not in RECORDS:
+        abort(404)
+    try:
+        rid = int(raw_id)
+        with connect() as db:
+            if request.method == "DELETE":
+                if kind != "specs":
+                    require_change("products" if kind == "kits" else kind)
+                count = int(request.headers.get("X-Item-Count"))
+                code, info = delete_record(db, kind, rid, count)
+            else:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                info = deletion_info(db, kind, rid)
+                code = 200 if info else 404
+    except (TypeError, ValueError, OverflowError):
+        abort(400)
+    except psycopg.IntegrityError:
+        abort(409)
+    return json_response(info, code)
+
+
+def mailbox(view):
+    @wraps(view)
+    def handle(box, **params):
+        config = current_app.config
+        if box != "staff" and not config["MAIL_DEMO"]:
+            abort(404)
         try:
             if box != "staff":
                 box = address(box).lower()
                 if box == virtual_mail.STAFF:
                     raise ValueError
             with connect() as db:
-                service: Mailbox = PostgresMailbox(db, box, self.server.deliver)
-                if self.command == "GET" and (len(parts) == 3 or parts[3:] == ["view"]):
-                    # 첨부는 믿을 수 없는 파일이다. 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
-                    file = service.attachment(int(parts[1]), int(parts[2]))
-                    if len(parts) == 3:
-                        preview.check(file["filename"])
-                        way, mime, body = "attachment", "application/octet-stream", file["content"]
-                    else:
-                        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
-                    self.send_response(200)
-                    self.send_header("Content-Type", mime)
-                    self.send_header("Content-Disposition", f"{way}; filename*=UTF-8''" + quote(file["filename"]))
-                    self.send_header("X-Content-Type-Options", "nosniff")
-                    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
-                        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-                else:
-                    if self.command == "GET" and len(parts) == 1:
-                        result = service.messages()
-                    elif self.command == "GET" and parts[1:] == ["bodies"]:
-                        result = service.bodies()
-                    elif self.command == "POST" and len(parts) == 2 and parts[1].isdigit():
-                        result = service.detail(int(parts[1]))
-                        result["can_reply"] = self.server.deliver is not None and reply_allowed(
-                            result["source"], result["provider"], result["account"], self.server.channel
-                        )
-                    elif self.command == "GET" and box == "staff" and parts[1:] == ["progress"]:
-                        mail_sync.recover(db)
-                        result = mail_sync.progress(db, RECENT_REQUESTS)
-                    elif (self.command == "GET" and box == "staff" and len(parts) == 2
-                          and parts[1] in ("overview", "requests", "history")):
-                        mail_sync.recover(db)
-                        db.commit()
-                        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                        limit = None if parts[1] == "history" else RECENT_REQUESTS
-                        items = mail_sync.requests(db, limit=limit + 1 if limit else None)
-                        result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
-                        for item in result["requests"]:
-                            allowed = (item.pop("matching_parent") and item["requester"] == box and
-                                       item["sender_address"] == self.server.sender and not item["mid"] and
-                                       (item["source"], item["account"]) == self.server.channel)
-                            item["can_retry"] = allowed and item["state"] == "failed" and not item["retry_blocked"]
-                            item["can_link"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
-                        if parts[1] == "overview":
-                            result["messages"] = service.messages()
-                    elif self.command == "POST" and len(parts) == 1:
-                        if not self.server.deliver:
-                            return self.fail(503, "메일 발송 불가")
-                        size = int(self.headers["Content-Length"])
-                        if size < 0 or size > 15 * 1024 * 1024:
-                            raise OverflowError
-                        draft = json.loads(self.rfile.read(size))
-                        if (draft.get("mode", "virtual") != self.server.mode or
-                                draft.get("channel") != self.server.channel_id):
-                            return self.fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
-                        if "link" in draft or "compare" in draft:
-                            if not self.server.channel or box != "staff":
-                                raise PermissionError
-                            compare = "compare" in draft
-                            result = mail_sync.link_original(
-                                db, box, *self.server.channel, self.server.sender,
-                                draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
-                        elif "retry" in draft and self.server.channel:
-                            result = mail_sync.retry(db, *self.server.channel, self.server.sender,
-                                                     draft["retry"], draft["attempt"])
-                        elif "reply_to" in draft:
-                            result = service.reply(draft["reply_to"], draft)
-                        else:
-                            result = service.send(draft)
-                    else:
-                        return self.send_error(404)
-                    body = json.dumps(result, default=json_date).encode()
-                    db.commit()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
+                service: Mailbox = PostgresMailbox(db, box, config["DELIVER"])
+                result = view(db, box, service, **params)
+                return result if isinstance(result, Response) else json_response(result)
         except preview.Refused as error:
-            return self.fail(403, str(error))
+            return fail(403, str(error))
         except PermissionError:
-            return self.fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
+            return fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
         except ReplyBlocked:
-            return self.fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
+            return fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
         except mail_sync.LinkConflict as error:
-            return self.fail(409, str(error))
+            return fail(409, str(error))
         except RetryConflict:
-            if self.server.channel:
-                return self.fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
-            return self.fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
+            if config["CHANNEL"]:
+                return fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
+            return fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
         except OverflowError:
-            return self.fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
+            return fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
         except (KeyError, TypeError, ValueError, AttributeError, psycopg.DataError):
-            return self.fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
+            return fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
         except LookupError:
-            return self.send_error(404)
+            abort(404)
         except psycopg.Error:
-            return self.fail(500, "메일을 저장하거나 불러오지 못했습니다.")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        if self.path.startswith("/messages/"):
-            return self.mail_action()
-        if self.path not in ("/quotes", "/quote-status", "/quote-items", "/quote-combos", "/quote-memo", "/estimates", "/estimate-sheet", "/estimate-status", "/estimate-mails", "/prices", "/orders", "/order-models", "/order-status", "/order-memo", "/order-mails", "/specs", "/process-scan", "/process-removal", "/kits", "/product-size", "/products", "/product-specs"):
-            return self.send_error(404)
-        try:
-            created = mail_version = scanned = None
-            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            with connect() as db:
-                if not isinstance(data, dict):
-                    raise TypeError
-                if self.path == "/products":
-                    created = create_product(db, data, data["customer_id"])
-                elif self.path == "/product-specs":
-                    update_specs(db, data)
-                elif self.path == "/kits":
-                    created = save_kit(db, data)
-                elif self.path == "/product-size":
-                    save_size(db, data)
-                elif self.path == "/orders":
-                    created = create_order(db, data)
-                elif self.path == "/order-models":
-                    save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
-                elif self.path == "/order-status":
-                    change_model(db, data)
-                elif self.path == "/specs":
-                    created = save_spec(db, data)
-                elif self.path == "/process-scan":
-                    scanned = process.scan(db, data)
-                elif self.path == "/process-removal":
-                    if refused := process.remove(db, data):
-                        raise Conflict(refused)
-                elif self.path == "/estimates":
-                    created = create_estimate(db, data)
-                elif self.path == "/estimate-sheet":
-                    save_sheet(db, data)
-                elif self.path == "/estimate-status":
-                    change_status(db, data)
-                elif self.path in ("/estimate-mails", "/order-mails"):
-                    mail_version = link_mail(db, data)
-                elif self.path == "/prices":
-                    save_prices(db, data)
-                elif self.path == "/quote-items":
-                    update_item(db, data)
-                elif self.path == "/quote-combos":
-                    save_combo(db, data)
-                elif self.path in ("/quote-memo", "/order-memo"):
-                    save_memo(db, data)
-                elif self.path == "/quote-status":
-                    set_canceled(db, data)
-                else:
-                    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
-                    if not owner:
-                        raise ValueError
-                    create_quote(db, data["id"], owner[0])
-        except Conflict as error:
-            return self.fail(409, str(error))
-        except psycopg.errors.UniqueViolation:
-            return self.fail(409, "이미 요청에 추가한 제품입니다." if self.path == "/quote-items" else
-                             "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
-        except Invalid as error:
-            return self.fail(400, str(error))
-        except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
-            return self.send_error(400)
-        if scanned is not None:
-            return self.answer(200, scanned)
-        if created is not None:
-            self.send_response(201)
-            self.send_header("Location", f"{self.server.prefix}/#{self.path[1:]}/{created}")
-        else:
-            self.send_response(204)
-            if mail_version is not None:
-                self.send_header("Mail-Version", mail_version)
-        self.end_headers()
-
-    def do_GET(self):
-        if self.path.startswith("/messages/"):
-            return self.mail_action()
-        if self.path.startswith("/records/"):
-            return self.record_action(False)
-        if self.path == "/products":
-            with connect() as db:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                db.row_factory = dict_row
-                catalog = {
-                    "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
-                    "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
-                    "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
-                    "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
-                    "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
-                                                ORDER BY e.id DESC""").fetchall(),
-                    "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
-                    "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
-                    "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
-                    "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
-                    "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
-                    "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
-                    "specs": process.with_places(db),
-                    "processes": [{"code": code, "name": name} for code, name in process.PROCESSES.items()],
-                }
-                kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
-                for item in db.execute("""
-                    SELECT kit_id, product_id AS product, quantity FROM kit_product ORDER BY kit_id, position
-                """):
-                    kits[item.pop("kit_id")]["items"].append(item)
-                catalog["kits"] = list(kits.values())
-            body = json.dumps(catalog, default=json_date).encode()
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    row = product_row(db, int(found[1]), int(found[2]))
-            except Invalid as error:
-                return self.fail(400, str(error))
-            except LookupError:
-                return self.fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
-            body = json.dumps(row).encode()
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-rows/([0-9]{1,18})/orders/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    body = json.dumps(order_model_row(db, int(found[1]), int(found[2]))).encode()
-            except Invalid as error:
-                return self.fail(400, str(error))
-            except LookupError:
-                return self.fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
-            mime = "application/json"
-        elif found := re.fullmatch(r"/estimate-models/([0-9]{1,18})", self.path):
-            try:
-                with connect() as db:
-                    body = json.dumps(estimate_models(db, int(found[1]))).encode()
-            except LookupError:
-                return self.fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
-            except Conflict as error:
-                return self.fail(409, str(error))
-            mime = "application/json"
-        elif found := re.fullmatch(r"/process-board(?:/([0-9]{1,18}))?", self.path):
-            with connect() as db:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                places = process.board(db, found[1] and int(found[1]))
-            if places is None:
-                self.send_response(204)
-                return self.end_headers()
-            body = json.dumps(places).encode()
-            mime = "application/json"
-        elif self.path.startswith("/spec-qr/"):
-            try:
-                with connect() as db:
-                    body = process.qr(db, unquote(self.path.removeprefix("/spec-qr/")))
-            except psycopg.DataError:  # 번호에 NUL이 든 주소
-                body = None
-            if body is None:
-                return self.send_error(404)
-            mime = "image/svg+xml"
-        elif self.path.startswith("/process-find/"):
-            try:
-                with connect() as db:
-                    body = json.dumps(process.find(db, unquote(self.path.removeprefix("/process-find/")))).encode()
-            except Invalid as error:
-                return self.fail(400, str(error))
-            except psycopg.DataError:
-                return self.send_error(400)
-            mime = "application/json"
-        elif self.path == "/data":
-            with connect() as db:
-                rows = PostgresMailbox(db, "staff").messages()
-            body = json.dumps([r for r in rows if not r["sent"]], default=json_date).encode()
-            mime = "application/json"
-        elif self.path in ("/mail.css", "/process.css", "/spec.css"):
-            body = (root / self.path[1:]).read_bytes()
-            mime = "text/css"
-        elif self.path in ("/mail.js", "/order.js", "/process.js", "/related.js", "/search.js", "/sheet.js", "/spec.js"):
-            body = (root / self.path[1:]).read_bytes()
-            mime = "text/javascript"
-        elif self.path == "/" or (self.path == "/guest" and self.server.mail_demo):
-            page = "guest.html" if self.path == "/guest" else "index.html"
-            body = (root / page).read_bytes()
-            body = body.replace(b"<!--mail-settings-->", (
-                f'<meta name="delivery" content="{self.server.mode}" data-address="{escape(self.server.sender)}" '
-                f'data-channel="{escape(self.server.channel_id or "")}">'
-            ).encode())
-            if self.server.mail_demo:
-                body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
-            mime = "text/html"
-        else:
-            return self.send_error(404)
-        self.send_response(200)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+            return fail(500, "메일을 저장하거나 불러오지 못했습니다.")
+    return handle
 
 
-def create_server(port=8765, host="127.0.0.1", base_path="/"):
+# 빈 주소도 mailbox에서 가상 고객 사용 여부를 먼저 확인한 뒤 검증한다.
+MAILBOX_PATH = "/messages/<string(minlength=0):box>"
+
+
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
+@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
+@mailbox
+def mail_file(db, box, service, mid, fid, inline=False):
+    file = service.attachment(int(mid), int(fid))
+    # 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
+    if inline:
+        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
+    else:
+        preview.check(file["filename"])
+        way, mime, body = "attachment", "application/octet-stream", file["content"]
+    response = Response(body, content_type=mime)
+    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(file["filename"])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
+
+
+@web.get(MAILBOX_PATH)
+@mailbox
+def mail_list(db, box, service):
+    return service.messages()
+
+
+@web.get(MAILBOX_PATH + "/bodies")
+@mailbox
+def mail_bodies(db, box, service):
+    return service.bodies()
+
+
+@web.post(MAILBOX_PATH + "/<int:mid>")
+@mailbox
+def mail_detail(db, box, service, mid):
+    config = current_app.config
+    result = service.detail(mid)
+    result["can_reply"] = "mail" in identity.current_user().permissions and config["DELIVER"] is not None and reply_allowed(
+        result["source"], result["provider"], result["account"], config["CHANNEL"]
+    )
+    return result
+
+
+@web.get("/messages/staff/<any(progress,overview,requests,history):section>", defaults={"box": "staff"})
+@mailbox
+def mail_requests(db, box, service, section):
+    config = current_app.config
+    mail_sync.recover(db)
+    if section == "progress":
+        return mail_sync.progress(db, RECENT_REQUESTS)
+    db.commit()
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    limit = None if section == "history" else RECENT_REQUESTS
+    items = mail_sync.requests(db, limit=limit + 1 if limit else None)
+    result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
+    can_send = "mail" in identity.current_user().permissions
+    for item in result["requests"]:
+        allowed = (item.pop("matching_parent") and item["requester"] == box and
+                   item["sender_address"] == config["MAIL_FROM"] and not item["mid"] and
+                   (item["source"], item["account"]) == config["CHANNEL"])
+        item["can_retry"] = can_send and allowed and item["state"] == "failed" and not item["retry_blocked"]
+        item["can_compare"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
+        item["can_link"] = can_send and item["can_compare"]
+    if section == "overview":
+        result["messages"] = service.messages()
+    return result
+
+
+def read_json():
+    # 화면이 Content-Type을 지정하지 않고 JSON.stringify() 결과를 보낸다.
+    return json.loads(request.get_data(cache=False))
+
+
+@web.post(MAILBOX_PATH)
+@mailbox
+def mail_send(db, box, service):
+    config = current_app.config
+    channel = config["CHANNEL"]
+    if not config["DELIVER"]:
+        return fail(503, "메일 발송 불가")
+    if request.content_length is None:
+        raise ValueError
+    if request.content_length > 15 * 1024 * 1024:
+        raise OverflowError
+    draft = read_json()
+    if "compare" in draft and any(key in draft for key in ("link", "retry", "reply_to")):
+        raise ValueError
+    if "compare" not in draft:
+        require_change("mail")
+    if draft.get("mode", "virtual") != config["MAIL_MODE"] or draft.get("channel") != config["CHANNEL_ID"]:
+        return fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
+    if "link" in draft or "compare" in draft:
+        if not channel or box != "staff":
+            raise PermissionError
+        compare = "compare" in draft
+        return mail_sync.link_original(
+            db, box, *channel, config["MAIL_FROM"],
+            draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
+    if "retry" in draft and channel:
+        return mail_sync.retry(db, *channel, config["MAIL_FROM"], draft["retry"], draft["attempt"])
+    if "reply_to" in draft:
+        return service.reply(draft["reply_to"], draft)
+    return service.send(draft)
+
+
+def register_quote(db, data):
+    owner = db.execute("SELECT id FROM customer WHERE name=%s", (data["customer"],)).fetchone()
+    if not owner:
+        raise ValueError
+    create_quote(db, data["id"], owner[0])
+
+
+def edit_models(db, data):
+    save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
+
+
+def take_out(db, data):
+    if refused := process.remove(db, data):
+        raise Conflict(refused)
+
+
+def save(action, resource, area):
+    if area:
+        require_change(area)
+    try:
+        data = read_json()
+        if not isinstance(data, dict):
+            raise TypeError
+        if action in (save_memo, link_mail):
+            targets = {"order", "quote", "estimate"}
+            if targets.intersection(data) != {area.removesuffix("s")}:
+                return fail(400, "저장 경로와 대상 문서가 일치하지 않습니다.")
+        with connect() as db:
+            result = action(db, data)
+    except Conflict as error:
+        return fail(409, str(error))
+    except psycopg.errors.UniqueViolation:
+        return fail(409, "이미 요청에 추가한 제품입니다." if resource == "quote-items" else
+                    "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
+    except Invalid as error:
+        return fail(400, str(error))
+    except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
+        abort(400)
+    if resource == "process-scan":
+        return json_response(result)
+    if result is not None and resource in ("products", "kits", "orders", "estimates", "specs"):
+        return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
+    response = empty_response(204)
+    if action is link_mail and result is not None:
+        response.headers["Mail-Version"] = result
+    return response
+
+
+for area, actions in {
+    "products": {
+        "products": lambda db, data: create_product(db, data, data["customer_id"]),
+        "product-specs": update_specs,
+        "kits": save_kit,
+        "product-size": save_size,
+    },
+    "orders": {
+        "orders": create_order,
+        "order-models": edit_models,
+        "order-status": change_model,
+        "order-mails": link_mail,
+        "order-memo": save_memo,
+    },
+    "estimates": {
+        "estimates": create_estimate,
+        "estimate-sheet": save_sheet,
+        "estimate-status": change_status,
+        "estimate-mails": link_mail,
+        "prices": save_prices,
+    },
+    "quotes": {
+        "quotes": register_quote,
+        "quote-items": update_item,
+        "quote-combos": save_combo,
+        "quote-memo": save_memo,
+        "quote-status": set_canceled,
+    },
+    None: {
+        "specs": save_spec,
+        "process-scan": process.scan,
+        "process-removal": take_out,
+    },
+}.items():
+    for resource, action in actions.items():
+        web.add_url_rule("/" + resource, resource, partial(save, action, resource, area), methods=["POST"])
+
+
+@web.get("/products")
+def catalog():
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        db.row_factory = dict_row
+        catalog = {
+            "products": db.execute('SELECT * FROM product ORDER BY lower(code COLLATE "C"),customer_id').fetchall(),
+            "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
+            "combos": db.execute("SELECT * FROM quote_combo ORDER BY id").fetchall(),
+            "customers": db.execute("SELECT * FROM customer ORDER BY name").fetchall(),
+            "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
+                                        ORDER BY e.id DESC""").fetchall(),
+            "revisions": db.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
+            "mails": db.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
+            "lines": db.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
+            "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
+            "order_models": db.execute("SELECT * FROM order_model ORDER BY id").fetchall(),
+            "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
+            "specs": process.with_places(db),
+            "processes": [{"code": code, "name": name} for code, name in process.PROCESSES.items()],
+        }
+        kits = {k["id"]: dict(k, items=[]) for k in db.execute("SELECT * FROM kit ORDER BY id DESC")}
+        for item in db.execute("""
+            SELECT kit_id, product_id AS product, quantity FROM kit_product ORDER BY kit_id, position
+        """):
+            kits[item.pop("kit_id")]["items"].append(item)
+        catalog["kits"] = list(kits.values())
+    return json_response(catalog, charset=True)
+
+
+@web.get("/estimate-rows/<id18:eid>/<id18:pid>")
+def estimate_product(eid, pid):
+    try:
+        with connect() as db:
+            return json_response(product_row(db, eid, pid), charset=True)
+    except Invalid as error:
+        return fail(400, str(error))
+    except LookupError:
+        return fail(404, "이 고객사에 등록된 제품이 아닙니다. 새로고침해 확인해 주세요.")
+
+
+@web.get("/estimate-rows/<id18:eid>/orders/<id18:mid>")
+def estimate_order(eid, mid):
+    try:
+        with connect() as db:
+            return json_response(order_model_row(db, eid, mid), charset=True)
+    except Invalid as error:
+        return fail(400, str(error))
+    except LookupError:
+        return fail(404, "이 고객사의 수주에 없거나 취소한 모델입니다. 새로고침해 확인해 주세요.")
+
+
+@web.get("/estimate-models/<id18:eid>")
+def models(eid):
+    try:
+        with connect() as db:
+            return json_response(estimate_models(db, eid), charset=True)
+    except LookupError:
+        return fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
+    except Conflict as error:
+        return fail(409, str(error))
+
+
+@web.get("/process-board")
+@web.get("/process-board/<id18:seen>")
+def process_board(seen=None):
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        places = process.board(db, seen)
+    return empty_response(204) if places is None else json_response(places)
+
+
+@web.get("/process-find/<rest:text>")
+def process_find(text):
+    try:
+        with connect() as db:
+            return json_response(process.find(db, text))
+    except Invalid as error:
+        return fail(400, str(error))
+    except psycopg.DataError:
+        abort(400)
+
+
+@web.get("/spec-qr/<rest:number>")
+def spec_qr(number):
+    try:
+        with connect() as db:
+            image = process.qr(db, number)
+    except psycopg.DataError:  # 번호에 NUL이 든 주소
+        image = None
+    if image is None:
+        abort(404)
+    return Response(image, mimetype="image/svg+xml")
+
+
+@web.get("/data")
+def data():
+    with connect() as db:
+        rows = PostgresMailbox(db, "staff").messages()
+    return json_response([r for r in rows if not r["sent"]], charset=True)
+
+
+@web.get('/<any("mail.css","mail.js","order.js","process.css","process.js","related.js","search.js","sheet.js","spec.css","spec.js"):filename>')
+def asset(filename):
+    mime = "text/css" if filename.endswith(".css") else "text/javascript"
+    return Response((root / filename).read_bytes(), mimetype=mime)
+
+
+# Explicit allowlist: never expose the repository or the whole frontend tree.
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css")
+
+
+@web.get('/frontend/<path:filename>')
+def frontend_asset(filename):
+    if filename not in FRONTEND_ASSETS:
+        abort(404)
+    mime = "text/css" if filename.endswith(".css") else "text/javascript"
+    return Response((root / "frontend" / filename).read_bytes(), mimetype=mime)
+
+
+@web.get("/")
+def index():
+    return page("index.html")
+
+
+@web.get("/guest")
+def guest():
+    if not current_app.config["MAIL_DEMO"]:
+        abort(404)
+    return page("guest.html")
+
+
+def page(filename):
+    config = current_app.config
+    body = (root / filename).read_bytes()
+    permissions = " ".join(sorted(identity.current_user().permissions))
+    body = body.replace(b"<!--mail-settings-->", (
+        f'<meta name="permissions" content="{permissions}">'
+        f'<meta name="delivery" content="{config["MAIL_MODE"]}" data-address="{escape(config["MAIL_FROM"])}" '
+        f'data-channel="{escape(config["CHANNEL_ID"] or "")}">'
+    ).encode())
+    if config["MAIL_DEMO"]:
+        body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())
+    return Response(body, mimetype="text/html")
+
+
+class StartupError(RuntimeError):
+    """WSGI 서버에 워커 기동 실패를 알린다."""
+
+
+_UNSET = object()
+
+
+def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET):
+    standalone = user_provider is _UNSET and candidate_provider is _UNSET
+    if not standalone and not callable(user_provider):
+        raise StartupError("현재 사용자 제공 함수가 필요합니다.")
+    if candidate_provider is not _UNSET and not callable(candidate_provider):
+        raise StartupError("담당자 후보 제공 함수를 확인하세요.")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*", base_path):
-        raise SystemExit("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
+        raise StartupError("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
     prefix = base_path.rstrip("/")
-    check_database(allow_demo=not prefix)
+    try:
+        check_database(allow_demo=not prefix)
+    except SystemExit as error:
+        raise StartupError(str(error)) from None
     mode = os.getenv("MAIL_MODE", "virtual")
     sender, deliver, channel = "", None, None
     if mode == "virtual":
@@ -1532,18 +1710,39 @@ def create_server(port=8765, host="127.0.0.1", base_path="/"):
             pass
     if not deliver:
         mode, sender = "off", ""
-    server = ThreadingHTTPServer((host, port), App)
-    server.mode, server.sender, server.deliver, server.channel = mode, sender, deliver, channel
-    server.channel_id = json.dumps([*channel, sender]) if channel else None
-    server.mail_demo = mode == "virtual" and os.environ.get("MAIL_DEMO") == "1"
-    server.prefix = prefix
-    return server
+    config = dict(
+        DATABASE_URL=os.environ["DATABASE_URL"],
+        MAIL_MODE=mode,
+        MAIL_FROM=sender,
+        MAIL_DEMO=mode == "virtual" and os.environ.get("MAIL_DEMO") == "1",
+        DELIVER=deliver,
+        CHANNEL=channel,
+        CHANNEL_ID=json.dumps([*channel, sender]) if channel else None,
+        CANDIDATE_PROVIDER=None if candidate_provider is _UNSET else candidate_provider,
+        PROVIDE_AUTOMATIC_OPTIONS=False,
+    )
+    app = create_application(config, base_path=base_path, blueprints=[web],
+                             user_provider=None if standalone else user_provider)
+
+    return app
 
 
-if __name__ == "__main__":
+class StandaloneRequestHandler(WSGIRequestHandler):
+    timeout = 15
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--base-path", default="/")
-    with create_server(**vars(parser.parse_args())) as server:
-        server.serve_forever()
+    args = parser.parse_args(argv)
+    try:
+        app = create_app(args.base_path)
+    except StartupError as error:
+        raise SystemExit(str(error)) from None
+    run_simple(args.host, args.port, app, threaded=True, request_handler=StandaloneRequestHandler)
+
+
+if __name__ == "__main__":
+    main()

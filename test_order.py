@@ -14,6 +14,9 @@ import app
 from test_transactions import post, simultaneous
 
 
+pytestmark = pytest.mark.integration
+
+
 def model(name, product=None, quantity=10, type=None, due_date=None, changed=False, id=None, estimate=None, revision=None, **spec):
     return {"id": id, "product": product, "type": type or ("반복" if product else "신규"), "quantity": quantity,
             "due_date": due_date, "changed": changed, "estimate": estimate, "revision": revision, "spec": {"name": name, **spec}}

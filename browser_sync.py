@@ -9,6 +9,9 @@ from browser_mail import preview, server
 from database import connect
 from mail_sync import claim, finish, register
 
+pytestmark = [pytest.mark.browser, pytest.mark.contract]
+
+
 CHANNEL = dict(source="sample", account="sales")
 FROM = "sales@example.test"
 

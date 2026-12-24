@@ -9,6 +9,8 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from test_process import models, places, records, scan, sheets  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 
+pytestmark = pytest.mark.browser
+
 
 @pytest.fixture
 def tab(page, web, sheets):  # noqa: F811

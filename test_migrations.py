@@ -1,4 +1,4 @@
-"""사양서·공정(0017, 0018)과 발신 원본 연결(0017_sent)이 0019에서 만난다."""
+"""사양서·공정(0017, 0018)이 발신 원본 연결(0017_sent)과 0019에서, 업무 이력(0018_history)과 0020에서 만난다."""
 
 import json
 from pathlib import Path
@@ -12,9 +12,12 @@ from sqlalchemy.exc import DBAPIError
 import app
 import process
 
+pytestmark = pytest.mark.common
+
 CONFIG = Config(str(Path(__file__).with_name("alembic.ini")))
 SPEC_TABLES = ["spec_sheet", "order_model", "process_scan", "process_place", "process_board"]
 MAIL_TABLES = ["mail", "external_mail", "mail_dispatch"]
+HISTORY = ["business_history"]
 
 
 def shape(db):
@@ -56,7 +59,12 @@ def add_mail(db):
     db.execute("INSERT INTO mail_dispatch(request_id,source,account,payload) VALUES (gen_random_uuid(),'sample','sales','{}')")
 
 
-@pytest.mark.parametrize("start", ["0016", "0018", "0017_sent"])
+def add_history(db):
+    db.execute("""INSERT INTO business_history(area,target_kind,target_id,action,actor_kind,actor_id,display_name)
+                  VALUES ('orders','sales_order','1','memo','user','A','작성자')""")
+
+
+@pytest.mark.parametrize("start", ["0016", "0017_sent", "0018_history", "0018", "0019"])
 def test_every_start_meets(empty_database, migrate, start):
     """어느 쪽까지 올린 DB든 기존 값을 그대로 두고 빈 DB에서 올린 것과 같은 구조가 된다."""
     with psycopg.connect(empty_database, autocommit=True) as db:
@@ -68,15 +76,19 @@ def test_every_start_meets(empty_database, migrate, start):
         migrate(start)
         add_order(db)
         add_mail(db)
-        if start == "0018":
+        tables = [*MAIL_TABLES, "order_model"]
+        if start in ("0018", "0019"):
             add_sheet(db)
-        tables = MAIL_TABLES + (SPEC_TABLES if start == "0018" else ["order_model"])
+            tables = MAIL_TABLES + SPEC_TABLES
+        if start == "0018_history":
+            add_history(db)
+            tables += HISTORY
         before = read(db, tables)
         with pytest.raises(SystemExit, match="alembic upgrade head"):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0019"] and shape(db) == new
+        assert version(db) == ["0020"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -88,41 +100,45 @@ def test_one_side_back(db, migrate):
     add_order(db)
     add_sheet(db)
     kept = read(db, SPEC_TABLES)
-    # 0019만 풀면 버전이 둘로 남아 웹을 열지 않고, 다시 올리면 이어진다.
-    for only in ("0018", "0017_sent"):
+    # 0020만 풀면 버전이 둘로 남아 웹을 열지 않고, 다시 올리면 이어진다.
+    for only in ("0019", "0018_history"):
         command.downgrade(CONFIG, only)
-        assert version(db) == ["0017_sent", "0018"]
+        assert version(db) == ["0018_history", "0019"]
         with pytest.raises(SystemExit, match="alembic upgrade head"):
             app.check_database()
         migrate()
-    command.downgrade(CONFIG, "0017_sent@0016")
-    assert version(db) == ["0018"] and read(db, SPEC_TABLES) == kept
-    migrate()
-    assert version(db) == ["0019"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+    for side, left in (("0018_history@0017_sent", "0019"), ("0017_sent@0016", "0018")):
+        command.downgrade(CONFIG, side)
+        assert version(db) == [left] and read(db, SPEC_TABLES) == kept
+        migrate()
+        assert version(db) == ["0020"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
-    kept = read(db, MAIL_TABLES)
+    add_history(db)
+    kept = read(db, MAIL_TABLES + HISTORY)
     command.downgrade(CONFIG, "0018@0016")
-    assert version(db) == ["0017_sent"] and read(db, MAIL_TABLES) == kept
+    assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0019"] and shape(db) == new and read(db, MAIL_TABLES) == kept
+    assert version(db) == ["0020"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 @pytest.mark.parametrize("target,scanned,error,reason", [
     ("0018@0016", True, RuntimeError, "공정 기록이 1건"),
     # 공정 표를 먼저 지운 뒤에 멈추지만 그것도 되돌아온다.
     ("0018@0016", False, RuntimeError, "사양서가 1장"),
-    ("0017_sent@0016", True, DBAPIError, "발송 이력"),
-    ("0016", True, (RuntimeError, DBAPIError), "공정 기록이 1건|발송 이력"),
-    ("0013", False, (RuntimeError, DBAPIError), "사양서가 1장|발송 이력"),
+    ("0018_history@0017_sent", True, DBAPIError, "업무 이력"),
+    ("0017_sent@0016", True, DBAPIError, "업무 이력"),
+    ("0016", True, (RuntimeError, DBAPIError), "공정 기록이 1건|업무 이력"),
+    ("0013", False, (RuntimeError, DBAPIError), "사양서가 1장|업무 이력"),
 ])
 def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     """자료가 있으면 까닭을 알리고 멈추며, 중간까지만 되돌아간 상태로 남지 않는다."""
     add_order(db)
     add_sheet(db, scanned)
     add_mail(db)
-    before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES)
+    add_history(db)
+    before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0019"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES)) == before
+    assert version(db) == ["0020"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()

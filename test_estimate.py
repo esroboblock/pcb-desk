@@ -10,6 +10,9 @@ from test_order import model, order_from
 from test_transactions import post, simultaneous
 
 
+pytestmark = pytest.mark.module
+
+
 @pytest.fixture
 def request_items(db, quote):
     """요청 1에 ARRAY 없음, 2×3, 미입력 제품을 한 줄씩 둔다."""

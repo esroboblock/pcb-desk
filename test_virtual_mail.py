@@ -14,6 +14,9 @@ from test_transactions import post, simultaneous
 from virtual_mail import MAX_BYTES, STAFF, PostgresMailbox
 
 
+pytestmark = pytest.mark.module
+
+
 def draft(to=STAFF, **changes):
     return dict({"name": "합성", "to": to, "title": "문의", "body": "원문", "key": str(uuid4()),
                  "files": [{"filename": "설계.bin", "data": "AAE="},
@@ -33,6 +36,18 @@ def default_disabled(monkeypatch):
 @pytest.fixture
 def enabled(monkeypatch):
     monkeypatch.setenv("MAIL_DEMO", "1")
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_empty_mailbox(enabled, web):
+    for path, body in (("", None), ("", b"{}"), ("/bodies", None), ("/1", b"{}"),
+                       ("/1/2", None), ("/1/2/view", None)):
+        with pytest.raises(HTTPError) as caught:
+            urlopen(web + "/messages/" + path, data=body, timeout=5)
+        with caught.value as error:
+            assert error.code == 400
+            assert error.headers["Content-Type"] == "application/json"
+            assert json.load(error) == {"message": "이름과 주소, 제목, 첨부파일을 확인하세요."}
 
 
 def test_upgrade(empty_database, migrate):
@@ -139,11 +154,12 @@ def test_disabled(db, web):
     box = PostgresMailbox(db, "a@example.test")
     box.send(draft())
     path = web + "/messages/a@example.test"
-    for url in (web + "/guest", path, path + "/1/1"):
+    for url in (web + "/guest", path, path + "/1/1", web + "/messages/", web + "/messages//bodies"):
         with pytest.raises(HTTPError) as denied:
             urlopen(url)
         assert denied.value.code == 404
     assert post(path, draft()) == post(path + "/1", {}) == 404
+    assert post(web + "/messages/", {}) == 404
     assert b'./guest' not in urlopen(web + "/").read()
     db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff'")
     assert read(web + "/data") == read(web + "/messages/staff") == []

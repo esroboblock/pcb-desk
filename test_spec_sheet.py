@@ -12,6 +12,8 @@ from alembic.config import Config
 import app
 from test_transactions import post, simultaneous
 
+pytestmark = pytest.mark.integration
+
 SPEC = {"name": "제어 보드", "material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1", "array_cols": 3, "array_rows": 2}
 
 

@@ -4,6 +4,8 @@
 !alembic.ini
 !database.py
 !app.py
+!identity.py
+!history.py
 !sheet.py
 !spec.py
 !process.py
@@ -26,3 +28,9 @@
 !mail.js
 !guest.html
 !mail.css
+
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+**/__pycache__

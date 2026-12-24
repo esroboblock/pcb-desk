@@ -17,6 +17,8 @@ import process
 from test_spec_sheet import body, models  # noqa: F401
 from test_transactions import post
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def sheets(db, models):  # noqa: F811

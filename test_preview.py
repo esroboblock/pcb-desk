@@ -12,6 +12,9 @@ import pytest
 
 import preview
 
+pytestmark = pytest.mark.module
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 

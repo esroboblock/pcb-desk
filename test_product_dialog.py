@@ -7,6 +7,9 @@ import pytest
 
 import app
 
+pytestmark = pytest.mark.browser
+
+
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
 
@@ -90,7 +93,7 @@ def test_quote_single_kit_requires_pcs_in_dialog(page, db):
                          WHERE p.name='단품'""").fetchone() == (50, 40, 60, 45)
 
 
-def test_copy_combo(page):
+def test_copy_combo(page, db):
     dialog = page.locator("#productDialog")
     width = dialog.locator("[name=kit_width]")
     height = dialog.locator("[name=kit_height]")
@@ -138,6 +141,7 @@ def test_copy_combo(page):
     expect(height).to_have_value("40")
     cancel.click()
     page.locator("#issue").click()
+    assert db.execute("SELECT target_kind FROM business_history WHERE action='copy'").fetchall() == [("product",)]
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")
 
