@@ -2,14 +2,14 @@ import {createProductEditor} from './editor.js'
 
 export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
   getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,comboCells,
-  reason,load,keepDrafts,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
+  reason,redrawHere,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
 let data=[]
 // 제품 검색은 main의 공용 사양 비교 규칙을 주입받는다.
 const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
 
 const {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}=createProductEditor({
   app,safe,can,setKeys,customers,getProduct:id=>getProduct(id),getProducts:()=>data,getQuoteItems,getCombos,
-  reason,load,keepDrafts,quoteScreen,findItem:(...args)=>findItem(...args),nameKey,productFacts:p=>productFacts(p)})
+  reason,redrawHere,openSaved,tell,quoteScreen,findItem:(...args)=>findItem(...args),nameKey,productFacts:p=>productFacts(p)})
 const customerLink=(id,name)=>customers.link(id,name)
 const ownerName=p=>customers.get(p.customer_id).name
 function ownerLink(p){
@@ -108,13 +108,13 @@ function findItem(screen,words=''){
       const {array_none,array_cols,array_rows,kit_width,kit_height}=last||{array_none:false,array_cols:1,array_rows:1,kit_width:null,kit_height:null}
       const message=await screen.add(getProduct(pid),{array_none,array_cols,array_rows,kit_width,kit_height})
       if(message){
-        status.textContent=message
+        tell(status,message)
         return
       }
       status.textContent=`‘${getProduct(pid).name}’ 제품을 ${screen.place}에 넣었습니다.`
       search.focus()
       search.select()
-    }catch{status.textContent='추가 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.'}
+    }catch{tell(status,'추가 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
     finally{
       adding=found.inert=false
       if(button.isConnected)button.focus()

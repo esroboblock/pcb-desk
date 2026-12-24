@@ -103,6 +103,12 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 타 화면 DOM이나 내부 배열을 직접 바꾸지 않는다. 핸들러는 화면 수명에 맞춰 설치하고,
 기존 입력 복원·미저장 확인·오래된 응답 폐기 로직을 유지한다.
 
+저장의 답은 화면을 떠난 뒤에 올 수 있다. 보내기 전에 `redrawHere()`를 불러 두고 답이 오면
+돌려받은 함수로 다시 그린다. 새 문서로 넘어갈 때는 `openSaved()`, 안내 글은 `tell()`을 쓴다.
+떠난 화면은 건드리지 않고 자료만 읽으며, 실패와 새로 만든 문서는 알림창으로 알린다.
+미저장 확인 함수는 보내고 답을 기다리는 값만 남았으면 `'saving'`을 돌려준다.
+이 동작은 test_late_reply가 화면으로 확인한다.
+
 공용 CSS는 기존 style보다 앞에 링크하여 cascade를 유지한다. 현재 inline CSS 중
 업무 전용 규칙은 해당 업무 이전 시 style.css로 옮긴다. 디자인 변경은 별도 작업이다.
 
@@ -126,7 +132,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_spec_page, test_process_page |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),

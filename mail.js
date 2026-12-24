@@ -102,6 +102,7 @@ function compose(panel,url,identity,parent){
       }
       form.querySelector('[role=alert]').textContent=error.message
       for(const control of controls)control.disabled=false
+      if(!form.isConnected)alert(error.message)
     }
   }
 }
@@ -316,12 +317,13 @@ function manualLink(panel,url,m,requests){
     const r=choices.find(r=>r.request_id===select.value)
     if(!r||!confirm(`이 원본을 ‘${r.title}’ 요청에 연결할까요? 발송 결과는 유지되며 연결은 변경할 수 없습니다.`))return
     button.disabled=select.disabled=true
+    const redraw=redrawHere()
     try{
       await mailRequest(url,{mode:mailMode,channel,link:r.request_id,attempt:r.attempt,mid:m.id})
       delivery.postMessage('refresh')
-      await load()
+      await redraw()
     }catch(error){
-      note.textContent=error.message
+      tell(note,error.message)
       select.disabled=false
     }
   }
@@ -384,10 +386,14 @@ function showRequests(host,url,{requests,more_requests,all},showHistory){
       const button=element('button','다시 발송')
       button.onclick=async()=>{
         button.disabled=true
+        const redraw=redrawHere()
         try{
           await mailRequest(url,{mode:mailMode,channel,retry:r.request_id,attempt:r.attempt})
-          await load()
-        }catch(error){row.append(error.message)}
+          await redraw()
+        }catch(error){
+          if(row.isConnected&&location.hash===shownHash)row.append(error.message)
+          else alert(error.message)
+        }
       }
       row.append(button)
     }
