@@ -16,9 +16,9 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | 메일의 보관과 수집, 메일 상세 | [메일](mail-module.md) |
 
 의존은 `estimates → quote_requests → kits → products → common`,
-`estimates → customers → common`, `estimates → mail → common`이다. 새로 만든 `backend/mail`은
-메일을 문서에 잇는 것만 하고 mail_store와 mail_sync를 부르지 않는다. 거꾸로 견적서를 부르는 것은
-조립하는 `app.py`뿐이다. `sheet.py`가 쓰는 `migrations/order_numbers_0015.py`는 이미 적용한
+`estimates → customers → common`, `estimates → mail → common`이다. 메일 서비스는 메일을 문서에 잇는 것과
+삭제만 하고 mail_store와 mail_sync를 부르지 않는다. 거꾸로 견적서를 부르는 것은 조립하는 `app.py`와
+`backend/desk.py`뿐이다. `sheet.py`가 쓰는 `migrations/order_numbers_0015.py`는 이미 적용한
 마이그레이션도 함께 쓰므로 옮기거나 고치지 않는다.
 
 ## 서버
@@ -33,7 +33,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404 |
 | GET /estimate-models/번호 | `models` | 200. 완료하지 않은 견적서면 409 |
-| GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 공통 삭제 경로(app.py)가 부른다 |
+| GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 공통 삭제 경로(desk.py)가 부른다 |
 
 POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그인한 사람이면 읽는다.
 
@@ -75,8 +75,8 @@ ARRAY와 KIT 수량, 공급가액의 규칙은 `backend/estimates/sheet.py`와 `
 | `number`, `revisionName`, `modelsOf`, `subject`, `itemCount` | 번호, 리비전 이름, 모델명, 건명, 종류 수. 수주 화면이 쓴다 |
 
 `sheet.js`는 계산, 읽기 전용 표, 입력 표, 쪽 나누기이고 이 모듈만 쓴다. `style.css`에는 견적서만 쓰는
-스타일이 있다. 양식(`.sheet`)과 종이(`.paper`, `.printBar`), 사양 표(`.specs`)는 사양서와 수주도 쓰므로
-index.html에 남겼다.
+스타일이 있다. 인쇄 화면의 틀(`#papers`, `.printBar`)은 사양서도, 사양 표(`.specs`)는 수주도 쓰므로 index.html에
+남겼다. 양식(`.sheet`)과 종이(`.paper`)는 견적서만 쓰지만 규칙의 차례가 모양에 영향을 주어 함께 두었다.
 
 저장할 때 지키는 것
 - 표를 다시 그리지 않는다. 고른 칸과 되돌리기가 남고, 상태 표시와 아래의 수주 칸만 바꾼다.
@@ -87,8 +87,12 @@ index.html에 남겼다.
 - 찾기 창은 넣은 뒤에도 열려 있고, 닫으면 마지막에 넣은 줄로 간다.
 - 인쇄 화면의 제목은 파일 이름이 된다. 떠나면 제목과 가로 방향이 돌아온다.
 
-## 남은 임시 연결
+## 임시 연결의 정리
 
-| 남은 것 | 옮길 곳 |
+| 연결 | 결과 |
 |---|---|
-| `.sheet`·`.paper`·인쇄 스타일, app의 옛 이름과 남은 import(`kit_snapshot`·`parts`는 검사만 읽고, `BASIC_SPECS`·`ITEM_TYPES`는 쓰는 곳이 없다) | #71 |
+| 창을 id로 읽던 `memoDialog` | 없앰. 입력 표가 넘겨받는다 |
+| 쓰지 않던 app.py의 import | 없앰 |
+| app.py의 옛 이름 | 남김. 검사와 samples.py가 쓴다. 까닭은 [전체 인수](module-split-acceptance.md)에 있다 |
+| `.sheet`·`.paper`·인쇄 스타일 | 남김. 인쇄 화면의 틀은 사양서도 쓰고, 규칙의 차례가 모양에 영향을 준다 |
+| 메일 목록에 실려 오는 요청 정보와 상태 계산 | 남김. [메일](mail-module.md)의 mail_store가 SQL로 읽는다 |

@@ -16,3 +16,8 @@
 #products #orderForm input[type=number]{flex:none;width:100px;text-align:right}
 #products #orderForm input[type=date]{flex:none;width:150px}
 #orderForm>footer button{width:auto}
+.models :is(td,th){padding:14px}
+.models .name{white-space:normal;overflow-wrap:anywhere;min-width:170px}
+.models .pick{width:1%;padding-right:0}
+.models .name small{margin-top:4px}
+.models .name small a{color:inherit;font-weight:400}

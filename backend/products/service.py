@@ -1,6 +1,7 @@
 """제품 데이터 소유자. Flask 없이 호출자의 연결·권한·이력 문맥을 사용한다."""
 import re
 from psycopg.rows import dict_row, tuple_row
+from backend.common import documents
 from backend.common.documents import MAX_TEXT, Invalid
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
@@ -179,14 +180,9 @@ def deletion_info(db, rid, *, lock=False):
     return {"links": links, "count": count}
 
 
+def _remove(db, rid):
+    db.execute("DELETE FROM product WHERE id=%s", (rid,))
+
+
 def delete_product(db, rid, count, *, record=None):
-    with db.transaction():
-        info = deletion_info(db, rid, lock=True)
-        if info is None:
-            return 404, {}
-        if info["links"] or info["count"] != count:
-            return 409, info
-        db.execute("DELETE FROM product WHERE id=%s", (rid,))
-        if record is not None:
-            record(db, "product", rid, "delete")
-        return 200, {}
+    return documents.delete_document(db, "product", rid, count, inspect=deletion_info, remove=_remove, record=record)

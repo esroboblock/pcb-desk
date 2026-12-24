@@ -17,7 +17,7 @@
 
 의존은 `orders → products, kits, customers, mail → common`이다. orders는 견적요청, 견적서, 사양서를
 import하지 않는다. 견적서가 있는지 확인하고 잠그는 것은 SQL로 한다. 거꾸로 orders를 부르는 것은
-조립하는 `app.py`뿐이다.
+조립하는 `app.py`와 `backend/desk.py`뿐이다.
 
 ## 서버
 
@@ -28,7 +28,7 @@ import하지 않는다. 견적서가 있는지 확인하고 잠그는 것은 SQL
 | POST /order-status | `change_model` | 204. 모델을 투입, 취소, 대기로 바꾼다 |
 | POST /order-mails | `link_mail` | 204와 `Mail-Version`. `order`만 받는다 |
 | POST /order-memo | `save_memo` | 204. `order`만 받는다 |
-| GET·DELETE /records/orders/번호 | `deletion_info`, `delete_order` | 공통 삭제 경로(app.py)가 부른다 |
+| GET·DELETE /records/orders/번호 | `deletion_info`, `delete_order` | 공통 삭제 경로(desk.py)가 부른다 |
 
 POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거나 제품의 값이 바뀌는 저장은 제품(products)
 변경 권한도 본다. 서비스에는 Flask가 없다. 연결은 호출자가 넘기고 이력(`record`)과 제품 권한을 확인하는
@@ -68,9 +68,8 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 사양서 화면은 수주보다 나중에 만들어지므로 `getSpecs`로 받는다.
 
 `style.css`에는 사양을 펼치는 단추와 줄, 발주를 적는 폼의 스타일이 있다. 취소 창은 견적서의 메모 창과
-한 규칙을 쓰므로 index.html에 남겼다. 모델 표(`.models`)의 규칙도 아직 index.html에 있다. 수주만 쓰지만
-고르는 칸은 견적요청의 제품 표와 한 규칙이다(#71). `.specRow`와 `.models`의 규칙은 세기가 같아 순서로
-정해지므로, 파일은 index의 `.models` 줄보다 앞에 잇는다.
+한 규칙을 쓰므로 index.html에 남겼다. 모델 표(`.models`)의 규칙은 파일의 끝에 있다. `.specRow`와 세기가 같아
+순서로 정해지므로 앞으로 옮기지 않는다. 고르는 칸은 견적요청의 제품 표와 한 규칙이라 index.html에 있다.
 
 저장할 때 지키는 것
 - 새 발주를 올리는 동안에는 모델 표와 고객사, 메모, 메일을 모두 잠근다. 고칠 때는 모델 표만 잠근다.
@@ -83,8 +82,11 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 - 제품 창과 찾기를 닫으면 빈 수량으로, 없으면 [제품 찾기]로 돌아온다.
 - 한글을 이어 치는 중의 Enter로는 고객사를 고르지 않는다.
 
-## 남은 임시 연결
+## 임시 연결의 정리
 
-| 남은 것 | 옮길 곳 |
+| 연결 | 결과 |
 |---|---|
-| 상태 메뉴, `.models`·`#memo`·취소 창의 스타일, app의 옛 이름 | #71 |
+| `.models`의 스타일 | `orders/style.css`의 끝으로 옮김 |
+| 상태 메뉴 | 남김. 견적요청, 견적서, 수주가 메뉴 하나를 함께 쓴다. 업무는 `menu`로 넣을 것만 준다 |
+| `#memo`, 취소 창의 스타일 | 남김. 업무 메모는 견적요청과, 취소 창의 규칙은 견적서의 메모 창과 함께 쓴다 |
+| app.py의 옛 이름 | 남김. 검사와 samples.py가 쓴다. 까닭은 [전체 인수](module-split-acceptance.md)에 있다 |

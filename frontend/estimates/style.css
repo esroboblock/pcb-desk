@@ -1,4 +1,4 @@
-/* 견적서를 적는 표와 상세. 견적서 양식(.sheet)과 종이(.paper)는 다른 화면과 함께 쓰므로 index.html에 있다. */
+/* 견적서를 적는 표와 상세. 견적서 양식(.sheet)과 종이(.paper)는 규칙의 차례 때문에 index.html에 있다. */
 #sheetNotes{display:grid;gap:8px}#sheetNotes:empty{display:none}
 .sheetScroll{overflow-x:auto}
 .sheetItems{font-size:12px}
