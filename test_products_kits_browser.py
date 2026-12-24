@@ -3,6 +3,7 @@ import os
 from collections import Counter
 import pytest
 import app
+from conftest import desk_value, desk_wait
 
 playwright = pytest.importorskip('playwright.sync_api')
 expect = playwright.expect
@@ -22,12 +23,12 @@ def test_products_kits_modules_and_rejected_edit(web, db, quote):
         try:
             page.goto(web + '/#products')
             expect(page.locator('#app h1')).to_contain_text('제품 목록')
-            assert page.evaluate(f'products.get({pid}).name') == '검사 보드'
-            assert page.evaluate(f'kits.get({kid}).items[0].product') == pid
+            assert desk_value(page, f'desk=>desk.products.get({pid}).name') == '검사 보드'
+            assert desk_value(page, f'desk=>desk.kits.get({kid}).items[0].product') == pid
             for _ in range(2):
                 page.evaluate(f"location.hash='kits/{kid}/edit'")
                 expect(page.locator('#kitForm')).to_be_visible()
-                page.wait_for_function('shownHash === location.hash')
+                desk_wait(page, 'desk=>desk.shownHash === location.hash')
                 form = page.locator('#kitForm')
                 form.locator('[name=width]').fill('77')
                 form.locator('[name=name]').fill('보존할 구성')
@@ -42,13 +43,13 @@ def test_products_kits_modules_and_rejected_edit(web, db, quote):
                     form.locator('[type=submit]').click()
                 expect(page.locator('#app h1')).to_have_text('키트 상세')
                 expect(page.locator('.drawing svg')).to_have_attribute('aria-label', '키트 크기 77 × 30 mm, 가로 1개 세로 1개')
-                page.wait_for_function('shownHash === location.hash')
-                assert page.evaluate(f'kits.get({kid}).width') == 77
+                desk_wait(page, 'desk=>desk.shownHash === location.hash')
+                assert desk_value(page, f'desk=>desk.kits.get({kid}).width') == 77
             db.execute('UPDATE product SET name=%s WHERE id=%s', ('최신 제품명', pid))
             page.evaluate(f"location.hash='products/{pid}'")
             expect(page.locator('#app h2')).to_have_text('최신 제품명')
-            page.wait_for_function('shownHash === location.hash')
-            assert page.evaluate(f'products.get({pid}).name') == '최신 제품명'
+            desk_wait(page, 'desk=>desk.shownHash === location.hash')
+            assert desk_value(page, f'desk=>desk.products.get({pid}).name') == '최신 제품명'
             before = len(calls)
             page.evaluate("import('./frontend/app.js')")
             assert len(calls) == before
@@ -72,7 +73,7 @@ def test_editor_entrypoints_and_returns(web, db, quote):
         def visit(where, selector):
             page.goto(web + '/#' + where)
             expect(page.locator(selector)).to_be_visible()
-            page.wait_for_function('shownHash === location.hash')
+            desk_wait(page, 'desk=>desk.shownHash === location.hash')
         def cancel():
             dialog.locator('.productActions [type=button]').click()
             expect(dialog).to_be_hidden()
@@ -140,12 +141,12 @@ def test_product_selection_returns_via_public_callback(web, db, quote):
         try:
             page.goto(web + f'/#quotes/{quote}')
             expect(page.locator('#products .findItem')).to_be_visible()
-            page.wait_for_function('shownHash === location.hash')
+            desk_wait(page, 'desk=>desk.shownHash === location.hash')
             # 소비자가 정한 복귀 동작을 호출해야 한다. 제품 모듈은 소비자의 DOM을 모른다.
-            page.evaluate('''() => {
+            desk_value(page, '''desk => {
               window.selectionReturns=0
-              const screen=quoteRequests.screen(rows.find(r=>r.qid))
-              products.find({...screen,onClose:()=>{
+              const screen=desk.quoteRequests.screen(desk.rows.find(r=>r.qid))
+              desk.products.find({...screen,onClose:()=>{
                 window.selectionReturns++
                 screen.onClose()
               }})
@@ -155,7 +156,7 @@ def test_product_selection_returns_via_public_callback(web, db, quote):
             expect(page.locator('#products .findItem')).to_be_focused()
             page.goto(web + f'/#orders/{oid}')
             expect(page.locator('#orderForm .findItem')).to_be_visible()
-            page.wait_for_function('shownHash === location.hash')
+            desk_wait(page, 'desk=>desk.shownHash === location.hash')
             page.locator('#orderForm .findItem').click()
             page.locator('#finder [data-add="3"]').click()
             expect(page.locator('#finder [role=status]')).to_contain_text('발주에 넣었습니다.')

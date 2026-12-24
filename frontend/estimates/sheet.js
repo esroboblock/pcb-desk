@@ -1,5 +1,7 @@
 // 견적서 표의 값, 병합, 조합 규칙과 입력 표다. 계산 규칙은 서버의 sheet.py와 같아야 한다.
 // 줄마다 적은 값(cells), 위 칸과 이어진 칸(merged), 자동 계산 대신 직접 적은 칸(manual)을 둔다.
+import {safe} from '../common/page.js'
+
 const sheetColumns={model:'모델명',type:'구분',material:'재질',layers:'층수',thickness:'두께',cu_inner:'내층',cu_outer:'외층',
   psr:'PSR',silk:'SILK',finish:'표면',array:'ARRAY',pcs_size:'PCS SIZE',kit_size:'KIT SIZE',pcs:'PCS',kit:'KIT',
   price:'단가',amount:'공급가액',note:'특이사항'}

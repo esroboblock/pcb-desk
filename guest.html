@@ -4,7 +4,7 @@
 <!--mail-settings-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>가상 고객 메일함</title>
-<link rel="stylesheet" href="./mail.css">
+<link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
 <style>
 *{box-sizing:border-box}
 body{width:min(1160px,94%);margin:32px auto;background:#f5f7fb;color:#192941;font:15px sans-serif}
@@ -30,43 +30,4 @@ button{background:#2357cb;color:white;cursor:pointer}
 <button>메일함 열기</button>
 </form>
 <div id="app"></div>
-<script src="./search.js"></script><script src="./mail.js"></script>
-<script>
-const form=document.querySelector('form'), pick=form.querySelector('select')
-const storageKey=location.pathname+'/people'
-const people=JSON.parse(localStorage.getItem(storageKey)||'null')||[
-  {name:'가상 고객 A',address:'a@example.test'},{name:'가상 고객 B',address:'b@example.test'}]
-for(const p of people)pick.add(new Option(p.name+' · '+p.address,p.address))
-pick.onchange=()=>{
-  const p=people.find(p=>p.address===pick.value)
-  form.elements.person.value=p?.name||''
-  form.elements.address.value=p?.address||''
-}
-form.onsubmit=event=>{
-  event.preventDefault()
-  const person={name:form.elements.person.value.trim(),address:form.elements.address.value.trim().toLowerCase()}
-  if(!person.name)return
-  localStorage.setItem(storageKey,JSON.stringify([person,...people.filter(p=>p.address!==person.address)]))
-  location.href='./guest?box='+encodeURIComponent(person.address)
-}
-const box=new URLSearchParams(location.search).get('box')
-const identity=people.find(p=>p.address===box)
-if(identity){
-  pick.value=box
-  pick.onchange()
-  const url='./messages/'+encodeURIComponent(box)
-  let version=0
-  const refresh=async()=>{
-    const current=++version
-    try{
-      const messages=await mailRequest(url)
-      if(current===version)await showMailbox(messages,url,identity)
-    }
-    catch(error){
-      if(current===version)document.getElementById('app').textContent=error.message
-    }
-  }
-  window.onhashchange=refresh
-  refresh()
-}
-</script></html>
+<script type="module" src="./frontend/mail/guest.js"></script></html>

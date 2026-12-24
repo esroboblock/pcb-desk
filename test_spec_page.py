@@ -6,6 +6,7 @@ import pytest
 
 import app
 import identity
+from conftest import desk_value
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -40,7 +41,7 @@ def sheet(page, web, db):  # noqa: F811
     page.goto(f"{web}/#specs")
     page.locator(".bring").click()
     # 창을 열며 보낸 읽기가 끝난 뒤에 돌려준다. 늦으면 검사가 붙잡으려는 요청 대신 그것이 붙잡힌다.
-    page.evaluate("lastRead")
+    desk_value(page, "desk=>desk.lastRead")
     page.base = web
     return page
 
@@ -186,10 +187,10 @@ def test_setup_values_and_keys(sheet):
     """회사마다 다른 값은 sheetSetup만 채우면 양식에 나온다."""
     sheet.keyboard.press("Escape")
     expect(field(sheet, "print")).to_have_attribute("contenteditable", "plaintext-only")
-    sheet.evaluate("""async()=>{
+    desk_value(sheet, """async desk=>{
         const {sheetSetup}=await import(new URL('./frontend/specifications/view.js',document.baseURI))
         Object.assign(sheetSetup,{prints:['첫째','둘째'],method:'방식',special:'주의\\n둘째 줄',gap:specs=>specs.length,loss:layers=>layers&&layers*2})
-        render()
+        desk.render()
     }""")
     sheet.locator(".bring").click()
     pick(sheet, "제어 보드", "전원 보드")
@@ -506,12 +507,12 @@ def test_late_status_change(sheet, db, page_of, button, address, changed):
     sheet.locator(".bring").click()
     pick(sheet, "제어 보드")
     field(sheet, "panels").fill("33")
-    draws = sheet.evaluate("lastDraw")
+    draws = desk_value(sheet, "desk=>desk.lastDraw")
     with sheet.expect_response("**/products"):
         held[0].continue_()
     # 읽은 자료를 다 쓸 때까지 기다린다.
-    sheet.evaluate("async()=>{await lastRead;await new Promise(done=>setTimeout(done))}")
-    assert sheet.evaluate("lastDraw") == draws
+    desk_value(sheet, "async desk=>{await desk.lastRead;await new Promise(done=>setTimeout(done))}")
+    assert desk_value(sheet, "desk=>desk.lastDraw") == draws
     expect(sheet.locator("tr[data-line]")).to_have_count(1)
     expect(field(sheet, "panels")).to_have_text("33")
     expect(field(sheet, "panels")).to_be_focused()

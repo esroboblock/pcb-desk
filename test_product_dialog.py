@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 import app
+from conftest import desk_value
 
 pytestmark = pytest.mark.browser
 
@@ -566,7 +567,7 @@ def test_memo_typed_while_saving(page, db, kind):
     memo.fill("먼저 저장")
     page.locator("#memo button").click()
     expect(memo).not_to_be_editable()
-    page.evaluate("load()")
+    desk_value(page, "desk=>desk.load()")
     expect(memo).to_be_editable()
     expect(memo).to_have_value("먼저 저장")
     memo.fill("이어서 적은 값")
@@ -575,7 +576,7 @@ def test_memo_typed_while_saving(page, db, kind):
     assert response.value.status == 204
     expect(page.locator("#memo small")).to_contain_text("저장했습니다")
     expect(memo).to_have_value("이어서 적은 값")
-    assert page.evaluate("unsaved()")
+    assert desk_value(page, "desk=>desk.unsaved()")
     with page.expect_response(f"**/{kind}-memo") as response:
         page.locator("#memo button").click()
     assert response.value.status == 204
@@ -789,7 +790,7 @@ def test_confirm_order_model_once(page, db, web):
     expect(add).to_be_enabled()
     expect(notice).to_have_value("저장 전 입력")
     expect(page.locator('.grid [data-r="1"][data-key=model]')).to_be_empty()
-    assert page.evaluate("unsaved()") and sheet_of(db, current) == before
+    assert desk_value(page, "desk=>desk.unsaved()") and sheet_of(db, current) == before
     add.click()
     expect(add).to_have_count(0)
     assert questions == [questions[0]] * 2

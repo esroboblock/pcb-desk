@@ -3,6 +3,7 @@ import pytest
 
 import app
 import identity
+from conftest import desk_value
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -492,7 +493,7 @@ def test_changed_somewhere_else_first(desk, db):
     expect(line(desk, 0).locator("[name=quantity]")).to_have_value("55")
     expect(line(desk, 1).locator("[name=due_date]")).to_have_value("2027-05-05")
     expect(submit(desk)).to_be_enabled()
-    assert desk.evaluate("unsaved()") is True
+    assert desk_value(desk, "desk=>desk.unsaved()") is True
     assert (lines_of(db), history(db), db.execute("SELECT version FROM sales_order WHERE id=1").fetchone()) == before
     desk.reload()
     expect(line(desk, 0).locator("[name=quantity]")).to_have_value("77")

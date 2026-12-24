@@ -1,6 +1,13 @@
-// 직원 화면과 가상 고객 화면 모두 서버가 식별한 사용자의 권한을 쓴다.
-const permissions=new Set(document.querySelector('meta[name=permissions]').content.split(' '))
-const can=area=>permissions.has(area)
+// 메일함과 본문, 첨부, 발송 요청.
+import {requestJSON} from '../common/api.js'
+import {route,shownHash} from '../common/navigation.js'
+import {can,safe} from '../common/page.js'
+import {searched,searchList} from '../common/search.js'
+
+// 직원 화면에서만 쓰는 다른 업무의 자료와 함수. 가상 고객 화면에는 없다.
+let links
+export const connect=given=>{links=given}
+// 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 적던 답장이나 고른 업무가 있는 화면은 그대로 둔다.
 const delivery=new BroadcastChannel('mail:'+new URL('./',location.href).pathname)
 delivery.onmessage=()=>{
   if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
@@ -13,16 +20,7 @@ const desk=mailSettings?.dataset.address||''
 const sendLabel=!can('mail')?'메일 조회 전용':{virtual:'가상 발송',external:'외부 발송 요청',off:'발송 불가'}[mailMode]
 const canSend=can('mail')&&mailMode!=='off'
 const stateLabels={pending:'발송 대기',processing:'처리 중',success:'SMTP 접수 완료',failed:'실패',unknown:'결과 미확인'}
-function safe(value){
-  const el=document.createElement('div')
-  el.textContent=value
-  // 속성값에도 넣으므로 따옴표까지 바꾼다.
-  return el.innerHTML.replaceAll('"','&quot;')
-}
-async function mailRequest(url,data){
-  const {requestJSON}=await import('./frontend/common/api.js')
-  return requestJSON(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
-}
+export const mailRequest=(url,data)=>requestJSON(url,data===undefined?{}:{method:'POST',body:JSON.stringify(data)})
 
 function fileData(file){
   return new Promise((resolve,reject)=>{
@@ -58,11 +56,11 @@ function compose(panel,url,identity,parent){
     const label=element('label','관련 업무'),select=element('select','',{name:'work'})
     select.add(new Option('선택 안 함'))
     select.options[0].value=''
-    for(const m of rows.filter(m=>m.qid)){
+    for(const m of links.rows().filter(m=>m.qid)){
       select.add(new Option(`견적요청 · ${m.number} · ${m.customer}`,'quote_id/'+m.qid,false,m.id===parent?.id))
     }
-    for(const e of estimates.all())select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
-    for(const o of orders.all())select.add(new Option(`수주 · ${orders.number(o)} · ${o.customer}`,'order_id/'+o.id))
+    for(const e of links.estimates())select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
+    for(const o of links.orders())select.add(new Option(`수주 · ${links.orderNo(o)} · ${o.customer}`,'order_id/'+o.id))
     label.append(select)
     form.querySelector('output').before(label)
   }
@@ -208,23 +206,23 @@ async function showFilePage(target,url,mid,fid){
   }catch(error){target.innerHTML=`<section class="viewer"><p role="alert">${safe(error.message)}</p></section>`}
 }
 // 메일 원문. reply는 답장 대상 원문의 링크다.
-const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
+export const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
       받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
       <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
       ${reply}
       <article>${safe(m.body)}</article>
       ${m.files.length?`<div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`:''}`
 // 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사를 모두 본다.
-const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[]]
+export const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[]]
 // 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
 const bodies=new Map()
-async function readBodies(list,url){
+export async function readBodies(list,url){
   if(list.every(m=>bodies.has(m.id)))return false
   for(const [id,body] of Object.entries(await mailRequest(url+'/bodies')))bodies.set(Number(id),body)
   return true
 }
-const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-async function showMailbox(messages,url,identity,actions,dispatch){
+export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
+export async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
   const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
@@ -281,11 +279,11 @@ async function showMailbox(messages,url,identity,actions,dispatch){
 }
 
 function showWork(host,item){
-  if(item.quote_id)host.append(element('a','견적요청 '+rows.find(m=>m.qid===item.quote_id)?.number,
+  if(item.quote_id)host.append(element('a','견적요청 '+links.rows().find(m=>m.qid===item.quote_id)?.number,
     {href:'#quotes/'+item.quote_id}))
-  if(item.estimate_id)host.append(element('a','견적서 '+estimates.all().find(e=>e.id===item.estimate_id)?.number,
+  if(item.estimate_id)host.append(element('a','견적서 '+links.estimates().find(e=>e.id===item.estimate_id)?.number,
     {href:'#estimates/'+item.estimate_id}))
-  if(item.order_id)host.append(element('a','수주 '+(orders.all().find(o=>o.id===item.order_id)?.number||item.order_id),
+  if(item.order_id)host.append(element('a','수주 '+(links.orders().find(o=>o.id===item.order_id)?.number||item.order_id),
     {href:'#orders/'+item.order_id}))
 }
 
@@ -317,13 +315,13 @@ function manualLink(panel,url,m,requests){
     const r=choices.find(r=>r.request_id===select.value)
     if(!r||!confirm(`이 원본을 ‘${r.title}’ 요청에 연결할까요? 발송 결과는 유지되며 연결은 변경할 수 없습니다.`))return
     button.disabled=select.disabled=true
-    const redraw=redrawHere()
+    const redraw=links.redrawHere()
     try{
       await mailRequest(url,{mode:mailMode,channel,link:r.request_id,attempt:r.attempt,mid:m.id})
       delivery.postMessage('refresh')
       await redraw()
     }catch(error){
-      tell(note,error.message)
+      links.tell(note,error.message)
       select.disabled=false
     }
   }
@@ -334,7 +332,7 @@ function showRequests(host,url,{requests,more_requests,all},showHistory){
   const list=element('div')
   host.replaceChildren()
   if(!requests.length)return
-  const refresh=element('button','결과 새로고침',{onclick:load})
+  const refresh=element('button','결과 새로고침',{onclick:links.load})
   host.append(element('b',all?'외부 발송 요청 전체':'외부 발송 요청'),refresh)
   if(all)host.append(element('small',' 전체 목록은 자동 갱신을 멈춥니다. 새로고침하면 최근 요청을 표시합니다.'))
   if(more_requests){
@@ -386,7 +384,7 @@ function showRequests(host,url,{requests,more_requests,all},showHistory){
       const button=element('button','다시 발송')
       button.onclick=async()=>{
         button.disabled=true
-        const redraw=redrawHere()
+        const redraw=links.redrawHere()
         try{
           await mailRequest(url,{mode:mailMode,channel,retry:r.request_id,attempt:r.attempt})
           await redraw()

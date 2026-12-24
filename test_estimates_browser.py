@@ -3,6 +3,7 @@ import pytest
 
 import app
 import identity
+from conftest import desk_value
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -76,7 +77,7 @@ def test_saved_somewhere_else_first(desk, db):
     assert desk.asked == ["이 화면에 입력한 값을 버리고 최신 내용을 열까요?"]
     expect(grid_cell(desk)).to_have_text("적던 보드")
     expect(desk.locator("#sheetForm [name=notice]")).to_have_value("적던 안내")
-    assert desk.evaluate("unsaved()") and sheet_of(db)["rows"][0]["cells"]["model"] == "먼저 저장한 보드"
+    assert desk_value(desk, "desk=>desk.unsaved()") and sheet_of(db)["rows"][0]["cells"]["model"] == "먼저 저장한 보드"
     desk.agree = True
     reopen.click()
     expect(grid_cell(desk)).to_have_text("먼저 저장한 보드")
@@ -100,7 +101,7 @@ def test_saving_keeps_the_sheet(desk, db):
     expect(desk.locator(".gridArea")).to_have_attribute("data-same", "그대로")
     expect(desk.locator(".gridArea textarea")).to_have_attribute("aria-label", "1번 줄 특이사항")
     expect(desk.locator("#sheetProducts .chips button").first).to_contain_text("첫 이름")
-    assert not desk.evaluate("unsaved()")
+    assert not desk_value(desk, "desk=>desk.unsaved()")
     desk.locator(".gridTools [data-act=undo]").click()
     expect(grid_cell(desk)).to_have_text("제어")
     expect(desk.locator("#completeNote")).to_have_text("변경된 견적서를 먼저 저장해 주세요.")
@@ -131,7 +132,7 @@ def test_line_added_while_saving(desk, db, button, find, hit):
     expect(models.nth(2)).to_have_text("전원")
     expect(desk.locator("#completeNote")).to_have_text("변경된 견적서를 먼저 저장해 주세요.")
     expect(desk.locator("[data-act=complete]")).to_be_disabled()
-    assert desk.evaluate("unsaved()") is True and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원"]
+    assert desk_value(desk, "desk=>desk.unsaved()") is True and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원"]
     desk.agree = False
     desk.evaluate("location.hash='estimates'")
     expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
@@ -139,7 +140,7 @@ def test_line_added_while_saving(desk, db, button, find, hit):
     desk.locator("#sheetForm [type=submit]").click()
     expect(said(desk)).to_have_text("저장했습니다.")
     expect(models.nth(2)).to_have_text("전원")
-    assert not desk.evaluate("unsaved()") and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원", "전원"]
+    assert not desk_value(desk, "desk=>desk.unsaved()") and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원", "전원"]
 
 
 def test_print_tab_opens_before_saving(desk, db):
@@ -210,7 +211,7 @@ def test_full_sheet(desk, db):
     desk.locator('#finder [data-product="1"]').click()
     expect(desk.locator("#finder [role=status]")).to_have_text("견적서는 300줄까지 쓸 수 있습니다.")
     desk.locator("#finder .productActions button").click()
-    assert not desk.evaluate("unsaved()")
+    assert not desk_value(desk, "desk=>desk.unsaved()")
 
 
 @both

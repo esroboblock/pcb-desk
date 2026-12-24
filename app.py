@@ -226,15 +226,10 @@ def catalog():
     return json_response(catalog, charset=True)
 
 
-@web.get('/<any("mail.css","mail.js","related.js","search.js"):filename>')
-def asset(filename):
-    mime = "text/css" if filename.endswith(".css") else "text/javascript"
-    return Response((root / filename).read_bytes(), mimetype=mime)
-
-
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/memo.js", "common/navigation.js", "common/common.css", "customers/view.js",
-                   "products/view.js", "products/editor.js", "products/style.css",
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/search.js",
+                   "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/guest.js", "mail/style.css",
+                   "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")

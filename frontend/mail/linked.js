@@ -1,23 +1,12 @@
-// 견적서와 수주 아래에 보여 주는 연결된 메일과 메일 찾기, 업무 화면이 함께 쓰는 찾기 창.
-const foundLimit=50
-const moreFound=count=>count>foundLimit?`<small>${count-foundLimit}건이 더 있습니다. 찾는 말을 더 적어 주세요.</small>`:''
-// 목록만 다시 그려 한글을 이어 치는 동안 입력이 끊기지 않게 한다.
-function openFinder(title,label,draw,rest){
-  finder.innerHTML=`<form><h2 id="finderHeading">${title}</h2><label>${label}<input type="search" name="words" autocomplete="off"></label>
-    <div class="found" tabindex="-1"></div>${rest}</form>`
-  const form=finder.querySelector('form'),words=form.elements.words,found=form.querySelector('.found')
-  const show=()=>{found.innerHTML=draw(words.value);found.scrollTop=0}
-  words.oninput=show
-  // 화면을 다시 그려도 창을 남기려면 연 쪽에서 stay에 그 주소를 적는다. render가 새 자료로 redraw를 부른다.
-  finder.stay=null
-  finder.redraw=()=>{found.innerHTML=draw(words.value)}
-  words.onkeydown=event=>{if(event.key==='Enter')event.preventDefault()}
-  form.querySelector('.productActions [type=button]').onclick=()=>finder.close()
-  finder.onclose=null
-  show()
-  finder.showModal()
-  return form
-}
+// 견적서와 수주 아래의 연결된 메일, 견적요청에 펼쳐 두는 메일.
+import {reason} from '../common/api.js'
+import {foundLimit,moreFound,openFinder} from '../common/finder.js'
+import {safe} from '../common/page.js'
+import {having,hasWords} from '../common/search.js'
+import {letterHtml,mailRequest,mailTexts,noBodies,readBodies} from './view.js'
+
+// current는 새로 읽은 견적서나 수주를 돌려준다.
+export function createLinkedMails({host:app,finder,getMessages,current,refresh}){
 const mailFrom=m=>[m.sent?'받는 사람 '+m.recipients.join(', '):m.sender,m.company,m.time].filter(Boolean).join(' · ')
 const mailFacts=m=>`<b>${safe(m.title)}</b><small>${m.sent?'보낸 메일　':''}${safe(mailFrom(m))}${m.attached?'　📎 첨부':''}</small>`
 
@@ -25,7 +14,7 @@ const mailFacts=m=>`<b>${safe(m.title)}</b><small>${m.sent?'보낸 메일　':''
 const letters=new Map()
 const letterEntry=(m,tag='')=>`<details data-letter="${m.id}"><summary>${tag?`<em>${tag}</em>`:''}<span>${mailFacts(m)}</span></summary><div class="letter"></div></details>`
 async function openLetter(details,tab=''){
-  const mid=Number(details.dataset.letter),host=details.querySelector('.letter'),m=messages.find(m=>m.id===mid)
+  const mid=Number(details.dataset.letter),host=details.querySelector('.letter'),m=getMessages().find(m=>m.id===mid)
   if(host.dataset.shown)return
   host.dataset.shown='1'
   try{
@@ -69,7 +58,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
   function add(mid,note='',version=''){
-    const m=messages.find(m=>m.id===mid)
+    const m=getMessages().find(m=>m.id===mid)
     if(!m)return
     list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}" data-version="${version}">${letterEntry(m)}
       ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" hidden class="retry">다시 저장</button><button type="button" class="remove">빼기</button></div>`:
@@ -131,9 +120,9 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     const refreshed=await refresh().catch(()=>false)
     if(!error)return data.action==='remove'||savedVersion
     // 응답만 유실됐거나 다른 화면에서 먼저 바꾼 연결을 확인한다. 작성 중인 표는 다시 그리지 않는다.
-    const current=refreshed&&{estimate:estimates.all(),order:orders.all()}[kind].find(o=>o.id===e.id)
-    if(current){
-      const link=current.mails.find(l=>l.mid===data.mail)
+    const now=refreshed&&current(kind,e.id)
+    if(now){
+      const link=now.mails.find(l=>l.mid===data.mail)
       const entry=list.querySelector(`[data-mail="${data.mail}"]`)
       if(entry&&(!link||link.version!==data.version)){
         const draft=entry.querySelector('.mailNote')
@@ -177,13 +166,13 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
       // 목록을 다시 그려도 고른 메일은 그대로 둔다.
       const chosen=Number(finder.querySelector('[name=mail]:checked')?.value)
-      const known=linked(),left=messages.filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
+      const known=linked(),left=getMessages().filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
       return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required ${m.id===chosen?'checked':''}><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
         ||`<small>${words.trim()?`${safe(having(words.trim()))}메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
     },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>
       <div class="productActions"><button type="button">닫기</button><button>연결</button></div>`)
     const words=form.elements.words
-    readBodies(messages,'./messages/staff').then(read=>{if(read&&form.isConnected&&words.value.trim())words.oninput()},()=>words.parentElement.insertAdjacentHTML('afterend',noBodies))
+    readBodies(getMessages(),'./messages/staff').then(read=>{if(read&&form.isConnected&&words.value.trim())words.oninput()},()=>words.parentElement.insertAdjacentHTML('afterend',noBodies))
     form.onsubmit=async event=>{
       event.preventDefault()
       const mail=Number(form.elements.mail?.value),note=form.elements.note.value.trim(),button=form.querySelector('.productActions button:last-child')
@@ -198,4 +187,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
       button.disabled=false
     }
   }
+}
+
+return {letterEntry,keepLetter,mailPanel,bindMails}
 }
