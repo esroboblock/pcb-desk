@@ -39,6 +39,8 @@ def sheet(page, web, db):  # noqa: F811
     page.goto("about:blank")
     page.goto(f"{web}/#specs")
     page.locator(".bring").click()
+    # 창을 열며 보낸 읽기가 끝난 뒤에 돌려준다. 늦으면 검사가 붙잡으려는 요청 대신 그것이 붙잡힌다.
+    page.evaluate("lastRead")
     page.base = web
     return page
 
