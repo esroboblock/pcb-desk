@@ -16,7 +16,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 의존은 `quote_requests → kits → products → common`과 `quote_requests → customers → common`이고,
 메일을 잠글 때 mail_store의 `lock_incoming`을 쓴다. 견적서와 수주 메일은 SQL로 읽기만 한다.
-거꾸로 이 모듈을 부르는 것은 조립하는 `app.py`뿐이다.
+거꾸로 이 모듈을 부르는 것은 견적서와, 조립하는 `app.py`와 `backend/desk.py`다.
 
 ## 서버
 
@@ -27,7 +27,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 | POST /quote-combos | `save_combo` | 204 |
 | POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
 | POST /quote-status | `set_canceled` | 204 |
-| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(app.py)가 부른다 |
+| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(desk.py)가 부른다 |
 
 다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 제품을 등록하거나 제품 값이
 실제로 바뀔 때만 `authorize("products")`로 제품 권한을 한 번 더 본다.
@@ -85,8 +85,13 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 - 상태를 바꾸면 그 단추로, 제품 찾기를 닫으면 [제품 찾기]로 초점이 돌아온다.
 - 견적서를 만들기 전에 KIT 크기, 업무 메모의 순서로 저장하지 않은 값을 묻는다.
 
-## 남은 임시 연결
+## 임시 연결의 정리
 
-| 남은 것 | 옮길 곳 |
+| 연결 | 결과 |
 |---|---|
-| app.js의 `quoteRequests`(`products`·`kits`와 같은 임시 연결), 상태 메뉴, `redrawHere` 안의 견적요청 예외, `#products` 스타일, app의 통합 조회, 고객사·제품·KIT에 따로 있는 삭제 순서 | #71 |
+| 고객사·제품·KIT에 따로 있던 삭제 순서 | 없앰. 모두 `documents.delete_document`를 쓴다 |
+| app.py의 통합 조회 | `backend/desk.py`로 옮김 |
+| app.js의 `quoteRequests` | 남김. 업무 화면을 만들어 서로 이어 주는 것이 app.js의 일이다 |
+| 상태 메뉴 | 남김. 견적요청, 견적서, 수주가 메뉴 하나를 함께 쓴다. 업무는 `menu`로 넣을 것만 준다 |
+| `redrawHere` 안의 견적요청 예외 | 남김. 견적요청만 다시 그려도 적던 값이 남아, 열린 창이 닫힌 뒤 그릴지를 다르게 정한다 |
+| `#products` 스타일 | 남김. 견적요청의 제품 표와 발주 폼이 함께 쓴다 |

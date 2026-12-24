@@ -733,4 +733,4 @@ ARRAY가 있으면 KIT 수는 PCS를 배열 개수로 나누어 올림한 값이
 
 ## 모듈 개발
 
-[업무 모듈 개발 지침](docs/module-development.md)에 공통 구조, 9개 업무 경계, 점진 이전과 마커별 테스트 실행 방법을 정리했습니다. [기준선](docs/foundation-baseline.md)과 [검증 결과](docs/foundation-validation.md)도 참고하세요.
+[업무 모듈 개발 지침](docs/module-development.md)에 공통 구조, 9개 업무 경계, 점진 이전과 마커별 테스트 실행 방법을 정리했습니다. [기준선](docs/foundation-baseline.md)과 [검증 결과](docs/foundation-validation.md), 분리를 마친 뒤의 [전체 인수](docs/module-split-acceptance.md)도 참고하세요.

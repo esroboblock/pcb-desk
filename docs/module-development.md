@@ -7,8 +7,9 @@
 ## 구조와 명명
 
 ```text
-app.py                        # 공개 factory/CLI, 미이전 업무와 조립 지점
+app.py                        # 앱 만들기와 실행, blueprint 조립, 옛 이름
 backend/__init__.py           # Flask 앱 조립, blueprint 등록, 공통 HTTP 처리
+backend/desk.py               # 여러 업무를 함께 다루는 경로: 통합 조회, 기록 삭제, 화면 파일
 backend/common/responses.py   # HTTP 응답
 backend/common/serialization.py # JSON 날짜 변환
 backend/customers/service.py  # 실제 고객사 조회·샘플 생성·삭제
@@ -24,13 +25,14 @@ backend/mail/                 # 메일: routes.py, service.py(삭제, 문서에 
 backend/specifications/       # 사양서: routes.py, service.py
 backend/processes/            # 공정: routes.py, service.py
 frontend/app.js               # 자료 읽기, 화면 그리기, 업무 화면의 조립
+frontend/records.js           # 기록의 이름과 상세 화면의 삭제 단추, 삭제 창
 frontend/common/api.js        # 통신과 오류 메시지
 frontend/common/navigation.js # 화면 전환과 미저장 보호, 지금 화면의 주소
 frontend/common/page.js       # 권한과 글자 바꾸기
 frontend/common/search.js     # 목록의 찾기와 거르기 (search.css)
 frontend/common/finder.js     # 찾기 창
 frontend/common/memo.js       # 견적요청과 수주가 함께 쓰는 업무 메모 칸
-frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진 분리)
+frontend/common/common.css    # 공용 스타일
 frontend/products/            # 제품 화면: view.js, editor.js, style.css
 frontend/kits/                # KIT 화면: view.js, style.css
 frontend/quote_requests/      # 견적요청 화면: view.js (전용 CSS 없음)
@@ -39,7 +41,7 @@ frontend/orders/              # 수주 화면: view.js, style.css
 frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), guest.js(가상 고객), style.css
 frontend/specifications/      # 사양서 화면: view.js, style.css
 frontend/processes/           # 공정 화면: view.js, style.css
-index.html                    # 골격과 아직 나누지 않은 스타일
+index.html                    # 골격과 여러 화면이 함께 쓰는 스타일
 ```
 
 확정된 업무 이름은 양쪽에서 동일하게 쓴다.
@@ -63,7 +65,7 @@ index.html                    # 골격과 아직 나누지 않은 스타일
 
 - `backend/<업무>/routes.py`: blueprint, HTTP 입력/출력, 사용자 문맥과 상태 코드.
   app.py의 조립 지점에서 blueprint를 명시적으로 등록한다. 고객사처럼 전용 경로가
-  없으면 routes.py/빈 blueprint를 만들지 않고 통합 진입점이 서비스를 호출한다. 등록된 모든 업무
+  없으면 routes.py/빈 blueprint를 만들지 않고 `backend/desk.py`가 서비스를 호출한다. 등록된 모든 업무
   blueprint(중첩 포함)는 앱 수준의 사용자 식별, 이력 저장 실패 응답 및 200 응답의
   no-store 정책을 공유한다. 업무마다 이 정책을 복사하지 않는다.
   외부 사용자 제공자는 공개 app.create_app이 검증하고 앱 조립 단계에 전달한다.
@@ -75,7 +77,8 @@ index.html                    # 골격과 아직 나누지 않은 스타일
   사용자/권한 문맥을 명시적으로 전달하고 기존 검사를 함께 이전한다.
 - `queries.py`: 복잡하거나 반복되는 조회에만 사용한다. 모든 SQL을 나누지 않는다.
 - common은 업무 모듈을 import하지 않는다. 검색과 관련 업무 연결은 등록/주입으로
-  연결한다. 업무 간 순환 의존도 금지한다.
+  연결한다. 업무 간 순환 의존도 금지한다. 지금의 의존 표는 [전체 인수](module-split-acceptance.md)에 있고,
+  새 의존은 그 표와 test_architecture를 함께 고친다.
 
 사양서와 공정의 의존은 specifications → processes 한 방향이다. 사양서 서비스는 공정에서 찍은
 기록이 있는지와 모델이 잠겼는지를 공정 서비스에 묻고, 공정 서비스는 사양서 행을 읽고 잠그기만
@@ -101,7 +104,7 @@ index.html                    # 골격과 아직 나누지 않은 스타일
 시작한다. classic script는 없다. 앱 초기 load와 hashchange/beforeunload 설치는 navigation이 한 번
 담당한다. import를 여러 번 해도 module은 한 번 평가된다.
 
-남은 연결은 다음과 같다.
+화면을 잇는 방법은 다음과 같다.
 
 - app.js가 넘기는 load, unsaved, redrawHere 같은 함수는 여러 업무가 함께 쓰는 화면 상태를 다룬다.
   업무 화면은 app.js를 import하지 않고 넘겨받는다.
@@ -119,8 +122,9 @@ index.html                    # 골격과 아직 나누지 않은 스타일
 미저장 확인 함수는 보내고 답을 기다리는 값만 남았으면 `'saving'`을 돌려준다.
 이 동작은 test_late_reply가 화면으로 확인한다.
 
-공용 CSS는 기존 style보다 앞에 링크하여 cascade를 유지한다. 현재 inline CSS 중
-업무 전용 규칙은 해당 업무 이전 시 style.css로 옮긴다. 디자인 변경은 별도 작업이다.
+공용 CSS는 기존 style보다 앞에 링크하여 cascade를 유지한다. 새 업무 전용 규칙은 그 업무의 style.css에
+적는다. index.html의 스타일은 규칙의 차례가 모양에 영향을 주므로, 옮기려면 화면을 앞뒤로 견준다.
+디자인 변경은 별도 작업이다.
 
 ## 경로와 패키징
 
@@ -142,7 +146,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
@@ -182,7 +186,7 @@ kits는 KIT/구성/조합을 변경한다. 기본 KIT와 제품 생성은 kits �
 
 ## 견적요청 이전 사례
 
-#67의 책임, 공개 함수, 공통으로 옮긴 것, 남은 임시 연결은 [견적요청 모듈](quote-requests-module.md),
+#67의 책임, 공개 함수, 공통으로 옮긴 것, 임시 연결의 정리는 [견적요청 모듈](quote-requests-module.md),
 실행한 검사는 [검증 기록](quote-requests-validation.md)을 참고한다. 새로 옮기는 업무의 routes는
 `backend.common.request`의 save를 바로 부르고, 201과 응답 헤더처럼 경로마다 다른 것은 인자로 적는다.
 service에 Flask가 없는지, common이 업무를 부르지 않는지, 업무 사이에 순환이 없는지, 모듈이 따로
@@ -190,21 +194,21 @@ import되는지, 이미지와 허용 목록에 실제 파일이 모두 있는지
 
 ## 견적서 이전 사례
 
-#68의 책임, 공개 함수, 남은 임시 연결은 [견적서 모듈](estimates-module.md), 실행한 검사는
+#68의 책임, 공개 함수, 임시 연결의 정리는 [견적서 모듈](estimates-module.md), 실행한 검사는
 [검증 기록](estimates-validation.md)을 참고한다. index의 `estimates`는 배열이 아니라 모듈이므로
 다른 화면은 `estimates.all()`로 읽는다. 계산 규칙은 서버와 화면에 모두 있고 test_sheet_rules가
 같은 표로 두 곳을 견준다. 규칙을 고칠 때는 두 곳을 함께 고친다.
 
 ## 수주 이전 사례
 
-#69의 책임, 공개 함수, 남은 임시 연결은 [수주 모듈](orders-module.md), 실행한 검사는
+#69의 책임, 공개 함수, 임시 연결의 정리는 [수주 모듈](orders-module.md), 실행한 검사는
 [검증 기록](orders-validation.md)을 참고한다. index의 `orders`도 배열이 아니라 모듈이므로 다른 화면은
 `orders.all()`로 읽는다. 제품 변경 권한처럼 저장하는 중에 정해지는 권한은 서비스에 확인하는 함수를
 넘겨 본다.
 
 ## 메일 이전 사례
 
-#70의 책임, 바깥 프로그램과의 계약, 남은 임시 연결은 [메일 모듈](mail-module.md), 실행한 검사는
+#70의 책임, 바깥 프로그램과의 계약, 임시 연결의 정리는 [메일 모듈](mail-module.md), 실행한 검사는
 [검증 기록](mail-validation.md)을 참고한다. mail_store.py와 mail_sync.py는 바깥 프로그램이 이름으로 부르므로
 맨 위에 그대로 둔다. 함수의 모양을 바꾸면 test_mail_contract가 떨어진다.
 
@@ -217,4 +221,4 @@ app.py에서 조립한다. 업무 모듈은 common을 사용할 수 있다.
 common은 개별 업무 모듈을 import하지 않는다. 기존 app 함수의
 외부 사용처가 남으면 같은 import 경로에 재수출한다. API의 요청/응답·상태 코드와
 사용자/이력 문맥은 유지한다. 기존 검사는 삭제/약화하지 않고 node ID 변화를 기록한다.
-#71에서 잔여 inline/호환 wrapper/중복과 의존 방향을 다시 점검한다.
+남은 연결과 중복, 의존 방향을 다시 점검한 결과는 [전체 인수](module-split-acceptance.md)에 있다.

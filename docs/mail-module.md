@@ -32,7 +32,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | POST /messages/주소 | 보내기, 답장, 다시 보내기(`retry`), 원본 견주기(`compare`)와 잇기(`link`) |
 | GET /messages/staff/overview, progress, requests, history | 직원 화면의 메일과 발송 요청 |
 | GET /data | 받은 메일의 목록 |
-| GET·DELETE /records/mail/번호 | 공통 삭제 경로(app.py)가 `deletion_info`, `delete_mail`을 부른다 |
+| GET·DELETE /records/mail/번호 | 공통 삭제 경로(desk.py)가 `deletion_info`, `delete_mail`을 부른다 |
 
 주소는 직원(`staff`)이거나 가상 고객의 메일 주소다. 가상 고객은 `MAIL_DEMO`를 켰을 때만 열린다. 보내기,
 다시 보내기, 원본 잇기, 삭제는 메일(mail) 변경 권한을 본다. 견주기는 로그인한 사람이면 할 수 있다.
@@ -44,7 +44,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 삭제는 메일을 잠그고 직원이 받은 메일인지, 이어진 견적요청·견적서·수주와 답장이 있는지 본다. 바깥 메일과
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 
-삭제가 모두 각 업무의 서비스에 있으므로 app.py의 `RECORDS`에는 주소의 종류마다 이력에 적는 종류와
+삭제가 모두 각 업무의 서비스에 있으므로 `backend/desk.py`의 `RECORDS`에는 주소의 종류마다 이력에 적는 종류와
 영향 조회, 삭제 함수를 잇는 표만 남았다.
 
 ## 화면
@@ -59,7 +59,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `common/finder.js` | 제품, 견적서, 메일 찾기가 함께 쓰는 찾기 창 |
 | `common/page.js` | 권한(`can`)과 글자 바꾸기(`safe`) |
 | `common/navigation.js` | 지금 그린 화면의 주소(`shownHash`)와 주소 읽기(`route`)를 더 맡는다 |
-| `app.js` | 자료 읽기, 화면 그리기, 상태 메뉴, 삭제 창, 저장한 뒤 다시 그리기, 메일에서 업무로 가는 단추 |
+| `app.js` | 자료 읽기, 화면 그리기, 상태 메뉴, 저장한 뒤 다시 그리기, 메일에서 업무로 가는 단추 |
 
 메일 화면이 다른 업무에서 읽는 것(관련 업무를 고르는 목록과 번호, 저장한 뒤 다시 그리기)은 app.js가
 `connect`로 넘긴다. 가상 고객 화면은 넘기지 않으며, 그 화면에서는 이것을 쓰는 곳에 가지 않는다. 메일에서
@@ -82,10 +82,13 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   읽혀 기다리지 않으므로 넘기지 않는다.
 - 이 파일들은 같은 이름을 서로 전역으로 읽고 있어 하나씩 나누어 옮길 수 없었다. 그래서 한 커밋이다.
 
-## 남은 임시 연결
+## 임시 연결의 정리
 
-| 남은 것 | 옮길 곳 |
+| 연결 | 결과 |
 |---|---|
-| app.js의 짧은 이름(`renderCatalog`·`kitNo`·`customerLink` 등), 상태 메뉴와 삭제 창 | #71 |
-| id로 읽는 `memoDialog`(`estimates/sheet.js`) | #71 |
-| app이 다시 내보내는 `MAILBOX_PATH`와 `PostgresMailbox`(검사가 읽는다), 통합 조회, `RECORDS` | #71 |
+| app.js의 짧은 이름(`renderCatalog`, `kitNo`, `customerLink` 등) | 없앰. 각 업무의 공개 함수를 바로 부른다 |
+| 삭제 창과 기록의 이름 | `frontend/records.js`로 옮김 |
+| 통합 조회와 `RECORDS` | `backend/desk.py`로 옮김 |
+| 창을 id로 읽던 `memoDialog` | 없앰. 견적서의 입력 표가 넘겨받는다 |
+| app이 다시 내보내는 `MAILBOX_PATH`, `PostgresMailbox` | 남김. 검사가 읽는다 |
+| 상태 메뉴 | 남김. 견적요청, 견적서, 수주가 메뉴 하나를 함께 쓴다. 업무는 `menu`로 넣을 것만 준다 |
