@@ -62,10 +62,6 @@ function keepLetter(details,qid){
 const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
       <div class="letters"></div><small role="status"></small></div>`
 
-// 수주 화면이 쓰는 제품 표시 adapter. 구현은 products 한 곳에 있다. #69에서 주입으로 바꾼다.
-const productFacts=p=>products.facts(p)
-const specTable=p=>products.specTable(p)
-
 // e는 견적서나 수주(kind)다. keep이 있으면 서버에 저장하지 않고 그 함수에 넘긴다. previous는 다시 그리기 전의 같은 칸이다.
 function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   const name={estimate:'견적서',order:'수주'}[kind]
@@ -135,7 +131,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     const refreshed=await refresh().catch(()=>false)
     if(!error)return data.action==='remove'||savedVersion
     // 응답만 유실됐거나 다른 화면에서 먼저 바꾼 연결을 확인한다. 작성 중인 표는 다시 그리지 않는다.
-    const current=refreshed&&{estimate:estimates.all(),order:orders}[kind].find(o=>o.id===e.id)
+    const current=refreshed&&{estimate:estimates.all(),order:orders.all()}[kind].find(o=>o.id===e.id)
     if(current){
       const link=current.mails.find(l=>l.mid===data.mail)
       const entry=list.querySelector(`[data-mail="${data.mail}"]`)

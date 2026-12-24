@@ -96,12 +96,10 @@ button:disabled{background:#8897b3;cursor:default}
 .mailNote{display:flex;gap:8px;margin-top:9px}.mailNote input{flex:1;min-width:0;border:1px solid #ced8e6;border-radius:8px;padding:9px;font:inherit}.mailNote button{width:auto;padding:8px 12px;background:white;color:#b03b40;white-space:nowrap}
 #orderLinks{display:contents}#sheetProducts header>div,.productTitle>div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .specs h4{margin:12px 0 6px;font-size:13px;color:#526585}.specs dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:5px 14px;margin:0;font-size:14px}.specs dl div{display:flex;gap:8px}.specs dt{color:#697990;white-space:nowrap}.specs dd{margin:0;min-width:0}.specs p{white-space:pre-wrap;margin:0;font-size:14px}
-.specRow>td{background:#f6f9fd;white-space:normal;overflow-wrap:anywhere;padding:6px 18px 18px}.specRow:hover>td{background:#f6f9fd}
-.itemTable .specToggle,.specToggle{width:auto;min-width:180px;max-width:320px;padding:6px 9px;background:none;color:inherit;font-weight:400;text-align:left;white-space:normal;border-radius:6px}.specToggle:hover{background:#e6ecf5}
-.specToggle::after{content:' ▾';color:#526585}.specToggle[aria-expanded=true]::after{content:' ▴'}
+</style>
+<link rel="stylesheet" href="./frontend/orders/style.css">
+<style>
 .models :is(td,th){padding:14px}.models .name{white-space:normal;overflow-wrap:anywhere;min-width:170px}.models .pick{width:1%;padding-right:0}.models .name small{margin-top:4px}.models .name small a{color:inherit;font-weight:400}
-#orderOwner{display:grid;gap:10px}#orderOwner label{display:grid;gap:8px;font-weight:bold}#orderOwner input{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%}#orderOwner>div:first-child:not(.found){display:flex;align-items:center;gap:12px;font-size:18px}#orderOwner button{width:auto;padding:8px 14px}
-#products #orderForm{display:grid;gap:18px;min-width:0}#products #orderForm input{padding:9px}#orderForm .tableActions,#orderForm .itemTable{margin:0}#products #orderForm input[type=number]{flex:none;width:100px;text-align:right}#products #orderForm input[type=date]{flex:none;width:150px}#orderForm>footer button{width:auto}
 #finder{width:min(620px,94%);max-height:88vh;padding:24px;border:0;border-radius:16px;color:inherit;overflow-wrap:anywhere}#finder::backdrop{background:#14203969}#finder form{display:grid;gap:15px}#finder form>label{display:grid;gap:7px;font-size:14px}#finder form>label input{border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit;width:100%;min-width:0}
 .found{max-height:44vh;overflow:auto;border:1px solid #dee5ef;border-radius:10px}.found>small{display:block;padding:14px}.hit{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid #edf1f7}label.hit{cursor:pointer}.hit:has(:checked){background:#edf4ff}.hit>button{width:auto;padding:8px 14px;white-space:nowrap}.found .newProduct{width:auto;margin:0 14px 14px}
 .sameName{border:1px solid #f0d9a8;background:#fff9eb;border-radius:10px;padding:12px 14px;font-size:14px;max-height:190px;overflow:auto}.sameName:empty{display:none}.sameName .hit{padding:9px 0 0;border:0}.sameName .hit>small{white-space:nowrap}
@@ -146,7 +144,7 @@ button.quiet{background:white;color:#324361;border:1px solid #ced8e6}button.quie
   <label>취소 사유<textarea name="reason" rows="3" maxlength="300" required></textarea></label><small role="status"></small>
   <div class="productActions"><button type="button">닫기</button><button>모델 취소</button></div></form></dialog>
 <div id="stateMenu" popover role="menu"></div>
-<script src="./search.js"></script><script src="./related.js"></script><script src="./order.js"></script>
+<script src="./search.js"></script><script src="./related.js"></script>
 <script src="./mail.js"></script>
 <script>
 if(location.pathname!=='/'){
@@ -156,8 +154,8 @@ if(location.pathname!=='/'){
 const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다. 남은 것이 보내고 답을 기다리는 값뿐이면 'saving'을 돌려준다.
 let unsaved=()=>false
-let orders=[],rows=[]
-let products,kits,quoteRequests,estimates
+let rows=[]
+let products,kits,quoteRequests,estimates,orders
 // app.js가 첫 load 전에 공개 고객사 인터페이스를 연결한다.
 let customers
 // app.js가 처음 자료를 읽기 전에 사양서와 공정 화면을 넣는다.
@@ -165,67 +163,14 @@ let specs,processes
 async function reason(result,fallback){
   return (await import('./frontend/common/api.js')).reason(result,fallback)
 }
-// #69~#71에서 각 업무 import/주입으로 바꿀 classic 공개 함수 adapter.
-function openProductDialog(options){return products.openEditor(options)}
-function productTable(items,list){return products.table(items,list)}
-const productLabel=p=>products.label(p)
-const sizeText=p=>products.sizeText(p)
-const usesProduct=(qid,pid)=>products.uses(qid,pid)
-function findItem(...args){return products.find(...args)}
+// #70~#71에서 각 업무 import/주입으로 바꿀 classic 공개 함수 adapter.
 function renderCatalog(...args){return products.render(...args)}
 const kitNo=k=>kits.no(k)
 const kitTitle=k=>kits.title(k)
 const arrayText=i=>kits.arrayText(i)
-function kitTable(list){return kits.table(list)}
 function renderKits(...args){return kits.render(...args)}
-// 견적요청과 수주(kind)가 함께 쓴다. 같은 문서를 다시 그릴 때 이전 칸을 찾도록 어느 문서의 메모인지 적어 둔다.
-const memoOf=(kind,id)=>app.querySelector(`#memoText[data-memo="${kind}/${id}"]`)
-const memoPanel=(kind,id,m,button=true)=>`<form id="memo"><label for="memoText">업무 메모</label>
-  <textarea id="memoText" name="memo" rows="2" maxlength="5000" data-memo="${kind}/${id}" ${!can(kind+'s')||m.status==='취소'?'readonly':''}>\n${safe(m.memo)}</textarea>
-  <footer><small role="status">${!can(kind+'s')?'조회 전용입니다.':m.status==='취소'?'취소한 견적요청이라 고칠 수 없습니다.':'견적서에는 나오지 않습니다.'}</small>${!can(kind+'s')||m.status==='취소'||!button?'':'<button>메모 저장</button>'}</footer></form>`
-// 답을 기다리는 메모다. 그사이 다시 그린 칸에서도 보낸 값인지 알 수 있게 화면 밖에 둔다.
-const sentMemos=new Map()
-// 저장해도 화면을 다시 그리지 않으므로 옆에 적던 값이 남는다. 저장하지 않은 메모가 있는지 알려 주는 함수를 돌려준다.
-function bindMemo(kind,id,read,previous){
-  const key=kind+'/'+id
-  const form=app.querySelector('#memo'),{memo}=form.elements,button=form.querySelector('button')
-  // 같은 문서를 다시 그리면 입력과 편집을 시작한 시점의 DB 값을 함께 옮긴다.
-  if(previous&&!memo.readOnly&&previous.value!==previous.defaultValue){
-    memo.defaultValue=previous.defaultValue
-    memo.value=previous.value
-  }
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    button.disabled=memo.readOnly=true
-    sentMemos.set(key,memo.value)
-    try{
-      const result=await fetch(`./${kind}-memo`,{method:'POST',body:JSON.stringify({[kind]:id,memo:memo.value,before:memo.defaultValue})})
-      if(!result.ok)return alert(await reason(result,'업무 메모를 저장하지 못했습니다. 새로고침해 확인해 주세요.'))
-      // 저장하는 동안 다시 그렸으면 새 칸의 기준도 저장한 값으로 바꾸고 그 사이 새로 적은 값은 남긴다.
-      const saved=memoOf(kind,id)
-      if(saved){
-        const changed=saved.value!==memo.value
-        saved.defaultValue=memo.value.trim()
-        if(!changed)saved.value=saved.defaultValue
-      }
-      const fresh=await refresh().catch(()=>false)&&read(),current=memoOf(kind,id)
-      if(!current)return
-      // 적던 값이 있으면 기준을 바꾸지 않아 다른 화면에서 고친 메모를 덮어쓰지 않는다.
-      if(fresh&&current.value===current.defaultValue)current.value=current.defaultValue=fresh.memo
-      current.form.querySelector('[role=status]').textContent='업무 메모를 저장했습니다.'
-    }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
-    finally{
-      button.disabled=memo.readOnly=false
-      sentMemos.delete(key)
-    }
-  }
-  return ()=>memo.isConnected&&memo.value!==memo.defaultValue&&(sentMemos.get(key)!==memo.value||'saving')
-}
 const number=r=>r.number
 const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
-const modelControl=m=>!can('orders')?stateBadge(m):`<span class="state">${stateBadge(m)}<button type="button" class="more" data-model="${m.id}" aria-haspopup="menu" aria-label="${safe(m.spec.name)} 상태 변경">…</button></span>`
-// 대기인 모델만 투입하거나 취소할 수 있다.
-const modelMenu={대기:[['투입','투입'],['취소','취소']],투입:[['대기로 되돌리기','대기']],취소:[['재개','대기']]}
 app.addEventListener('click',event=>{
   const button=event.target.closest('[data-state],[data-estimate],[data-model]')
   if(!button)return
@@ -233,12 +178,7 @@ app.addEventListener('click',event=>{
   if(button.dataset.estimate){
     items=estimates.menu(Number(button.dataset.estimate))
   }else if(button.dataset.model){
-    const m=findModel(button.dataset.model)
-    items=modelMenu[m.status].map(([label,status])=>[label,()=>{
-      if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
-      if(status==='취소')cancelModel(m)
-      else changeModel(m,status).then(message=>message&&alert(message),()=>alert('새로고침해 모델의 상태를 확인해 주세요.'))
-    }])
+    items=orders.menu(button.dataset.model)
   }else{
     items=quoteRequests.menu(Number(button.dataset.state))
   }
@@ -296,8 +236,8 @@ function tell(el,message){
 function madeNote(kind,id){
   const [name,done,list,title]={
     quotes:['견적요청','등록했습니다',rows,number],
-    estimates:['견적서','만들었습니다',estimates.all(),estimateNo],
-    orders:['발주','올렸습니다',orders,orderNo],
+    estimates:['견적서','만들었습니다',estimates.all(),estimates.number],
+    orders:['발주','올렸습니다',orders.all(),orders.number],
     products:['제품','등록했습니다',products.all(),p=>p.code+' · '+p.name],
     kits:['키트','만들었습니다',kits.all(),k=>kitNo(k)+' · '+kitTitle(k)]}[kind]
   const text=list.filter(r=>r.id===id).map(title)[0]
@@ -320,33 +260,6 @@ async function openSaved(result,redraw,made=true){
 }
 // 다시 그린 뒤 누른 자리로 초점을 돌려준다. 그사이 다른 칸에 적고 있으면 그대로 둔다.
 const refocus=selector=>{if(document.activeElement===document.body)app.querySelector(selector)?.focus()}
-// 바꾸지 못했으면 그 까닭을 돌려준다.
-async function changeModel(m,status,why=''){
-  const redraw=redrawHere()
-  const result=await fetch('./order-status',{method:'POST',body:JSON.stringify({model:m.id,version:m.order.version,status,reason:why})})
-  if(!result.ok)return reason(result,'상태를 바꾸지 못했습니다. 새로고침해 확인해 주세요.')
-  if(await redraw())refocus(`[data-model="${m.id}"]`)
-}
-function cancelModel(m){
-  const form=cancelDialog.querySelector('form'),status=form.querySelector('small'),[close,submit]=form.querySelectorAll('button')
-  form.reset()
-  form.querySelector('b').textContent=m.spec.name
-  status.textContent=''
-  close.onclick=()=>cancelDialog.close()
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    submit.disabled=true
-    // 답이 오기 전에 창을 닫고 다른 모델의 창을 열었을 수 있다.
-    const {closings}=cancelDialog
-    const answer=message=>cancelDialog.closings===closings?tell(status,message):alert(message)
-    try{
-      const message=await changeModel(m,'취소',form.elements.reason.value)
-      if(message)answer(message)
-    }catch{answer('새로고침해 모델의 상태를 확인해 주세요.')}
-    finally{submit.disabled=false}
-  }
-  cancelDialog.showModal()
-}
 let messages=[],dispatches=[],loadVersion=0,lastRead,lastDraw=0
 // 그리지 않는 갱신(refresh)에 밀리면 그 갱신이 끝난 뒤에 그린다. 다른 load에 밀리면 그쪽이 그린다.
 async function load(){
@@ -377,25 +290,11 @@ async function readData(){
   specs.replace(catalog.specs)
   processes.replace(catalog.processes)
   estimates.replace(catalog)
-  // 견적서의 줄이 기억하는 수주 모델 번호로 연결을 찾는다. 취소한 견적서는 세지 않는다.
-  const made=new Map()
-  for(const e of estimates.all())if(e.status!=='취소')for(const {order_model} of e.sheet?.rows||[])
-    if(order_model)made.set(order_model,[...made.get(order_model)||[],e])
-  orders=catalog.orders.map(data=>{
-    const o={...data,customer:customers.get(data.customer_id).name,mails:catalog.order_mails.filter(l=>l.order_id===data.id)}
-    o.models=catalog.order_models.filter(m=>m.order_id===o.id).map(m=>({...m,order:o,made:made.get(m.id)||[]}))
-    return o
-  })
+  orders.replace(catalog)
   return true
 }
 // 미이전 classic 소비자의 기존 호출명. 구현은 customers 모듈 한 곳에 둔다.
 function customerLink(id,name){return customers.link(id,name)}
-// 수주 화면이 쓰는 견적서의 공개 함수 adapter다. #69에서 주입으로 바꾼다.
-const estimateNo=e=>estimates.number(e)
-const revisionName=n=>estimates.revisionName(n)
-const modelsOf=r=>estimates.modelsOf(r)
-const subject=r=>estimates.subject(r)
-const itemCount=r=>estimates.itemCount(r)
 const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${recordNames[kind]} 목록</a>`
 // 삭제의 답을 기다리는 한도(밀리초). 답이 없으면 창을 닫고 결과를 확인하라고 알린다.
 const deleteLimit=30000
@@ -415,8 +314,8 @@ function recordTitle(kind,id){
     case 'estimates': return find(estimates.all())?.number||'견적서 '+id
     case 'specs': return specs.get(id)?.number||'사양서 '+id
     case 'orders': {
-      const o=find(orders)
-      return o?orderNo(o)+' · '+o.customer:'수주 '+id
+      const o=find(orders.all())
+      return o?orders.number(o)+' · '+o.customer:'수주 '+id
     }
   }
 }
@@ -526,7 +425,7 @@ function renderPage(){
   const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=quoteRequests.list()
   count.textContent=list.length
-  waiting.textContent=orders.flatMap(o=>o.models).filter(m=>m.status==='대기').length
+  waiting.textContent=orders.all().flatMap(o=>o.models).filter(m=>m.status==='대기').length
   waiting.hidden=waiting.textContent==='0'
   mail.className=inbox?'on':''
   quotes.className=page==='quotes'?'on':''
@@ -538,7 +437,7 @@ function renderPage(){
   specNav.className=page==='specs'?'on':''
   processNav.className=page==='process'?'on':''
   if(page==='kits')return renderKits(id,mode)
-  if(page==='orders')return renderOrders(id)
+  if(page==='orders')return orders.render(id)
   if(page==='process')return processes.render()
   if(page==='specs')return specs.render(id,mode)
   if(page==='print')return estimates.print(id,mode)
@@ -552,11 +451,11 @@ function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
   if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
   if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customerLink(m.sender_company_id,m.company))
-  const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===id)),received=orders.filter(o=>o.mails.some(l=>l.mid===id))
+  const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===id)),received=orders.all().filter(o=>o.mails.some(l=>l.mid===id))
   panel.insertAdjacentHTML('beforeend',`${m.qid?`<footer><b>견적요청</b><div>
       <a href="#quotes/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
-    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimateNo(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
-    ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orderLine(o)).join('')}</div></footer>`:''}`)
+    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimates.number(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
+    ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orders.line(o)).join('')}</div></footer>`:''}`)
   if(received.length)return
   panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?`<small>발주 메일이면 발주 모델을 추가할 수 있습니다.</small>`:
     `<select id="customer" required aria-label="거래 고객사">

@@ -430,16 +430,17 @@ def data():
     return json_response([r for r in rows if not r["sent"]], charset=True)
 
 
-@web.get('/<any("mail.css","mail.js","order.js","related.js","search.js"):filename>')
+@web.get('/<any("mail.css","mail.js","related.js","search.js"):filename>')
 def asset(filename):
     mime = "text/css" if filename.endswith(".css") else "text/javascript"
     return Response((root / filename).read_bytes(), mimetype=mime)
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/navigation.js", "common/common.css", "customers/view.js",
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/memo.js", "common/navigation.js", "common/common.css", "customers/view.js",
                    "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
+                   "orders/view.js", "orders/style.css",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 
 

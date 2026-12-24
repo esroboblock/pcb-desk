@@ -5,6 +5,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY migrations migrations
 COPY backend backend
 COPY frontend frontend
-COPY alembic.ini database.py app.py history.py identity.py preview.py demo.py samples.py virtual_mail.py mail_store.py mail_sync.py index.html related.js order.js search.js mail.js mail.css guest.html ./
+COPY alembic.ini database.py app.py history.py identity.py preview.py demo.py samples.py virtual_mail.py mail_store.py mail_sync.py index.html related.js search.js mail.js mail.css guest.html ./
 USER nobody
 CMD ["python", "app.py"]

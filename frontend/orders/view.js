@@ -1,7 +1,60 @@
 // 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
 const productKeys=['name','note','material','layers','thickness','cu_inner','cu_outer','psr_top','psr_bottom','silk_top','silk_bottom','finish','width','height',
   'drill_holes','min_drill','min_line','min_gap','vcut','via','silk_method']
-const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
+export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
+export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
+  memoPanel,bindMemo,memoOf,mailPanel,bindMails,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,openSaved,tell,unsaved,setUnsaved}){
+let orders=[]
+function replace(catalog){
+  // 견적서의 줄이 기억하는 수주 모델 번호로 연결을 찾는다. 취소한 견적서는 세지 않는다.
+  const made=new Map()
+  for(const e of estimates.all())if(e.status!=='취소')for(const {order_model} of e.sheet?.rows||[])
+    if(order_model)made.set(order_model,[...made.get(order_model)||[],e])
+  orders=catalog.orders.map(data=>{
+    const o={...data,customer:customers.get(data.customer_id).name,mails:catalog.order_mails.filter(l=>l.order_id===data.id)}
+    o.models=catalog.order_models.filter(m=>m.order_id===o.id).map(m=>({...m,order:o,made:made.get(m.id)||[]}))
+    return o
+  })
+}
+const modelControl=m=>!can('orders')?stateBadge(m):`<span class="state">${stateBadge(m)}<button type="button" class="more" data-model="${m.id}" aria-haspopup="menu" aria-label="${safe(m.spec.name)} 상태 변경">…</button></span>`
+// 대기인 모델만 투입하거나 취소할 수 있다.
+const modelMenu={대기:[['투입','투입'],['취소','취소']],투입:[['대기로 되돌리기','대기']],취소:[['재개','대기']]}
+// 상태 메뉴에 넣을 이름과 할 일이다.
+function menu(id){
+  const m=findModel(id)
+  return modelMenu[m.status].map(([label,status])=>[label,()=>{
+    if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
+    if(status==='취소')cancelModel(m)
+    else changeModel(m,status).then(message=>message&&alert(message),()=>alert('새로고침해 모델의 상태를 확인해 주세요.'))
+  }])
+}
+// 바꾸지 못했으면 그 까닭을 돌려준다.
+async function changeModel(m,status,why=''){
+  const redraw=redrawHere()
+  const result=await fetch('./order-status',{method:'POST',body:JSON.stringify({model:m.id,version:m.order.version,status,reason:why})})
+  if(!result.ok)return reason(result,'상태를 바꾸지 못했습니다. 새로고침해 확인해 주세요.')
+  if(await redraw())refocus(`[data-model="${m.id}"]`)
+}
+function cancelModel(m){
+  const form=cancelDialog.querySelector('form'),status=form.querySelector('small'),[close,submit]=form.querySelectorAll('button')
+  form.reset()
+  form.querySelector('b').textContent=m.spec.name
+  status.textContent=''
+  close.onclick=()=>cancelDialog.close()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    submit.disabled=true
+    // 답이 오기 전에 창을 닫고 다른 모델의 창을 열었을 수 있다.
+    const {closings}=cancelDialog
+    const answer=message=>cancelDialog.closings===closings?tell(status,message):alert(message)
+    try{
+      const message=await changeModel(m,'취소',form.elements.reason.value)
+      if(message)answer(message)
+    }catch{answer('새로고침해 모델의 상태를 확인해 주세요.')}
+    finally{submit.disabled=false}
+  }
+  cancelDialog.showModal()
+}
 const modelStates=['대기','투입','취소']
 const orderNo=o=>o.number||'번호 없음'
 const modelCounts=models=>modelStates.flatMap(status=>{
@@ -18,14 +71,14 @@ function toSpec(data){
   spec.array_none=!!spec.array_none
   return spec
 }
-const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${productFacts(spec)||'미입력'}</button>`
+const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${products.facts(spec)||'미입력'}</button>`
 const specRow=(cells,detail)=>`<tr class="specRow"><td colspan="${cells}"><div class="specs">${detail}</div></td></tr>`
 // 모델을 불러온 견적서와 이 모델로 만든 견적서다. 만든 견적서(made)는 견적서의 줄이 기억하는 모델 번호로 찾는다.
 const estimatesOf=(m,except)=>[...new Set([estimates.all().find(e=>e.id===m.estimate_id),...m.made||[]])]
   .filter(e=>e&&e.status!=='취소'&&e.id!==except)
 function confirmQuoted(models,current){
   const quoted=models.flatMap(m=>{
-    const numbers=estimatesOf(m,current).map(estimateNo)
+    const numbers=estimatesOf(m,current).map(estimates.number)
     return numbers.length?[`${m.spec.name} · ${numbers.join(', ')}`]:[]
   })
   return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
@@ -36,10 +89,10 @@ const ordersOf=e=>orders.flatMap(o=>{
 })
 const sourceLink=m=>estimatesOf(m).map(e=>{
   const revision=e.id===m.estimate_id?m.revision:null
-  return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimateNo(e))}${revisionName(revision)} ↗</a>`
+  return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimates.number(e))}${estimates.revisionName(revision)} ↗</a>`
 }).join('　')
-const modelTexts=({spec,order,...m})=>[spec.name,order.number,specs.get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
-  spec.finish,spec.width&&sizeText(spec),spec.note,order.memo]
+const modelTexts=({spec,order,...m})=>[spec.name,order.number,getSpecs().get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
+  spec.finish,spec.width&&products.sizeText(spec),spec.note,order.memo]
 // 완료하거나 보낸 견적서만 발주로 불러온다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
 const orderable=e=>e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
 // 사양을 누르면 그 줄 아래를 펼치거나 접고, 펼쳤는지 돌려준다.
@@ -57,11 +110,12 @@ function renderOrders(id){
   if(order)return renderOrder(order)
   if(id){location.hash='orders';return}
   const chosen=new Set()
-  const models=orders.flatMap(o=>o.models),empty=orders.filter(o=>!o.models.length),titles=new Map(messages.map(m=>[m.id,m.title]))
+  const models=orders.flatMap(o=>o.models),empty=orders.filter(o=>!o.models.length),titles=new Map(getMessages().map(m=>[m.id,m.title]))
   app.innerHTML=`<div class="productTitle"><h1>수주 목록 <span>${models.length}</span></h1><div><button type="button" class="quiet" id="quoteModels" title="고른 모델의 사양과 수량으로 견적서를 만듭니다." disabled>견적서 작성</button>
       <button type="button" id="newOrder">＋ 발주 모델 추가</button></div></div>
     ${empty.length?`<p class="note">모델을 적지 않은 이전 발주가 ${empty.length}건 있습니다.　${empty.map(o=>
       `<a href="#orders/${o.id}">${o.number||safe(titles.get(o.mails[0]?.mid)||'번호 없음')} · ${safe(o.customer)}</a>`).join('　')}</p>`:''}<div id="list"></div>`
+  const newOrder=app.querySelector('#newOrder'),quoteModels=app.querySelector('#quoteModels')
   newOrder.disabled=!can('orders')
   newOrder.onclick=()=>{location.hash='orders/new'}
   const host=app.querySelector('#list')
@@ -70,7 +124,7 @@ function renderOrders(id){
     states:modelStates,stateOf:m=>m.status,
     none:!can('orders')?'<section>아직 올린 발주 모델이 없습니다.</section>':'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
     draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
-      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customerLink(m.order.customer_id,m.order.customer)}</small></td>
+      ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customers.link(m.order.customer_id,m.order.customer)}</small></td>
         <td>${m.type}</td><td>${specButton(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.created.slice(0,10)}</td><td>${modelControl(m)}</td></tr>`).join('')}</table></section>`})
   const boxes=()=>[...host.querySelectorAll('.pick input[value]')]
   function choose(){
@@ -103,16 +157,16 @@ function renderOrders(id){
     const button=event.target.closest('.specToggle')
     if(!button)return
     const m=findModel(button.closest('tr').dataset.id)
-    toggleSpec(button,`${specTable(m.spec)}<h4>발주</h4><dl><div><dt>발주 번호</dt><dd><a href="#orders/${m.order.id}">${orderNo(m.order)}</a></dd></div>
+    toggleSpec(button,`${products.specTable(m.spec)}<h4>발주</h4><dl><div><dt>발주 번호</dt><dd><a href="#orders/${m.order.id}">${orderNo(m.order)}</a></dd></div>
       <div><dt>납기</dt><dd>${m.due_date||'미정'}</dd></div><div><dt>견적서</dt><dd>${sourceLink(m)||'없음'}</dd></div>
-      ${m.sheet_id?`<div><dt>사양서</dt><dd>${specs.link(m.sheet_id)}</dd></div>`:''}
+      ${m.sheet_id?`<div><dt>사양서</dt><dd>${getSpecs().link(m.sheet_id)}</dd></div>`:''}
       ${m.cancel_reason?`<div><dt>취소 사유</dt><dd>${safe(m.cancel_reason)}</dd></div>`:''}</dl>`)
   }
 }
 
 // o가 없으면 새 발주다. 올리거나 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderOrder(o){
-  const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:rows.find(r=>r.id===Number(query.get('mail')))
+  const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:getRows().find(r=>r.id===Number(query.get('mail')))
   const first=o?null:estimates.all().find(e=>e.id===Number(query.get('estimate')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
   let owner=o?o.customer_id:customers.get(first?.customer_id||Number(query.get('customer'))||from?.customer_id)?.id
@@ -122,7 +176,7 @@ function renderOrder(o){
   // 모델을 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
   const previousMemo=o&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
   app.innerHTML=`<h1>${o?'발주 상세':'발주 모델 추가'}</h1><section class="detail">${backLink('orders')}
-    ${o?`<div><h2>${orderNo(o)}　${customerLink(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
+    ${o?`<div><h2>${orderNo(o)}　${customers.link(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
     ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
     <div id="products"><b>발주 모델　<span></span></b>
@@ -139,11 +193,11 @@ function renderOrder(o){
   let saved=content(),sent
   const dirty=()=>content()!==saved
   const cells=o?7:6
-  const detail=line=>specTable(line.spec)+(line.cancel_reason?`<h4>취소 사유</h4><p>${safe(line.cancel_reason)}</p>`:'')
+  const detail=line=>products.specTable(line.spec)+(line.cancel_reason?`<h4>취소 사유</h4><p>${safe(line.cancel_reason)}</p>`:'')
   function draw(){
     app.querySelector('#products>b span').textContent=lines.length
     body.innerHTML=lines.map((line,i)=>{
-      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),specs.link(line.sheet_id)].filter(Boolean).join('　')
+      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),getSpecs().link(line.sheet_id)].filter(Boolean).join('　')
       return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}</td>
         <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
         <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>
@@ -170,16 +224,16 @@ function renderOrder(o){
     if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
     const read=await result.json()
     if(!form.isConnected||owner!==e.customer_id)return
-    notices.push(...read.notices.map(note=>`${estimateNo(e)}　${note}`))
+    notices.push(...read.notices.map(note=>`${estimates.number(e)}　${note}`))
     push(...read.models)
   }
   function findEstimates(){
     const list=estimates.all().filter(e=>e.customer_id===owner&&orderable(e))
     const finding=openFinder('견적서 불러오기','견적서 번호, 건명, 모델명',words=>{
-      const hits=list.filter(e=>hasWords(words,[estimateNo(e),...modelsOf(e)]))
+      const hits=list.filter(e=>hasWords(words,[estimates.number(e),...estimates.modelsOf(e)]))
       return hits.slice(0,foundLimit).map(e=>{
         const used=ordersOf(e).map(([o])=>orderNo(o))
-        return `<div class="hit"><div><b>${safe(estimateNo(e))}　${safe(subject(e))}</b><small>${[e.status,e.created.slice(0,10),itemCount(e),
+        return `<div class="hit"><div><b>${safe(estimates.number(e))}　${safe(estimates.subject(e))}</b><small>${[e.status,e.created.slice(0,10),estimates.itemCount(e),
           e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}</div>
           <button type="button" data-estimate-id="${e.id}">불러오기</button></div>`
       }).join('')+moreFound(hits.length)||`<small>${words.trim()?`${safe(having(words.trim()))}견적서가 없습니다.`:'이 고객사에 완료하거나 발신한 견적서가 없습니다.'}</small>`
@@ -198,7 +252,7 @@ function renderOrder(o){
   }
   // 제품 창과 제품 찾기가 모델을 넣을 곳이다.
   const screen={place:'발주',order:o?.id,repeat:true,get customer_id(){return owner},used:()=>new Set(lines.map(line=>line.product_id)),
-    create:name=>openProductDialog({order:screen,name}),
+    create:name=>products.openEditor({order:screen,name}),
     onClose:()=>(form.querySelector('[name=quantity]:invalid')||form.querySelector('.findItem'))?.focus({preventScroll:true}),
     keep(data,line,copy){
       const spec=toSpec(can('products')?data:{...line.spec,...data})
@@ -210,7 +264,7 @@ function renderOrder(o){
       push({product_id:p.id,type:'반복',spec:toSpec({...p,...array})})
       finder.redraw()
     }}
-  form.querySelector('.findItem').onclick=()=>findItem(screen)
+  form.querySelector('.findItem').onclick=()=>products.find(screen)
   form.querySelector('.newProduct').onclick=()=>screen.create('')
   form.querySelector('#findEstimate').onclick=findEstimates
   body.oninput=event=>{
@@ -226,7 +280,7 @@ function renderOrder(o){
     else if(act==='remove'&&confirm(`‘${line.spec.name}’ 모델을 뺄까요?`)){
       lines=lines.filter(other=>other!==line)
       draw()
-    }else if(act==='open'||act==='copy')openProductDialog({order:screen,item:line,copy:act==='copy'})
+    }else if(act==='open'||act==='copy')products.openEditor({order:screen,item:line,copy:act==='copy'})
   }
   function pickOwner(id){
     owner=id
@@ -302,10 +356,10 @@ function renderOrder(o){
   draw()
   const memoDirty=o?bindMemo('order',o.id,()=>orders.find(now=>now.id===o.id),previousMemo):()=>false
   // 보내고 답을 기다리는 값과 따로 적은 메모를 구분한다.
-  unsaved=()=>{
+  setUnsaved(()=>{
     const left=[dirty()&&(content()!==sent||'saving'),memoDirty()]
     return left.includes(true)||left.find(Boolean)||false
-  }
+  })
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)
@@ -316,4 +370,7 @@ function renderOrder(o){
     if(message)status.textContent=message
     saved=content()
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
+}
+
+return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,render:renderOrders}
 }
