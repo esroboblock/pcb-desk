@@ -51,8 +51,8 @@
 
 **Interfaces:** preserve all previous node IDs and API contracts; document public services and #67 handoff.
 
-- [ ] Compare before/after collection and run module/integration/browser/contract/full plus explicit 14 checks.
-- [ ] Run browser_mail CLI at both paths, Docker build/run and WSGI checks using isolated synthetic data.
-- [ ] Complete ownership/function/API/transaction mapping and acceptance evidence.
-- [ ] Request a separate reviewer to assess full branch and independently run relevant checks; fix findings and rerun affected/full checks.
+- [x] Compare before/after collection and run module/integration/browser/contract/full plus explicit 14 checks.
+- [x] Run browser_mail CLI at both paths, Docker build/run and WSGI checks using isolated synthetic data.
+- [x] Complete ownership/function/API/transaction mapping and acceptance evidence.
+- [x] Request a separate reviewer to assess full branch and independently run relevant checks; fix findings and rerun affected/full checks.
 - [ ] Commit, push codex/66-products-kits and create draft PR with Closes #66, Refs #63, evidence and limitations. Attach PR and report SHA. Do not merge.

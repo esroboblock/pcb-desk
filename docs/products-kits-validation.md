@@ -9,14 +9,15 @@ Chromium 156을 사용했다. 합성 자료만 사용했으며 실제 메일 서
 
 | 검사 | 변경 전 | 변경 후 |
 |---|---:|---:|
-| 기본 수집 | 390 | 412 |
+| 기본 수집 | 390 | 414 |
 | 별도 명시 수집 | 14 | 14 |
-| 기본 전체 실행 | 390 passed (103.66s) | 412 passed (133.14s) |
+| 기본 전체 실행 | 390 passed (103.66s) | 414 passed (168.25s) |
 
-기존 기본 node ID 누락 0, 신규 22, 중복 0. 별도 항목은 변경/누락/중복 0이다.
+기존 기본 node ID 누락 0, 신규 24, 중복 0. 별도 항목은 변경/누락/중복 0이다.
 기존 테스트 파일 이동과 node ID 변경은 없으므로 별도 대응표가 필요하지 않다.
 변경 전 390개는 docs/testing/products-kits-baseline.txt에 기록했다.
-새 18개 서비스/통합 검사는 module과 integration, 새 4개 화면 검사는 browser다.
+새 18개 서비스/통합 검사는 module과 integration, 새 6개 화면 검사는 browser다
+(최초 4개와 독립 리뷰 후 초점 복귀 2개).
 기존 테스트 삭제/조건 완화/수집 패턴 변경이 없다. 기존 자산 허용/차단 검사에 새 파일을 추가했다.
 
 ```sh
@@ -32,11 +33,11 @@ python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
 
 | 선택/관련 실행 | 결과 |
 |---|---|
-| 기본 전체 `python -m pytest -q` | 412 passed (133.14s) |
-| 별도 `browser_sync.py browser_permissions.py check_gunicorn.py` | 14 passed (36.92s) |
+| 기본 전체 `python -m pytest -q` | 414 passed (168.25s) |
+| 별도 `browser_sync.py browser_permissions.py check_gunicorn.py` | 14 passed (44.05s) |
 | module | 134 passed (38.28s) |
 | integration | 83 passed (20.47s) |
-| browser (최종 새 진입 경로 검사 포함) | 36 passed (53.95s) |
+| browser (독립 리뷰 수정 후 최종) | 38 passed (68.02s) |
 | contract | 144 passed (27.32s) |
 | test_products_kits_modules + 기존 제품/조합/KIT/수주/삭제/권한/이력/트랜잭션 | 최초 분리 93 passed (22.47s) |
 | test_products_kits_modules + test_combo (조합 정리까지 위임 후) | 22 passed (3.85s) |
@@ -72,6 +73,17 @@ python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
 추가하지 않았다. 기존 요청/수주/견적의 잠금·version 검사와 조합 충돌 결과를 보존했다.
 배치도는 원래 수량 순 예시 표시이며 칸보다 큰 제품은 축소/회전해 보여 준다.
 화면에 없는 물리적 충돌 검증이나 새로운 조합 제한을 도입하지 않았다.
+
+## 공개 경로와 Python 호환성
+
+기준 app 소스와 현재 factory를 별도로 생성해 URL/메서드 집합을 대조했다.
+루트 36개와 /next/ 37개 규칙이 각각 완전히 동일했다. 내부 Blueprint endpoint 이름은
+문서에 기록한 5개 POST만 변경하며 기존 Location과 외부 주소는 보존한다.
+조사 대상 기존 Python 공개 함수 17개의 inspect.signature도 모두 동일했다
+(product_specs/name/note, insert_product/create_product/write_product_fields,
+save_size/save_kit/kit_size/save_combo/kit_snapshot/parts, product_row/model_edits,
+estimate_product/deletion_info/delete_record). 서비스 구현에 app/Flask 역참조가 없고
+products → kits import나 common → 업무 import를 추가하지 않았다.
 
 ## 브라우저와 입력 보존
 
@@ -121,7 +133,7 @@ Dockerfile의 재귀 COPY/.dockerignore는 변경하지 않아도 새 모듈을 
 python -m pytest -q test_products_kits_modules.py test_products_kits_browser.py test_products.py test_combo.py test_kit_flow.py test_deletion.py test_permissions.py test_history.py test_transactions.py test_customers_browser.py test_foundation.py test_identity.py test_base_path.py test_wsgi.py
 ```
 
-**145 passed (33.90s)**. 전체 412개/별도 14개/Docker/CLI는 기존 로그를 검토했고
+**145 passed (33.90s)**. 리뷰 당시 전체 412개/별도 14개/Docker/CLI는 기존 로그를 검토했고
 독립 재실행하지는 않았다. 판단을 유보한 별도 행동은 없었다.
 
 | 우선순위 | 발견 | 수정과 검증 |
@@ -131,7 +143,10 @@ python -m pytest -q test_products_kits_modules.py test_products_kits_browser.py 
 새 양경로 `test_product_selection_returns_via_public_callback`으로 소비자 callback
 호출과 요청/수주 초점 복귀를 검사했다. 수정 전 **2 failed (61.86s)** → 수정 후
 **2 passed (1.88s)**. 제품 모듈의 수주 DOM 직접 접근을 제거했으며 다른 기능 회귀는
-발견하지 못했다. 관련/전체 최종 재실행 결과는 아래 최종 기록에 추가한다.
+발견하지 못했다. 수정 후 `test_order.py test_related.py test_products_kits_modules.py`는
+**60 passed (16.89s)**, browser 선택 실행은 **38 passed (68.02s)**였다.
+Docker를 재빌드하고 양경로 실행/실제 저장·배치도 및 browser_mail CLI 양경로를
+재실행하여 모두 PASS를 확인했다. 전체/별도 최종 결과는 위 수집/실행 표에 기록한다.
 
 ## 미검증 범위와 잔여 위험
 
