@@ -90,3 +90,16 @@ def web(db, request):
         finally:
             server.shutdown()
             thread.join()
+
+
+SCREEN = "import(new URL('./frontend/app.js',document.baseURI))"
+
+
+def desk_value(page, code):
+    """열린 화면이 쓰는 자료와 상태를 읽는다. code는 frontend/app.js가 내보낸 것(desk)을 받는 함수다."""
+    return page.evaluate(code, page.evaluate_handle(SCREEN))
+
+
+def desk_wait(page, code):
+    """desk_value와 같은 함수가 참이 될 때까지 기다린다. async 함수는 늘 참으로 읽히므로 넘기지 않는다."""
+    page.wait_for_function(code, arg=page.evaluate_handle(SCREEN))

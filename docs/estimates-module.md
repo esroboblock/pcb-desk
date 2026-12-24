@@ -13,7 +13,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | 제품을 견적서의 줄로 바꾸기 | estimates. 제품은 읽기만 한다 |
 | 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다 |
 | 모델이 어느 견적서에 이어졌는지, 발주에 넣을 수 있는 견적서인지 | [수주](orders-module.md) 화면 |
-| 메일의 보관과 수집, 메일 상세 | 메일(#70) |
+| 메일의 보관과 수집, 메일 상세 | [메일](mail-module.md) |
 
 의존은 `estimates → quote_requests → kits → products → common`,
 `estimates → customers → common`, `estimates → mail → common`이다. 새로 만든 `backend/mail`은
@@ -91,5 +91,4 @@ index.html에 남겼다.
 
 | 남은 것 | 옮길 곳 |
 |---|---|
-| related.js의 메일 연결(`mailPanel`·`bindMails`), index의 `mailActions`, `sheet.js`가 읽는 classic의 `safe` | #70 |
-| `.sheet`·`.paper`·인쇄 스타일, index의 `estimates`, app의 옛 이름과 남은 import(`kit_snapshot`·`parts`는 검사만 읽고, `BASIC_SPECS`·`ITEM_TYPES`는 쓰는 곳이 없다) | #71 |
+| `.sheet`·`.paper`·인쇄 스타일, app의 옛 이름과 남은 import(`kit_snapshot`·`parts`는 검사만 읽고, `BASIC_SPECS`·`ITEM_TYPES`는 쓰는 곳이 없다) | #71 |

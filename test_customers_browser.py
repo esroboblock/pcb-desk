@@ -5,6 +5,7 @@ from collections import Counter
 import pytest
 
 import app
+from conftest import desk_value, desk_wait
 
 playwright = pytest.importorskip('playwright.sync_api')
 expect = playwright.expect
@@ -19,9 +20,9 @@ def test_empty_customers_and_public_interface(web):
         try:
             page.goto(web + '/#customers')
             expect(page.locator('#app')).to_contain_text('등록된 고객사가 없습니다.')
-            assert page.evaluate("customers.get(99) === undefined")
-            assert page.evaluate("customers.search('없는 회사').length") == 0
-            assert page.evaluate("customers.options()") == ''
+            assert desk_value(page, "desk=>desk.customers.get(99) === undefined")
+            assert desk_value(page, "desk=>desk.customers.search('없는 회사').length") == 0
+            assert desk_value(page, "desk=>desk.customers.options()") == ''
             page.goto(web + '/#customers/999')
             page.wait_for_function("location.hash === '#customers'")
             expect(page.locator('#app')).to_contain_text('등록된 고객사가 없습니다.')
@@ -95,14 +96,14 @@ def test_customers_relations_refresh_and_consumers(web, db, quote):
             page.once('dialog', lambda dialog: dialog.accept())
             page.goto(web + '/#customers/1')
             expect(page.locator('#app h2')).to_have_text('갱신 고객사')
-            assert page.evaluate('customers.get(1).name') == '갱신 고객사'
-            assert page.evaluate("customers.search('갱신')[0].name") == '갱신 고객사'
+            assert desk_value(page, 'desk=>desk.customers.get(1).name') == '갱신 고객사'
+            assert desk_value(page, "desk=>desk.customers.search('갱신')[0].name") == '갱신 고객사'
             for _ in range(2):
                 page.locator('nav a[href="#products"]').click()
                 # 같은 고객사 제목은 이전 DOM에도 남는다. 서로 다른 화면의 완료를 기다린다.
-                page.wait_for_function("shownHash === '#products' && location.hash === '#products'")
+                desk_wait(page, "desk=>desk.shownHash === '#products' && location.hash === '#products'")
                 page.locator('#app a[href="#customers/1"]').first.click()
-                page.wait_for_function("shownHash === '#customers/1' && location.hash === '#customers/1'")
+                desk_wait(page, "desk=>desk.shownHash === '#customers/1' && location.hash === '#customers/1'")
                 expect(page.locator('#app h2')).to_have_text('갱신 고객사')
             before = len(requests)
             page.evaluate("import('./frontend/app.js')")

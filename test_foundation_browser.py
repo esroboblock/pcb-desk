@@ -5,6 +5,7 @@ from collections import Counter
 import pytest
 
 import app
+from conftest import desk_wait
 
 playwright = pytest.importorskip('playwright.sync_api')
 expect = playwright.expect
@@ -37,7 +38,7 @@ def test_module_start_and_navigation(web, db, quote):
                 for name in ['customers', 'products', 'quotes', 'estimates', 'orders', 'specs', 'process', 'mail']:
                     start = len(requests)
                     page.locator(f'nav a[href="#{name}"]').click()
-                    page.wait_for_function('shownHash === location.hash')
+                    desk_wait(page, 'desk=>desk.shownHash === location.hash')
                     expect(page.locator('#app section').first).to_be_visible()
                     counts = Counter(url.rsplit('/', 1)[-1] for method, url in requests[start:] if method == 'GET')
                     assert counts['products'] == counts['overview'] == 1
@@ -59,7 +60,7 @@ def test_module_start_and_navigation(web, db, quote):
             page.wait_for_function("location.hash === '#quotes/1'")
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('nav a[href="#customers"]').click()
-            page.wait_for_function("shownHash === '#customers'")
+            desk_wait(page, "desk=>desk.shownHash === '#customers'")
             page.goto(web + '/#estimates/1')
             expect(page.locator('.sheet')).to_be_visible()
             page.goto(web + '/#orders/new')

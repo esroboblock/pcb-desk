@@ -2,10 +2,9 @@ import argparse
 import json
 import os
 import re
-from functools import partial, wraps
+from functools import partial
 from html import escape
 from pathlib import Path
-from urllib.parse import quote
 
 import psycopg
 from flask import Blueprint, Response, abort, current_app, request
@@ -14,13 +13,12 @@ from werkzeug.serving import WSGIRequestHandler, run_simple
 
 import history
 import identity
-import preview
 import mail_sync
 import virtual_mail
-from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
+from mail_store import PostgresMailbox
 from backend import EstimateId, create_application, history_failure
 from backend.common.documents import Conflict, Invalid
-from backend.common.request import connect, read_json, record, require_change, save
+from backend.common.request import connect, record, require_change, save
 from backend.common.responses import empty_response, fail, json_response
 from backend.common.serialization import json_date
 from backend.customers import service as customers
@@ -30,6 +28,8 @@ from backend.estimates.service import STATUS as ESTIMATE_STATUS, LATEST_REVISION
 from backend.estimates.service import models as estimate_models
 from backend.products import service as products
 from backend.kits import service as kits
+from backend.mail import routes as mail_routes, service as mail
+from backend.mail.routes import MAILBOX_PATH
 from backend.orders import service as orders
 from backend.orders.routes import create_blueprint as order_routes
 from backend.orders.service import lock_current as lock_current_order, lock_order
@@ -44,7 +44,6 @@ from backend.specifications import routes as specification_routes, service as sp
 from database import check_database
 
 root = Path(__file__).resolve().parent
-RECENT_REQUESTS = 25
 
 
 # 공개 Python 경로 호환. 구현은 담당 서비스 한 곳에만 둔다.
@@ -151,82 +150,27 @@ def save_spec(db, data):
     return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record)
 
 
-# 상세 화면별 직접 참조와 함께 삭제되는 구성 행을 구분한다.
+# 주소의 종류마다 이력에 적는 종류, 영향 조회, 삭제다. 업무의 규칙은 각 서비스에 있다.
 RECORDS = {
-    "mail": ("mail", None, [
-        ("quotes", "SELECT id FROM quote WHERE mid=%s"),
-        ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
-        ("orders", "SELECT order_id FROM order_mail WHERE mid=%s ORDER BY 1"),
-        ("sent", """SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id
-                    WHERE m.id=%s AND m.source='legacy'""")]),
-    "customers": ("customer", None, []),  # 처리와 관계 검사는 customers 서비스가 소유한다.
-    "products": ("product", None, []),
-    "kits": ("kit", None, []),
-    "quotes": ("quote", None, []),
-    "estimates": ("estimate", None, []),
-    "orders": ("sales_order", None, []),
-    "specs": ("spec_sheet", None, []),  # 삭제는 사양서 서비스가 맡는다.
+    "mail": ("mail", mail.deletion_info, mail.delete_mail),
+    "customers": ("customer", customers.deletion_info, customers.delete_customer),
+    "products": ("product", products.deletion_info, products.delete_product),
+    "kits": ("kit", kits.deletion_info, kits.delete_kit),
+    "quotes": ("quote", quote_requests.deletion_info, quote_requests.delete_quote),
+    "estimates": ("estimate", estimates.deletion_info, estimates.delete_estimate),
+    "orders": ("sales_order", orders.deletion_info, orders.delete_order),
+    # 사양서를 지우면 넣은 모델이 수주 대기로 돌아간다.
+    "specs": ("spec_sheet", specifications.deletion_info,
+              partial(specifications.delete, lock_models=orders.lock_models, move_models=move_models)),
 }
 
 
 def deletion_info(db, kind, rid, *, lock=False):
-    if kind == "customers":
-        return customers.deletion_info(db, rid, lock=lock)
-    if kind in ("products", "kits"):
-        return (products if kind == "products" else kits).deletion_info(db, rid, lock=lock)
-    if kind == "quotes":
-        return quote_requests.deletion_info(db, rid, lock=lock)
-    if kind == "estimates":
-        return estimates.deletion_info(db, rid, lock=lock)
-    if kind == "orders":
-        return orders.deletion_info(db, rid, lock=lock)
-    if kind == "specs":
-        return specifications.deletion_info(db, rid, lock=lock)
-    table, _, checks = RECORDS[kind]
-    clause = " FOR UPDATE" if lock else ""
-    if not db.execute(f"SELECT 1 FROM {table} WHERE id=%s{clause}", (rid,)).fetchone():
-        return None
-    if kind == "mail" and not db.execute(
-        "SELECT 1 FROM mailbox_entry WHERE mailbox='staff' AND NOT sent AND mid=%s", (rid,)
-    ).fetchone():
-        return None
-    links = [{"kind": target, "id": row[0]} for target, sql in checks
-             for row in db.execute(sql, (rid,) * sql.count("%s"))]
-    return {"links": links, "count": 0}
+    return RECORDS[kind][1](db, rid, lock=lock)
 
 
 def delete_record(db, kind, rid, count):
-    if kind == "customers":
-        return customers.delete_customer(db, rid, count, record=record)
-    if kind == "products":
-        return products.delete_product(db, rid, count, record=record)
-    if kind == "kits":
-        return kits.delete_kit(db, rid, count, record=record)
-    if kind == "quotes":
-        return quote_requests.delete_quote(db, rid, count, record=record)
-    if kind == "estimates":
-        return estimates.delete_estimate(db, rid, count, record=record)
-    if kind == "orders":
-        return orders.delete_order(db, rid, count, record=record)
-    if kind == "specs":
-        return specifications.delete(db, rid, count, lock_models=orders.lock_models, move_models=move_models, record=record)
-    with db.transaction():
-        info = deletion_info(db, kind, rid, lock=True)
-        if info is None:
-            return 404, {}
-        if info["links"] or info["count"] != count:
-            return 409, info
-        table = RECORDS[kind][0]
-        if kind == "mail" and db.execute(
-            """SELECT 1 FROM mail WHERE id=%s AND
-               (source!='legacy' OR EXISTS(SELECT 1 FROM mail_dispatch WHERE parent=mail.id))""", (rid,)
-        ).fetchone():
-            db.execute("DELETE FROM mailbox_entry WHERE mailbox='staff' AND mid=%s", (rid,))
-            record(db, table, rid, "delete")
-            return 200, {}
-        db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
-        record(db, table, rid, "delete")
-        return 200, {}
+    return RECORDS[kind][2](db, rid, count, record=record)
 
 
 web = Blueprint("desk", __name__)
@@ -263,147 +207,6 @@ def record_action(kind, raw_id):
     return json_response(info, code)
 
 
-def mailbox(view):
-    @wraps(view)
-    def handle(box, **params):
-        config = current_app.config
-        if box != "staff" and not config["MAIL_DEMO"]:
-            abort(404)
-        try:
-            if box != "staff":
-                box = address(box).lower()
-                if box == virtual_mail.STAFF:
-                    raise ValueError
-            with connect() as db:
-                service: Mailbox = PostgresMailbox(db, box, config["DELIVER"])
-                result = view(db, box, service, **params)
-                return result if isinstance(result, Response) else json_response(result)
-        except preview.Refused as error:
-            return fail(403, str(error))
-        except PermissionError:
-            return fail(403, "이 요청과 발신 원본을 연결할 수 없습니다.")
-        except ReplyBlocked:
-            return fail(403, "현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.")
-        except mail_sync.LinkConflict as error:
-            return fail(409, str(error))
-        except RetryConflict:
-            if config["CHANNEL"]:
-                return fail(409, "발송 요청이 이미 저장되었거나 상태가 바뀌었습니다. 보낸 메일을 확인하세요.")
-            return fail(409, "이전 내용은 이미 발송됐습니다. 변경한 내용을 별도 메일로 보내려면 새 메일로 발송을 누르세요.")
-        except OverflowError:
-            return fail(413, "첨부 합계 10 MiB 또는 요청 15 MiB를 초과했습니다.")
-        except (KeyError, TypeError, ValueError, AttributeError, psycopg.DataError):
-            return fail(400, "이름과 주소, 제목, 첨부파일을 확인하세요.")
-        except LookupError:
-            abort(404)
-        except psycopg.Error:
-            return fail(500, "메일을 저장하거나 불러오지 못했습니다.")
-    return handle
-
-
-# 빈 주소도 mailbox에서 가상 고객 사용 여부를 먼저 확인한 뒤 검증한다.
-MAILBOX_PATH = "/messages/<string(minlength=0):box>"
-
-
-@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
-@web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
-@mailbox
-def mail_file(db, box, service, mid, fid, inline=False):
-    file = service.attachment(int(mid), int(fid))
-    # 내려받기는 종류를 밝히지 않고, 미리 보기는 서버가 정한 종류로만 보낸다.
-    if inline:
-        way, (mime, body) = "inline", preview.view(file["filename"], file["content"])
-    else:
-        preview.check(file["filename"])
-        way, mime, body = "attachment", "application/octet-stream", file["content"]
-    response = Response(body, content_type=mime)
-    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(file["filename"])
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
-        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
-
-
-@web.get(MAILBOX_PATH)
-@mailbox
-def mail_list(db, box, service):
-    return service.messages()
-
-
-@web.get(MAILBOX_PATH + "/bodies")
-@mailbox
-def mail_bodies(db, box, service):
-    return service.bodies()
-
-
-@web.post(MAILBOX_PATH + "/<int:mid>")
-@mailbox
-def mail_detail(db, box, service, mid):
-    config = current_app.config
-    result = service.detail(mid)
-    result["can_reply"] = "mail" in identity.current_user().permissions and config["DELIVER"] is not None and reply_allowed(
-        result["source"], result["provider"], result["account"], config["CHANNEL"]
-    )
-    return result
-
-
-@web.get("/messages/staff/<any(progress,overview,requests,history):section>", defaults={"box": "staff"})
-@mailbox
-def mail_requests(db, box, service, section):
-    config = current_app.config
-    mail_sync.recover(db)
-    if section == "progress":
-        return mail_sync.progress(db, RECENT_REQUESTS)
-    db.commit()
-    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-    limit = None if section == "history" else RECENT_REQUESTS
-    items = mail_sync.requests(db, limit=limit + 1 if limit else None)
-    result = {"requests": items[:limit], "more_requests": limit is not None and len(items) > limit}
-    can_send = "mail" in identity.current_user().permissions
-    for item in result["requests"]:
-        allowed = (item.pop("matching_parent") and item["requester"] == box and
-                   item["sender_address"] == config["MAIL_FROM"] and not item["mid"] and
-                   (item["source"], item["account"]) == config["CHANNEL"])
-        item["can_retry"] = can_send and allowed and item["state"] == "failed" and not item["retry_blocked"]
-        item["can_compare"] = item.pop("visible_parent") and allowed and item["state"] in ("success", "unknown")
-        item["can_link"] = can_send and item["can_compare"]
-    if section == "overview":
-        result["messages"] = service.messages()
-    return result
-
-
-@web.post(MAILBOX_PATH)
-@mailbox
-def mail_send(db, box, service):
-    config = current_app.config
-    channel = config["CHANNEL"]
-    if not config["DELIVER"]:
-        return fail(503, "메일 발송 불가")
-    if request.content_length is None:
-        raise ValueError
-    if request.content_length > 15 * 1024 * 1024:
-        raise OverflowError
-    draft = read_json()
-    if "compare" in draft and any(key in draft for key in ("link", "retry", "reply_to")):
-        raise ValueError
-    if "compare" not in draft:
-        require_change("mail")
-    if draft.get("mode", "virtual") != config["MAIL_MODE"] or draft.get("channel") != config["CHANNEL_ID"]:
-        return fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
-    if "link" in draft or "compare" in draft:
-        if not channel or box != "staff":
-            raise PermissionError
-        compare = "compare" in draft
-        return mail_sync.link_original(
-            db, box, *channel, config["MAIL_FROM"],
-            draft["compare" if compare else "link"], draft["attempt"], draft["mid"], compare=compare)
-    if "retry" in draft and channel:
-        return mail_sync.retry(db, *channel, config["MAIL_FROM"], draft["retry"], draft["attempt"])
-    if "reply_to" in draft:
-        return service.reply(draft["reply_to"], draft)
-    return service.send(draft)
-
-
 @web.get("/products")
 def catalog():
     with connect() as db:
@@ -423,22 +226,10 @@ def catalog():
     return json_response(catalog, charset=True)
 
 
-@web.get("/data")
-def data():
-    with connect() as db:
-        rows = PostgresMailbox(db, "staff").messages()
-    return json_response([r for r in rows if not r["sent"]], charset=True)
-
-
-@web.get('/<any("mail.css","mail.js","related.js","search.js"):filename>')
-def asset(filename):
-    mime = "text/css" if filename.endswith(".css") else "text/javascript"
-    return Response((root / filename).read_bytes(), mimetype=mime)
-
-
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "common/api.js", "common/memo.js", "common/navigation.js", "common/common.css", "customers/view.js",
-                   "products/view.js", "products/editor.js", "products/style.css",
+FRONTEND_ASSETS = ("app.js", "common/api.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/search.js",
+                   "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/guest.js", "mail/style.css",
+                   "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
@@ -525,7 +316,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
     app = create_application(config, base_path=base_path,
-                             blueprints=[web, product_routes(save, create_product, update_specs, save_size),
+                             blueprints=[web, mail_routes.web, product_routes(save, create_product, update_specs, save_size),
                                          kit_routes(save, save_kit), quote_request_routes(), estimate_routes(), order_routes(),
                                          specification_routes.create_blueprint(save_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)

@@ -87,5 +87,4 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 
 | 남은 것 | 옮길 곳 |
 |---|---|
-| related.js의 메일 연결과 찾기 창, index `mailActions`의 수주 줄, mail.js의 관련 업무 | #70 |
-| index의 `orders`와 상태 메뉴, `.models`·`#memo`·취소 창의 스타일, app의 옛 이름 | #71 |
+| 상태 메뉴, `.models`·`#memo`·취소 창의 스타일, app의 옛 이름 | #71 |
