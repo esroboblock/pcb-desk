@@ -1560,7 +1560,7 @@ async function render(){
   const button=document.createElement('button')
   button.type='button'
   button.className='deleteRecord'
-  const allowed=kind==='specs'||can(kind==='kits'?'products':kind)
+  const allowed=can({kits:'products',specs:'specifications'}[kind]||kind)
   button.textContent=recordNames[kind]+(allowed?' 삭제':' 삭제 영향 조회')
   bar.append(button)
   button.onclick=async()=>{

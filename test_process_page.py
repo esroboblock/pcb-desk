@@ -2,10 +2,13 @@
 
 import pytest
 
+import identity
 import process
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from browser_permissions import serve  # noqa: E402
+from test_history import reject  # noqa: E402
 from test_process import models, places, records, scan, sheets  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 
@@ -182,6 +185,70 @@ def test_take_out(tab, db, sheets, web):  # noqa: F811
     expect(column(tab, "P2").locator("li")).to_have_count(0)
     expect(box).to_be_focused()
     assert places(db) == [(1, "P4")]
+
+
+def test_permissions(tab, db, sheets, web):  # noqa: F811
+    """조회만 하는 사용자는 찾기와 현황만 쓴다. 공정 권한만 있어도 찍고 뺀다."""
+    note = tab.locator(".scanResult>div p")
+    kept = lambda: (records(db), places(db), db.execute("SELECT count(*) FROM process_removal").fetchone(),  # noqa: E731
+                    db.execute("SELECT count(*) FROM business_history").fetchone())
+    rights = {"processes"}
+    scan(web, sheets[0], "P1")
+    with serve("/", "독자", identity.ALL_PERMISSIONS - {"processes"}) as reader, serve("/", "편집자", rights) as editor:
+        tab.goto(reader + "#process")
+        # 권한이 있을 때 골라 둔 공정이 남아 있어도 기록하지 않고, 지우지도 않는다.
+        tab.evaluate("localStorage.setItem('pcb-desk-process','P1')")
+        tab.reload()
+        expect(tab.locator(".switched")).to_contain_text("조회 전용입니다.")
+        expect(tab.locator(".scanPanel select")).to_be_disabled()
+        expect(tab.locator(".scanForm .record")).to_be_hidden()
+        expect(column(tab, "P1").locator("a")).to_have_text([sheets[0]])
+        expect(tab.locator(".takeOut")).to_have_count(0)
+        before = kept()
+        type_in(tab, sheets[1])
+        expect(result(tab)).to_have_class("find")
+        expect(note).to_contain_text("기록할 권한이 없습니다.")
+        assert kept() == before
+        assert tab.evaluate("localStorage.getItem('pcb-desk-process')") == "P1"
+        scan(web, sheets[2], "P2")
+        expect(column(tab, "P2").locator("a")).to_have_text([sheets[2]])
+
+        tab.goto(editor + "#process")
+        choose(tab, "P1")
+        type_in(tab, sheets[1])
+        expect(result(tab)).to_have_class("in")
+        expect(tab.locator(".takeOut")).to_have_count(2)
+        # 열어 둔 사이 권한이 없어지면 찍기도 빼기도 하지 않았다고 크게 알린다.
+        before = kept()
+        rights.clear()
+        type_in(tab, sheets[2])
+        expect(result(tab)).to_have_class("no")
+        expect(result(tab).locator("b")).to_have_text("기록하지 않았습니다.")
+        expect(note).to_contain_text("권한이 없습니다")
+        tab.locator(".takeOut").first.click()
+        tab.locator(".confirmDelete").click()
+        expect(result(tab).locator("b")).to_have_text("빼지 않았습니다.")
+        expect(note).to_contain_text("권한이 없습니다")
+        assert kept() == before
+        rights.add("processes")
+        # 이력을 남기지 못해 취소된 찍기와 빼기도 같다.
+        for action in ("move", "remove"):
+            reject(db, action)
+            if action == "move":
+                type_in(tab, sheets[2])
+            else:
+                tab.locator(".takeOut").first.click()
+                tab.locator(".confirmDelete").click()
+            expect(result(tab).locator("b")).to_have_text("기록하지 않았습니다." if action == "move" else "빼지 않았습니다.")
+            expect(note).to_have_text("업무 이력을 저장하지 못했습니다.")
+            assert kept() == before
+            db.execute("ALTER TABLE business_history DROP CONSTRAINT injected")
+        type_in(tab, sheets[2])
+        expect(result(tab)).to_have_class("move")
+        tab.locator(".takeOut").first.click()
+        tab.locator(".confirmDelete").click()
+        expect(result(tab)).to_contain_text("드릴에서 뺐습니다.")
+    assert places(db) == [(2, "P1"), (3, "P1")]
 
 
 def test_other_device(tab, db, sheets, web):  # noqa: F811

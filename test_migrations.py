@@ -50,7 +50,7 @@ def add_sheet(db, scanned=True):
     db.execute("UPDATE order_model SET sheet_id=1,status='투입'")
     if scanned:
         with db.transaction():
-            process.scan(db, {"text": "W-1", "process": "P1"})
+            process.scan(db, {"text": "W-1", "process": "P1"}, record=app.record)
 
 
 def add_mail(db):

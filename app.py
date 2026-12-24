@@ -1062,11 +1062,13 @@ def create_order(db, data):
     return oid
 
 
+MODEL_ACTIONS = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
+
+
 def change_model(db, data):
     """모델을 대기에서 투입이나 취소로 바꾸거나 대기로 되돌린다."""
     mid, status = data["model"], data["status"]
-    actions = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
-    if type(mid) is not int or status not in actions:
+    if type(mid) is not int or status not in MODEL_ACTIONS:
         raise ValueError
     found = db.execute("SELECT order_id FROM order_model WHERE id=%s", (mid,)).fetchone()
     if not found:
@@ -1085,7 +1087,7 @@ def change_model(db, data):
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (found[0],))
-    record(db, "sales_order", found[0], actions[status], related=mid)
+    record(db, "sales_order", found[0], MODEL_ACTIONS[status], related=mid)
 
 
 def lock_model_orders(db, models):
@@ -1096,7 +1098,9 @@ def lock_model_orders(db, models):
 
 
 def move_models(db, models, status, sid):
-    db.execute("UPDATE order_model SET status=%s,sheet_id=%s WHERE id=ANY(%s)", (status, sid, list(models)))
+    moved = db.execute("UPDATE order_model SET status=%s,sheet_id=%s WHERE id=ANY(%s) RETURNING order_id,id", (status, sid, list(models))).fetchall()
+    for oid, mid in sorted(moved):
+        record(db, "sales_order", oid, MODEL_ACTIONS[status], related=mid)
 
 
 def refused_model(raw, found):
@@ -1145,9 +1149,13 @@ def save_spec(db, data):
         created = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
                                 VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s) RETURNING id""",
                              (next_number(db, "spec_counter", "W-"), Jsonb(head), Jsonb(rows))).fetchone()[0]
+        record(db, "spec_sheet", created, "create")
     else:
         created = None
-        db.execute("UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s", (Jsonb(head), Jsonb(rows), sid))
+        changed, = db.execute("""UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s
+                                 RETURNING (old.head,old.rows) IS DISTINCT FROM (new.head,new.rows)""", (Jsonb(head), Jsonb(rows), sid)).fetchone()
+        if changed:
+            record(db, "spec_sheet", sid, "edit")
     move_models(db, removed, "대기", None)
     move_models(db, added, "투입", created or sid)
     return created
@@ -1247,8 +1255,7 @@ def delete_record(db, kind, rid, count):
             lock_model_orders(db, models)
             move_models(db, models, "대기", None)
         db.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
-        if kind != "specs":
-            record(db, table, rid, "delete")
+        record(db, table, rid, "delete")
         return 200, {}
 
 
@@ -1282,8 +1289,7 @@ def record_action(kind, raw_id):
         rid = int(raw_id)
         with connect() as db:
             if request.method == "DELETE":
-                if kind != "specs":
-                    require_change("products" if kind == "kits" else kind)
+                require_change(history.AREAS[RECORDS[kind][0]])
                 count = int(request.headers.get("X-Item-Count"))
                 code, info = delete_record(db, kind, rid, count)
             else:
@@ -1454,14 +1460,17 @@ def edit_models(db, data):
     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
 
 
+def scan(db, data):
+    return process.scan(db, data, record=record)
+
+
 def take_out(db, data):
-    if refused := process.remove(db, data):
+    if refused := process.remove(db, data, record=record):
         raise Conflict(refused)
 
 
 def save(action, resource, area):
-    if area:
-        require_change(area)
+    require_change(area)
     try:
         data = read_json()
         if not isinstance(data, dict):
@@ -1519,9 +1528,11 @@ for area, actions in {
         "quote-memo": save_memo,
         "quote-status": set_canceled,
     },
-    None: {
+    "specifications": {
         "specs": save_spec,
-        "process-scan": process.scan,
+    },
+    "processes": {
+        "process-scan": scan,
         "process-removal": take_out,
     },
 }.items():

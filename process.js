@@ -34,11 +34,18 @@ function renderProcess(){
   let results=[]
   const oldest=(...looks)=>results.findLastIndex((r,i)=>i>0&&looks.includes(r.look))
 
-  here.value=localStorage.getItem(deviceKey)||''
+  // 기록할 권한이 없으면 공정을 고르지 못하게 해 찾기와 현황만 남긴다. 이 기기에서 고른 공정은 지우지 않는다.
+  const editable=can('processes')
+  if(editable)here.value=localStorage.getItem(deviceKey)||''
+  else{
+    here.options[0].text='조회 전용'
+    here.disabled=true
+    switched.textContent='조회 전용입니다. 기록하거나 뺄 권한이 없어 찾기와 현황만 볼 수 있습니다.'
+  }
   if(here.selectedIndex<0)here.value=''
   function choose(){
     record.hidden=!here.value
-    here.classList.toggle('unset',!here.value)
+    here.classList.toggle('unset',editable&&!here.value)
   }
   let chosen=here.value
   here.onchange=()=>{
@@ -87,7 +94,7 @@ function renderProcess(){
     const answer=await ask('./process-find/'+encodeURIComponent(text),undefined,{look:'no',title:'찾지 못했습니다. 다시 찾아 주세요.',note:notRecorded.note}),s=answer.sheet
     if(!s)return answer
     return {sheet:s,look:'find',title:s.process?`지금 ${processName(s.process)}에 있습니다.`:'어느 공정에도 없습니다.',
-      note:`${s.process?`들어온 시각 ${shortTime(s.entered)}. `:''}찾기만 하고 기록하지 않았습니다.${here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
+      note:`${s.process?`들어온 시각 ${shortTime(s.entered)}. `:''}찾기만 하고 기록하지 않았습니다.${!editable?' 기록할 권한이 없습니다.':here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
   }
   function send(process){
     const text=box.value

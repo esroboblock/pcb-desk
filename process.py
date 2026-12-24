@@ -77,8 +77,8 @@ def lock_board(db):
     db.execute("SELECT 1 FROM process_board FOR UPDATE")
 
 
-def scan(db, data):
-    """사양서를 찍은 공정으로 옮긴다. 이미 그 공정에 있으면 아무것도 바꾸지 않는다."""
+def scan(db, data, *, record):
+    """사양서를 찍은 공정으로 옮긴다. 이미 그 공정에 있으면 아무것도 바꾸지 않는다. record는 업무 이력을 남기는 함수다."""
     process, text = data["process"], data["text"]
     if process not in PROCESSES:
         raise Invalid("모르는 공정입니다. 새로고침해 이 기기의 공정을 다시 골라 주세요.")
@@ -95,11 +95,12 @@ def scan(db, data):
                       DO UPDATE SET process=excluded.process,entered=excluded.entered,scan_id=excluded.scan_id""",
                    (found["sheet"], process, now, sid))
         db.execute("UPDATE process_board SET version=version+1")
+        record(db, "process_place", found["sheet"], "move" if before else "enter", related=sid)
         entered = place_of(db, found["sheet"])[1]
     return {**found, "result": result, "process": process, "came_from": before, "entered": entered}
 
 
-def remove(db, data):
+def remove(db, data, *, record):
     """화면에서 본 자리에 그대로 있으면 공정에서 뺀다. 빼지 못하면 그 까닭을 돌려준다."""
     sid = data["scan"]
     if type(sid) is not int:
@@ -107,9 +108,10 @@ def remove(db, data):
     lock_board(db)
     removed = db.execute("""WITH gone AS (DELETE FROM process_place WHERE scan_id=%s RETURNING *)
                             INSERT INTO process_removal(scan_id,sheet_id,process,removed)
-                            SELECT scan_id,sheet_id,process,clock_timestamp() FROM gone RETURNING scan_id""", (sid,)).fetchone()
+                            SELECT scan_id,sheet_id,process,clock_timestamp() FROM gone RETURNING sheet_id""", (sid,)).fetchone()
     if removed:
         db.execute("UPDATE process_board SET version=version+1")
+        record(db, "process_place", removed[0], "remove", related=sid)
         return None
     found = db.execute("SELECT sheet_id,process FROM process_scan WHERE id=%s", (sid,)).fetchone()
     if not found:

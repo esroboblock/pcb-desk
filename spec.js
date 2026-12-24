@@ -214,17 +214,19 @@ function printSpec(id){
   }
 }
 
-// s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다.
+// s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다. 변경 권한이 없으면 양식을 보이기만 한다.
 function renderSpecs(id){
+  const editable=can('specifications')
   const s=id&&specs.find(s=>s.id===Number(id))
   if(id&&!s){location.hash='specs';return}
   // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
   const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
     {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
-  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring" ${sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''}>수주 대기 모델 불러오기</button>
+  const barred=!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
+  const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
     <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
   app.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
-    ${s?`<section class="detail"><a href="#specs">＋ 새 사양서</a><div class="specPlace"><b>지금 공정</b> ${s.process?placeText(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}</div><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
+    ${s?`<section class="detail">${editable?'<a href="#specs">＋ 새 사양서</a>':''}<div class="specPlace"><b>지금 공정</b> ${s.process?placeText(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}</div><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
       orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
     ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
   const paper=app.querySelector('.specPaper'),notes=app.querySelector('.specNotes'),bring=app.querySelector('.bring'),save=app.querySelector('.save'),view=app.querySelector('.view')
@@ -236,14 +238,14 @@ function renderSpecs(id){
   let saved
   const dirty=()=>content()!==saved
   function update(){
-    save.disabled=!sheet.lines.length||!!s&&!dirty()
+    save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
     bring.classList.toggle('quiet',sheet.lines.length>0)
-    status.textContent=!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
+    status.textContent=!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
   }
   function draw(){
-    const mixed=[...mixedSpecs(models()),...sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
+    const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
     notes.innerHTML=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
-    paper.innerHTML=specPaper(sheet,true)
+    paper.innerHTML=specPaper(sheet,editable)
     update()
   }
   // 모델을 넣거나 빼면 고치지 않은 머리 칸을 다시 채운다.

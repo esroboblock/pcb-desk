@@ -14,6 +14,8 @@ from alembic.config import Config
 
 import app
 import process
+from test_history import reject, stored
+from test_permissions import client
 from test_spec_sheet import body, models  # noqa: F401
 from test_transactions import post
 
@@ -147,6 +149,9 @@ def test_at_the_same_time(db, sheets, web):
     assert sorted(twice) == ["들어옴"] + ["이미 있음"] * 7
     rows = records(db)
     assert len(rows) == moved + 1 == version(db)
+    # 이력도 찍은 기록과 하나씩 짝이 맞는다.
+    assert db.execute("SELECT related_id FROM business_history WHERE target_kind='process_place' ORDER BY 1").fetchall() == db.execute(
+        "SELECT id FROM process_scan ORDER BY 1").fetchall()
     for sheet in (1, 2, 3):
         steps = [(came, code) for sid, came, code in rows[:moved] if sid == sheet]
         assert steps[0][0] is None and all(came == before[1] for before, (came, _) in zip(steps, steps[1:]))
@@ -303,6 +308,33 @@ def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
     assert kept and kept + freed == 20
 
 
+def test_history(db, sheets):
+    """들어옴, 옮김, 빼기만 찍은 기록의 번호와 함께 남긴다. 공정 권한만 있으면 된다."""
+    user = client("processes")
+    put = lambda text, code: user.post("/process-scan", json={"text": text, "process": code}).status_code  # noqa: E731
+    out = lambda scan: user.post("/process-removal", json={"scan": scan}).status_code  # noqa: E731
+    assert [put(sheets[0], "P1"), put(sheets[0], "P1"), put(sheets[1], "P1"), put(sheets[0], "P3")] == [200] * 4
+    assert [put("없음", "P1"), put(sheets[0], "P9"), out(1), out(99), out(3), out(3)] == [400, 400, 409, 400, 204, 409]
+    assert user.get("/process-find/" + sheets[0]).status_code == user.get("/process-board").status_code == 200
+    assert put(sheets[0], "P1") == 200
+    assert db.execute("SELECT area,target_kind,target_id,action,related_id,actor_id FROM business_history ORDER BY id").fetchall() == [
+        ("processes", "process_place", sheet, action, scan, "tester")
+        for sheet, action, scan in (("1", "enter", 1), ("2", "enter", 2), ("1", "move", 3), ("1", "remove", 3), ("1", "enter", 4))]
+
+
+@pytest.mark.parametrize("action", ["enter", "move", "remove"])
+def test_rejected_history(db, sheets, action):
+    """이력을 남기지 못하면 찍기와 빼기도 없던 일이 된다."""
+    user = client("processes")
+    if action != "enter":
+        assert user.post("/process-scan", json={"text": sheets[0], "process": "P1"}).status_code == 200
+    reject(db, action)
+    before = stored()
+    answer = user.post("/process-removal", json={"scan": 1}) if action == "remove" else user.post("/process-scan", json={"text": sheets[0], "process": "P2"})
+    assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
+    assert stored() == before
+
+
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
     names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename<>'alembic_version'")]
@@ -313,7 +345,7 @@ def test_migration(db, sheets, migrate):
     migrate()
     assert read() == before and version(db) == 0
     with db.transaction():
-        process.scan(db, {"text": sheets[0], "process": "P1"})
+        process.scan(db, {"text": sheets[0], "process": "P1"}, record=app.record)
     with pytest.raises(RuntimeError, match="1건"):
         command.downgrade(config, "0017")
     assert places(db) == [(1, "P1")] and read() == before

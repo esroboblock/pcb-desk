@@ -284,7 +284,7 @@ def insert_sheets(db):
         sheet = make_sheet(db, [models[i] for i in lines])
         number = db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sheet,)).fetchone()[0]
         for code in processes:
-            process.scan(db, {"text": number, "process": code})
+            process.scan(db, {"text": number, "process": code}, record=app.record)
 
 
 def insert(db):

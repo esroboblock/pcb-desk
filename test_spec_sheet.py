@@ -10,6 +10,8 @@ from alembic import command
 from alembic.config import Config
 
 import app
+from test_history import reject, stored
+from test_permissions import client
 from test_transactions import post, simultaneous
 
 pytestmark = pytest.mark.integration
@@ -122,6 +124,41 @@ def test_order_side_and_delete(db, models):
     with db.transaction():
         app.save_spec(db, body(db, models[0]))
     assert db.execute("SELECT number FROM spec_sheet").fetchone()[0][-4:] == "0002"
+
+
+def test_history(db, models):
+    """사양서의 만들기, 고치기, 삭제와 그 때문에 투입이나 대기로 바뀐 모델을 남긴다. 사양서 권한만 있으면 된다."""
+    user = client("specifications")
+    save = lambda data: user.post("/specs", json=data).status_code  # noqa: E731
+    first = body(db, models[3], models[0])
+    assert save(first) == 201
+    same, other = body(db, models[3], models[0], sheet=1, version=1), body(db, models[1], models[3], sheet=1, version=2)
+    # 내용이 같은 저장과 거절된 저장, 삭제해도 되는지 묻는 것은 남기지 않는다.
+    assert [save(same), save(same), save(first), save({**first, "rows": []}), save(other)] == [204, 409, 409, 400, 204]
+    path = "/records/specs/1"
+    assert user.get(path).status_code == 200
+    assert [user.delete(path, headers={"X-Item-Count": count}).status_code for count in ("1", "0", "0")] == [409, 200, 404]
+    a, b, _, d = models
+    order = lambda oid, action, model: ("orders", "sales_order", str(oid), action, model, "tester")  # noqa: E731
+    sheet = lambda action: ("specifications", "spec_sheet", "1", action, None, "tester")  # noqa: E731
+    assert db.execute("SELECT area,target_kind,target_id,action,related_id,actor_id FROM business_history ORDER BY id").fetchall() == [
+        sheet("create"), order(1, "model_release", a), order(2, "model_release", d),
+        sheet("edit"), order(1, "model_resume", a), order(1, "model_release", b),
+        order(1, "model_resume", b), order(2, "model_resume", d), sheet("delete")]
+
+
+@pytest.mark.parametrize("action", ["create", "model_release", "edit", "model_resume", "delete"])
+def test_rejected_history(db, models, action):
+    """이력을 남기지 못하면 저장과 삭제, 모델의 상태와 번호도 그대로다."""
+    user, new = client("specifications"), action in ("create", "model_release")
+    if not new:
+        assert user.post("/specs", json=body(db, models[0], models[3])).status_code == 201
+    reject(db, action)
+    before = stored()
+    answer = (user.delete("/records/specs/1", headers={"X-Item-Count": "0"}) if action == "delete" else
+              user.post("/specs", json=body(db, models[3], **{} if new else {"sheet": 1, "version": 1})))
+    assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
+    assert stored() == before
 
 
 def test_migration(db, models, migrate):

@@ -98,6 +98,8 @@ erDiagram
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
 | orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
+| specifications | spec_sheet | create, edit, delete | |
+| processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
 | mail | mail_dispatch | send, reply, retry, manual_link, claim, success, failed, unknown, recover, blocked, auto_link, auto_unlink | 답장 대상 또는 연결·해제한 원본 메일 ID |
 
@@ -105,6 +107,7 @@ erDiagram
 
 - 문서 ID를 중심으로 품목·조합·모델·메일 연결은 각각 변경한 행별로 기록한다. 수주 등록 시 선택한 모델과 메일도 포함한다. 새 제품이나 수정한 제품은 별도 대상이다. 같은 제품을 여러 모델에서 고치면 최종 반영값으로 한 번만 판정한다. 단순 참조에는 이력이 없다. 견적요청과 발주의 제품 복사 버튼은 새 제품을 만들 때 `copy`를 표시한다. 기존 클라이언트가 표시 없이 신규 등록하면 create로 남는다.
 - 기본 KIT, 견적서 작성 시 따라오는 메일, 번호 발급, 품목 제거에 따른 조합 정리, 삭제에 딸린 구성 정리 등은 원래 행위에 포함한다. 문서 리비전의 내용과 발신 시각은 계속 `estimate_revision`에 보관한다. 새 리비전 시작·폐기·완료는 내용이 같아도 구분한다.
+- 사양서를 저장하거나 삭제해 투입이나 대기로 바뀐 수주 모델은 수주 화면에서 바꾼 것과 같이 수주의 model_release, model_resume으로 모델마다 남긴다. 그대로 둔 모델은 남기지 않는다. 내용이 같은 사양서 저장과 이미 있는 공정에서 다시 찍은 것은 무변경이다.
 - 기존 잠금, 버전과 고유 키를 유지한다. PostgreSQL 18의 `RETURNING`에서 변경 전후 행을 비교하거나 잠근 문서의 정규화된 값과 비교한다. KIT는 구성 순서와 수량까지 본다. 첫 저장으로 접수에서 작성중으로 바뀌면 기록하고 이후 버전만 증가한 저장은 제외한다. 같은 UID·요청 UUID는 최초 저장만, 기존 미수집 원문은 최초 수집 완료만 기록한다.
 - 조회·검색·미리보기·다운로드·읽음·비교·삭제 영향 조회, 인증·권한·검증·버전 거부, 롤백과 무변경은 제외한다. 본문·첨부·전송 자료·오류 응답·사양·양식·필드별 값·인증 자료는 복사하지 않는다.
 

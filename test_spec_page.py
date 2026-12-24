@@ -5,9 +5,11 @@ import re
 import pytest
 
 import app
+import identity
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from browser_permissions import serve  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -277,6 +279,61 @@ def test_refused_save_keeps_values(sheet, web, db):
     save.click()
     expect(sheet.locator("h1")).to_contain_text("0002")
     expect(field(sheet, "panels")).to_have_text("12")
+
+
+def test_permissions(sheet, db):
+    """조회만 하는 사용자는 양식을 고치지 못하고 보기만 한다. 사양서 권한만 있어도 저장과 삭제가 된다."""
+    pick(sheet, "제어 보드", "센서 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("W-")
+    status, save, bring = sheet.locator(".specTools [role=status]"), sheet.locator(".save"), sheet.locator(".bring")
+    seen = lambda: db.execute("SELECT version,head->'cells'->>'panels',(SELECT count(*) FROM business_history) FROM spec_sheet").fetchone()  # noqa: E731
+    rights = {"specifications"}
+    with serve("/", "독자", identity.ALL_PERMISSIONS - {"specifications"}) as reader, serve("/", "편집자", rights) as editor:
+        for page in ("#specs", "#specs/1"):  # noqa: F402
+            sheet.goto("about:blank")
+            sheet.goto(reader + page)
+            expect(status).to_contain_text("조회 전용입니다.")
+            expect(sheet.locator(".specPaper")).to_be_visible()
+            expect(sheet.locator(".specPaper :is([contenteditable], [data-key], select, button)")).to_have_count(0)
+            expect(bring).to_be_disabled()
+            expect(save).to_be_disabled()
+        expect(sheet.locator(".specModels td").first).to_have_text("제어 보드")
+        sheet.get_by_role("button", name="사양서 삭제 영향 조회").click()
+        expect(sheet.locator("#deleteDialog")).to_be_visible()
+        expect(sheet.locator(".confirmDelete")).to_have_count(0)
+        sheet.keyboard.press("Escape")
+        with sheet.expect_popup() as shown:
+            sheet.locator(".view").click()
+        expect(shown.value.locator(".specHead .number")).to_contain_text("W-")
+        shown.value.close()
+        before = seen()
+
+        sheet.goto(editor + "#specs/1")
+        field(sheet, "panels").fill("12")
+        # 열어 둔 사이 권한이 없어지면 저장하지 않고, 적은 값은 남아 권한이 돌아온 뒤 저장한다.
+        rights.clear()
+        save.click()
+        expect(status).to_contain_text("권한이 없습니다")
+        expect(field(sheet, "panels")).to_have_text("12")
+        assert seen() == before
+        rights.add("specifications")
+        save.click()
+        expect(status).to_have_text("저장했습니다.")
+        assert seen() == (before[0] + 1, "12", before[2] + 1)
+        remove, messages = sheet.get_by_role("button", name="사양서 삭제"), []
+        sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+        remove.click()
+        rights.clear()
+        sheet.locator(".confirmDelete").click()
+        expect(sheet.locator("#deleteDialog")).to_be_hidden()
+        assert "권한이 없습니다" in messages[0] and seen() == (before[0] + 1, "12", before[2] + 1)
+        rights.add("specifications")
+        remove.click()
+        sheet.locator(".confirmDelete").click()
+        expect(sheet.locator("h1")).to_have_text("사양서")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id IS NOT NULL").fetchone() == (0,)
 
 
 def test_print(sheet, db):
