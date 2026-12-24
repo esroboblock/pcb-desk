@@ -1,9 +1,9 @@
 """KIT의 구성·배치·치수·조합. 요청 잠금과 트랜잭션은 상위 호출자가 소유한다."""
 from decimal import Decimal
 from psycopg.rows import dict_row, tuple_row
+from backend.common.documents import Conflict, Invalid
 from backend.products import service as products
 from backend.products.service import MAX_INTEGER, dimensions
-from sheet import Invalid
 
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
@@ -100,7 +100,28 @@ def kit_size(data):
     return w, h
 
 
-def save_combo(db, data, *, lock_open_quote, conflict, record=None):
+def item_array(data):
+    """ARRAY 없음 여부와 가로·세로 개수. 없음이 아니고 개수도 없으면 미입력이다."""
+    none, cols, rows = data.get("array_none", False), data.get("array_cols"), data.get("array_rows")
+    if type(none) is not bool:
+        raise ValueError
+    if none:
+        return True, None, None
+    if cols is None and rows is None:
+        return False, None, None
+    if cols is None or rows is None:
+        raise Invalid("ARRAY는 가로와 세로 개수를 모두 입력해 주세요.")
+    validate_grid(cols, rows)
+    return False, cols, rows
+
+
+def check_single_size(spec):
+    # 단품의 KIT SIZE만 채우면 발주로 불러올 때 그 값을 PCS 크기로 읽는다.
+    if spec.get("array_none") and spec.get("kit_width") and not spec.get("width"):
+        raise Invalid(f"‘{spec['name']}’ ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.")
+
+
+def save_combo(db, data, *, lock_open_quote, record=None):
     """요청 품목을 조합하거나 풀고 조합의 KIT 크기를 저장한다. 키트 테이블은 바꾸지 않는다."""
     qid, action = data["quote"], data["action"]
     lock_open_quote(db, qid)
@@ -113,9 +134,9 @@ def save_combo(db, data, *, lock_open_quote, conflict, record=None):
         items = db.execute("SELECT combo_id,kit_width,kit_height FROM quote_item WHERE quote_id=%s AND id=ANY(%s)",
                            (qid, ids)).fetchall()
         if len(items) != len(ids):
-            raise conflict("다른 화면에서 삭제한 제품이 있습니다. 새로고침해 확인해 주세요.")
+            raise Conflict("다른 화면에서 삭제한 제품이 있습니다. 새로고침해 확인해 주세요.")
         if any(combo is not None for combo, _, _ in items):
-            raise conflict("이미 조합한 제품이 있습니다. 조합을 해제한 뒤 다시 선택해 주세요.")
+            raise Conflict("이미 조합한 제품이 있습니다. 조합을 해제한 뒤 다시 선택해 주세요.")
         sizes = {(w, h) for _, w, h in items}
         size = sizes.pop() if len(sizes) == 1 else (None, None)
         cid = db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES(%s,%s,%s) RETURNING id",
@@ -135,7 +156,7 @@ def save_combo(db, data, *, lock_open_quote, conflict, record=None):
     else:
         done = db.execute("DELETE FROM quote_combo WHERE id=%s AND quote_id=%s", (cid, qid)).rowcount
     if not done:
-        raise conflict("다른 화면에서 해제한 조합입니다. 새로고침해 확인해 주세요.")
+        raise Conflict("다른 화면에서 해제한 조합입니다. 새로고침해 확인해 주세요.")
     if record is not None:
         record(db, "quote", qid, "combo_" + action, related=cid)
 

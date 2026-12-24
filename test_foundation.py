@@ -14,6 +14,7 @@ ASSETS = {
     'frontend/products/style.css': 'text/css',
     'frontend/kits/view.js': 'text/javascript',
     'frontend/kits/style.css': 'text/css',
+    'frontend/quote_requests/view.js': 'text/javascript',
     'frontend/common/api.js': 'text/javascript',
     'frontend/common/navigation.js': 'text/javascript',
     'frontend/common/common.css': 'text/css',
@@ -39,6 +40,7 @@ def test_frontend_assets(db, path):
                      'frontend/common/../../app.py', 'frontend/missing.js', '.git/config',
                      'frontend/customers/../../app.py', 'backend/customers/service.py',
                      'backend/products/service.py', 'backend/kits/service.py',
+                     'backend/quote_requests/routes.py', 'frontend/quote_requests/style.css',
                      'frontend/products/../../app.py', 'frontend/kits/editor.js',
                      'backend/processes/service.py', 'backend/specifications/routes.py',
                      'frontend/specifications/../../app.py', 'frontend/processes/', 'spec.js', 'process.css']:

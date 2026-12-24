@@ -13,14 +13,20 @@ backend/common/responses.py   # HTTP 응답
 backend/common/serialization.py # JSON 날짜 변환
 backend/customers/service.py  # 실제 고객사 조회·샘플 생성·삭제
 frontend/customers/view.js    # 실제 고객사 화면·데이터·공개 표시/선택 함수
-backend/common/request.py     # 요청의 DB 연결·입력, 변경 권한, 업무 이력
-backend/common/documents.py   # 문서 번호와 저장 충돌 예외 (Flask 없음)
+backend/common/request.py     # 요청의 DB 연결·입력, 변경 권한, 업무 이력, 저장 응답(save)
+backend/common/documents.py   # 문서 번호, 예외, 글 검사, 메모 저장, 삭제 순서 (Flask 없음)
+backend/products/             # 제품: routes.py, service.py
+backend/kits/                 # KIT와 조합: routes.py, service.py
+backend/quote_requests/       # 견적요청: routes.py, service.py
 backend/specifications/       # 사양서: routes.py, service.py
 backend/processes/            # 공정: routes.py, service.py
 frontend/app.js               # 앱 초기화 및 classic script 연결
 frontend/common/api.js        # 통신과 오류 메시지
 frontend/common/navigation.js # 화면 전환과 미저장 보호
 frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진 분리)
+frontend/products/            # 제품 화면: view.js, editor.js, style.css
+frontend/kits/                # KIT 화면: view.js, style.css
+frontend/quote_requests/      # 견적요청 화면: view.js (전용 CSS 없음)
 frontend/specifications/      # 사양서 화면: view.js, style.css
 frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 미이전 업무 CSS/JS
@@ -129,10 +135,10 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 
 | 마커 | 현재 파일 |
 |---|---|
-| common | test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
-| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers |
+| common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
+| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
@@ -169,6 +175,14 @@ service와 기존 save 어댑터를 주입한 routes로 구성한다. products�
 kits는 KIT/구성/조합을 변경한다. 기본 KIT와 제품 생성은 kits → products로 조립한다.
 서비스 직접 호출은 호출자의 연결/권한/이력 문맥을 전달한다. 화면은 기존 생성자
 주입 방식을 유지하고 products의 단일 editor와 kits의 단일 저장소를 사용한다.
+
+## 견적요청 이전 사례
+
+#67의 책임, 공개 함수, 공통으로 옮긴 것, 남은 임시 연결은 [견적요청 모듈](quote-requests-module.md),
+실행한 검사는 [검증 기록](quote-requests-validation.md)을 참고한다. 새로 옮기는 업무의 routes는
+`backend.common.request`의 save를 바로 부르고, 201과 응답 헤더처럼 경로마다 다른 것은 인자로 적는다.
+service에 Flask가 없는지, common이 업무를 부르지 않는지, 업무 사이에 순환이 없는지, 모듈이 따로
+import되는지, 이미지와 허용 목록에 실제 파일이 모두 있는지는 test_architecture가 확인한다.
 
 ## 점진 이전과 고객사 인계
 
