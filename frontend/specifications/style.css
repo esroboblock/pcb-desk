@@ -26,7 +26,7 @@
 /* 모든 칸에 relative를 주면 칸의 배경이 표의 선을 가린다. */
 .specPaper td:has(.drop){position:relative}.specPaper .drop{position:absolute;top:50%;right:-27px;width:22px;height:22px;margin-top:-11px;padding:0;border-radius:6px;background:white;color:#b03b40;border:1px solid #edc6ca;font-size:14px;line-height:1}
 .specPaper [data-key=print]:empty::before{content:attr(aria-label);color:#9aa5b5;font-size:12px;font-weight:400}
-/* 종이에서는 모델 30개까지 한 장에 들어가게 줄을 조금 낮춘다. */
-#papers .specModels :is(td,th){height:19px;padding-block:1px}
+/* 종이에서는 모델 30개와 두세 줄인 공정 이름이 한 장에 들어가게 줄을 조금 낮춘다. */
+#papers .specModels :is(td,th){height:18.5px;padding-block:1px}
 /* 모델이 많으면 다음 쪽으로 이어진다. 쪽마다 여백을 두고 모델 표의 머리를 되풀이한다. */
 @media print{.specPaper{min-height:0;margin:0;border:0;box-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}.specPaper :is(tr,.specHead,.specSteps){break-inside:avoid}}

@@ -217,6 +217,13 @@ def test_many_processes(page, db, sheets, web, monkeypatch):  # noqa: F811
     expect(page.locator("#papers").locator(steps)).to_have_text(["공정", *names])
     assert not page.evaluate(clipped)
     assert len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True))) == 1
+    # 이름이 한 줄 더 길어져도 들어갈 만큼 남는다.
+    page.emulate_media(media="print")
+    left = page.evaluate("""() => {
+        const tables = [...document.querySelectorAll('#papers table')], edge = parseFloat(getComputedStyle(document.querySelector('#papers .specPaper')).paddingTop)
+        return 297 * 96 / 25.4 - 2 * edge - (tables.at(-1).getBoundingClientRect().bottom - tables[0].getBoundingClientRect().top)
+    }""")
+    assert left > 15, left
 
 
 def test_look_before_choosing(tab, db, sheets, web):  # noqa: F811
