@@ -1,4 +1,4 @@
-// 견적서와 수주 아래에 보여 주는 연결된 메일, 견적서의 견적 제품, 메일 찾기와 제품 찾아 넣기.
+// 견적서와 수주 아래에 보여 주는 연결된 메일과 메일 찾기, 업무 화면이 함께 쓰는 찾기 창.
 const foundLimit=50
 const moreFound=count=>count>foundLimit?`<small>${count-foundLimit}건이 더 있습니다. 찾는 말을 더 적어 주세요.</small>`:''
 // 목록만 다시 그려 한글을 이어 치는 동안 입력이 끊기지 않게 한다.
@@ -61,114 +61,10 @@ function keepLetter(details,qid){
 
 const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
       <div class="letters"></div><small role="status"></small></div>`
-const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
-    <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<div><button type="button" class="quiet findRow">제품 찾기</button><button type="button" class="quiet findOrder">수주 모델 불러오기</button></div>':''}</header>
-      <div class="chips"></div></div></div><div id="specBubble" class="specs" popover></div>`
 
-// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
-function bindRelated(e,{editable=false,lines,show,insert}){
-  bindMails(e,editable)
-  const panel=app.querySelector('#sheetProducts')
-  if(editable){
-    panel.querySelector('.findRow').onclick=()=>findProduct(e,insert,show)
-    panel.querySelector('.findOrder').onclick=()=>findOrdered(e,lines,insert,show)
-  }
-  panel.onclick=event=>{
-    const chip=event.target.closest('[data-lines]')
-    if(chip)openBubble(chip,chip.dataset.lines.split(',').map(Number),lines(),show)
-  }
-  function draw(){
-    const rows=lines(),groups=[]
-    rows.forEach((row,r)=>{
-      if(row.combo&&rows[r-1]?.combo===row.combo)groups.at(-1).push(r)
-      else if(row.combo||!row.fee&&cellOf(row,'model').trim())groups.push([r])
-    })
-    panel.querySelector('h3 span').textContent=groups.length
-    panel.querySelector('.chips').innerHTML=groups.map(group=>`<button type="button" data-lines="${group}">
-      <small>${group.length>1?`${group[0]+1}~${group.at(-1)+1}`:group[0]+1}</small>${rows[group[0]].combo?group.length+'종조합':safe(cellOf(rows[group[0]],'model'))}</button>`).join('')
-      ||'<small>표에 적은 제품이 없습니다.</small>'
-  }
-  draw()
-  return draw
-}
-
-const kitSizeText=i=>kits.sizeText(i)
-function openBubble(chip,group,rows,show){
-  specBubble.innerHTML=group.map(r=>{
-    const p=getProduct(rows[r].product)
-    return `<section><header><b>${safe(cellOf(rows[r],'model')||'모델명 없음')}</b><button type="button" class="quiet" data-line="${r}">${r+1}번 줄로</button></header>
-      ${p?`<small>${safe(p.code)} · 제품에 저장된 값</small>${specTable(p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
-  }).join('')
-  specBubble.onclick=event=>{
-    const line=event.target.dataset.line
-    if(line===undefined)return
-    specBubble.hidePopover()
-    show(Number(line))
-  }
-  specBubble.style.maxHeight=''
-  specBubble.showPopover()
-  // 위아래 가운데 넓은 쪽에 화면을 벗어나지 않는 높이로 놓는다.
-  const spot=chip.getBoundingClientRect(),{width}=specBubble.getBoundingClientRect()
-  const above=spot.top-16,below=innerHeight-spot.bottom-16
-  specBubble.style.maxHeight=Math.max(above,below)+'px'
-  const height=specBubble.offsetHeight
-  specBubble.style.left=Math.max(8,Math.min(spot.left,document.documentElement.clientWidth-width-8))+scrollX+'px'
-  specBubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
-}
-
-// #68까지 유지하는 문서 연결 adapter. 제품 검색/표시는 products 한 곳에 있다.
+// 수주 화면이 쓰는 제품 표시 adapter. 구현은 products 한 곳에 있다. #69에서 주입으로 바꾼다.
 const productFacts=p=>products.facts(p)
-const productHint='제품명, 제품 코드, 사양 (예: 4층 1.6 100x80)'
 const specTable=p=>products.specTable(p)
-function findProduct(e,insert,show){return products.findForEstimate(e,insert,show)}
-// 같은 고객사의 취소하지 않은 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다.
-function findOrdered(e,lines,insert,show){
-  const models=orders.filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>m.status!=='취소')
-  const form=openFinder('수주 모델 불러오기','모델명, 발주 번호, 사양, 메모',words=>{
-    const used=new Set(lines().map(row=>row.order_model))
-    const list=models.filter(m=>hasWords(words,modelTexts(m)))
-    return list.slice(0,foundLimit).map(m=>{
-      const made=estimatesOf(m,e.id)
-      return `<div class="hit"><div><b>${safe(m.spec.name)}</b><small>${productFacts(m.spec)}</small>
-        <small>${[orderNo(m.order),m.created.slice(0,10),m.type,m.status,'수량 '+quantityText(m.quantity)].join(' · ')}</small>
-        ${made.length?`<small>이어진 견적서　${safe(made.map(estimateNo).join(', '))}</small>`:''}</div>
-        ${used.has(m.id)?'<em>이미 들어 있음</em>':`<button type="button" data-order-model="${m.id}">넣기</button>`}</div>`
-    }).join('')+moreFound(list.length)||`<small>${words.trim()?`${safe(having(words.trim()))}모델이 이 고객사의 수주에 없습니다.`:'이 고객사에 불러올 수주 모델이 없습니다.'}</small>`
-  },'<div role="status"></div><div class="productActions"><small>빈 줄에 사양과 수량을 넣습니다. 단가는 표에서 적습니다.</small><button type="button">닫기</button></div>')
-  bindRows(form,e,'orderModel','orders/',insert,row=>show(row,'price'),()=>{
-    finder.redraw()
-    form.elements.words.focus()
-  },id=>!lines().some(row=>row.order_model===id)&&confirmQuoted([findModel(id)],e.id))
-}
-// 찾은 제품이나 모델(key)을 서버에서 견적서의 줄로 받아 넣는다. 닫으면 마지막에 넣은 줄로 간다.
-function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
-  const pending=new Set()
-  let last
-  const status=form.querySelector('[role=status]')
-  form.querySelector('.found').onclick=async event=>{
-    const button=event.target.closest('button'),id=button?.dataset[key]
-    if(!id||pending.has(id)||!allow(Number(id)))return
-    pending.add(id)
-    button.disabled=true
-    try{
-      const result=await fetch(`./estimate-rows/${e.id}/${path}${id}`)
-      if(!result.ok){
-        status.textContent=await reason(result,'넣지 못했습니다. 새로고침해 확인해 주세요.')
-        return
-      }
-      const row=await result.json()
-      if(!form.isConnected)return
-      const line=insert(row)
-      status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
-      if(line!==false){
-        last=line
-        added()
-      }
-    }catch{status.textContent='서버 연결을 확인해 주세요.'}
-    finally{pending.delete(id);button.disabled=false}
-  }
-  finder.onclose=()=>{if(last!==undefined)show(last)}
-}
 
 // e는 견적서나 수주(kind)다. keep이 있으면 서버에 저장하지 않고 그 함수에 넘긴다. previous는 다시 그리기 전의 같은 칸이다.
 function bindMails(e,editable,kind='estimate',{keep,previous}={}){
@@ -239,7 +135,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     const refreshed=await refresh().catch(()=>false)
     if(!error)return data.action==='remove'||savedVersion
     // 응답만 유실됐거나 다른 화면에서 먼저 바꾼 연결을 확인한다. 작성 중인 표는 다시 그리지 않는다.
-    const current=refreshed&&{estimate:estimates,order:orders}[kind].find(o=>o.id===e.id)
+    const current=refreshed&&{estimate:estimates.all(),order:orders}[kind].find(o=>o.id===e.id)
     if(current){
       const link=current.mails.find(l=>l.mid===data.mail)
       const entry=list.querySelector(`[data-mail="${data.mail}"]`)

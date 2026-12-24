@@ -21,7 +21,7 @@ function toSpec(data){
 const specButton=(spec,open=false)=>`<button type="button" class="specToggle" aria-expanded="${open}">${productFacts(spec)||'미입력'}</button>`
 const specRow=(cells,detail)=>`<tr class="specRow"><td colspan="${cells}"><div class="specs">${detail}</div></td></tr>`
 // 모델을 불러온 견적서와 이 모델로 만든 견적서다. 만든 견적서(made)는 견적서의 줄이 기억하는 모델 번호로 찾는다.
-const estimatesOf=(m,except)=>[...new Set([estimates.find(e=>e.id===m.estimate_id),...m.made||[]])]
+const estimatesOf=(m,except)=>[...new Set([estimates.all().find(e=>e.id===m.estimate_id),...m.made||[]])]
   .filter(e=>e&&e.status!=='취소'&&e.id!==except)
 function confirmQuoted(models,current){
   const quoted=models.flatMap(m=>{
@@ -113,7 +113,7 @@ function renderOrders(id){
 // o가 없으면 새 발주다. 올리거나 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderOrder(o){
   const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:rows.find(r=>r.id===Number(query.get('mail')))
-  const first=o?null:estimates.find(e=>e.id===Number(query.get('estimate')))
+  const first=o?null:estimates.all().find(e=>e.id===Number(query.get('estimate')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
   let owner=o?o.customer_id:customers.get(first?.customer_id||Number(query.get('customer'))||from?.customer_id)?.id
   let lines=(o?.models||[]).map(m=>({...m}))
@@ -174,7 +174,7 @@ function renderOrder(o){
     push(...read.models)
   }
   function findEstimates(){
-    const list=estimates.filter(e=>e.customer_id===owner&&orderable(e))
+    const list=estimates.all().filter(e=>e.customer_id===owner&&orderable(e))
     const finding=openFinder('견적서 불러오기','견적서 번호, 건명, 모델명',words=>{
       const hits=list.filter(e=>hasWords(words,[estimateNo(e),...modelsOf(e)]))
       return hits.slice(0,foundLimit).map(e=>{

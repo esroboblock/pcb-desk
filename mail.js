@@ -61,7 +61,7 @@ function compose(panel,url,identity,parent){
     for(const m of rows.filter(m=>m.qid)){
       select.add(new Option(`견적요청 · ${m.number} · ${m.customer}`,'quote_id/'+m.qid,false,m.id===parent?.id))
     }
-    for(const e of estimates)select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
+    for(const e of estimates.all())select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
     for(const o of orders)select.add(new Option(`수주 · ${orderNo(o)} · ${o.customer}`,'order_id/'+o.id))
     label.append(select)
     form.querySelector('output').before(label)
@@ -283,7 +283,7 @@ async function showMailbox(messages,url,identity,actions,dispatch){
 function showWork(host,item){
   if(item.quote_id)host.append(element('a','견적요청 '+rows.find(m=>m.qid===item.quote_id)?.number,
     {href:'#quotes/'+item.quote_id}))
-  if(item.estimate_id)host.append(element('a','견적서 '+estimates.find(e=>e.id===item.estimate_id)?.number,
+  if(item.estimate_id)host.append(element('a','견적서 '+estimates.all().find(e=>e.id===item.estimate_id)?.number,
     {href:'#estimates/'+item.estimate_id}))
   if(item.order_id)host.append(element('a','수주 '+(orders.find(o=>o.id===item.order_id)?.number||item.order_id),
     {href:'#orders/'+item.order_id}))

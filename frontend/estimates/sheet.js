@@ -948,3 +948,6 @@ function sheetGrid(host,tools,source,onchange){
     },
   }
 }
+
+export {sheetColumns,numberKeys,sheetLimit,leastRows,toNumber,cellOf,isManual,isBlank,blocksOf,spreadOf,calculateSheet,sheetSums,missingOf,
+  sheetTable,sheetFrame,showHead,showTotal,sheetPages,sheetGrid}

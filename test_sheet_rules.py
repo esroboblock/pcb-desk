@@ -116,7 +116,7 @@ def on_server(rows):
 def on_screen(page, tables):  # noqa: F811
     """화면은 빈 줄까지 놓고 계산한 다음 빈 줄을 빼고 보낸다. 화면의 규칙을 가져오는 방법은 여기에만 적는다."""
     return page.evaluate("""async tables=>{
-        const rules={calculateSheet,isBlank,sheetSums,missingOf}
+        const rules=await import(new URL('./frontend/estimates/sheet.js',location.href))
         return tables.map(rows=>{
             rules.calculateSheet(rows)
             rows=rows.filter((row,r)=>!rules.isBlank(row,rows[r+1]))
