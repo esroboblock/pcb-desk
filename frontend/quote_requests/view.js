@@ -1,0 +1,158 @@
+// 견적요청의 목록과 상세, 품목, 상태. 요청 자체는 받은 메일의 목록(getRows)에 실려 오고 여기에는 품목만 보관한다.
+export function createQuoteRequestsView({host,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
+  getRows,unsaved,setUnsaved}){
+let data=[]
+const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
+const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
+function connected(qid){
+  const used=itemsOf(qid)
+  return used.length?products.all().filter(p=>used.some(i=>i.product_id===p.id)):[]
+}
+// 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 그리기 직전에 불러야 자료를 읽는 동안 적은 값까지 남는다.
+const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
+function keepDrafts(){
+  const focused=document.activeElement
+  const drafts=[...host.querySelectorAll('[data-draft]')].filter(el=>el.type==='checkbox'?el.checked:el.value!==savedValue(el))
+  return ()=>{
+    for(const old of drafts){
+      const el=host.querySelector(`[data-draft="${old.dataset.draft}"]`)
+      if(!el||el.disabled)continue
+      el.checked=old.checked
+      el.value=old.value
+      el.dispatchEvent(new Event('change',{bubbles:true}))
+      if(old===focused)el.focus({preventScroll:true})
+    }
+  }
+}
+// 저장한 칸은 다시 그릴 때 새 값을 보여 준다. 보낸 뒤에 고친 칸은 적던 값으로 남긴다. key로 시작하는 칸을 함께 보낸다.
+function sentDrafts(key){
+  const sent=[...host.querySelectorAll(`[data-draft^="${key}"]`)].map(({dataset,checked,value})=>({draft:dataset.draft,checked,value}))
+  return ()=>{
+    for(const {draft,checked,value} of sent){
+      const el=host.querySelector(`[data-draft="${draft}"]`)
+      if(!el)continue
+      if(el.type==='checkbox')el.checked=el.checked&&!checked
+      else if(el.value===value)el.defaultValue=value
+    }
+  }
+}
+// 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
+const typed=()=>[...host.querySelectorAll('[data-draft]:not([type=checkbox])')].some(el=>el.value!==savedValue(el))
+// 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
+const stateControl=r=>`<span class="state">${stateBadge(r)}${!can('quotes')||r.status==='완료'?'':
+  `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
+async function changeState(qid,canceled){
+  const redraw=redrawHere()
+  try{
+    const result=await fetch('./quote-status',{method:'POST',body:JSON.stringify({quote:qid,canceled})})
+    const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
+    const drawn=result.status!==403&&await redraw()
+    if(message)alert(message)
+    else if(drawn)refocus(`[data-state="${qid}"]`)
+  }catch{alert('새로고침해 견적요청 상태를 확인해 주세요.')}
+}
+// 상태 메뉴에 넣을 이름과 할 일이다.
+function menu(qid){
+  const cancel=getRows().find(r=>r.qid===qid).status!=='취소'
+  return [[cancel?'취소':'재개',()=>{if(!unsaved()||confirm('저장하지 않은 업무 메모는 사라집니다. 계속할까요?'))changeState(qid,cancel)}]]
+}
+function table(list,control=stateBadge){
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
+}
+function itemPanel(request){
+  const items=itemsOf(request.qid)
+  const {combined,pickCell,kitCell}=kits.comboCells(items)
+  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
+    ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
+    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
+    <tbody>${items.map(i=>{
+      const p=products.get(i.product_id)
+      return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
+        <td>${i.type}</td><td>${products.sizeText(p)}</td><td>${kits.arrayText(i)}</td>${kitCell(i)}
+        <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
+          <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
+    }).join('')||'<tr><td colspan="6">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
+    <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="newProduct">＋ 제품 등록</button>
+      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
+    <small role="status"></small></div>`
+}
+function bindItems(request){
+  const quote=request.qid
+  const panel=host.querySelector('#products')
+  if(!can('products'))panel.querySelectorAll('.newProduct,.copy').forEach(el=>el.disabled=true)
+  if(!can('quotes')||request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
+  async function save(data,message,{url='./quote-items',saved}={}){
+    const redraw=redrawHere(),keepSent=saved&&sentDrafts(saved)
+    const buttons=[...panel.querySelectorAll('button:enabled')]
+    buttons.forEach(b=>b.disabled=true)
+    try{
+      const result=await fetch(url,{method:'POST',body:JSON.stringify({quote,...data})})
+      if(!result.ok)return alert(await reason(result,'제품 정보를 확인해 주세요.'))
+      keepSent?.()
+      if(!await redraw())return
+      const status=host.querySelector('#products [role="status"]')
+      if(status)status.textContent=message
+    }catch{
+      alert('서버 연결을 확인하고 새로고침해 주세요.')
+    }finally{buttons.forEach(b=>b.disabled=false)}
+  }
+  const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
+  kits.bindCombos(panel,request,saveCombo)
+  panel.querySelector('.findItem').onclick=()=>products.find(screen(request))
+  panel.querySelector('.newProduct').onclick=()=>products.openEditor({request})
+  panel.onclick=e=>{
+    const {open,copy}=e.target.dataset
+    if(open||copy)products.openEditor({request,copy:!!copy,
+      item:data.find(i=>i.id===Number(open||copy))})
+    if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)},'아이템을 삭제했습니다.')
+    if(e.target.dataset.release)saveCombo({action:'release',combo:Number(e.target.dataset.release)},'조합을 해제했습니다.')
+  }
+}
+// 제품 찾기가 제품을 넣을 견적요청이다. 발주 화면도 같은 이름의 함수를 넘긴다. add는 넣지 못한 까닭을 돌려준다.
+const screen=request=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
+  used:()=>new Set(itemsOf(request.qid).map(i=>i.product_id)),
+  create:name=>products.openEditor({request,name}),
+  onClose:()=>host.querySelector('#products .findItem')?.focus({preventScroll:true}),
+  async add(p,array){
+    const redraw=redrawHere()
+    const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote:request.qid,action:'add',product:p.id,...array})})
+    if(!result.ok)return reason(result,'제품을 추가하지 못했습니다. 새로고침해 확인해 주세요.')
+    await redraw()
+  }})
+// 받은 메일을 견적요청으로 접수한다. 떠난 뒤에 접수됐으면 알린다.
+async function register(mid,customerId){
+  const redraw=redrawHere()
+  try{
+    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customers.get(customerId).name})})
+    if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
+    if(!await redraw())alert(madeNote('quotes',mid))
+  }catch{alert('견적요청 목록을 새로고침해 등록 여부를 확인해 주세요.')}
+}
+function renderList(){
+  host.innerHTML='<h1>견적요청 목록</h1><div id="list"></div>'
+  searchList(host.querySelector('#list'),{page:'quotes',name:'견적요청',hint:'요청 번호, 고객사, 제목, 제품명, 업무 메모',list:requests(),
+    texts:r=>[number(r),r.customer,r.title,r.memo,...connected(r.qid).map(p=>p.name)],states:['접수','완료','취소'],stateOf:r=>r.status,
+    draw:found=>`<section>${table(found,stateControl)}</section>`,
+    none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
+}
+function render(id){
+  if(!id)return renderList()
+  const m=requests().find(r=>r.qid==id)
+  if(!m){location.hash='quotes';return}
+  const previous=memoOf('quote',m.qid),restore=keepDrafts()
+  host.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
+  keepLetter(host.querySelector('.linked details'),m.qid)
+  setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
+  bindItems(m)
+  restore()
+  const issue=host.querySelector('#issue')
+  if(issue)issue.onclick=()=>{
+    if(typed())return alert('조합의 KIT 사이즈를 먼저 저장해 주세요.')
+    if(unsaved())return alert('업무 메모를 먼저 저장해 주세요.')
+    issueEstimate(m.qid,issue)
+  }
+}
+return {replace:items=>{data=items},items:()=>data,list:requests,table,render,menu,register,screen,typed}
+}

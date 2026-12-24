@@ -1,0 +1,226 @@
+"""견적요청 화면. 메일에서 접수해 품목, 조합, 메모, 상태를 고치는 흐름과 다른 업무 화면에 보이는 요청."""
+import pytest
+
+import app
+import identity
+
+expect = pytest.importorskip("playwright.sync_api").expect
+
+from test_late_reply import hold, settle  # noqa: E402
+from test_product_dialog import page  # noqa: E402,F401
+from test_spec_page import wait_for  # noqa: E402
+
+pytestmark = pytest.mark.browser
+both = pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+
+
+@pytest.fixture
+def desk(page, web):  # noqa: F811
+    """물음에는 모두 확인하고, 뜬 글과 화면 오류를 모아 둔다."""
+    page.asked, page.errors = [], []
+    page.on("dialog", lambda dialog: (page.asked.append(dialog.message), dialog.accept()))
+    page.on("pageerror", lambda error: page.errors.append(str(error)))
+    page.set_default_timeout(8000)
+
+    def visit(route):
+        page.goto("about:blank")
+        page.goto(f"{web}/#{route}")
+        expect(page.locator("#app h1, .mailbar").first).to_be_visible()
+
+    page.visit = visit
+    yield page
+    assert not page.errors
+
+
+def said(page, text):  # noqa: F811
+    expect(page.locator("#products [role=status]")).to_have_text(text)
+
+
+def items(page):  # noqa: F811
+    return page.locator("#products tbody tr")
+
+
+@both
+def test_from_mail_to_memo(desk, db):
+    mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('합성 담당','새 요청 <메일>','본문') RETURNING id").fetchone()
+    desk.visit(f"mail/{mid}")
+    desk.locator("#register").click()  # 고객사를 고르지 않으면 보내지 않는다.
+    assert db.execute("SELECT count(*) FROM quote").fetchone() == (1,)
+    desk.locator("#customer").select_option(label="테스트 전자")
+    desk.locator("#register").click()
+    link = desk.locator('.detail a[href="#quotes/2"]')
+    expect(link).to_contain_text("테스트 전자")
+    expect(desk.locator("#count")).to_have_text("2")
+    link.click()
+    expect(desk.locator("#app h1")).to_have_text("견적요청 상세")
+    expect(items(desk)).to_contain_text("[제품 찾기]로 등록된 제품을 넣거나")
+    expect(desk.locator("#issue")).to_have_count(0)
+    # 등록된 제품을 넣고 닫으면 찾기 버튼으로 돌아온다.
+    desk.locator("#products .findItem").click()
+    desk.locator('#finder [data-add="1"]').click()
+    expect(desk.locator("#finder [role=status]")).to_have_text("‘제어’ 제품을 요청에 넣었습니다.")
+    expect(desk.locator("#finder .hit", has_text="제어")).to_contain_text("이미 들어 있음")
+    desk.locator("#finder .productActions button").click()
+    expect(desk.locator("#products .findItem")).to_be_focused()
+    # 새 제품을 등록하고 복사한다.
+    dialog = desk.locator("#productDialog")
+    desk.locator("#products .newProduct").click()
+    dialog.locator("[name=name]").fill("새 보드")
+    dialog.locator("[type=submit]").click()
+    said(desk, "제품을 등록하고 요청에 추가했습니다.")
+    items(desk).filter(has_text="새 보드").locator(".copy").click()
+    dialog.locator("[name=name]").fill("복사한 보드")
+    dialog.locator("[type=submit]").click()
+    expect(items(desk)).to_have_count(3)
+    expect(items(desk).locator("td:nth-child(3)")).to_have_text(["반복", "신규", "신규"])
+    # 둘을 조합해 크기를 적고, 하나를 빼면 조합이 풀린다. 그동안 적던 메모는 그대로다.
+    desk.locator("#memoText").fill("급한 요청\n둘째 줄")
+    combine = desk.locator("#products .combine")
+    expect(combine).to_be_disabled()
+    desk.locator("#products [data-pick]").nth(0).check()
+    desk.locator("#products [data-pick]").nth(2).check()
+    combine.click()
+    said(desk, "제품을 조합했습니다. KIT 사이즈를 확인해 주세요.")
+    expect(items(desk).locator("[data-open]")).to_have_text(["제어", "복사한 보드", "새 보드"])
+    desk.locator("#products [name=kit_width]").fill("120")
+    desk.locator("#products [name=kit_height]").fill("90")
+    desk.locator("#issue").click()
+    assert desk.asked.pop() == "조합의 KIT 사이즈를 먼저 저장해 주세요."
+    desk.locator("#products [name=kit_height]").press("Enter")
+    said(desk, "조합의 KIT 사이즈를 저장했습니다.")
+    assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == (120, 90)
+    items(desk).filter(has_text="복사한 보드").locator(".remove").click()
+    said(desk, "아이템을 삭제했습니다.")
+    expect(desk.locator("#products [name=kit_width]")).to_have_count(0)
+    # 메모를 적은 채로는 견적서를 만들지 않는다.
+    expect(desk.locator("#memoText")).to_have_value("급한 요청\n둘째 줄")
+    desk.locator("#issue").click()
+    assert desk.asked.pop() == "업무 메모를 먼저 저장해 주세요."
+    desk.locator("#memo button").click()
+    expect(desk.locator("#memo [role=status]")).to_have_text("업무 메모를 저장했습니다.")
+    desk.reload()
+    expect(items(desk).locator("[data-open]")).to_have_text(["제어", "새 보드"])
+    expect(desk.locator("#memoText")).to_have_value("급한 요청\n둘째 줄")
+    desk.locator('.detail > .detailActions a[href="#quotes"]').click()
+    row = desk.locator("#list tr", has_text="새 요청 <메일>")
+    expect(row).to_contain_text("2개")
+    expect(row.locator(".memoLine")).to_have_text("급한 요청")
+    # 목록에서 상태를 바꾸면 초점이 그 단추로 돌아온다.
+    row.locator("[data-state]").click()
+    desk.get_by_role("menuitem", name="취소").click()
+    expect(row.locator(".state em")).to_have_text("취소")
+    expect(row.locator("[data-state]")).to_be_focused()
+    desk.locator(".search input").fill("새 보드")
+    expect(desk.locator("#list td a[href='#quotes/2']")).to_have_count(2)
+    expect(desk.locator("#list td a[href='#quotes/1']")).to_have_count(0)
+
+
+@pytest.mark.parametrize("answer", ["거절", "끊김"])
+@pytest.mark.parametrize("act,url", [("품목 삭제", "quote-items"), ("조합", "quote-combos"), ("크기", "quote-combos"),
+                                     ("상태", "quote-status"), ("메모", "quote-memo")])
+def test_failure_keeps_input(desk, db, act, url, answer):
+    """저장하지 못하면 까닭을 알리고 적던 크기, 고른 제품, 메모를 그대로 둔다. 이어서 다시 저장할 수 있다."""
+    for name in ("셋째", "넷째"):
+        app.update_item(db, {"action": "create", "quote": 1, "name": name})
+    app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
+    desk.visit("quotes/1")
+    width, memo, picks = desk.locator("#products [name=kit_width]"), desk.locator("#memoText"), desk.locator("#products [data-pick]")
+    width.fill("150")
+    desk.locator("#products [name=kit_height]").fill("70")
+    memo.fill("적던 메모")
+    picks.nth(0).check()
+    picks.nth(1).check()
+    held = hold(desk, f"**/{url}")
+
+    def send():
+        if act == "품목 삭제":
+            desk.locator('[data-remove="4"]').click()
+        elif act == "조합":
+            desk.locator("#products .combine").click()
+        elif act == "크기":
+            width.press("Enter")
+        elif act == "상태":
+            desk.locator("[data-state]").scroll_into_view_if_needed()
+            settle(desk)  # 화면이 움직이면 메뉴가 닫히므로 다 움직인 뒤에 누른다.
+            desk.locator("[data-state]").click()
+            desk.get_by_role("menuitem", name="취소").click()
+        else:
+            desk.locator("#memo button").click()
+
+    send()
+    wait_for(desk, held)
+    desk.asked.clear()
+    with desk.expect_event("dialog"):
+        held[0].fulfill(status=409, json={"message": "먼저 바뀌었습니다."}) if answer == "거절" else held[0].abort()
+    assert len(desk.asked) == 1 and ("먼저 바뀌었습니다." == desk.asked[0]) == (answer == "거절")
+    expect(width).to_have_value("150")
+    expect(memo).to_have_value("적던 메모")
+    expect(picks.nth(0)).to_be_checked()
+    expect(picks.nth(1)).to_be_checked()
+    expect(desk.locator("#products .combine")).to_be_enabled()
+    send()
+    if act == "상태":
+        expect(desk.locator(".detail .state em").first).to_have_text("취소")
+    elif act == "메모":
+        expect(desk.locator("#memo [role=status]")).to_have_text("업무 메모를 저장했습니다.")
+    else:
+        expect(desk.locator("#products [role=status]")).not_to_be_empty()
+
+
+@both
+@pytest.mark.parametrize("why", ["취소한 요청", "조회 전용"])
+def test_closed_request(desk, db, monkeypatch, why):
+    """취소했거나 볼 수만 있으면 품목과 메모를 고칠 수 없다. 제품 창과 메일은 열어 볼 수 있다."""
+    if why == "취소한 요청":
+        app.set_canceled(db, {"quote": 1, "canceled": True})
+    else:
+        monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "독자", set()))
+    desk.visit("quotes/1")
+    expect(items(desk)).to_have_count(2)
+    for control in desk.locator("#products input, #products button:not([data-open])").all():
+        expect(control).to_be_disabled()
+    expect(desk.locator("#memoText")).to_have_attribute("readonly", "")
+    expect(desk.locator("#memo button")).to_have_count(0)
+    expect(desk.locator("#issue")).to_have_count(0)
+    expect(desk.locator("[data-state]")).to_have_count(1 if why == "취소한 요청" else 0)
+    expect(desk.locator("#memo [role=status]")).to_have_text(
+        "취소한 견적요청이라 고칠 수 없습니다." if why == "취소한 요청" else "조회 전용입니다.")
+    desk.locator('[data-open="1"]').click()
+    expect(desk.locator("#productDialog")).to_be_visible()
+    desk.keyboard.press("Escape")
+    if why == "취소한 요청":
+        desk.locator("[data-state]").click()
+        desk.get_by_role("menuitem", name="재개").click()
+        expect(desk.locator("#products .findItem")).to_be_enabled()
+        expect(desk.locator("[data-state]")).to_be_focused()
+
+
+@both
+def test_requests_on_other_screens(desk, db, kit_estimate):
+    """고객사, 제품, KIT 상세에 이어진 요청이 같은 표로 보인다. 그 표에는 상태를 바꾸는 단추가 없다."""
+    mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('합성 담당','둘째 요청','본문') RETURNING id").fetchone()
+    app.create_quote(db, mid, 1)
+    app.update_item(db, {"action": "add", "quote": 2, "product": 1})
+    app.save_memo(db, {"quote": 1, "memo": "첫 줄\n둘째 줄", "before": ""})
+    made, received = (n for n, in db.execute("SELECT number FROM quote ORDER BY id"))
+    heads = ["요청 번호", "고객사", "제목", "제품 종류", "업무 메모", "등록 일시", "상태"]
+    for route, numbers in (("customers/1", [received, made]), ("products/1", [received, made]), ("kits/2", [made])):
+        desk.visit(route)
+        table = desk.locator("#app table", has_text="요청 번호")
+        expect(table.locator("th")).to_have_text(heads)
+        expect(table.locator("td:first-child")).to_have_text(numbers)
+        shown = {made: ["2개", "첫 줄", "완료"], received: ["1개", "", "접수"]}
+        for number in numbers:
+            cells = table.locator("tr", has_text=number).locator("td")
+            expect(cells.nth(1)).to_have_text("테스트 전자")
+            for at, text in zip((3, 4, 6), shown[number]):
+                expect(cells.nth(at)).to_have_text(text)
+        expect(table.locator("[data-state]")).to_have_count(0)
+        expect(desk.locator("#count")).to_have_text("2")
+        table.get_by_role("link", name=made).click()
+        expect(desk.locator("#app h2").first).to_contain_text(made)
+    # 이어진 요청이 없는 제품과 없는 번호
+    desk.visit("products/2")
+    expect(desk.locator("#app")).to_contain_text("연결된 견적요청이 없습니다.")
+    desk.visit("quotes/99")
+    expect(desk.locator("#app h1")).to_have_text("견적요청 목록")

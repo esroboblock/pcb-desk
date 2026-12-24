@@ -144,7 +144,7 @@ def test_product_selection_returns_via_public_callback(web, db, quote):
             # 소비자가 정한 복귀 동작을 호출해야 한다. 제품 모듈은 소비자의 DOM을 모른다.
             page.evaluate('''() => {
               window.selectionReturns=0
-              const screen=quoteScreen(rows.find(r=>r.qid))
+              const screen=quoteRequests.screen(rows.find(r=>r.qid))
               products.find({...screen,onClose:()=>{
                 window.selectionReturns++
                 screen.onClose()
