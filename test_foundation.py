@@ -12,6 +12,7 @@ ASSETS = {
     'frontend/common/api.js': 'text/javascript',
     'frontend/common/navigation.js': 'text/javascript',
     'frontend/common/common.css': 'text/css',
+    'frontend/customers/view.js': 'text/javascript',
 }
 
 
@@ -26,7 +27,8 @@ def test_frontend_assets(db, path):
         assert response.mimetype == mime
         assert response.cache_control.no_store
     for filename in ['app.py', 'backend/__init__.py', 'frontend/../app.py',
-                     'frontend/common/../../app.py', 'frontend/missing.js', '.git/config']:
+                     'frontend/common/../../app.py', 'frontend/missing.js', '.git/config',
+                     'frontend/customers/../../app.py', 'backend/customers/service.py']:
         assert client.get(path + filename).status_code == 404
     if path != '/':
         assert client.get('/frontend/app.js').status_code == 404
