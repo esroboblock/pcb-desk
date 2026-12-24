@@ -854,7 +854,7 @@ function recordTitle(kind,id){
     case 'mail': return find(rows)?.title||'메일 '+id
     case 'customers': return customers.get(Number(id))?.name||'고객사 '+id
     case 'products': {
-      const p=find(products)
+      const p=products.get(id)
       return p?p.code+' · '+p.name:'제품 '+id
     }
     case 'kits': return kitNo({id})

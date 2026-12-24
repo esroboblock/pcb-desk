@@ -163,3 +163,77 @@ def test_product_selection_returns_via_public_callback(web, db, quote):
             expect(page.locator('#orderForm [name=quantity]:invalid')).to_be_focused()
         finally:
             browser.close()
+
+
+@pytest.fixture(params=[False, True], ids=['editor', 'reader'])
+def deletion_page(web, db, quote, monkeypatch, request):
+    import identity
+    readonly = request.param
+    monkeypatch.setattr(identity, 'DEFAULT_USER', identity.Actor(
+        'deletion-review', '삭제 검사자', set() if readonly else identity.ALL_PERMISSIONS))
+    with playwright.sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=os.getenv('CHROMIUM'))
+        page = browser.new_page()
+        errors, alerts, calls = [], [], []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('dialog', lambda dialog: (alerts.append(dialog.message), dialog.accept()))
+        page.on('request', lambda r: calls.append((r.method, r.url)))
+        try:
+            yield page, readonly, errors, alerts, calls
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize('web', ['/', '/next/'], indirect=True)
+def test_product_deletion_and_impact_lookup(web, db, deletion_page):
+    page, readonly, errors, alerts, calls = deletion_page
+    pid = app.insert_product(db, 1, '삭제 <제품>', app.product_specs({}), None)
+    code = db.execute('SELECT code FROM product WHERE id=%s', (pid,)).fetchone()[0]
+    page.goto(web + f'/#products/{pid}')
+    expect(page.locator('.deleteRecord')).to_have_text('제품 삭제 영향 조회' if readonly else '제품 삭제')
+    page.locator('.deleteRecord').click()
+    modal = page.locator('#deleteDialog')
+    expect(modal).to_be_visible(timeout=3000)
+    expect(modal.locator('p b')).to_have_text(code + ' · 삭제 <제품>')
+    expect(modal.locator('p b *')).to_have_count(0)
+    expect(page.locator('#finder')).to_be_hidden()
+    if readonly:
+        expect(modal.locator('.confirmDelete')).to_have_count(0)
+        modal.get_by_role('button', name='닫기', exact=True).click()
+        assert db.execute('SELECT name FROM product WHERE id=%s', (pid,)).fetchone() == ('삭제 <제품>',)
+        assert not [url for method, url in calls if method == 'DELETE']
+    else:
+        modal.locator('.confirmDelete').click()
+        expect(modal).to_be_hidden()
+        expect(page.locator('#app h1')).to_contain_text('제품 목록')
+        assert db.execute('SELECT 1 FROM product WHERE id=%s', (pid,)).fetchone() is None
+        assert [url for method, url in calls if method == 'DELETE'] == [web + f'/records/products/{pid}']
+    # 참조된 제품의 영향 조회는 이름을 표시하고 실제 삭제를 제한한다.
+    page.goto(web + '/#products/1')
+    expect(page.locator('.deleteRecord')).to_be_visible()
+    page.locator('.deleteRecord').click()
+    expect(modal).to_be_visible()
+    expect(modal.locator('p b')).to_have_text('CTRL · 제어')
+    expect(modal.locator('.dependencies a[href="#quotes/1"]')).to_be_visible()
+    expect(modal.locator('.confirmDelete')).to_have_count(0)
+    assert not errors and not alerts
+
+
+@pytest.mark.parametrize('web', ['/', '/next/'], indirect=True)
+def test_customer_deletion_impact_with_products(web, db, deletion_page):
+    page, readonly, errors, alerts, calls = deletion_page
+    page.goto(web + '/#customers/1')
+    expect(page.locator('.deleteRecord')).to_have_text('고객사 삭제 영향 조회' if readonly else '고객사 삭제')
+    page.locator('.deleteRecord').click()
+    modal = page.locator('#deleteDialog')
+    expect(modal).to_be_visible(timeout=3000)
+    expect(modal.locator('p b')).to_have_text('테스트 전자')
+    expect(modal.locator('.dependencies a[href="#products/1"]')).to_have_text('제품 · CTRL · 제어 ↗')
+    expect(modal.locator('.dependencies a[href="#products/3"]')).to_have_text('제품 · PWR · 전원 ↗')
+    expect(modal.locator('.confirmDelete')).to_have_count(0)
+    expect(page.locator('#finder')).to_be_hidden()
+    modal.get_by_role('button', name='닫기', exact=True).click()
+    expect(modal).to_be_hidden()
+    assert db.execute('SELECT 1 FROM customer WHERE id=1').fetchone() == (1,)
+    assert not [url for method, url in calls if method == 'DELETE']
+    assert not errors and not alerts

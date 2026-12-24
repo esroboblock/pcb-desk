@@ -9,15 +9,15 @@ Chromium 156을 사용했다. 합성 자료만 사용했으며 실제 메일 서
 
 | 검사 | 변경 전 | 변경 후 |
 |---|---:|---:|
-| 기본 수집 | 390 | 414 |
+| 기본 수집 | 390 | 422 |
 | 별도 명시 수집 | 14 | 14 |
-| 기본 전체 실행 | 390 passed (103.66s) | 414 passed (168.25s) |
+| 기본 전체 실행 | 390 passed (103.66s) | 422 passed (121.96s) |
 
-기존 기본 node ID 누락 0, 신규 24, 중복 0. 별도 항목은 변경/누락/중복 0이다.
+기존 기본 node ID 누락 0, 신규 32, 중복 0. 별도 항목은 변경/누락/중복 0이다.
 기존 테스트 파일 이동과 node ID 변경은 없으므로 별도 대응표가 필요하지 않다.
 변경 전 390개는 docs/testing/products-kits-baseline.txt에 기록했다.
-새 18개 서비스/통합 검사는 module과 integration, 새 6개 화면 검사는 browser다
-(최초 4개와 독립 리뷰 후 초점 복귀 2개).
+새 18개 서비스/통합 검사는 module과 integration, 새 14개 화면 검사는 browser다
+(최초 4개, 독립 리뷰 후 초점 복귀 2개, 후속 P1 삭제 회귀 8개).
 기존 테스트 삭제/조건 완화/수집 패턴 변경이 없다. 기존 자산 허용/차단 검사에 새 파일을 추가했다.
 
 ```sh
@@ -33,17 +33,19 @@ python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
 
 | 선택/관련 실행 | 결과 |
 |---|---|
-| 기본 전체 `python -m pytest -q` | 414 passed (168.25s) |
-| 별도 `browser_sync.py browser_permissions.py check_gunicorn.py` | 14 passed (44.05s) |
+| 기본 전체 `python -m pytest -q` | 422 passed (121.96s) |
+| 별도 `browser_sync.py browser_permissions.py check_gunicorn.py` | 14 passed (33.10s) |
 | module | 134 passed (38.28s) |
 | integration | 83 passed (20.47s) |
-| browser (독립 리뷰 수정 후 최종) | 38 passed (68.02s) |
+| browser (후속 P1 수정 후 최종) | 46 passed (54.04s) |
 | contract | 144 passed (27.32s) |
 | test_products_kits_modules + 기존 제품/조합/KIT/수주/삭제/권한/이력/트랜잭션 | 최초 분리 93 passed (22.47s) |
 | test_products_kits_modules + test_combo (조합 정리까지 위임 후) | 22 passed (3.85s) |
 | test_products_kits_browser + test_product_dialog + test_customers_browser + test_foundation_browser + test_foundation | 62 passed (44.52s) |
 | test_products_kits_browser (모든 신규 진입 경로 포함) | 4 passed (5.96s) |
 | test_foundation (추가 정적 경계 포함) | 28 passed (1.49s) |
+| 후속 P1 삭제 신규 회귀 8개 | 8 passed (6.33s) |
+| 후속 P1 test_deletion + test_permissions + test_customers_browser | 14 passed (10.20s) |
 
 서비스 검사 RED는 새 모듈 부재로 6 failed, 최초 화면 RED는 기존 배열에 공개 get이
 없어 2 failed였다. 구현 후 모두 통과했다. 추가 HTTP 이력 검사의 최초 실패 10개는
@@ -147,6 +149,34 @@ python -m pytest -q test_products_kits_modules.py test_products_kits_browser.py 
 **60 passed (16.89s)**, browser 선택 실행은 **38 passed (68.02s)**였다.
 Docker를 재빌드하고 양경로 실행/실제 저장·배치도 및 browser_mail CLI 양경로를
 재실행하여 모두 PASS를 확인했다. 전체/별도 최종 결과는 위 수집/실행 표에 기록한다.
+
+## 후속 리뷰 P1: 삭제 제목 조회
+
+`c816921` 기준 후속 리뷰에서 제품/고객사 삭제 화면의 제품 제목 조회가
+`find(products)`를 사용해 배열 대신 모듈 객체의 제품 선택 함수 `products.find()`를
+호출하는 문제를 지적받았다. 제품 삭제 버튼에서는 제목 계산 중 예외가 발생하고,
+고객사 영향 조회에서는 연결 제품 링크 제목을 만들지 못했다. 조회 전용 사용자도 영향받았다.
+
+`recordTitle('products', id)`를 `products.get(id)`로 변경했다. 기타 배열 소비자를
+대조했으며 고객사 view의 products/kits는 공개 getter로 전달된 목록이고 견적 계산의
+동명 kits는 셀 수량 배열이므로 같은 잘못된 호출은 없었다.
+
+`test_product_deletion_and_impact_lookup` 및
+`test_customer_deletion_impact_with_products`를 각각 루트/하위 경로 × 일반/조회 전용
+사용자로 실행했다. 신규 8개가 수정 전 **8 failed (30.15s)**, 수정 후
+**8 passed (6.33s)**였다. 다음을 실제 PostgreSQL/HTTP/Chromium에서 확인한다.
+
+- 참조 없는 제품의 코드·이름 및 HTML 이스케이프, 일반 사용자의 실제 삭제와 단일 DELETE.
+- 조회 전용 사용자의 제품 영향 조회, 삭제 확인 버튼 부재와 원본 보존.
+- 참조 제품의 요청 링크 표시와 삭제 제한, 고객사의 연결 제품 두 건 코드·이름 표시.
+- 고객사 삭제 제한과 자료 보존, 제품 선택창이 열리지 않음, JS 오류·예기치 않은 alert 없음.
+
+수집은 직전 414개에서 422개로 증가했으며 기존 node ID 누락/중복 0, 신규 8개다.
+수정 후 브라우저 선택 실행은 **46 passed (54.04s)**, 삭제/권한/고객사 관련 검사는
+**14 passed (10.20s)**, 전체 검사는 **422 passed (121.96s)**였다.
+별도 명시 검사 결과는 위 표에 반영한다. 기존 검증을 삭제하거나 완화하지 않았다.
+이번 P1은 HTML 제목 조회만 변경하여 Docker/메일 CLI는 재실행하지 않았다.
+앞 절의 빌드·실행 기록은 직전 검증 결과이며, 양경로 실제 화면은 새 브라우저 검사로 확인했다.
 
 ## 미검증 범위와 잔여 위험
 
