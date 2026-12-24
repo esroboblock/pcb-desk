@@ -20,12 +20,15 @@ backend/kits/                 # KIT와 조합: routes.py, service.py
 backend/quote_requests/       # 견적요청: routes.py, service.py
 backend/estimates/            # 견적서: routes.py, service.py, sheet.py(표의 규칙)
 backend/orders/               # 수주와 발주 모델: routes.py, service.py
-backend/mail/                 # 견적서와 수주에 메일 잇기: service.py (나머지 메일은 #70)
+backend/mail/                 # 메일: routes.py, service.py(삭제, 문서에 잇기). 저장과 수집은 맨 위의 mail_store.py, mail_sync.py
 backend/specifications/       # 사양서: routes.py, service.py
 backend/processes/            # 공정: routes.py, service.py
-frontend/app.js               # 앱 초기화 및 classic script 연결
+frontend/app.js               # 자료 읽기, 화면 그리기, 업무 화면의 조립
 frontend/common/api.js        # 통신과 오류 메시지
-frontend/common/navigation.js # 화면 전환과 미저장 보호
+frontend/common/navigation.js # 화면 전환과 미저장 보호, 지금 화면의 주소
+frontend/common/page.js       # 권한과 글자 바꾸기
+frontend/common/search.js     # 목록의 찾기와 거르기 (search.css)
+frontend/common/finder.js     # 찾기 창
 frontend/common/memo.js       # 견적요청과 수주가 함께 쓰는 업무 메모 칸
 frontend/common/common.css    # 현재 공용 스타일 (업무 스타일 점진 분리)
 frontend/products/            # 제품 화면: view.js, editor.js, style.css
@@ -33,9 +36,10 @@ frontend/kits/                # KIT 화면: view.js, style.css
 frontend/quote_requests/      # 견적요청 화면: view.js (전용 CSS 없음)
 frontend/estimates/           # 견적서 화면: view.js, sheet.js(표와 계산), style.css
 frontend/orders/              # 수주 화면: view.js, style.css
+frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), guest.js(가상 고객), style.css
 frontend/specifications/      # 사양서 화면: view.js, style.css
 frontend/processes/           # 공정 화면: view.js, style.css
-index.html                    # 골격과 미이전 업무 CSS/JS
+index.html                    # 골격과 아직 나누지 않은 스타일
 ```
 
 확정된 업무 이름은 양쪽에서 동일하게 쓴다.
@@ -93,23 +97,17 @@ index.html                    # 골격과 미이전 업무 CSS/JS
 공통 모듈은 업무 배열이나 DOM 내부를 직접 수정하지 않는다. 업무 간 화면 이동과
 조회/변경은 명시적 공개 함수 또는 등록한 콜백으로 연결한다.
 
-`frontend/app.js`는 마지막 classic script가 정의된 뒤 실행되는 module 진입점이다.
-현재의 classic 순서(search/related/mail/inline)를 유지하며, 공통 초기화만
-여기서 시작한다. 앱 초기 load와 hashchange/beforeunload 설치는 navigation이 한 번
+`frontend/app.js`는 직원 화면의 유일한 진입점이고 가상 고객 화면은 `frontend/mail/guest.js`로
+시작한다. classic script는 없다. 앱 초기 load와 hashchange/beforeunload 설치는 navigation이 한 번
 담당한다. import를 여러 번 해도 module은 한 번 평가된다.
 
-임시 호환 연결은 다음과 같다.
+남은 연결은 다음과 같다.
 
-- app.js가 classic 전역의 load/unsaved/shownHash를 콜백으로 전달한다. #65~#70에서
-  각 화면을 export로 이전하고 #71에서 이 연결을 제거한다.
-- inline reason과 mail.js의 mailRequest는 api.js를 dynamic import한다. guest.html도
-  같은 classic mail.js를 사용하므로 즉시 module로 바꾸지 않는다. #70에서 메일
-  진입점을 module로 이전하고 #71에서 불필요한 wrapper를 제거한다.
-- window.onhashchange는 mail.js의 BroadcastChannel에서 직접 호출하므로 유지한다.
-  #70에서 콜백 등록으로 바꾸고 #71에서 정리한다.
-- index.html의 products, kits, quoteRequests, estimates, orders, specs, processes, customers는 app.js가
-  넣는 업무 화면이다. inline script와 related.js, mail.js가 돌려받은 함수만 쓴다. #70과 #71에서
-  import로 바꾼다.
+- app.js가 넘기는 load, unsaved, redrawHere 같은 함수는 여러 업무가 함께 쓰는 화면 상태를 다룬다.
+  업무 화면은 app.js를 import하지 않고 넘겨받는다.
+- `window.onhashchange`는 메일 화면이 다른 탭의 알림을 받았을 때 직접 부르므로 속성으로 둔다.
+- 검사는 window에서 자료를 찾지 않는다. conftest의 `desk_value`와 `desk_wait`가 app.js를 import해
+  지금 화면의 것을 읽는다.
 
 새로운 전역은 만들지 않는다. 기존 전역 상태는 이전할 때 해당 view 내부로 옮기고
 타 화면 DOM이나 내부 배열을 직접 바꾸지 않는다. 핸들러는 화면 수명에 맞춰 설치하고,
@@ -144,8 +142,8 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_orders_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
-| contract | test_base_path, test_wsgi, test_mail_sync, test_foundation; test_identity도 포함 |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
+| contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
 browser_permissions(browser/common), check_gunicorn(contract/integration)이다.
@@ -203,6 +201,12 @@ import되는지, 이미지와 허용 목록에 실제 파일이 모두 있는지
 [검증 기록](orders-validation.md)을 참고한다. index의 `orders`도 배열이 아니라 모듈이므로 다른 화면은
 `orders.all()`로 읽는다. 제품 변경 권한처럼 저장하는 중에 정해지는 권한은 서비스에 확인하는 함수를
 넘겨 본다.
+
+## 메일 이전 사례
+
+#70의 책임, 바깥 프로그램과의 계약, 남은 임시 연결은 [메일 모듈](mail-module.md), 실행한 검사는
+[검증 기록](mail-validation.md)을 참고한다. mail_store.py와 mail_sync.py는 바깥 프로그램이 이름으로 부르므로
+맨 위에 그대로 둔다. 함수의 모양을 바꾸면 test_mail_contract가 떨어진다.
 
 ## 점진 이전과 고객사 인계
 

@@ -12,7 +12,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 | quote_combo의 저장과 KIT 크기 계산 | kits |
 | 품목 창에서 함께 고친 제품 값 | products의 저장 함수를 부른다 |
 | 견적서 만들기, 요청 상세의 견적서 칸 | 아직 옮기지 않은 견적서 업무(#68). 화면에는 함수로 넘긴다 |
-| 메일 목록에 실려 오는 요청 정보와 상태 계산 | 메일(#70). SQL로 읽는 것을 그대로 두었다 |
+| 메일 목록에 실려 오는 요청 정보와 상태 계산 | [메일](mail-module.md)의 mail_store. SQL로 읽는 것을 그대로 두었다 |
 
 의존은 `quote_requests → kits → products → common`과 `quote_requests → customers → common`이고,
 메일을 잠글 때 mail_store의 `lock_incoming`을 쓴다. 견적서와 수주 메일은 SQL로 읽기만 한다.
@@ -89,5 +89,4 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 | 남은 것 | 옮길 곳 |
 |---|---|
-| mail_store의 요청 상태 계산과 `lock_incoming`, mail_sync의 요청 잠금, index의 `mailActions`, related.js의 `letterEntry`·`keepLetter` | #70 |
-| index의 `quoteRequests`(`products`·`kits`와 같은 임시 연결), 상태 메뉴, `redrawHere` 안의 견적요청 예외, `#products` 스타일, app의 통합 조회, 고객사·제품·KIT에 따로 있는 삭제 순서 | #71 |
+| app.js의 `quoteRequests`(`products`·`kits`와 같은 임시 연결), 상태 메뉴, `redrawHere` 안의 견적요청 예외, `#products` 스타일, app의 통합 조회, 고객사·제품·KIT에 따로 있는 삭제 순서 | #71 |
