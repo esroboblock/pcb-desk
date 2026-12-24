@@ -1,0 +1,7 @@
+#composition .fields{margin-top:12px;align-items:center}
+#composition input{width:95px}
+#composition button{background:#edf2fa;color:#324361}
+.drawing{margin:0;background:#f6f9fd;border:1px solid #dee6f1;border-radius:12px;padding:16px;text-align:center}
+.drawing svg{display:block;width:100%;max-height:330px;margin:auto}
+.drawing b{display:inline-block;margin:4px 12px;font-size:14px}
+.drawing small{margin-top:6px}

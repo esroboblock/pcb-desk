@@ -51,14 +51,10 @@ button:disabled{background:#8897b3;cursor:default}
 .measure select{max-width:100%;min-width:0}
 .measure textarea{border:1px solid #ced8e6;border-radius:8px;padding:12px;font:inherit;width:100%;min-width:0;resize:vertical}
 .noteField{display:grid;gap:7px;font-size:14px}
-#composition .fields{margin-top:12px;align-items:center}
-#composition input{width:95px}
-#composition button{background:#edf2fa;color:#324361}
+</style>
+<link rel="stylesheet" href="./frontend/kits/style.css">
+<style>
 @media(max-width:820px){nav{height:auto;flex-wrap:wrap;justify-content:space-around;gap:0}nav strong{width:100%;text-align:center;padding-top:12px}nav a{padding:12px 0}nav span{display:none}}
-.drawing{margin:0;background:#f6f9fd;border:1px solid #dee6f1;border-radius:12px;padding:16px;text-align:center}
-.drawing svg{display:block;width:100%;max-height:330px;margin:auto}
-.drawing b{display:inline-block;margin:4px 12px;font-size:14px}
-.drawing small{margin-top:6px}
 .fields[hidden]{display:none}
 #pricing .fields{margin-top:14px}
 #pricing select{min-width:0;max-width:100%}
@@ -73,37 +69,9 @@ button:disabled{background:#8897b3;cursor:default}
 #deleteDialog::backdrop{background:#14203969}
 .dependencies{display:grid;gap:6px;max-height:35vh;overflow:auto;margin-bottom:20px}
 .dependencies a{padding:10px;background:#f3f6fc;border-radius:8px}
-#productDialog{width:min(640px,94%);padding:26px;border:none;border-radius:16px;color:inherit}
-#productDialog::backdrop{background:#14203969}
-#productDialog label,.specFields label{display:grid;gap:7px;font-size:14px;min-width:0}
-#productDialog select{width:100%}
-#productDialog .fields label{min-width:135px}
-.specFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
-#productDialog [role=status]{color:#aa2935}
-#productDialog [role=status]:empty{display:none}
-.productTitle,.productActions{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.productTitle button,.productActions button{width:auto;white-space:nowrap}
-.productActions [type=button]{color:#364863;background:#eef2f7}
-#products .newProduct,.found .newProduct{margin:14px 0 0;background:#edf4ff;color:#2255be}
-.catalog td,.catalog th{padding:16px 12px}
-.catalog td:first-child{width:14%}
-.catalog td:nth-child(4){white-space:normal;overflow-wrap:anywhere;max-width:145px}
-.combo{position:relative;display:flex;align-items:center;background:none;color:inherit;border-radius:0;padding:0;font:inherit}
-.combo i{position:absolute;right:12px;color:#697990;font-style:normal;font-size:13px;pointer-events:none}
-.combo:has(select) i{right:36px}
-.combo:has(i) input{padding-right:42px}.combo:has(select) input{padding-right:32px}.combo:has(select):has(i) input{padding-right:60px}
-#productDialog .combo select,#productSpecs .combo select{position:absolute;right:1px;width:30px;height:calc(100% - 2px);padding:0;border:0;background:none;color:#526585}
-.combo select option{color:#192941}
-:is(input,textarea):disabled{background:#eef1f6;color:#5d6b80}
-.pair{display:flex;gap:14px;align-items:end}.pair>label{flex:1;display:grid;gap:7px;font-size:14px;min-width:0}
-#productDialog .pair .check,.pair .check{flex:0 0 116px;display:flex;align-items:center;gap:7px;padding:12px 0;font-size:14px;white-space:nowrap}
-.check input{width:auto}
-.pair>b{flex:0 0 72px;padding-bottom:13px;font-size:14px}
-@media(max-width:520px){.pair{flex-wrap:wrap;gap:8px 14px}.pair>label{flex:1 1 110px}#productDialog .pair .check,.pair .check{flex-basis:100%;padding:0}}
-input[type=number]{appearance:textfield}
-.moreSpecs summary{margin:0;list-style:none;width:fit-content}.moreSpecs summary::-webkit-details-marker{display:none}
-.moreSpecs summary i{display:inline-block;font-style:normal;margin-left:3px;transition:transform .15s}.moreSpecs[open] summary i{transform:rotate(180deg)}
-.moreSpecs .specFields{margin-top:14px}
+</style>
+<link rel="stylesheet" href="./frontend/products/style.css">
+<style>
 .note{background:#fff7e3;color:#77570f;padding:9px 12px;border-radius:8px}
 #products .note{margin-top:12px}
 .itemTable .textButton{background:none;color:#255acb;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
@@ -227,7 +195,8 @@ if(location.pathname!=='/'){
 const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다.
 let unsaved=()=>false
-let kits=[],combos=[],orders=[],estimates=[],rows=[],products=[],quoteItems=[]
+let orders=[],estimates=[],rows=[],quoteItems=[]
+let products,kits
 // app.js가 첫 load 전에 공개 고객사 인터페이스를 연결한다.
 let customers
 // app.js가 처음 자료를 읽기 전에 사양서와 공정 화면을 넣는다.
@@ -235,130 +204,25 @@ let specs,processes
 async function reason(result,fallback){
   return (await import('./frontend/common/api.js')).reason(result,fallback)
 }
+// #67~#71에서 각 업무 import/주입으로 바꿀 classic 공개 함수 adapter.
+function openProductDialog(options){return products.openEditor(options)}
+function productTable(items,list){return products.table(items,list)}
+const getProduct=id=>products.get(id)
+const productLabel=p=>products.label(p)
+const sizeText=p=>products.sizeText(p)
+const usesProduct=(qid,pid)=>products.uses(qid,pid)
+function findItem(...args){return products.find(...args)}
+function renderCatalog(...args){return products.render(...args)}
+const kitSummary=k=>kits.summary(k)
+const kitNo=k=>kits.no(k)
+const kitTitle=k=>kits.title(k)
+const kitName=k=>kits.name(k)
+const arrayText=i=>kits.arrayText(i)
+function kitTable(list){return kits.table(list)}
+function renderKits(...args){return kits.render(...args)}
 function connected(qid){
   const used=quoteItems.filter(l=>l.quote_id===qid)
-  return used.length?products.filter(p=>used.some(l=>l.product_id===p.id)):[]
-}
-// 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
-const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
-  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',silk_method:'잉크젯',array_cols:1,array_rows:1}
-const plating='+단자금'
-function specInput(label,name,{list='',attrs='maxlength="100"',unit=''}={}){
-  return `<label>${label}<span class="combo"><input name="${name}" ${attrs}>${unit?`<i>${unit}</i>`:''}
-    ${list?`<select data-fill="${name}" tabindex="-1" aria-label="${label} 목록"><option value="" hidden></option>
-      ${list.split('|').map(v=>`<option>${v}</option>`).join('')}</select>`:''}</span></label>`
-}
-function specFields(kit=false){
-  const size=(label,prefix='')=>`<div class="pair"><b>${label}</b>
-    <label>가로 (mm)<input name="${prefix}width" type="number" min="0" step="any"></label>
-    <label>세로 (mm)<input name="${prefix}height" type="number" min="0" step="any"></label></div>`
-  const pair=(label,name,list)=>`<div class="pair">${specInput(label+' TOP',name+'_top',{list})}
-    ${specInput(label+' BOT',name+'_bottom',{list})}
-    <label class="check"><input type="checkbox" data-same="${name}">같음</label></div>`
-  return `<b>기본 사양</b>
-  <div class="specFields">
-    ${specInput('재질','material',{list:'FR-4|High-TG|할로겐|로저스|테프론'})}
-    ${specInput('층수','layers',{list:'1|2|4|6|8|10|12|14|16',attrs:'type="number" min="1" step="1"'})}
-    ${specInput('두께','thickness',{attrs:'type="number" min="0" step="any"',unit:'mm'})}
-  </div>
-  <div class="specFields">
-    ${specInput('내층 동박','cu_inner',{list:'H|1|2',unit:'oz'})}
-    ${specInput('외층 동박','cu_outer',{list:'1/3|H|1|2|3',unit:'oz'})}
-  </div>
-  ${pair('PSR','psr','GREEN|유광검정|무광검정|파랑')}
-  ${pair('SILK','silk','흰색|검정|노랑')}
-  <div class="pair">${specInput('표면처리','finish',{list:'HASL|무연납|금도금|OSP|TIN'})}
-    <label class="check"><input type="checkbox" data-plating>${plating}</label></div>
-  <b>크기</b>
-  ${size('PCS 크기')}${kit?size('KIT 크기','kit_'):''}
-  <small>가로와 세로를 함께 입력하세요. 적은 순서대로 저장합니다.</small>
-  <label class="noteField">특이사항<textarea name="note" rows="3" maxlength="300"></textarea></label>`
-}
-function detailFields(){
-  return `<details class="moreSpecs"><summary>세부 사양 <i aria-hidden="true">v</i></summary><div class="specFields">
-    ${specInput('드릴 타수(Hole)','drill_holes',{attrs:'inputmode="numeric" pattern="\\s*[0-9][0-9,]*\\s*" title="0 이상의 정수를 입력해 주세요."'})}
-    ${specInput('최소드릴','min_drill',{list:'0.15|0.2|0.25|0.3',attrs:'type="number" min="0.001" step="0.001"'})}
-    ${specInput('최소회로','min_line',{list:'100 ↑|99 ↓'})}
-    ${specInput('최소간격','min_gap',{list:'100 ↑|99 ↓'})}
-    ${specInput('Vcut','vcut',{unit:'line up'})}
-    ${specInput('비아공법','via',{list:'오픈|도포|HP|HPL'})}
-    ${specInput('SILK 방식','silk_method',{list:'잉크젯|노광'})}
-  </div></details>`
-}
-// 막은 칸은 비운다. 다시 풀면 정한 처음 값이나 막기 전에 적은 값을 넣는다.
-function block(input,blocked,initial){
-  if(blocked===input.disabled)return
-  if(blocked)input.dataset.kept=initial??input.value
-  input.value=blocked?'':input.dataset.kept||''
-  input.disabled=blocked
-}
-function syncSpecs(form){
-  const {layers,cu_inner,array_none,array_cols,array_rows}=form.elements
-  if(can('products'))block(cu_inner,layers.value!==''&&Number(layers.value)<=2)
-  if(array_none)for(const input of [array_cols,array_rows])block(input,array_none.checked,'1')
-  for(const same of form.querySelectorAll('[data-same]')){
-    const bottom=form.elements[same.dataset.same+'_bottom']
-    bottom.disabled=same.checked
-    if(same.checked)bottom.value=form.elements[same.dataset.same+'_top'].value
-  }
-  if(!can('products')){
-    for(const field of form.querySelectorAll('input,select,textarea')){
-      if(!setKeys.includes(field.name)&&field.name!=='type')field.disabled=true
-    }
-  }
-  for(const list of form.querySelectorAll('[data-fill]'))list.disabled=form.elements[list.dataset.fill].disabled
-}
-function bindSpecs(form,values){
-  for(const name of ['name','note','width','height','kit_width','kit_height','array_cols','array_rows',
-    ...[...form.querySelectorAll('.combo input')].map(input=>input.name)]){
-    if(form.elements[name])form.elements[name].value=values[name]??''
-  }
-  if(form.elements.array_none)form.elements.array_none.checked=!!values.array_none
-  for(const same of form.querySelectorAll('[data-same]')){
-    const name=same.dataset.same
-    same.checked=(values[name+'_top']??'')===(values[name+'_bottom']??'')
-  }
-  const finish=values.finish||''
-  const plated=finish.endsWith(plating)
-  form.querySelector('[data-plating]').checked=plated
-  if(plated)form.elements.finish.value=finish.slice(0,-plating.length)
-  syncSpecs(form)
-  form.addEventListener('input',()=>syncSpecs(form))
-  form.addEventListener('change',event=>{
-    const list=event.target
-    if(!list.dataset.fill)return
-    const input=form.elements[list.dataset.fill]
-    input.value=list.value
-    list.value=''
-    input.focus()
-    input.dispatchEvent(new Event('input',{bubbles:true}))
-  })
-  // 접힌 세부 사양에 잘못된 값이 있으면 펼쳐야 브라우저가 그 칸과 이유를 보여 준다.
-  form.addEventListener('invalid',event=>{
-    const details=event.target.closest('details')
-    if(details)details.open=true
-  },true)
-}
-function readSpecs(form){
-  const data=Object.fromEntries(new FormData(form))
-  if(can('products'))data.drill_holes=data.drill_holes.replaceAll(',','').trim()
-  for(const key of ['width','height','thickness','layers','customer_id','cols','rows',
-    'array_cols','array_rows','kit_width','kit_height','drill_holes','min_drill']){
-    if(key in data)data[key]=data[key]===''?null:Number(data[key])
-  }
-  for(const same of form.querySelectorAll('[data-same]')){
-    if(can('products')&&same.checked)data[same.dataset.same+'_bottom']=data[same.dataset.same+'_top']
-  }
-  if(can('products')&&form.querySelector('[data-plating]').checked)data.finish=data.finish.trim().replace(/\+단자금$/,'')+plating
-  if(form.elements.array_none)data.array_none=form.elements.array_none.checked
-  if((data.width===null)!==(data.height===null))throw Error('PCS 크기는 가로와 세로를 모두 입력해 주세요.')
-  if((data.kit_width===null)!==(data.kit_height===null))throw Error('KIT 크기는 가로와 세로를 모두 입력해 주세요.')
-  if(['width','height','thickness','kit_width','kit_height'].some(k=>typeof data[k]==='number'&&data[k]<=0))throw Error('크기와 두께는 0보다 크게 입력해 주세요.')
-  if(data.array_none&&data.kit_width&&!form.elements.width.value)throw Error('ARRAY가 없는 단품에 KIT 크기를 적으면 PCS 크기도 입력해 주세요.')
-  if('array_cols' in data&&(data.array_cols===null)!==(data.array_rows===null))throw Error('ARRAY는 가로와 세로 개수를 모두 입력해 주세요.')
-  if('cols' in data&&!Number.isSafeInteger(data.cols*data.rows))throw Error('키트 구성 수량을 확인해 주세요.')
-  if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
-  return data
+  return used.length?products.all().filter(p=>used.some(l=>l.product_id===p.id)):[]
 }
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 방금 저장한 줄은 새 값을 보여 준다.
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
@@ -375,171 +239,6 @@ function keepDrafts(saved){
     }
   }
 }
-async function submitProduct(form,url,extra){
-  const notice=form.querySelector('[role=status]')
-  const button=form.querySelector('[type=submit]')
-  let data
-  try{data=readSpecs(form)}catch(error){notice.textContent=error.message;return}
-  button.disabled=true
-  try{
-    const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...extra})})
-    if(!result.ok){
-      notice.textContent=await reason(result,'제품 정보를 확인해 주세요.')
-      return
-    }
-    const target=result.headers.get('Location')
-    const restore=keepDrafts()
-    await load()
-    if(target)location.hash=new URL(target,location.href).hash
-    else{
-      restore()
-      const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
-      if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
-        extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
-    }
-  }catch{notice.textContent='새로고침 후 저장 여부를 확인해 주세요.'}
-  finally{button.disabled=false}
-}
-const itemTypes=['신규','반복','수정']
-// 바꾸면 구분이 수정이 되는 값들이다. 1.60과 1.6처럼 적은 모양만 다르면 같은 값이 되게 읽는다.
-function modelValues(form){
-  const {name,note,array_none,array_cols,array_rows}=form.elements,plated=form.querySelector('[data-plating]').checked
-  const number=text=>text&&String(Number(text.replaceAll(',','')))
-  const values=[...form.querySelectorAll('.combo input,[name$=width],[name$=height]')].map(({name,type,value})=>{
-    value=value.trim()
-    if(type==='number'||name==='drill_holes')return number(value)
-    if(name==='finish')return value+(plated?plating:'')
-    return name.startsWith('cu_')?value.replace(/\s*oz$/i,''):value
-  })
-  return [name.value.trim(),note.value.trim(),...values,array_none.checked?'없음':array_cols.value+array_rows.value&&`${number(array_cols.value)}x${number(array_rows.value)}`]
-}
-// 반복 제품의 값을 하나라도 바꾸면 구분을 수정으로, 모두 되돌리면 반복으로 바꿔 보여 준다. 직접 고르면 그 값을 둔다.
-// 저장할 때는 보이는 구분을 그대로 보낸다.
-function followType(form){
-  const field=form.elements.type,before=modelValues(form)
-  let picked=false
-  form.addEventListener('input',event=>{
-    if(event.target===field)picked=true
-    else if(!picked)field.value=modelValues(form).some((value,i)=>value!==before[i])?'수정':'반복'
-  })
-}
-// request가 있으면 견적요청의 품목을 저장하고, order가 있으면 발주 화면에 모델로 담고, 없으면 제품 목록에 제품을 등록한다.
-// item과 copy로 수정과 복사를 구분한다.
-function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
-  const dialog=document.querySelector('#productDialog')
-  const product=item&&getProduct(item.product_id)
-  const editing=item&&!copy,model=request||order
-  const readOnly=!can(request?'quotes':order?'orders':'products')
-  const locked=readOnly||request?.status==='취소'||!!order&&editing&&item.status!=='대기'
-  const others=editing&&request?quoteItems.filter(i=>i.product_id===product.id&&i.quote_id!==request.qid).length:0
-  const combo=item&&combos.find(c=>c.id===item.combo_id)
-  const kit=combo||item
-  const values=!item?{...newSpecs,name}:order?item.spec:{...product,...item,kit_width:kit.kit_width,kit_height:kit.kit_height}
-  const notes=[
-    copy?`‘${values.name}’의 값을 복사했습니다. ${order?'올리면':'저장하면'} 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
-    readOnly?'조회 전용입니다.':locked?request?'취소한 견적요청이라 고칠 수 없습니다.':`${item.status}한 모델이라 고칠 수 없습니다. 대기로 되돌리면 고칠 수 있습니다.`:'',
-    !locked&&!can('products')?'제품은 조회 전용입니다. 구분, KIT 크기, ARRAY만 변경할 수 있습니다.':'',
-    can('products')&&order&&editing&&item.product_id&&!locked?'고친 사양은 발주를 저장할 때 제품에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 발주에만 저장됩니다.':'',
-    can('products')&&others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 요청에만 저장됩니다.`:'',
-    editing&&item.type==='반복'&&!locked?'하나라도 바꾸면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
-    request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
-    editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
-  ].filter(Boolean)
-  dialog.innerHTML=`<form class="measure">
-    <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
-    ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
-    ${model?'':`<label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
-      <option value="">고객사 선택</option>${customers.options(customer)}
-    </select></label>`}
-    <label>제품명 (필수)<input name="name" maxlength="100" required></label>
-    ${model&&!editing?'<div class="sameName" aria-live="polite"></div>':''}
-    ${model?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
-    ${specFields(!!model)}
-    ${model?`<b>ARRAY</b>
-    <div class="pair">
-      <label>가로 개수<input type="number" name="array_cols" min="1"></label>
-      <label>세로 개수<input type="number" name="array_rows" min="1"></label>
-      <label class="check"><input type="checkbox" name="array_none">ARRAY 없음</label>
-    </div>`:`<b>키트 배열</b>
-    <div class="fields">
-      <label>가로 개수<input type="number" name="cols" min="1" value="1" required></label>
-      <label>세로 개수<input type="number" name="rows" min="1" value="1" required></label>
-    </div>
-    <small id="kitPreview"></small>`}
-    ${detailFields()}
-    <div role="status"></div>
-    <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
-      ${locked?'':`<button type="submit">${order?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
-  const form=dialog.querySelector('form')
-  bindSpecs(form,values)
-  // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
-  if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
-  if(model)form.elements.type.value=editing?item.type:'신규'
-  if(editing&&item.type==='반복')followType(form)
-  function previewKit(){
-    const {cols,rows,width,height}=form.elements
-    const count=cols.valueAsNumber*rows.valueAsNumber
-    const preview=form.querySelector('#kitPreview')
-    if(!cols.validity.valid||!rows.validity.valid||!Number.isSafeInteger(count)){
-      preview.textContent='가로와 세로 개수를 1 이상의 정수로 입력하세요.'
-      return
-    }
-    const x=width.valueAsNumber,y=height.valueAsNumber
-    const w=x*cols.valueAsNumber,h=y*rows.valueAsNumber
-    const label=`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 1개 · `
-    preview.textContent=label+(w>0&&h>0&&Number.isFinite(w+h)
-      ?`${Number(w.toPrecision(15))} × ${Number(h.toPrecision(15))} mm`
-      :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
-  }
-  if(!model){
-    form.addEventListener('input',previewKit)
-    previewKit()
-  }
-  if(model&&!editing)bindSameName(form,order||quoteScreen(request))
-  if(locked)form.querySelectorAll('input,select,textarea').forEach(el=>el.disabled=true)
-  form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
-  form.onsubmit=event=>{
-    event.preventDefault()
-    if(locked)return
-    if(order){
-      try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
-        form.querySelector('[role=status]').textContent=error.message
-        return
-      }
-      return dialog.close()
-    }
-    submitProduct(form,request?'./quote-items':'./products',
-      editing?{action:'update',quote:request.qid,item:item.id}:
-      request?{action:'create',quote:request.qid,copy}:
-      customer?{customer_id:customer}:{})
-  }
-  dialog.showModal()
-  dialog.scrollTop=0
-}
-// 새로 등록하려는 이름의 제품이 이 고객사에 이미 있으면 알린다. 그래도 같은 이름으로 등록할 수 있다.
-function bindSameName(form,screen){
-  const {name}=form.elements,notice=form.querySelector('.sameName')
-  const owned=products.filter(p=>p.customer_id===screen.customer_id),used=screen.repeat?new Set():screen.used()
-  let shown=''
-  const show=()=>{
-    const key=nameKey(name.value)
-    if(key===shown)return
-    shown=key
-    const same=key?owned.filter(p=>nameKey(p.name)===key):[]
-    notice.innerHTML=same.length?`같은 이름의 제품이 있습니다.${same.map(p=>`<div class="hit"><div><b>${safe(p.name)}</b><small>${productFacts(p)}</small></div>
-      ${used.has(p.id)?'<small>이미 이 요청에 들어 있습니다.</small>':`<button type="button" class="quiet" data-same-product="${p.id}">이 제품 넣기</button>`}</div>`).join('')}`:''
-  }
-  form.addEventListener('input',show)
-  notice.onclick=event=>{
-    const id=event.target.dataset.sameProduct
-    if(!id)return
-    const p=getProduct(Number(id))
-    productDialog.close()
-    findItem(screen,`${p.name} ${p.code}`)
-  }
-  show()
-}
-const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
 // 견적요청과 수주(kind)가 함께 쓴다. 같은 문서를 다시 그릴 때 이전 칸을 찾도록 어느 문서의 메모인지 적어 둔다.
 const memoOf=(kind,id)=>app.querySelector(`#memoText[data-memo="${kind}/${id}"]`)
 const memoPanel=(kind,id,m,button=true)=>`<form id="memo"><label for="memoText">업무 메모</label>
@@ -576,48 +275,12 @@ function bindMemo(kind,id,read,previous){
   }
   return ()=>memo.isConnected&&memo.value!==memo.defaultValue
 }
-function productPanel(request){
-  const qid=request.qid
-  const items=quoteItems.filter(i=>i.quote_id===qid)
-  const combined=items.some(i=>i.combo_id)
-  // 조합한 줄은 서버가 붙여서 보내므로 첫 줄에서 조합 줄 수만큼 칸을 합친다.
-  const comboCell=(i,content)=>{
-    const rows=items.filter(other=>other.combo_id===i.combo_id)
-    return rows[0]===i?`<td class="comboCell" rowspan="${rows.length}">${content(rows)}</td>`:''
-  }
-  const pickCell=(i,p)=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
-      <button type="button" class="release" data-release="${i.combo_id}">조합 해제</button>`):
-    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(p.name)} 조합 선택"></td>`
-  const kitCell=i=>{
-    if(!combined)return ''
-    if(!i.combo_id)return `<td>${kitSizeText(i)}</td>`
-    const combo=combos.find(c=>c.id===i.combo_id)
-    const field=(name,label)=>`<input name="${name}" type="number" min="0" step="any" placeholder="${label}" aria-label="조합 KIT ${label} (mm)"
-      data-draft="combo/${combo.id}/${name}" value="${combo[name]??''}">`
-    return comboCell(i,()=>`<form data-combo="${combo.id}">${field('kit_width','가로')}×${field('kit_height','세로')}<button>저장</button></form>`)
-  }
-  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
-    ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
-    <tbody>${items.map(i=>{
-      const p=products.find(p=>p.id===i.product_id)
-      return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
-        <td>${i.type}</td><td>${sizeText(p)}</td><td>${arrayText(i)}</td>${kitCell(i)}
-        <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
-          <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="6">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
-    <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="newProduct">＋ 제품 등록</button>
-      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
-    <small role="status"></small></div>`
-}
+function productPanel(request){return products.requestPanel(request)}
 function bindProducts(request){
   const quote=request.qid
   const panel=document.querySelector('#products')
   if(!can('products'))panel.querySelectorAll('.newProduct,.copy').forEach(el=>el.disabled=true)
   if(!can('quotes')||request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
-  const picked=()=>[...panel.querySelectorAll('[data-pick]:checked')].map(box=>Number(box.value))
-  const combine=panel.querySelector('.combine')
-  panel.onchange=()=>{combine.disabled=!can('quotes')||request.status==='취소'||picked().length<2}
   async function save(data,message,{url='./quote-items',saved}={}){
     const restore=keepDrafts(saved)
     const buttons=[...panel.querySelectorAll('button:enabled')]
@@ -634,14 +297,7 @@ function bindProducts(request){
     }finally{buttons.forEach(b=>b.disabled=false)}
   }
   const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
-  combine.onclick=()=>saveCombo({action:'create',items:picked()},'제품을 조합했습니다. KIT 사이즈를 확인해 주세요.')
-  // 표 안의 폼은 조합의 KIT 사이즈뿐이다.
-  panel.onsubmit=e=>{
-    e.preventDefault()
-    const data=Object.fromEntries(new FormData(e.target))
-    for(const key of ['kit_width','kit_height'])data[key]=data[key]===''?null:Number(data[key])
-    saveCombo({action:'size',combo:Number(e.target.dataset.combo),...data},'조합의 KIT 사이즈를 저장했습니다.')
-  }
+  kits.bindCombos(panel,request,saveCombo)
   panel.querySelector('.findItem').onclick=()=>findItem(quoteScreen(request))
   panel.onclick=e=>{
     const {open,copy}=e.target.dataset
@@ -655,6 +311,7 @@ function bindProducts(request){
 const quoteScreen=request=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
   used:()=>new Set(quoteItems.filter(i=>i.quote_id===request.qid).map(i=>i.product_id)),
   create:name=>openProductDialog({request,name}),
+  onClose:()=>app.querySelector('#products .findItem')?.focus({preventScroll:true}),
   async add(p,array){
     const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote:request.qid,action:'add',product:p.id,...array})})
     if(!result.ok)return reason(result,'제품을 추가하지 못했습니다. 새로고침해 확인해 주세요.')
@@ -662,79 +319,6 @@ const quoteScreen=request=>({place:'요청',quote:request.qid,customer_id:reques
     await load()
     restore()
   }})
-// 등록된 제품을 찾아 넣는다. 지난 요청과 발주 가운데 최근에 적은 ARRAY와 KIT 크기를 보여 주고 그 값 그대로 넣는다.
-function findItem(screen,words=''){
-  let source,list,lastOf,countOf,adding=false
-  const order=(a,b)=>(a?.at||'').localeCompare(b?.at||'')||(a?.quote_id||0)-(b?.quote_id||0)
-  // 저장한 뒤 자료를 다시 읽었을 때만 새로 모은다. 지금 요청이나 발주와 취소한 것은 지난 기록이 아니다.
-  function gather(){
-    source=quoteItems
-    lastOf=new Map()
-    countOf=new Map()
-    const past=new Map(rows.filter(r=>r.qid&&r.qid!==screen.quote&&r.status!=='취소').map(r=>[r.qid,r]))
-    const uses=quoteItems.filter(i=>past.has(i.quote_id)).map(i=>({...i,at:past.get(i.quote_id).created,from:'요청',no:number(past.get(i.quote_id))}))
-    for(const o of orders.filter(o=>o.id!==screen.order))for(const m of o.models)
-      if(m.status!=='취소')uses.push({...m.spec,product_id:m.product_id,at:m.created,from:'발주',no:orderNo(o)})
-    for(const use of uses){
-      const last=lastOf.get(use.product_id)
-      countOf.set(use.product_id,(countOf.get(use.product_id)||0)+1)
-      if(order(use,last)>=0)lastOf.set(use.product_id,use)
-    }
-    list=products.filter(p=>p.customer_id===screen.customer_id).sort((a,b)=>order(lastOf.get(b.id),lastOf.get(a.id)))
-  }
-  // 조합했던 제품은 조합의 KIT 크기가 아니라 그 품목에 적은 크기만 가져온다.
-  function lastText(p){
-    const last=lastOf.get(p.id)
-    if(!last)return '지난 요청 없음 · ARRAY 1 × 1'
-    const more=countOf.get(p.id)-1
-    return safe([`지난 ${last.from} ${last.at.slice(0,10)}`,last.no,`ARRAY ${arrayText(last)}`,
-      `KIT ${kitSizeText(last)}${!last.kit_width&&last.combo_id?' (조합)':''}`+(more?` 외 ${more}건`:'')].map(text=>text.replaceAll(' ','\u00a0')).join(' · '))
-  }
-  const form=openFinder('제품 찾기',productHint,text=>{
-    if(source!==quoteItems)gather()
-    const hits=list.filter(p=>matchesProduct(text,p)),name=text.trim(),used=screen.used()
-    return hits.slice(0,foundLimit).map(p=>`<div class="hit item"><div><b>${safe(p.name)}</b><small>${productFacts(p)}</small>
-        ${p.note?`<small>${safe(p.note.split('\n')[0])}</small>`:''}<small>${lastText(p)}</small></div>
-        ${used.has(p.id)?'<em>이미 들어 있음</em>':''}${used.has(p.id)&&!screen.repeat?'':`<button type="button" data-add="${p.id}">추가</button>`}</div>`).join('')+moreFound(hits.length)
-      ||`<small>${name?`${safe(having(name))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>${can('products')?'<button type="button" class="newProduct">＋ 제품 등록</button>':''}`
-  },'<div role="status"></div><div class="productActions"><small>지난 ARRAY와 KIT 크기를 함께 넣습니다.</small><button type="button">닫기</button></div>')
-  const found=form.querySelector('.found'),status=form.querySelector('[role=status]'),search=form.elements.words
-  finder.stay=location.hash
-  if(words){
-    search.value=words
-    finder.redraw()
-  }
-  async function add(pid){
-    if(adding)return
-    const last=lastOf.get(pid),button=found.querySelector(`[data-add="${pid}"]`)
-    adding=found.inert=true
-    try{
-      const {array_none,array_cols,array_rows,kit_width,kit_height}=last||{array_none:false,array_cols:1,array_rows:1,kit_width:null,kit_height:null}
-      const message=await screen.add(getProduct(pid),{array_none,array_cols,array_rows,kit_width,kit_height})
-      if(message){
-        status.textContent=message
-        return
-      }
-      status.textContent=`‘${getProduct(pid).name}’ 제품을 ${screen.place}에 넣었습니다.`
-      search.focus()
-      search.select()
-    }catch{status.textContent='추가 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.'}
-    finally{
-      adding=found.inert=false
-      if(button.isConnected)button.focus()
-    }
-  }
-  found.onclick=event=>{
-    const button=event.target.closest('button')
-    if(button?.dataset.add)return add(Number(button.dataset.add))
-    if(!button)return
-    const name=search.value.trim().slice(0,100)
-    finder.close()
-    screen.create(name)
-  }
-  // 발주 화면에서는 이어서 수량을 적는다.
-  finder.onclose=()=>(app.querySelector('#orderForm [name=quantity]:invalid')||app.querySelector('.findItem'))?.focus({preventScroll:true})
-}
 const number=r=>r.number
 const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
@@ -859,9 +443,8 @@ async function readData(){
   messages=overview.messages
   dispatches={requests:overview.requests,more_requests:overview.more_requests}
   rows=messages.filter(m=>!m.sent)
-  products=catalog.products
-  kits=catalog.kits
-  combos=catalog.combos
+  products.replace(catalog.products)
+  kits.replace(catalog.kits,catalog.combos)
   quoteItems=catalog.items
   customers.replace(catalog.customers)
   specs.replace(catalog.specs)
@@ -887,216 +470,6 @@ async function readData(){
 function quoteTable(list,control=stateBadge){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customerLink(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
-}
-const ownerName=p=>customers.get(p.customer_id).name
-function ownerLink(p){
-  return customerLink(p.customer_id,ownerName(p))
-}
-function productTable(items,list){
-  const related=p=>{
-    const used=quoteItems.filter(l=>l.product_id===p.id)
-    return list.filter(r=>used.some(l=>l.quote_id===r.qid))
-  }
-  return `<table class="catalog">
-        <tr><th>제품 코드</th><th>제품명</th><th>고객사</th><th>재질</th><th>층수</th><th>두께</th><th>제품 크기</th><th>연결 견적요청</th></tr>
-        ${items.map(p=>`<tr>
-          <td><a href="#products/${p.id}">${safe(p.code)}</a></td>
-          <td><a href="#products/${p.id}">${safe(p.name)}</a></td>
-          <td>${ownerLink(p)}</td><td>${safe(p.material||"—")}</td><td>${p.layers?p.layers+"층":"—"}</td><td>${p.thickness?p.thickness+" mm":"—"}</td><td>${sizeText(p)}</td><td>${related(p).length}건</td>
-        </tr>`).join('')}
-      </table>`
-}
-const usesProduct=(qid,pid)=>quoteItems.some(l=>l.quote_id===qid&&l.product_id===pid)
-const kitSummary=k=>`${k.cols}×${k.rows} · ${k.items.map(i=>safe(getProduct(i.product).code)+' × '+i.quantity).join(', ')}`
-const sizeText=p=>p.width?`${p.width} × ${p.height} mm`:'미입력'
-const getProduct=id=>products.find(p=>p.id===Number(id))
-const productLabel=p=>safe(customers.get(p.customer_id).name+' · '+p.code+' · '+p.name)
-const kitNo=k=>'K-'+String(k.id).padStart(4,'0')
-const kitTitle=k=>k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':'')
-const kitName=k=>safe(kitTitle(k))
-function sizeFields(p){
-  return `<label>가로 (mm)<input type="number" name="width" min="0" step="any" required value="${p.width??''}"></label>
-    <label>세로 (mm)<input type="number" name="height" min="0" step="any" required value="${p.height??''}"></label>`
-}
-function kitDiagram(k){
-  if(!k.width)return '<small>키트 크기를 입력하면 도형이 표시됩니다.</small>'
-  const scale=Math.min(600/k.width,320/k.height)
-  const w=k.width*scale,h=k.height*scale
-  const cw=w/k.cols,ch=h/k.rows
-  const palette=['#2965cc','#008271','#964eb1','#b66715','#ac365c']
-  const color=n=>palette[n%palette.length]
-  let content='',pos=0,scaled=false
-  const dense=cw<3||ch<3||k.cols*k.rows>2000
-  if(!dense)k.items.forEach((item,n)=>{
-    const p=getProduct(item.product)
-    // 예전에 가로와 세로를 바꿔 저장한 키트는 제품을 돌려야 칸에 맞는다.
-    const fitOf=(width,height)=>width?Math.min(1,cw/(width*scale),ch/(height*scale)):1
-    const [width,height]=fitOf(p.height,p.width)>fitOf(p.width,p.height)?[p.height,p.width]:[p.width,p.height]
-    const fit=fitOf(width,height)
-    if(fit<0.999999)scaled=true
-    const pw=width?width*scale*fit:cw*.9
-    const ph=height?height*scale*fit:ch*.9
-    for(let j=0;j<item.quantity;j++,pos++){
-      const x=(pos%k.cols+.5)*cw,y=(Math.floor(pos/k.cols)+.5)*ch
-      content+=`<rect x="${x-pw/2}" y="${y-ph/2}" width="${pw}" height="${ph}"
-        fill="${color(n)}" fill-opacity=".14" stroke="${color(n)}" ${p.width?'':'stroke-dasharray="4 3"'}>
-        <title>${safe(p.code)} · ${sizeText(p)}</title></rect>`
-      if(pw>32&&ph>18){
-        const label=pw>p.code.length*12+10?safe(p.code):String(n+1)
-        content+=`<text x="${x}" y="${y+4}" fill="${color(n)}" font-size="12">${label}</text>`
-      }
-    }
-  })
-  return `<figure class="drawing">
-    <svg viewBox="-88 ${-56-Math.max(0,55-h/2)} ${w+112} ${Math.max(110,h)+78}" role="img" aria-label="키트 크기 ${sizeText(k)}, 가로 ${k.cols}개 세로 ${k.rows}개" text-anchor="middle">
-      <g stroke="#586b84" fill="none"><path d="M0 -8V-33 M${w} -8V-33 M0 -25H${w} M-8 0H-32 M-8 ${h}H-32 M-25 0V${h}"/></g>
-      <g font-size="14" fill="#223953" font-weight="bold">
-        <text x="${w/2}" y="-34">${k.width} mm</text>
-        <text transform="translate(-39 ${h/2}) rotate(-90)">${k.height} mm</text>
-      </g>
-      <rect width="${w}" height="${h}" fill="white" stroke="#263d56" stroke-width="2"/>
-      ${content}
-    </svg>
-    <figcaption>${k.items.map((i,n)=>`<b style="color:${color(n)}">${n+1}. ${safe(getProduct(i.product).code)} × ${i.quantity}개</b>`).join('')}
-    <small>${dense?'배열이 촘촘해 외곽만 표시합니다.':'제품 수량에 따른 예시 배치입니다.'}
-    ${scaled?'칸보다 큰 제품은 축소해 표시했습니다.':''}
-    ${!dense&&k.items.some(i=>!getProduct(i.product).width)?'점선은 크기 미입력 제품입니다.':''}</small></figcaption>
-  </figure>`
-}
-function kitTable(list){
-  return `<section><table><tr><th>키트 번호</th><th>키트명</th><th>고객사</th><th>가로 × 세로</th><th>크기</th></tr>
-    ${list.map(k=>`<tr><td><a href="#kits/${k.id}">${kitNo(k)}</a></td>
-      <td><a href="#kits/${k.id}">${kitName(k)}</a></td><td>${ownerLink(k)}</td><td>${k.cols} × ${k.rows}개</td><td>${sizeText(k)}</td></tr>`).join('')}</table></section>`
-}
-async function saveDimensions(form,url,extra){
-  const fields=Object.fromEntries(new FormData(form))
-  const width=Number(fields.width),height=Number(fields.height)
-  if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
-  const button=form.querySelector('[type=submit]')
-  button.disabled=true
-  try{
-    const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height})})
-    if(!res.ok)return alert(await reason(res,'입력한 크기와 수량을 확인해 주세요.'))
-    const target=res.headers.get('Location')
-    await load()
-    if(target)location.hash=new URL(target,location.href).hash
-    else document.querySelector('#sizeStatus').textContent='저장했습니다.'
-  }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
-  finally{button.disabled=false}
-}
-function renderKits(id,mode){
-  if(!id){
-    app.innerHTML=`<h1>키트 목록 <span>${kits.length}</span></h1>
-      <footer>제품 상세에서 키트 만들기를 시작하세요.<a href="#products">제품 선택 →</a></footer><div id="list"></div>`
-    searchList(app.querySelector('#list'),{page:'kits',name:'키트',hint:'키트 번호, 키트명, 고객사, 구성 제품명',list:kits,
-      texts:k=>[kitNo(k),kitTitle(k),ownerName(k),...k.items.map(i=>getProduct(i.product).name)],
-      draw:kitTable,none:'<section class="empty">등록된 키트가 없습니다.</section>'})
-    return
-  }
-  const k=kits.find(k=>k.id===Number(id))
-  const first=getProduct(id==='new'?mode:k?.items[0].product)
-  if(!first){location.hash='kits';return}
-  if(!k&&!can('products')){location.hash='kits';return}
-  if(k&&(mode!=='edit'||!can('products'))){
-    const related=rows.filter(r=>r.qid&&estimates.some(e=>e.quote_id===r.qid&&e.lines.some(i=>i.kit_id===k.id)))
-    app.innerHTML=`<h1>키트 상세</h1><section class="detail">
-      ${backLink('kits')}<h2>${kitNo(k)}　${kitName(k)}</h2>
-      <footer><b>고객사　${ownerLink(k)}</b><b>가로 ${k.cols}개 × 세로 ${k.rows}개</b>크기　${sizeText(k)}${can('products')?`<a href="#kits/${k.id}/edit">수정</a>`:''}</footer>
-      ${kitDiagram(k)}
-      <table><tr><th>구성 제품</th><th>제품 크기</th><th>수량</th></tr>
-      ${k.items.map(i=>`<tr><td><a href="#products/${i.product}">${productLabel(getProduct(i.product))}</a></td>
-        <td>${sizeText(getProduct(i.product))}</td><td>${i.quantity}개</td></tr>`).join('')}</table></section>
-    <h3>견적서로 연결된 견적요청 <span>${related.length}</span></h3>
-    <section>${related.length?quoteTable(related):'<div class="empty">연결된 견적요청이 없습니다.</div>'}</section>`
-    return
-  }
-  const extra=k?k.items.slice(1).map(i=>({...i})):[]
-  app.innerHTML=`<h1>키트 ${k?'수정':'만들기'}</h1><section class="detail">
-    <a href="${k?'#kits/'+k.id:'#products/'+first.id}">← 돌아가기</a>
-    <h2>${productLabel(first)}</h2>
-    <form class="measure" id="kitForm">
-      <div class="fields">
-        <label>가로 개수<input type="number" name="cols" min="1" required value="${k?.cols??1}"></label>
-        <label>세로 개수<input type="number" name="rows" min="1" required value="${k?.rows??1}"></label>
-        ${sizeFields(k||{})}
-      </div>
-      <small>키트 크기를 직접 입력하세요. 적은 순서대로 저장합니다.</small>
-      <div id="composition"></div>
-      <div class="fields"><select aria-label="추가 제품"></select><button type="button">제품 추가</button></div>
-      <footer><input aria-label="키트명" name="name" maxlength="100" placeholder="키트명 (선택)"><button type="submit">키트 저장</button></footer>
-    </form></section>`
-  const form=document.querySelector('#kitForm')
-  const input=n=>form.elements.namedItem(n)
-  input('name').value=k?.name||''
-  const select=form.querySelector('select')
-  const add=form.querySelector('button[type=button]')
-  const area=form.querySelector('#composition')
-  const counts=()=>({cols:Number(input('cols').value),rows:Number(input('rows').value)})
-  function remaining(){
-    const {cols,rows}=counts()
-    const left=cols*rows-extra.reduce((s,i)=>s+i.quantity,0)
-    area.querySelector('b').textContent=cols*rows<1?'최소 1개가 필요합니다.':left>0?first.code+' × '+left+'개':'가로·세로 개수를 늘리거나 추가 제품 수량을 줄여 주세요.'
-    form.querySelector('[type=submit]').disabled=left<1||cols*rows<1
-    return left
-  }
-  function paint(){
-    const choices=products.filter(p=>p.customer_id===first.customer_id&&p!==first&&!extra.some(i=>i.product===p.id))
-    select.innerHTML='<option value="">다른 제품 선택 (혼합 키트)</option>'+choices.map(p=>`<option value="${p.id}">${productLabel(p)}</option>`).join('')
-    add.disabled=!choices.length
-    add.parentElement.hidden=!choices.length
-    area.innerHTML='<b></b>'+extra.map((i,n)=>`<div class="fields">${productLabel(getProduct(i.product))}
-      <input aria-label="추가 제품 ${n+1} 수량" type="number" min="1" required value="${i.quantity}" data-index="${n}">
-      <button type="button" data-index="${n}">제외</button></div>`).join('')
-    remaining()
-  }
-  add.onclick=()=>{
-    if(!select.value)return select.focus()
-    extra.push({product:Number(select.value),quantity:1})
-    paint()
-  }
-  area.onclick=e=>{if(e.target.tagName==='BUTTON'){extra.splice(Number(e.target.dataset.index),1);paint()}}
-  form.oninput=e=>{
-    if(e.target.dataset.index!==undefined)extra[Number(e.target.dataset.index)].quantity=Number(e.target.value)
-    remaining()
-  }
-  form.onsubmit=e=>{
-    e.preventDefault()
-    const items=[{product:first.id,quantity:remaining()},...extra]
-    saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items})
-  }
-  paint()
-}
-function renderCatalog(id,list){
-  if(!id){
-    app.innerHTML=`<div class="productTitle"><h1>제품 목록 <span>${products.length}</span></h1><button class="newProduct" ${can('products')?'':'disabled'}>＋ 제품 등록</button></div><div id="list"></div>`
-    searchList(app.querySelector('#list'),{page:'products',name:'제품',hint:'제품 코드, 제품명, 고객사, 재질, 특이사항',list:products,
-      texts:p=>[p.code,p.name,ownerName(p),p.material,p.note],
-      draw:found=>`<section>${productTable(found,list)}</section>`,none:'<section class="empty">등록된 제품이 없습니다.</section>'})
-    app.querySelector(".newProduct").onclick=()=>openProductDialog()
-    return
-  }
-  const p=products.find(p=>p.id===Number(id))
-  if(!p){location.hash='products';return}
-  const relatedKits=kits.filter(k=>k.items.some(i=>i.product===p.id))
-  const requests=list.filter(r=>usesProduct(r.qid,p.id))
-  app.innerHTML=`<h1>제품 상세</h1>
-    <section class="detail">
-      ${backLink('products')}
-      <div><small>제품 코드　${safe(p.code)}</small><h2>${safe(p.name)}</h2></div><footer><b>고객사　${ownerLink(p)}</b>${can('products')?`<a href="#kits/new/${p.id}">＋ 이 제품으로 키트 만들기</a>`:'조회 전용'}</footer>
-      <form id="productSpecs" class="measure">${specFields()}${detailFields()}
-        <div class="productActions"><small role="status"></small><button type="submit">사양 저장</button></div></form>
-    </section>
-    ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
-    <h3>연결된 견적요청 <span>${requests.length}</span></h3>
-    <section>${requests.length?quoteTable(requests):
-      '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
-  const specs=app.querySelector('#productSpecs')
-  bindSpecs(specs,p)
-  if(!can('products'))specs.querySelector('button').disabled=true
-  specs.onsubmit=event=>{
-    event.preventDefault()
-    submitProduct(specs,'./product-specs',{product:p.id})
-  }
 }
 // 미이전 classic 소비자의 기존 호출명. 구현은 customers 모듈 한 곳에 둔다.
 function customerLink(id,name){return customers.link(id,name)}
@@ -1455,7 +828,7 @@ function renderEstimates(id,revision){
       <td><input aria-label="${index+1}행 키트 수량" type="number" min="1" max="9007199254740991" required value="${i.quantity||''}"></td>
       <td><input aria-label="${index+1}행 단가" inputmode="numeric" pattern="[0-9]+" placeholder="단가 입력" value="${i.price??''}"></td>
       <td class="amount"></td><td><button type="button" data-index="${index}">제외</button></td></tr>`).join('')
-    const choices=kits.filter(k=>k.customer_id===e.customer_id&&!lines.some(i=>i.kit_id===k.id))
+    const choices=kits.all().filter(k=>k.customer_id===e.customer_id&&!lines.some(i=>i.kit_id===k.id))
     select.innerHTML=choices.map(k=>`<option value="${k.id}">${kitNo(k)} · ${kitName(k)} · ${kitSummary(k)}</option>`).join('')
     add.parentElement.hidden=!choices.length
     form.querySelector('[type=submit]').disabled=!lines.length
@@ -1469,7 +842,7 @@ function renderEstimates(id,revision){
     changed()
   }
   add.onclick=()=>{
-    const k=kits.find(k=>k.id===Number(select.value))
+    const k=kits.all().find(k=>k.id===Number(select.value))
     if(!k)return
     const original=e.lines.find(i=>i.kit_id===k.id)
     lines.push(original?{...original}:{kit_id:k.id,code:kitNo(k),name:k.name||getProduct(k.items[0].product).name+(k.items.length>1?' 외 '+(k.items.length-1)+'종':''),
@@ -1497,7 +870,7 @@ function recordTitle(kind,id){
     case 'mail': return find(rows)?.title||'메일 '+id
     case 'customers': return customers.get(Number(id))?.name||'고객사 '+id
     case 'products': {
-      const p=find(products)
+      const p=products.get(id)
       return p?p.code+' · '+p.name:'제품 '+id
     }
     case 'kits': return kitNo({id})

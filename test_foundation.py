@@ -9,6 +9,11 @@ pytestmark = pytest.mark.contract
 
 ASSETS = {
     'frontend/app.js': 'text/javascript',
+    'frontend/products/view.js': 'text/javascript',
+    'frontend/products/editor.js': 'text/javascript',
+    'frontend/products/style.css': 'text/css',
+    'frontend/kits/view.js': 'text/javascript',
+    'frontend/kits/style.css': 'text/css',
     'frontend/common/api.js': 'text/javascript',
     'frontend/common/navigation.js': 'text/javascript',
     'frontend/common/common.css': 'text/css',
@@ -33,6 +38,8 @@ def test_frontend_assets(db, path):
     for filename in ['app.py', 'backend/__init__.py', 'frontend/../app.py',
                      'frontend/common/../../app.py', 'frontend/missing.js', '.git/config',
                      'frontend/customers/../../app.py', 'backend/customers/service.py',
+                     'backend/products/service.py', 'backend/kits/service.py',
+                     'frontend/products/../../app.py', 'frontend/kits/editor.js',
                      'backend/processes/service.py', 'backend/specifications/routes.py',
                      'frontend/specifications/../../app.py', 'frontend/processes/', 'spec.js', 'process.css']:
         assert client.get(path + filename).status_code == 404

@@ -15,7 +15,7 @@ const crossed=text=>plainText(text).replace(/[×*]/g,'x')
 const nameKey=text=>crossed(text).replace(/[\s_-]+/g,'')
 // 층수, 두께, 크기는 앞에서부터 맞아야 한다. '4층'으로 14층을, '1.6'으로 11.6 mm를 찾지 않는다.
 // 제품명에 숫자가 많으므로 크기는 '100x'처럼 x를 적은 낱말만 비교한다.
-const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
+const matchesProduct=(words,p)=>products.matches(words,p)
 // names는 글자 어디든, 층수와 두께, more는 앞에서부터 비교한다.
 function matchesSpec(words,names,p,more=[]){
   names=names.filter(Boolean)
