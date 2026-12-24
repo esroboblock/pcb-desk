@@ -30,6 +30,8 @@ from backend.common.serialization import json_date
 from backend.customers import service as customers
 from backend.products import service as products
 from backend.kits import service as kits
+from backend.mail import service as mail
+from backend.mail.service import lock_mail
 from backend.products.service import (MAX_INTEGER, BASIC_SPECS, DETAIL_SPECS, PRODUCT_SPECS,
                                       ITEM_GONE, ITEM_TYPES, MODEL_FIELDS, dimensions, item_type,
                                       product_specs, product_name, product_note, model_edits)
@@ -231,56 +233,16 @@ def copy_estimate(db, eid):
     return insert_estimate(db, found[0], document, found[1], copied_from=eid)
 
 
-def lock_mail(db, mid, clause="FOR UPDATE"):
-    if type(mid) is not int:
+def lock_linkable(db, eid):
+    """메일을 이을 수 있는 견적서인지 본다. 표가 없는 이전 키트 견적서에는 잇지 않는다."""
+    if not lock_editable(db, eid)["sheet"]:
         raise ValueError
-    if not db.execute(f"""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
-                          {clause} OF mail, mailbox_entry""", (mid,)).fetchone():
-        raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
 
 
 def link_mail(db, data):
-    """견적서나 수주에 메일을 메모와 함께 잇거나(link) 메모를 고치거나(update) 뺀다(remove). 문서 내용이 아니므로 버전은 올리지 않는다."""
-    mid, action, note = data["mail"], data["action"], data.get("note", "")
-    if type(mid) is not int or action not in ("link", "update", "remove") or not isinstance(note, str):
-        raise ValueError
-    if len(note.strip()) > MAX_TEXT:
-        raise Invalid(f"메모는 {MAX_TEXT}자 이내로 입력해 주세요.")
-    if "order" in data:
-        table, key, rid = "order_mail", "order_id", data["order"]
-        lock_order(db, rid)
-    else:
-        table, key, rid = "estimate_mail", "estimate_id", data["estimate"]
-        if not lock_editable(db, rid)["sheet"]:
-            raise ValueError
-    kind = "sales_order" if "order" in data else "estimate"
-    # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
-    if action != "link":
-        version = data.get("version")
-        if not isinstance(version, str):
-            raise Conflict("메일 연결을 다시 불러오려면 새로고침해 주세요.")
-        if action == "remove":
-            if not db.execute(f"DELETE FROM {table} WHERE {key}=%s AND mid=%s AND xmin::text=%s", (rid, mid, version)).rowcount:
-                raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
-            record(db, kind, rid, "mail_remove", related=mid)
-            return
-        if "note" not in data:
-            raise ValueError
-        updated = db.execute(f"UPDATE {table} SET note=%s WHERE {key}=%s AND mid=%s AND xmin::text=%s RETURNING xmin::text,old.note IS DISTINCT FROM new.note",
-                             (note.strip(), rid, mid, version)).fetchone()
-        if not updated:
-            raise Conflict("다른 화면에서 연결이나 메모를 바꿨습니다. 작성한 메모는 저장되지 않았습니다.")
-        if updated[1]:
-            record(db, kind, rid, "mail_note", related=mid)
-        return updated[0]
-    # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
-    lock_mail(db, mid, "FOR SHARE")
-    linked = db.execute(f"""INSERT INTO {table}({key},mid,note) VALUES(%s,%s,%s)
-                            ON CONFLICT({key},mid) DO NOTHING RETURNING xmin::text""", (rid, mid, note.strip())).fetchone()
-    if not linked:
-        raise Conflict("이미 연결한 메일입니다. 새로고침해 메모를 확인해 주세요.")
-    record(db, kind, rid, "mail_link", related=mid)
-    return linked[0]
+    """견적서나 수주에 메일을 잇거나 메모를 고치거나 뺀다."""
+    kind, key, lock = ("sales_order", "order", lock_order) if "order" in data else ("estimate", "estimate", lock_linkable)
+    return mail.link_mail(db, kind, data[key], data, lock=lock, record=record)
 
 
 def product_row(db, eid, pid):
