@@ -198,6 +198,7 @@ function renderOrder(o){
   // 제품 창과 제품 찾기가 모델을 넣을 곳이다.
   const screen={place:'발주',order:o?.id,repeat:true,get customer_id(){return owner},used:()=>new Set(lines.map(line=>line.product_id)),
     create:name=>openProductDialog({order:screen,name}),
+    onClose:()=>(form.querySelector('[name=quantity]:invalid')||form.querySelector('.findItem'))?.focus({preventScroll:true}),
     keep(data,line,copy){
       const spec=toSpec(can('products')?data:{...line.spec,...data})
       if(!line)return push({type:data.type,spec,copy})

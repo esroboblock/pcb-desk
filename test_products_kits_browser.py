@@ -128,3 +128,38 @@ def test_editor_entrypoints_and_returns(web, db, quote):
             assert not errors
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize('web', ['/', '/next/'], indirect=True)
+def test_product_selection_returns_via_public_callback(web, db, quote):
+    from test_order import model, new_order
+    oid = app.create_order(db, new_order(model('제어', product=1)))
+    with playwright.sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=os.getenv('CHROMIUM'))
+        page = browser.new_page()
+        try:
+            page.goto(web + f'/#quotes/{quote}')
+            expect(page.locator('#products .findItem')).to_be_visible()
+            page.wait_for_function('shownHash === location.hash')
+            # 소비자가 정한 복귀 동작을 호출해야 한다. 제품 모듈은 소비자의 DOM을 모른다.
+            page.evaluate('''() => {
+              window.selectionReturns=0
+              const screen=quoteScreen(rows.find(r=>r.qid))
+              products.find({...screen,onClose:()=>{
+                window.selectionReturns++
+                screen.onClose()
+              }})
+            }''')
+            page.locator('#finder .productActions button').click()
+            page.wait_for_function('window.selectionReturns === 1')
+            expect(page.locator('#products .findItem')).to_be_focused()
+            page.goto(web + f'/#orders/{oid}')
+            expect(page.locator('#orderForm .findItem')).to_be_visible()
+            page.wait_for_function('shownHash === location.hash')
+            page.locator('#orderForm .findItem').click()
+            page.locator('#finder [data-add="3"]').click()
+            expect(page.locator('#finder [role=status]')).to_contain_text('발주에 넣었습니다.')
+            page.locator('#finder .productActions button').click()
+            expect(page.locator('#orderForm [name=quantity]:invalid')).to_be_focused()
+        finally:
+            browser.close()

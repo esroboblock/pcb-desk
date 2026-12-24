@@ -309,6 +309,7 @@ function bindProducts(request){
 const quoteScreen=request=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
   used:()=>new Set(quoteItems.filter(i=>i.quote_id===request.qid).map(i=>i.product_id)),
   create:name=>openProductDialog({request,name}),
+  onClose:()=>app.querySelector('#products .findItem')?.focus({preventScroll:true}),
   async add(p,array){
     const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote:request.qid,action:'add',product:p.id,...array})})
     if(!result.ok)return reason(result,'제품을 추가하지 못했습니다. 새로고침해 확인해 주세요.')

@@ -111,7 +111,27 @@ Dockerfile의 재귀 COPY/.dockerignore는 변경하지 않아도 새 모듈을 
 
 ## 독립 리뷰
 
-구현·검증 후 별도 리뷰어의 전체 브랜치 대조 결과와 수정/재실행 근거를 아래에 기록한다.
+구현·검증 후 별도 리뷰어가 `ca99e8e..647da3c`의 전체 구현/계획/문서를 대조했다.
+제품/KIT 책임, 원래 SQL·잠금·저장 순서, 권한/이력 callback, Blueprint 공통 정책,
+단일 상태/지연 초기화, 기존 공개 import/API 및 정적 경계를 확인했다.
+
+독립 실행:
+
+```sh
+python -m pytest -q test_products_kits_modules.py test_products_kits_browser.py test_products.py test_combo.py test_kit_flow.py test_deletion.py test_permissions.py test_history.py test_transactions.py test_customers_browser.py test_foundation.py test_identity.py test_base_path.py test_wsgi.py
+```
+
+**145 passed (33.90s)**. 전체 412개/별도 14개/Docker/CLI는 기존 로그를 검토했고
+독립 재실행하지는 않았다. 판단을 유보한 별도 행동은 없었다.
+
+| 우선순위 | 발견 | 수정과 검증 |
+|---|---|---|
+| P2 | products.findItem의 닫기 처리가 수주 `#orderForm` 수량 DOM을 직접 조회 | screen.onClose 공개 callback으로 전환. order.js가 자기 수량/찾기 버튼 초점을 처리하고 quoteScreen이 요청 버튼 초점을 처리 |
+
+새 양경로 `test_product_selection_returns_via_public_callback`으로 소비자 callback
+호출과 요청/수주 초점 복귀를 검사했다. 수정 전 **2 failed (61.86s)** → 수정 후
+**2 passed (1.88s)**. 제품 모듈의 수주 DOM 직접 접근을 제거했으며 다른 기능 회귀는
+발견하지 못했다. 관련/전체 최종 재실행 결과는 아래 최종 기록에 추가한다.
 
 ## 미검증 범위와 잔여 위험
 

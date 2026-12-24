@@ -139,8 +139,8 @@ function findItem(screen,words=''){
     finder.close()
     screen.create(name)
   }
-  // 발주 화면에서는 이어서 수량을 적는다.
-  finder.onclose=()=>(app.querySelector('#orderForm [name=quantity]:invalid')||app.querySelector('.findItem'))?.focus({preventScroll:true})
+  // 초점 복귀는 호출 업무가 소유한다. 제품 선택창은 타 업무 DOM을 조회하지 않는다.
+  finder.onclose=()=>screen.onClose?.()
 }
 function renderCatalog(id,list){
   if(!id){

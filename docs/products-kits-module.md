@@ -111,7 +111,9 @@ with db.transaction():
 `replace/all/get/table/label/ownerName/ownerLink/sizeText/uses/render/openEditor/find/findForEstimate/facts/specTable/nameKey/matches/requestPanel`.
 편집 구현은 editor.js의 createProductEditor 한 곳에 있고
 `openEditor({customer,request,order,item,copy=false,name=''})`는 종전 호출 계약을 그대로 사용한다.
-요청은 quoteScreen의 add/create/used, 수주는 order.keep와 발주 초안을 주입한다.
+요청은 quoteScreen의 add/create/used/onClose, 수주는 order.keep와 발주 초안 및 onClose를 주입한다.
+제품 선택창의 `screen.onClose()`가 호출 화면의 초점 복귀를 담당한다. 제품 모듈은
+수주 수량 입력이나 요청 화면 DOM을 직접 조회하지 않는다.
 신규/수정/복사/잠금/조회 전용, same-name 선택, 검증 및 서버 오류의 입력 보존과
 keepDrafts/load/취소·저장 후 복귀는 원래 구현을 이동했다.
 
