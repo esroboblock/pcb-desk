@@ -1,7 +1,8 @@
 // 공정 탭. 사양서의 QR을 찍거나 작지번호를 입력해 지금 있는 공정을 기록하고, 공정마다 있는 사양서와 찍은 사양서의 양식을 보인다.
 const shortTime=text=>text.slice(5)
 const deviceKey='pcb-desk-process'
-const notRecorded={look:'no',title:'기록하지 못했습니다. 다시 찍어 주세요.',note:'서버의 답을 받지 못했습니다.'}
+const noAnswer='서버의 답을 받지 못했습니다.'
+const notKnown={look:'no',title:'기록됐는지 알 수 없습니다. 다시 찍어 주세요.',note:`${noAnswer} 이미 기록됐으면 다시 찍어도 겹치지 않습니다.`}
 const scanLimit=8000,boardGap=2000,boardLimit=4000
 
 // 공정의 이름과 순서는 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
@@ -102,7 +103,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       const now=placeNow(shown)
       found.querySelector('p').innerHTML=`<b>지금 공정</b> ${now.process?place(now):'없음'}`
     }
-    // 서버가 적은 까닭이 있으면 그대로, 없으면 결과를 모르는 것이므로 기록하지 못한 것으로 보인다.
+    // 서버가 적은 까닭이 있으면 그대로 보인다. 없으면 중간에서 온 답일 수 있어 기록됐는지 모른다.
     async function ask(url,options,failed){
       try{
         const result=await fetch(url,{...options,signal:AbortSignal.timeout(scanLimit)})
@@ -112,7 +113,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       }catch{return failed}
     }
     async function put(text,process){
-      const answer=await ask('./process-scan',{method:'POST',body:JSON.stringify({text,process})},notRecorded),s=answer.sheet
+      const answer=await ask('./process-scan',{method:'POST',body:JSON.stringify({text,process})},notKnown),s=answer.sheet
       if(!s)return answer
       const name=processName(s.process)
       return {sheet:s,...{
@@ -122,7 +123,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       }[s.result]}
     }
     async function look(text){
-      const answer=await ask('./process-find/'+encodeURIComponent(text),undefined,{look:'no',title:'찾지 못했습니다. 다시 찾아 주세요.',note:notRecorded.note}),s=answer.sheet
+      const answer=await ask('./process-find/'+encodeURIComponent(text),undefined,{look:'no',title:'찾지 못했습니다. 다시 찾아 주세요.',note:noAnswer}),s=answer.sheet
       if(!s)return answer
       return {sheet:s,look:'find',note:`찾기만 하고 기록하지 않았습니다.${!editable?' 기록할 권한이 없습니다.':here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
     }
@@ -256,11 +257,13 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
         typed=''
         close.disabled=confirmButton.disabled=true
         confirmButton.textContent='빼는 중…'
+        const unknown={look:'no',title:'뺐는지 알 수 없습니다.',note:`${noAnswer} 아래 현황에서 확인해 주세요.`}
         let answer={look:'find',title:`${name}에서 뺐습니다.`,note:'지금은 어느 공정에도 없습니다.'}
         try{
           const result=await fetch('./process-removal',{method:'POST',body:JSON.stringify({scan:taken.scan}),signal:AbortSignal.timeout(scanLimit)})
-          if(!result.ok)answer={look:'no',title:'빼지 않았습니다.',note:await reason(result,'새로고침해 확인해 주세요.')}
-        }catch{answer={look:'no',title:'뺐는지 알 수 없습니다.',note:`${notRecorded.note} 아래 현황에서 확인해 주세요.`}}
+          const why=result.ok?'':await reason(result,'')
+          if(!result.ok)answer=!why&&result.status>=500?unknown:{look:'no',title:'빼지 않았습니다.',note:why||'새로고침해 확인해 주세요.'}
+        }catch{answer=unknown}
         if(!form.isConnected)return
         shut()
         // 답이 온 순간에 찍고 있었으면 치던 글자를 찍는 칸으로 넘겨 이어지게 한다.

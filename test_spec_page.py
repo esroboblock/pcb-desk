@@ -282,6 +282,68 @@ def test_refused_save_keeps_values(sheet, web, db):
     expect(field(sheet, "panels")).to_have_text("12")
 
 
+@pytest.mark.parametrize("saving", ["새 사양서", "있던 사양서"])
+@pytest.mark.parametrize("answer", ["저장", "거절"])
+def test_late_save(sheet, web, db, saving, answer):
+    """저장의 답이 오기 전에 다른 화면으로 갔으면 답이 와도 그 화면과 거기에 고치던 값을 건드리지 않는다."""
+    asked, held, reads = [], [], []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    pick(sheet, "제어 보드")
+    if saving == "있던 사양서":
+        sheet.locator(".save").click()
+        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        # 다른 사람이 먼저 고쳤으면 거절된다.
+        if answer == "거절":
+            db.execute("UPDATE spec_sheet SET version=version+1")
+    elif answer == "거절":
+        db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='제어 보드'")
+    field(sheet, "panels").fill("12")
+    sheet.route("**/specs", lambda route: held.append(route), times=1)
+    save = sheet.locator(".save").element_handle()
+    save.click()
+    while not held:
+        sheet.wait_for_timeout(10)
+    # 답을 기다리는 사이 수주로 가서 수량을 고친다.
+    sheet.evaluate("location.hash='#orders/2'")
+    quantity = sheet.locator("#orderForm [name=quantity]:enabled").first
+    quantity.fill("777")
+    asked.clear()
+    sheet.on("request", lambda request: reads.append(request.url))
+    held[0].continue_()
+    # 저장 단추는 답을 모두 처리한 뒤에 풀린다.
+    sheet.wait_for_function("save=>!save.disabled", arg=save)
+    assert sheet.evaluate("location.hash") == "#orders/2"
+    expect(quantity).to_have_value("777")
+    assert (asked, reads) == ([], [])
+    # 고치던 값의 보호도 그대로다. 화면을 옮기면 저장한 결과가 보인다.
+    sheet.evaluate("location.hash='#orders/1'")
+    row = sheet.locator("#orderForm tbody tr", has_text="제어 보드").first
+    expect(row).to_be_visible()
+    assert asked == ["저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?"]
+    saved = db.execute("SELECT head->'cells'->>'panels' FROM spec_sheet").fetchall()
+    if answer == "저장":
+        assert saved == [("12",)]
+    else:
+        assert saved in ([], [(None,)])
+    expect(row).to_contain_text("투입" if saved else "대기")
+    sheet.evaluate(f"location.hash='#specs{'/1' if saved else ''}'")
+    expect(sheet.locator("h1")).to_have_text(re.compile("사양서 W-" if saved else "^사양서$"))
+    expect(field(sheet, "panels")).to_have_text("12" if answer == "저장" else "")
+
+
+def test_unknown_save(sheet, db):
+    """서버는 저장했는데 중간에서 까닭 없는 5xx를 주면 저장하지 못했다고 하지 않는다."""
+    def lost(route):
+        route.fetch()
+        route.fulfill(status=504, body="<html>")
+
+    pick(sheet, "제어 보드")
+    sheet.route("**/specs", lost, times=1)
+    sheet.locator(".save").click()
+    expect(sheet.locator(".specTools [role=status]")).to_have_text("저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+
+
 def test_permissions(sheet, db):
     """조회만 하는 사용자는 양식을 고치지 못하고 보기만 한다. 사양서 권한만 있어도 저장과 삭제가 된다."""
     pick(sheet, "제어 보드", "센서 보드")

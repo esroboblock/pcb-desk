@@ -308,6 +308,30 @@ def test_scan_while_taking_out(tab, db, sheets, web, ending):  # noqa: F811
     expect(earlier.first).to_contain_text({"뺌": "에서 뺐습니다", "거절": "빼지 않았습니다", "답 없음": "알 수 없습니다"}[ending])
 
 
+def test_answer_without_reason(tab, db, sheets):  # noqa: F811
+    """서버는 처리했는데 중간에서 까닭 없는 5xx를 주면 안 됐다고 하지 않는다. 까닭이 있는 거절은 그 까닭을 보인다."""
+    def lost(route):
+        route.fetch()
+        route.fulfill(status=504, body="<html>")
+
+    choose(tab, "P1")
+    tab.route("**/process-scan", lost, times=1)
+    type_in(tab, sheets[0])
+    expect(result(tab).locator("b")).to_have_text("기록됐는지 알 수 없습니다. 다시 찍어 주세요.")
+    assert places(db) == [(1, "P1")]
+    # 실제로는 기록됐으므로 현황에 있고, 다시 찍어도 겹치지 않는다.
+    expect(column(tab, "P1").locator("li")).to_have_count(1)
+    type_in(tab, sheets[0])
+    expect(result(tab)).to_have_class("same")
+    assert len(records(db)) == 1
+    tab.route("**/process-removal", lost, times=1)
+    tab.locator(".takeOut").click()
+    tab.locator(".confirmDelete").click()
+    expect(result(tab).locator("b")).to_have_text("뺐는지 알 수 없습니다.")
+    expect(column(tab, "P1").locator("li")).to_have_count(0)
+    assert places(db) == []
+
+
 def test_answer_while_scanning(tab, db, sheets, web):  # noqa: F811
     """빼기의 답이 글자를 치는 도중에 오면 남은 글자가 이어져 한 번 기록된다."""
     dialog, box, earlier = tab.locator("#deleteDialog"), tab.locator(".scanForm input"), tab.locator(".scanResult li")
@@ -445,7 +469,7 @@ def test_not_recorded(tab, db, sheets):  # noqa: F811
         tab.route("**/process-scan", answer, times=1)
         type_in(tab, sheets[0])
         expect(result(tab)).to_have_class("no")
-        expect(result(tab)).to_contain_text("기록하지 못했습니다. 다시 찍어 주세요.")
+        expect(result(tab)).to_contain_text("기록됐는지 알 수 없습니다. 다시 찍어 주세요.")
     assert records(db) == []
     # 잇달아 찍으면 차례대로 기록하고, 앞의 실패는 뒤의 성공에 밀려나지 않는다.
     tab.reload()

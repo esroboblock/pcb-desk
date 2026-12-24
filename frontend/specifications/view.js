@@ -276,23 +276,29 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
         rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
+      const unknown='저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'
+      // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
+      const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
       paper.inert=bring.disabled=save.disabled=view.disabled=true
       try{
         const result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
         if(!result.ok){
-          const message=await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.')
+          const why=await reason(result,'')
+          // 까닭이 없는 5xx는 중간에서 온 답일 수 있어 저장됐는지 모른다.
+          if(!why&&result.status>=500)return unknown
           // 다시 불러올 때 최신 모델이 보이게 한다. 적은 값은 그대로 둔다.
-          await refresh().catch(()=>false)
-          return message
+          if(!left())await refresh().catch(()=>false)
+          return why||'저장하지 못했습니다. 적은 값을 확인해 주세요.'
         }
+        saved=content()
+        if(left())return
         if(!s){
-          setUnsaved(()=>false)
           location.hash=new URL(result.headers.get('Location'),location.href).hash
           return
         }
         await load()
-        host.querySelector('.specTools [role=status]').textContent='저장했습니다.'
-      }catch{return '저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'}
+        if(location.hash===at)host.querySelector('.specTools [role=status]').textContent='저장했습니다.'
+      }catch{return unknown}
       finally{
         paper.inert=save.disabled=false
         bring.disabled=!!sheet.fixed
