@@ -1,7 +1,7 @@
 import {createProductEditor} from './editor.js'
 
 export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
-  getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,comboCells,
+  getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,
   reason,redrawHere,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
 let data=[]
 // 제품 검색은 main의 공용 사양 비교 규칙을 주입받는다.
@@ -164,26 +164,7 @@ function renderCatalog(id,list){
   }
 }
 
-function productPanel(request){
-  const qid=request.qid
-  const items=getQuoteItems().filter(i=>i.quote_id===qid)
-  const {combined,pickCell,kitCell}=comboCells(items)
-  return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
-    ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
-    <tbody>${items.map(i=>{
-      const p=getProduct(i.product_id)
-      return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
-        <td>${i.type}</td><td>${sizeText(p)}</td><td>${arrayText(i)}</td>${kitCell(i)}
-        <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
-          <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="6">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
-    <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="newProduct">＋ 제품 등록</button>
-      <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
-    <small role="status"></small></div>`
-}
-
-return {requestPanel:productPanel,replace:items=>{data=items},all:()=>data,get:getProduct,table:productTable,label:productLabel,
+return {replace:items=>{data=items},all:()=>data,get:getProduct,table:productTable,label:productLabel,
   ownerName,ownerLink,sizeText,uses:usesProduct,render:renderCatalog,openEditor:openProductDialog,
   find:findItem,findForEstimate:findProduct,facts:productFacts,specTable,bothSides,nameKey,matches:matchesProduct}
 }

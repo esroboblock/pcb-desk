@@ -2,20 +2,24 @@ import {startNavigation} from './common/navigation.js'
 import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
 import {createKitsView} from './kits/view.js'
+import {createQuoteRequestsView} from './quote_requests/view.js'
 import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
 // 생성 중에는 상대 모듈을 읽지 않는다. callback은 최초 load 이후에만 호출된다.
 customers=createCustomersView({host:document.querySelector('#app'),
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
-  quoteTable,productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
+  quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
   openProductDialog:options=>products.openEditor(options)})
-products=createProductsView({host:document.querySelector('#app'),safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
-  getQuoteItems:()=>quoteItems,getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders,getKits:()=>kits.all(),
-  kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),comboCells:items=>kits.comboCells(items),
-  reason,redrawHere,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
-kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searchList,backLink,quoteTable,
-  getRows:()=>rows,getEstimates:()=>estimates,reason,redrawHere,openSaved})
+products=createProductsView({host:document.querySelector('#app'),safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,
+  quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders,getKits:()=>kits.all(),
+  kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
+  reason,redrawHere,openSaved,tell,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows})
+kits=createKitsView({host:document.querySelector('#app'),products,safe,can,searchList,backLink,
+  quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates,reason,redrawHere,openSaved})
+quoteRequests=createQuoteRequestsView({host:document.querySelector('#app'),safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
+  getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 
 // 아직 옮기지 않은 업무의 함수와 자료는 여기서 넘긴다. 자료는 쓸 때마다 최신 것을 읽는다.
 const host=document.querySelector('#app')
