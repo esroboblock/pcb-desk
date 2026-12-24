@@ -187,3 +187,46 @@ Docker를 재빌드하고 양경로 실행/실제 저장·배치도 및 browser_
 공개 조회 결과는 읽기 전용 계약이며 classic 어댑터/요청·견적·수주 조립은 #67~#71의
 이전 대상이다. #67은 products.openEditor/find/requestPanel과 kits.comboCells/bindCombos,
 서버 제품 변경/조합 공개 함수 및 호출자 트랜잭션을 그대로 사용해 착수할 수 있다.
+
+## 최신 main 충돌 해결과 머지 검증
+
+사용자의 후속 머지 요청에 따라 main `02f013c` (#52 사양서·공정)를 PR 브랜치에
+통합했다. app.py, frontend/app.js, search.js, test_foundation.py의 충돌을 해결하고
+main의 공통 요청/예외 구현, 사양서·공정과 제품·KIT의 생성/자산/삭제 위임을 모두
+유지했다. 제품 검색에 main의 공용 사양 검색 규칙을 주입하고 양면 표시 함수를
+사양서 화면에 공개 인터페이스로 전달했다.
+
+main을 별도 임시 디렉터리에서 수집한 **507개**, 기존 PR의 **422개** 모두에 대해
+통합 수집 **539개**와 대조했다. 양쪽 기준 node ID 누락 0, 중복 0이며 main에 없는
+제품/KIT 전용 32개가 추가된 결과다. 기존 검사를 삭제하거나 완화하지 않았다.
+
+새 격리 PostgreSQL 18과 합성 자료를 사용했다. main의 새 QR 의존성은 저장소의
+requirements.txt대로 설치했다. 제품/KIT 서비스/브라우저, 정적 파일/화면 조립,
+사양서 및 공정 서비스 관련 검사는 **111 passed (36.03s)**였다.
+
+```sh
+docker build -t pcb-desk:pr75-merge .
+python browser_mail.py / 18981
+python browser_mail.py /next/ 18982
+```
+
+Docker 빌드 exit 0, CLI 양경로 PASS였다. 별도 UUID 테스트 스키마에서 실제
+컨테이너를 실행해 제품/KIT/사양서/공정의 JS·CSS와 통합 API 200/no-store,
+미허용 파일 404를 확인했다. Chromium에서 최신 main의 8개 메뉴 2회 전환,
+제품 실제 등록과 기본 KIT 배치도 재조회/새로고침이 루트와 /next/ 모두 PASS였다.
+통합 환경의 실제 실행 결과:
+
+```text
+python -m pytest --collect-only -q                 539 collected
+python -m pytest -q                               538 passed, 1 skipped (304.23s)
+python -m pytest -q test_spec_page.py::test_qr       1 passed (1.56s)
+python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
+                                                   14 passed (38.43s)
+```
+
+전체 실행의 1개 skip은 main이 선택 의존성으로 취급하는 QR 인쇄물 판독 검사였다.
+개발용 pypdfium2/zxing-cpp를 설치한 첫 별도 실행은 Pillow가 없어 실패했고,
+Pillow까지 준비한 뒤 동일 검사가 통과했다. 운영 의존성이나 테스트 조건을 바꾸지
+않았으며 최종적으로 통합 539개 항목 모두를 검증했다. QR 판독 도구는 테스트
+가상 환경에만 설치했다. 사용자의 후속 요청에 따라 GitHub 머지를 진행하며,
+배포·운영 DB 적용·저장소 설정 변경은 범위에 포함하지 않는다.

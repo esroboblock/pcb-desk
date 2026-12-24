@@ -18,10 +18,12 @@ def populate(db, *, reset=False):
             raise SystemExit("데모 상태를 확인할 수 없습니다.")
         if reset:
             db.execute("""
-                TRUNCATE business_history, sales_order_item, order_model, order_mail, sales_order, order_counter, estimate_revision, estimate_mail,
+                TRUNCATE business_history, process_removal, process_place, process_scan, sales_order_item, order_model, spec_sheet, spec_counter, order_mail, sales_order, order_counter, estimate_revision, estimate_mail,
                          estimate_item, estimate, quote_item, quote_combo, quote, dispatch_key, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
                          kit_product, kit, product, mail, customer RESTART IDENTITY
             """)
+            # 열려 있는 공정 화면이 비워진 것을 알도록 번호는 되돌리지 않고 올린다.
+            db.execute("UPDATE process_board SET version=version+1")
         elif state[0]:
             print("데모 자료가 이미 준비되었습니다.")
             return

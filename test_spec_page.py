@@ -1,0 +1,682 @@
+"""사양 탭 화면 검사. 수주 대기 모델을 찾고 걸러 사양서 양식에 넣는다."""
+
+import re
+
+import pytest
+
+import app
+import identity
+
+expect = pytest.importorskip("playwright.sync_api").expect
+
+from browser_permissions import serve  # noqa: E402
+from test_product_dialog import page  # noqa: E402,F401
+
+pytestmark = pytest.mark.browser
+
+SPEC = {"material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1", "psr_top": "GREEN", "psr_bottom": "GREEN",
+        "silk_top": "WHITE", "silk_bottom": "WHITE", "finish": "금도금", "array_cols": 3, "array_rows": 2}
+UNKNOWN = {"array_cols": None, "array_rows": None}
+
+
+def order(db, customer, *models):
+    """(제품명, 수량, 납기, 다른 사양)으로 대기 모델을 올린다."""
+    with db.transaction():
+        return app.create_order(db, {"customer": customer, "memo": "", "mails": [], "models": [
+            {"id": None, "product": None, "type": "신규", "spec": {**SPEC, "name": name, **spec}, "quantity": quantity, "due_date": due, "changed": False}
+            for name, quantity, due, spec in models]})
+
+
+@pytest.fixture
+def sheet(page, web, db):  # noqa: F811
+    order(db, 1, ("제어 보드", 100, "2027-02-10", {}), ("전원 보드", 61, None, {**UNKNOWN, "array_none": True, "finish": "무연납"}),
+          ("<b>긴</b> 14층", 9, "2027-03-01", {"layers": 14, "thickness": 11.6, "psr_top": "green", "psr_bottom": "green"}))
+    order(db, 2, ("센서 보드", 1000, "2027-01-20", {**UNKNOWN, "layers": 2, "thickness": 1, "material": None}),
+          ("투입한 보드", 5, "2027-01-01", {}), ("취소한 보드", 5, "2027-01-01", {}))
+    db.execute("UPDATE order_model SET status='투입' WHERE spec->>'name'='투입한 보드'")
+    db.execute("UPDATE order_model SET status='취소',cancel_reason='중복' WHERE spec->>'name'='취소한 보드'")
+    db.execute("""UPDATE order_model SET spec=spec||'{"thickness":"1.60","cu_outer":"1 "}' WHERE spec->>'name'='전원 보드'""")
+    page.goto("about:blank")
+    page.goto(f"{web}/#specs")
+    page.locator(".bring").click()
+    page.base = web
+    return page
+
+
+def wait_for(page, held):  # noqa: F811
+    """붙잡을 요청이 올 때까지 기다린다."""
+    for _ in range(500):
+        if held:
+            return
+        page.wait_for_timeout(10)
+    raise AssertionError("요청이 오지 않았습니다.")
+
+
+def names(page):  # noqa: F811
+    return page.locator(".waitingModels tbody b").all_inner_texts()
+
+
+def choices(page, key):  # noqa: F811
+    return page.locator(f".waitingModels [name={key}] option").all_inner_texts()
+
+
+def field(page, key, line=None):  # noqa: F811
+    return page.locator(f'.specHead [data-key="{key}"]' if line is None else f'.specModels [data-line="{line}"] [data-key="{key}"]')
+
+
+def pick(page, *models):  # noqa: F811
+    for name in models:
+        page.locator(".waitingModels tbody tr", has_text=name).locator("input").check()
+    page.locator("#finder .add").click()
+
+
+def test_menu(page, web):  # noqa: F811
+    links = page.locator("nav a").all_inner_texts()
+    assert [text.split()[0] for text in links[-6:]] == ["견적서", "수주", "사양", "공정", "고객사", "제품"]
+    page.goto(f"{web}/#kits")
+    expect(page.locator("h1")).to_contain_text("키트")
+
+
+def test_find_and_filter(sheet):
+    words = sheet.locator("#finder [name=words]")
+    # 납기가 이른 순이고 미정은 뒤에 둔다. 투입하거나 취소한 모델은 없다.
+    assert names(sheet) == ["센서 보드", "제어 보드", "<b>긴</b> 14층", "전원 보드"]
+    for text, found in (("4층", ["제어 보드", "<b>긴</b> 14층", "전원 보드"]), ("4층 1.6", ["제어 보드", "전원 보드"]), ("1.6 금도금", ["제어 보드"]),
+                        ("보드 so-", ["센서 보드", "제어 보드", "전원 보드"]), ("다른 고객", ["센서 보드"]), ("없는말", [])):
+        words.fill(text)
+        assert names(sheet) == found, text
+    expect(sheet.locator(".waitingModels tbody")).to_have_text("조건에 맞는 모델이 없습니다.")
+    words.fill("")
+    # 1.6과 1.60, 대소문자만 다른 값은 하나로 세고 크기 순으로 보인다. 2층 이하는 내층이 없다.
+    assert choices(sheet, "thickness") == ["전체", "1 mm (1)", "1.6 mm (2)", "11.6 mm (1)"]
+    assert choices(sheet, "cu_outer") == ["전체", "1oz (4)"]
+    assert choices(sheet, "cu_inner") == ["전체", "1oz (3)", "없음 (1)"]
+    assert choices(sheet, "psr") == ["전체", "GREEN (4)"]
+    assert choices(sheet, "material") == ["전체", "FR-4 (3)", "미입력 (1)"]
+    # 칸마다 다른 칸의 필터에 맞는 값만 남는다.
+    sheet.locator("[name=thickness]").select_option("1.6 mm (2)")
+    assert names(sheet) == ["제어 보드", "전원 보드"]
+    expect(sheet.locator("[name=thickness]")).to_be_focused()
+    assert choices(sheet, "layers") == ["전체", "4층 (2)"]
+    assert choices(sheet, "finish") == ["전체", "금도금 (1)", "무연납 (1)"]
+    assert len(choices(sheet, "thickness")) == 4
+    sheet.locator("[name=finish]").select_option("무연납 (1)")
+    assert names(sheet) == ["전원 보드"]
+    words.fill("센서")
+    assert names(sheet) == []
+    assert "무연납 (0)" in choices(sheet, "finish")
+    words.fill("")
+    sheet.locator(".clear").click()
+    assert len(names(sheet)) == 4
+    expect(sheet.locator(".clear")).to_be_disabled()
+    sheet.locator("[name=material]").select_option("미입력 (1)")
+    assert names(sheet) == ["센서 보드"]
+
+
+def test_same_specs_and_hidden_choice(sheet):
+    same, add = sheet.locator(".same"), sheet.locator("#finder .add")
+    expect(same).to_be_disabled()
+    expect(add).to_be_disabled()
+    # 줄의 어디를 눌러도 고른다. 가려져도 고른 것은 남는다.
+    sheet.locator(".waitingModels tbody td", has_text="무연납").click()
+    sheet.locator("#finder [name=words]").fill("센서")
+    sheet.locator(".waitingModels [name=all]").check()
+    expect(add).to_have_text("사양서에 넣기 (2)")
+    expect(sheet.locator("#finder [role=status]")).to_contain_text("1개는 지금 조건에 맞지 않아")
+    sheet.locator("#finder [name=words]").fill("")
+    # 처음 고른 모델의 층수, 두께, 내층, 외층으로 거른다.
+    same.click()
+    assert names(sheet) == ["제어 보드", "전원 보드"]
+    add.click()
+    expect(field(sheet, "name", 0)).to_have_text("전원 보드")
+    expect(field(sheet, "name", 1)).to_have_text("센서 보드")
+    # 사양서에 넣은 모델이 있으면 그 첫 줄을 기준으로 한다.
+    sheet.locator(".bring").click()
+    same.click()
+    assert names(sheet) == ["제어 보드", "전원 보드"]
+    expect(sheet.locator(".waitingModels tbody tr", has_text="전원 보드")).to_contain_text("들어 있음")
+    expect(sheet.locator(".waitingModels tbody input")).to_have_count(1)
+
+
+def test_fill_and_edit(sheet):
+    pick(sheet, "제어 보드", "전원 보드")
+    for key, value in {"layers": "4", "thickness": "1.6", "cu_inner": "1oz", "cu_outer": "1oz", "company": "테스트 전자", "due": "2027-02-10", "panels": ""}.items():
+        expect(field(sheet, key)).to_have_text(value)
+    # KIT는 수량을 배열 개수로 나누어 올리고 배열이 없으면 수량과 같다.
+    assert [field(sheet, "kit", line).inner_text() for line in (0, 1)] == ["17", "61"]
+    expect(sheet.locator(".specNotes")).to_be_empty()
+    field(sheet, "thickness").fill("1.55")
+    field(sheet, "panels").fill("12")
+    field(sheet, "quantity", 0).fill("1,201")
+    expect(field(sheet, "kit", 0)).to_have_text("201")
+    field(sheet, "kit", 1).fill("70")
+    field(sheet, "quantity", 1).fill("65")
+    expect(field(sheet, "kit", 1)).to_have_text("70")
+    # 모델을 더하면 고친 칸은 그대로 두고 나머지는 다시 채운다. 다른 사양은 알리기만 한다.
+    sheet.locator(".bring").click()
+    pick(sheet, "센서 보드", "14층")
+    for key, value in {"thickness": "1.55", "panels": "12", "layers": "4", "company": "테스트 전자, 다른 고객", "due": "2027-01-20"}.items():
+        expect(field(sheet, key)).to_have_text(value)
+    assert [field(sheet, "kit", line).inner_text() for line in range(4)] == ["201", "70", "", "2"]
+    expect(field(sheet, "name", 3)).to_have_text("<b>긴</b> 14층")
+    assert sheet.locator(".specNotes .note div").all_inner_texts() == [
+        "재질이 다릅니다: FR-4 제어 보드 외 2개 / 미입력 센서 보드",
+        "층수가 다릅니다: 4층 제어 보드 외 1개 / 2층 센서 보드 / 14층 <b>긴</b> 14층",
+        "두께가 다릅니다: 1.6 mm 제어 보드 외 1개 / 1 mm 센서 보드 / 11.6 mm <b>긴</b> 14층",
+        "내층이 다릅니다: 1oz 제어 보드 외 2개 / 없음 센서 보드"]
+    # 줄을 빼면 다시 계산한다. 고친 줄은 묻는다.
+    messages = []
+    sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    sheet.locator('[data-line="0"] .drop').click()
+    assert "고친 값" in messages[0]
+    sheet.locator('[data-line="1"] .drop').click()
+    assert len(messages) == 1
+    expect(field(sheet, "company")).to_have_text("테스트 전자")
+    expect(field(sheet, "due")).to_have_text("2027-03-01")
+    expect(sheet.locator("nav #waiting")).to_have_text("4")
+    # 저장하지 않은 채로 나가면 묻는다.
+    sheet.locator("nav #orderNav").click()
+    expect(sheet.locator("h1")).to_contain_text("수주 목록")
+    assert "저장하지 않은" in messages[-1]
+
+
+def test_setup_values_and_keys(sheet):
+    """회사마다 다른 값은 sheetSetup만 채우면 양식에 나온다."""
+    sheet.keyboard.press("Escape")
+    expect(field(sheet, "print")).to_have_attribute("contenteditable", "plaintext-only")
+    sheet.evaluate("""async()=>{
+        const {sheetSetup}=await import(new URL('./frontend/specifications/view.js',document.baseURI))
+        Object.assign(sheetSetup,{prints:['첫째','둘째'],method:'방식',special:'주의\\n둘째 줄',gap:specs=>specs.length,loss:layers=>layers&&layers*2})
+        render()
+    }""")
+    sheet.locator(".bring").click()
+    pick(sheet, "제어 보드", "전원 보드")
+    for key, value in {"method": "방식", "gap": "2", "loss_width": "8", "loss_height": "8"}.items():
+        expect(field(sheet, key)).to_have_text(value)
+    assert field(sheet, "special").inner_text() == "주의\n둘째 줄"
+    printing = sheet.locator(".specHead .print")
+    expect(printing).to_have_class("print usual")
+    field(sheet, "print").select_option("둘째")
+    expect(printing).to_have_class("print")
+    # Enter는 다음 칸으로 가고 특이사항에서는 줄을 바꾼다. 붙여 넣은 줄바꿈은 한 칸으로 줄인다.
+    field(sheet, "cut").click()
+    sheet.keyboard.type("4")
+    sheet.keyboard.press("Enter")
+    expect(field(sheet, "per_panel")).to_be_focused()
+    sheet.keyboard.insert_text("10\n20")
+    sheet.keyboard.press("Shift+Enter")
+    expect(field(sheet, "cut")).to_be_focused()
+    assert field(sheet, "per_panel").inner_text() == "10 20"
+    field(sheet, "special").click()
+    sheet.keyboard.press("Control+a")
+    sheet.keyboard.type("가")
+    sheet.keyboard.press("Enter")
+    sheet.keyboard.type("나")
+    field(sheet, "link").click()
+    assert field(sheet, "special").inner_text() == "가\n나"
+
+
+def test_typed_kit(sheet):
+    """손으로 고친 KIT는 수량을 치는 도중에 계산값과 같아져도 그대로다. 고치지 않은 KIT는 따라 바뀐다."""
+    pick(sheet, "제어 보드", "<b>긴</b> 14층")
+    field(sheet, "kit", 0).fill("20")
+    for line, kit in ((0, "20"), (1, "200")):
+        field(sheet, "quantity", line).click()
+        sheet.keyboard.press("Control+a")
+        for letter in "1200":
+            sheet.keyboard.type(letter)
+        expect(field(sheet, "kit", line)).to_have_text(kit)
+
+
+@pytest.mark.parametrize("width", [1366, 600])
+def test_cells_not_under_tools(sheet, width):
+    """위로 옮겨 가도 적는 칸이 도구 줄 뒤에 숨지 않는다. 좁아서 도구 줄이 두 줄이어도 같다."""
+    pick(sheet, "제어 보드", "센서 보드", "전원 보드", "<b>긴</b> 14층")
+    sheet.set_viewport_size({"width": width, "height": 500})
+    hidden = """() => {
+        const tools = document.querySelector('.specTools'), box = document.activeElement
+        return !tools.contains(box) && box.getBoundingClientRect().top < tools.getBoundingClientRect().bottom ? box.dataset.key || box.className : ''
+    }"""
+    for key in ("Shift+Enter", "Shift+Tab"):
+        field(sheet, "due", 3).focus()
+        sheet.evaluate("scrollTo(0, 99999)")
+        covered = []
+        for _ in range(60):
+            sheet.keyboard.press(key)
+            covered.append(sheet.evaluate(hidden))
+        assert not any(covered), covered
+
+
+def test_finder_fits(sheet, db):
+    """대기 모델이 많고 화면이 낮아도 단추 줄은 창 안에 보이고 목록만 줄어든다."""
+    order(db, 1, *((f"많은 보드 {n}", 10, "2027-04-01", {}) for n in range(20)))
+    sheet.reload()
+    sheet.locator(".bring").click()
+    expect(sheet.locator(".waitingModels tbody tr")).to_have_count(24)
+    sheet.locator(".waitingModels tbody input").first.check()
+    for width, height in ((1366, 768), (1366, 650), (1366, 620), (1280, 600), (1500, 780), (1500, 1000)):
+        sheet.set_viewport_size({"width": width, "height": height})
+        seen, room = sheet.evaluate("""() => {
+            const add = document.querySelector('#finder .add'), box = add.getBoundingClientRect(), x = box.left + box.width / 2
+            return [[box.top + 2, box.bottom - 2].every(y => document.elementFromPoint(x, y) === add), document.querySelector('#finder .found').clientHeight]
+        }""")
+        assert seen and room > 120, (width, height, seen, room)
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(1)
+
+
+def test_finder_rereads(sheet, db):
+    """불러오기 창은 열 때 다시 읽어 그 뒤에 올라온 모델도 보인다. 고른 것과 필터는 남고, 읽지 못하면 있던 목록을 쓴다."""
+    held, status = [], sheet.locator("#finder [role=status]")
+    sheet.keyboard.press("Escape")
+    sheet.route("**/products", lambda route: held.append(route), times=1)
+    order(db, 2, ("뒤에 올린 보드", 7, "2027-01-02", {}), ("뒤에 올린 얇은 보드", 7, "2027-01-02", {"thickness": 0.8}))
+    sheet.locator(".bring").click()
+    assert names(sheet) == ["센서 보드", "제어 보드", "<b>긴</b> 14층", "전원 보드"]
+    sheet.locator("[name=thickness]").select_option("1.6 mm (2)")
+    for name in ("제어 보드", "전원 보드"):
+        sheet.locator(".waitingModels tbody tr", has_text=name).locator("input").check()
+    wait_for(sheet, held)
+    db.execute("UPDATE order_model SET status='투입' WHERE spec->>'name'='제어 보드'")
+    held[0].continue_()
+    expect(sheet.locator(".waitingModels tbody b")).to_have_text(["뒤에 올린 보드", "전원 보드"])
+    expect(sheet.locator("[name=thickness] option:checked")).to_have_text("1.6 mm (2)")
+    expect(status).to_have_text("고른 모델 가운데 1개는 그사이 대기 모델이 아니게 되어 뺐습니다.")
+    expect(sheet.locator(".waitingModels tr:has(:checked) b")).to_have_text(["전원 보드"])
+    expect(sheet.locator(".waitingModels tbody tr:has(:checked) input")).to_be_focused()
+    sheet.locator("#finder .add").click()
+    expect(field(sheet, "name", 0)).to_have_text("전원 보드")
+    order(db, 2, ("못 읽은 보드", 7, "2027-01-02", {}))
+    sheet.route("**/products", lambda route: route.abort(), times=1)
+    with sheet.expect_event("requestfailed"):
+        sheet.locator(".bring").click()
+    assert len(names(sheet)) == 5 and "못 읽은 보드" not in names(sheet)
+
+
+def test_save_edit_and_delete(sheet, db):
+    save, status = sheet.locator(".save"), sheet.locator(".specTools [role=status]")
+    pick(sheet, "제어 보드", "센서 보드")
+    field(sheet, "special").fill("한 줄\n둘째 줄")
+    field(sheet, "layers").fill("6")
+    save.click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
+    expect(sheet.locator(".specHead .number")).to_have_text(number)
+    expect(save).to_be_disabled()
+    assert db.execute("SELECT spec->>'name',sheet_id FROM order_model WHERE status='투입' ORDER BY id").fetchall() == [
+        ("제어 보드", 1), ("센서 보드", 1), ("투입한 보드", None)]
+    # 고친 칸은 다시 연 뒤에도 모델을 빼고 넣을 때 그대로 둔다. 뺐다가 저장하기 전에는 다시 넣을 수 있다.
+    sheet.reload()
+    assert field(sheet, "special").inner_text() == "한 줄\n둘째 줄"
+    sheet.locator('[data-line="0"] .drop').click()
+    expect(field(sheet, "layers")).to_have_text("6")
+    expect(field(sheet, "thickness")).to_have_text("1")
+    expect(status).to_contain_text("저장되지 않은")
+    sheet.locator(".bring").click()
+    assert "제어 보드" in names(sheet)
+    pick(sheet, "전원 보드")
+    save.click()
+    expect(status).to_have_text("저장했습니다.")
+    assert db.execute("SELECT spec->>'name' FROM order_model WHERE sheet_id=1 ORDER BY id").fetchall() == [("전원 보드",), ("센서 보드",)]
+    assert db.execute("SELECT status FROM order_model WHERE spec->>'name'='제어 보드'").fetchone() == ("대기",)
+    # 수주 목록에서 사양서 번호로 찾아 사양서로 간다. 사양서에 든 모델은 수주에서 되돌리지 못한다.
+    messages = []
+    sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    sheet.locator("#orderNav").click()
+    sheet.locator(".search input").fill(number)
+    expect(sheet.locator(".models tr[data-id]")).to_have_count(2)
+    sheet.locator(".models .more").first.click()
+    sheet.get_by_role("menuitem", name="대기로 되돌리기").click()
+    sheet.wait_for_timeout(300)
+    assert number in messages[-1]
+    sheet.locator(".models .specToggle").first.click()
+    sheet.locator(".specRow a", has_text=number).click()
+    # 수주 삭제도 막고 사양서를 삭제하면 모두 대기로 돌아간다.
+    assert app.delete_record(db, "orders", 1, 3)[0] == 409
+    sheet.get_by_role("button", name="사양서 삭제").click()
+    expect(sheet.locator("#deleteDialog")).to_contain_text("수주 대기로 돌아갑니다")
+    sheet.locator(".confirmDelete").click()
+    expect(sheet.locator("h1")).to_have_text("사양서")
+    assert db.execute("SELECT count(*) FROM order_model WHERE status='투입'").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
+
+
+def test_refused_save_keeps_values(sheet, web, db):
+    """불러온 사이 다른 화면이 먼저 넣거나 수량을 바꾼 모델은 거부하고, 적던 값은 남아 다시 불러올 수 있다."""
+    pick(sheet, "제어 보드", "센서 보드", "전원 보드")
+    field(sheet, "panels").fill("12")
+    other = sheet.context.browser.new_page()
+    other.goto(f"{web}/#specs")
+    other.locator(".bring").click()
+    pick(other, "센서 보드")
+    other.locator(".save").click()
+    expect(other.locator("h1")).to_contain_text("W-")
+    db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='전원 보드'")
+    status, save = sheet.locator(".specTools [role=status]"), sheet.locator(".save")
+    save.click()
+    expect(status).to_contain_text("‘센서 보드’ 모델은 사양서 W-")
+    expect(status).to_contain_text("‘전원 보드’ 모델은 불러온 뒤에")
+    expect(field(sheet, "panels")).to_have_text("12")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+    sheet.locator('[data-line="1"] .drop').click()
+    sheet.locator('[data-line="1"] .drop').click()
+    sheet.locator(".bring").click()
+    assert "센서 보드" not in names(sheet)
+    pick(sheet, "전원 보드")
+    expect(field(sheet, "quantity", 1)).to_have_text("77")
+    save.click()
+    expect(sheet.locator("h1")).to_contain_text("0002")
+    expect(field(sheet, "panels")).to_have_text("12")
+
+
+@pytest.mark.parametrize("saving", ["새 사양서", "있던 사양서"])
+@pytest.mark.parametrize("answer", ["저장", "거절"])
+def test_late_save(sheet, web, db, saving, answer):
+    """저장의 답이 오기 전에 다른 화면으로 갔으면 답이 와도 그 화면과 거기에 고치던 값을 건드리지 않는다."""
+    asked, held, reads = [], [], []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    pick(sheet, "제어 보드")
+    if saving == "있던 사양서":
+        sheet.locator(".save").click()
+        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        # 다른 사람이 먼저 고쳤으면 거절된다.
+        if answer == "거절":
+            db.execute("UPDATE spec_sheet SET version=version+1")
+    elif answer == "거절":
+        db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='제어 보드'")
+    field(sheet, "panels").fill("12")
+    sheet.route("**/specs", lambda route: held.append(route), times=1)
+    status = sheet.locator(".specTools [role=status]").element_handle()
+    sheet.locator(".save").click()
+    wait_for(sheet, held)
+    before = status.text_content()
+    # 답을 기다리는 사이 수주로 가서 수량을 고친다.
+    sheet.evaluate("location.hash='#orders/2'")
+    quantity = sheet.locator("#orderForm [name=quantity]:enabled").first
+    quantity.fill("777")
+    asked.clear()
+    sheet.on("request", lambda request: reads.append(request.url))
+    held[0].continue_()
+    # 떠난 화면의 안내는 답을 모두 처리한 뒤에 바뀐다.
+    sheet.wait_for_function("([status,before])=>status.textContent!==before", arg=[status, before])
+    assert sheet.evaluate("location.hash") == "#orders/2"
+    expect(quantity).to_have_value("777")
+    assert (asked, reads) == ([], [])
+    # 고치던 값의 보호도 그대로다. 화면을 옮기면 저장한 결과가 보인다.
+    sheet.evaluate("location.hash='#orders/1'")
+    row = sheet.locator("#orderForm tbody tr", has_text="제어 보드").first
+    expect(row).to_be_visible()
+    assert asked == ["저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?"]
+    saved = db.execute("SELECT head->'cells'->>'panels' FROM spec_sheet").fetchall()
+    if answer == "저장":
+        assert saved == [("12",)]
+    else:
+        assert saved in ([], [(None,)])
+    expect(row).to_contain_text("투입" if saved else "대기")
+    sheet.evaluate(f"location.hash='#specs{'/1' if saved else ''}'")
+    expect(sheet.locator("h1")).to_have_text(re.compile("사양서 W-" if saved else "^사양서$"))
+    expect(field(sheet, "panels")).to_have_text("12" if answer == "저장" else "")
+
+
+@pytest.mark.parametrize("saving", ["새 사양서", "있던 사양서"])
+def test_locked_after_save(sheet, db, saving):
+    """저장한 뒤 새 화면을 그릴 때까지는 적을 수 없다. 다시 읽지 못하면 저장했다고 알리고 잠가 둔다."""
+    status, save, bring = sheet.locator(".specTools [role=status]"), sheet.locator(".save"), sheet.locator(".bring")
+    locked = "document.querySelector('.specPaper').inert"
+    pick(sheet, "제어 보드")
+    if saving == "있던 사양서":
+        save.click()
+        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        field(sheet, "panels").fill("12")
+    held = []
+    sheet.route("**/products", lambda route: held.append(route), times=1)
+    save.click()
+    wait_for(sheet, held)
+    assert sheet.evaluate(locked)
+    expect(save).to_be_disabled()
+    expect(bring).to_be_disabled()
+    held[0].continue_()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(bring).to_be_enabled()
+    assert not sheet.evaluate(locked) and sheet.evaluate("location.hash") == "#specs/1"
+    # 저장은 됐는데 다시 읽기만 실패한다.
+    if saving == "새 사양서":
+        sheet.evaluate("location.hash='#specs'")
+        expect(sheet.locator("h1")).to_have_text("사양서")
+        bring.click()
+        pick(sheet, "센서 보드")
+    field(sheet, "panels").fill("13")
+    sheet.route("**/products", lambda route: route.abort())
+    save.click()
+    expect(status).to_have_text("저장했습니다. 새로고침해 주세요.")
+    assert sheet.evaluate(locked)
+    expect(save).to_be_disabled()
+    sheet.unroute("**/products")
+    sheet.reload()
+    expect(sheet.locator("h1")).to_contain_text("0002" if saving == "새 사양서" else "0001")
+    expect(field(sheet, "panels")).to_have_text("13")
+
+
+def test_view_after_failed_reread(sheet, db):
+    """[사양서 보기]로 저장했으면 이 화면을 다시 읽지 못해도 새 탭에는 저장한 것이 보인다. 저장하지 못했으면 새 탭을 닫는다."""
+    status = sheet.locator(".specTools [role=status]")
+    pick(sheet, "제어 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    field(sheet, "panels").fill("12")
+    sheet.route("**/products", lambda route: route.abort())
+    with sheet.expect_popup() as popup:
+        sheet.locator(".view").click()
+    expect(popup.value.locator("#papers .specHead")).to_contain_text("12")
+    expect(status).to_have_text("저장했습니다. 새로고침해 주세요.")
+    popup.value.close()
+    sheet.unroute("**/products")
+    sheet.reload()
+    field(sheet, "panels").fill("13")
+    db.execute("UPDATE spec_sheet SET version=version+1")
+    with sheet.expect_popup() as popup:
+        with sheet.expect_response("**/specs"):
+            sheet.locator(".view").click()
+    expect(status).to_contain_text("먼저 저장했습니다")
+    if not popup.value.is_closed():
+        popup.value.wait_for_event("close")
+
+
+@pytest.mark.parametrize("page_of,button,address,changed", [
+    ("#orders", "[data-model]", "order-status", "투입"),
+    ("#quotes", "[data-state]", "quote-status", "취소"),
+    ("#estimates", "[data-estimate]", "estimate-status", "취소")])
+def test_late_status_change(sheet, db, page_of, button, address, changed):
+    """상태를 바꾼 답이 늦게 와도 그사이 옮겨 간 사양 탭에 넣은 모델과 적은 값은 그대로다."""
+    if page_of == "#estimates":
+        app.create_estimate(db, {"customer": 1})
+    held = []
+    sheet.goto("about:blank")
+    sheet.goto(f"{sheet.base}/{page_of}")
+    sheet.route(f"**/{address}", lambda route: held.append(route), times=1)
+    if page_of == "#orders":
+        sheet.locator("tr[data-id]", has_text="전원 보드").locator(button).click()
+    else:
+        sheet.locator(button).first.click()
+    sheet.get_by_role("menuitem", name=changed).click()
+    wait_for(sheet, held)
+    sheet.evaluate("location.hash='#specs'")
+    sheet.locator(".bring").click()
+    pick(sheet, "제어 보드")
+    field(sheet, "panels").fill("33")
+    draws = sheet.evaluate("lastDraw")
+    with sheet.expect_response("**/products"):
+        held[0].continue_()
+    # 읽은 자료를 다 쓸 때까지 기다린다.
+    sheet.evaluate("async()=>{await lastRead;await new Promise(done=>setTimeout(done))}")
+    assert sheet.evaluate("lastDraw") == draws
+    expect(sheet.locator("tr[data-line]")).to_have_count(1)
+    expect(field(sheet, "panels")).to_have_text("33")
+    expect(field(sheet, "panels")).to_be_focused()
+    # 바뀐 상태는 불러오기와 다음 화면에 보인다.
+    if page_of == "#orders":
+        sheet.locator(".bring").click()
+        assert "전원 보드" not in names(sheet)
+        sheet.keyboard.press("Escape")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    sheet.evaluate(f"location.hash='{page_of}'")
+    expect(sheet.locator(".state em", has_text=changed).first).to_be_visible()
+
+
+def test_unknown_save(sheet, db):
+    """서버는 저장했는데 중간에서 까닭 없는 5xx를 주면 저장하지 못했다고 하지 않는다."""
+    def lost(route):
+        route.fetch()
+        route.fulfill(status=504, body="<html>")
+
+    pick(sheet, "제어 보드")
+    sheet.route("**/specs", lost, times=1)
+    sheet.locator(".save").click()
+    expect(sheet.locator(".specTools [role=status]")).to_have_text("저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+
+
+def test_permissions(sheet, db):
+    """조회만 하는 사용자는 양식을 고치지 못하고 보기만 한다. 사양서 권한만 있어도 저장과 삭제가 된다."""
+    pick(sheet, "제어 보드", "센서 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("W-")
+    status, save, bring = sheet.locator(".specTools [role=status]"), sheet.locator(".save"), sheet.locator(".bring")
+    seen = lambda: db.execute("SELECT version,head->'cells'->>'panels',(SELECT count(*) FROM business_history) FROM spec_sheet").fetchone()  # noqa: E731
+    rights = {"specifications"}
+    with serve("/", "독자", identity.ALL_PERMISSIONS - {"specifications"}) as reader, serve("/", "편집자", rights) as editor:
+        for page in ("#specs", "#specs/1"):  # noqa: F402
+            sheet.goto("about:blank")
+            sheet.goto(reader + page)
+            expect(status).to_contain_text("조회 전용입니다.")
+            expect(sheet.locator(".specPaper")).to_be_visible()
+            expect(sheet.locator(".specPaper :is([contenteditable], [data-key], select, button)")).to_have_count(0)
+            expect(bring).to_be_disabled()
+            expect(save).to_be_disabled()
+        expect(sheet.locator(".specModels td").first).to_have_text("제어 보드")
+        sheet.get_by_role("button", name="사양서 삭제 영향 조회").click()
+        expect(sheet.locator("#deleteDialog")).to_be_visible()
+        expect(sheet.locator(".confirmDelete")).to_have_count(0)
+        sheet.keyboard.press("Escape")
+        with sheet.expect_popup() as shown:
+            sheet.locator(".view").click()
+        expect(shown.value.locator(".specHead .number")).to_contain_text("W-")
+        shown.value.close()
+        before = seen()
+
+        sheet.goto(editor + "#specs/1")
+        field(sheet, "panels").fill("12")
+        # 열어 둔 사이 권한이 없어지면 저장하지 않고, 적은 값은 남아 권한이 돌아온 뒤 저장한다.
+        rights.clear()
+        save.click()
+        expect(status).to_contain_text("권한이 없습니다")
+        expect(field(sheet, "panels")).to_have_text("12")
+        assert seen() == before
+        rights.add("specifications")
+        save.click()
+        expect(status).to_have_text("저장했습니다.")
+        assert seen() == (before[0] + 1, "12", before[2] + 1)
+        remove, messages = sheet.get_by_role("button", name="사양서 삭제"), []
+        sheet.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+        remove.click()
+        rights.clear()
+        with sheet.expect_event("dialog"):
+            sheet.locator(".confirmDelete").click()
+        expect(sheet.locator("#deleteDialog")).to_be_hidden()
+        assert "권한이 없습니다" in messages[0] and seen() == (before[0] + 1, "12", before[2] + 1)
+        rights.add("specifications")
+        remove.click()
+        sheet.locator(".confirmDelete").click()
+        expect(sheet.locator("h1")).to_have_text("사양서")
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id IS NOT NULL").fetchone() == (0,)
+
+
+def test_print(sheet, db):
+    """고친 것을 저장한 뒤 새 탭에 A4 세로로 연다. 모델 30개는 한 장이고 더 많으면 잘리지 않고 이어진다."""
+    view = sheet.locator(".view")
+    expect(view).to_be_disabled()
+    pick(sheet, "제어 보드", "<b>긴</b>")
+    field(sheet, "special").fill("한 줄\n<i>둘째</i> 줄")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    field(sheet, "name", 0).fill("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
+    with sheet.expect_popup() as opened:
+        view.click()
+    paper = opened.value
+    expect(paper.locator(".specHead")).to_contain_text("<i>둘째</i>")
+    expect(paper.locator('.specModels td').first).to_have_text("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
+    expect(paper.locator(".specPaper").locator("[contenteditable],select,button")).to_have_count(0)
+    assert paper.title() == f"사양서_{db.execute('SELECT number FROM spec_sheet').fetchone()[0]}_테스트 전자"
+
+    def pages():
+        data = paper.pdf(prefer_css_page_size=True)
+        assert re.findall(rb"/MediaBox \[0 0 (\d+)[.\d]* (\d+)", data)[0] == (b"594", b"841")
+        assert not paper.evaluate("""() => [...document.querySelectorAll('.specPaper :is(td,th)')]
+            .filter(cell => cell.scrollWidth > cell.clientWidth + 1 || cell.scrollHeight > cell.clientHeight + 1).map(cell => cell.textContent)""")
+        return len(re.findall(rb"/Type\s*/Page\b", data))
+
+    assert pages() == 1
+    for count, expected in ((30, 1), (70, 2)):
+        db.execute("""UPDATE spec_sheet SET head='{"cells":{},"manual":[]}',
+                      rows=(SELECT jsonb_agg(jsonb_build_object('model',1,'cells',jsonb_build_object('name','보드 '||n))) FROM generate_series(1,%s) n)""", (count,))
+        paper.reload()
+        expect(paper.locator(".specModels tbody tr")).to_have_count(count)
+        assert pages() == expected
+    # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
+    db.execute("UPDATE spec_sheet SET version=9")
+    field(sheet, "panels").fill("3")
+    with sheet.expect_popup() as opened:
+        view.click()
+    expect(sheet.locator(".specTools [role=status]")).to_contain_text("먼저 저장했습니다")
+    expect(field(sheet, "panels")).to_have_text("3")
+    if not opened.value.is_closed():
+        opened.value.wait_for_event("close")
+
+
+def test_qr(sheet, db):
+    """저장한 사양서의 화면과 PDF에 작지번호만 담은 QR이 있다. PDF를 그림으로 바꿔 읽는다."""
+    image = sheet.locator(".specPaper img")
+    pick(sheet, "제어 보드")
+    expect(image).to_have_count(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
+    ready = "img => img.decode().then(() => true)"
+    watch_print = "() => { window.print = () => { document.title = '인쇄함' } }"
+    assert image.evaluate(ready)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    paper = opened.value
+    assert paper.locator(".specPaper img").evaluate(ready)
+    paper.evaluate(watch_print)
+    data = paper.pdf(prefer_css_page_size=True)
+    paper.locator(".printBar button").click()
+    expect(paper).to_have_title("인쇄함")
+    # QR을 받지 못했으면 인쇄하지 않고 알린다.
+    paper.route("**/spec-qr/*", lambda route: route.abort())
+    paper.reload()
+    expect(paper.locator(".specPaper img")).to_have_count(1)
+    paper.evaluate(watch_print)
+    messages = []
+    paper.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    paper.locator(".printBar button").click()
+    expect(paper).not_to_have_title("인쇄함")
+    assert "QR을 불러오지 못했습니다" in messages[0]
+
+    # 읽는 프로그램이 없으면 여기서 건너뛴다. pip install pypdfium2 pillow zxing-cpp
+    pdfium, reader = pytest.importorskip("pypdfium2"), pytest.importorskip("zxingcpp")
+    (found,) = reader.read_barcodes(pdfium.PdfDocument(data)[0].render(scale=200 / 72).to_pil())
+    assert found.text == number
+    # 여백을 뺀 무늬의 한 변이 15mm 이상이다.
+    corner = found.position
+    assert (corner.top_right.x - corner.top_left.x) / 200 * 25.4 >= 14.9
+
+
+def test_long_names_wrap(sheet, db):
+    db.execute("UPDATE order_model SET spec=spec||%s::jsonb WHERE spec->>'name'='제어 보드'", ('{"name": "' + "A1B2C3D4E5" * 9 + '"}',))
+    sheet.set_viewport_size({"width": 1500, "height": 900})
+    sheet.reload()
+    sheet.locator(".bring").click()
+    expect(sheet.locator(".waitingModels")).to_contain_text("A1B2C3")
+    assert sheet.locator("#finder .found").evaluate("el => el.scrollWidth <= el.clientWidth")

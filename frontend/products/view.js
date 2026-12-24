@@ -1,22 +1,11 @@
 import {createProductEditor} from './editor.js'
 
-export function createProductsView({host:app,safe,can,customers,plainText,hasWords,searchList,backLink,quoteTable,
+export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,hasWords,searchList,backLink,quoteTable,
   getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,comboCells,
   reason,load,keepDrafts,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
 let data=[]
-// 제품 찾기의 규칙. 제품명, 코드, 재질은 띄어쓰기와 붙임표, 밑줄이 달라도 같은 것으로 보고 칸마다 따로 비교한다.
-const crossed=text=>plainText(text).replace(/[×*]/g,'x')
-const nameKey=text=>crossed(text).replace(/[\s_-]+/g,'')
-// 층수, 두께, 크기는 앞에서부터 맞아야 한다. '4층'으로 14층을, '1.6'으로 11.6 mm를 찾지 않는다.
-// 제품명에 숫자가 많으므로 크기는 '100x'처럼 x를 적은 낱말만 비교한다.
-function matchesProduct(words,p){
-  const names=[p.name,p.code,p.material].filter(Boolean)
-  const specs=[p.layers&&p.layers+'층',p.thickness&&p.thickness+'mm'].filter(Boolean),size=p.width?`${p.width}x${p.height}mm`:''
-  return crossed(words).trim().replace(/(\d)\s*x\s*(?=\d|$)/g,'$1x').replace(/(\d)\s+(?=층|mm)/g,'$1').split(/\s+/).every(word=>{
-    const key=nameKey(word)
-    return specs.some(text=>text.startsWith(word))||word.includes('x')&&size.startsWith(word)||names.some(text=>key?nameKey(text).includes(key):crossed(text).includes(word))
-  })
-}
+// 제품 검색은 main의 공용 사양 비교 규칙을 주입받는다.
+const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
 
 const {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}=createProductEditor({
   app,safe,can,setKeys,customers,getProduct:id=>getProduct(id),getProducts:()=>data,getQuoteItems,getCombos,
@@ -196,5 +185,5 @@ function productPanel(request){
 
 return {requestPanel:productPanel,replace:items=>{data=items},all:()=>data,get:getProduct,table:productTable,label:productLabel,
   ownerName,ownerLink,sizeText,uses:usesProduct,render:renderCatalog,openEditor:openProductDialog,
-  find:findItem,findForEstimate:findProduct,facts:productFacts,specTable,nameKey,matches:matchesProduct}
+  find:findItem,findForEstimate:findProduct,facts:productFacts,specTable,bothSides,nameKey,matches:matchesProduct}
 }

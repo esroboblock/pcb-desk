@@ -18,6 +18,10 @@ ASSETS = {
     'frontend/common/navigation.js': 'text/javascript',
     'frontend/common/common.css': 'text/css',
     'frontend/customers/view.js': 'text/javascript',
+    'frontend/processes/view.js': 'text/javascript',
+    'frontend/processes/style.css': 'text/css',
+    'frontend/specifications/view.js': 'text/javascript',
+    'frontend/specifications/style.css': 'text/css',
 }
 
 
@@ -35,7 +39,9 @@ def test_frontend_assets(db, path):
                      'frontend/common/../../app.py', 'frontend/missing.js', '.git/config',
                      'frontend/customers/../../app.py', 'backend/customers/service.py',
                      'backend/products/service.py', 'backend/kits/service.py',
-                     'frontend/products/../../app.py', 'frontend/kits/editor.js']:
+                     'frontend/products/../../app.py', 'frontend/kits/editor.js',
+                     'backend/processes/service.py', 'backend/specifications/routes.py',
+                     'frontend/specifications/../../app.py', 'frontend/processes/', 'spec.js', 'process.css']:
         assert client.get(path + filename).status_code == 404
     if path != '/':
         assert client.get('/frontend/app.js').status_code == 404

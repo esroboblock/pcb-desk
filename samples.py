@@ -4,6 +4,7 @@ import os
 
 import app
 from backend.customers.service import create_customer, find_or_create_customer as find_customer
+from backend.processes import service as processes
 from database import connect
 
 MAIL = [
@@ -149,6 +150,14 @@ LATER = [
     board("MR-DV06 구동 보드", "반복", 4, 1.6, "금도금", (80, 60), (3, 2), (250, 130), 240, "2027-01-19"),
     board("MR-SW02 스위치 보드", "신규", 2, 1.0, "HASL", (40, 25), (4, 4), (170, 110), 480, "2027-01-26"),
 ]
+STARTED = [
+    board("YJ-LT01 조명 보드", "반복", 2, 1.6, "HASL", (90, 30), (2, 4), (200, 140), 400, "2027-01-08"),
+    board("YJ-LT02 조명 연결 보드", "반복", 2, 1.6, "HASL", (45, 30), (4, 4), (200, 140), 800, "2027-01-08"),
+    board("YJ-RL04 릴레이 보드", "신규", 4, 1.6, "금도금", (100, 70), (2, 2), (220, 160), 120, "2027-01-11"),
+    board("YJ-SG07 표시등 보드", "반복", 2, 1.0, "무연납", (25, 25), (6, 6), (170, 170), 720, "2027-01-13"),
+]
+# 사양서마다 넣을 STARTED의 줄과 차례로 찍은 공정
+SHEETS = [((0, 1), ("P1", "P2", "P3")), ((2,), ("P1", "P2")), ((3,), ("P1",))]
 
 
 def letter(greeting, models, closing, quantity="quantity"):
@@ -244,6 +253,36 @@ def fill_prices(db, estimate, models):
     app.save_sheet(db, {"estimate": estimate, "version": version_of(db, estimate), **document})
 
 
+def make_sheet(db, models):
+    """사양 탭에서 모델을 불러와 바로 저장한 것과 같은 사양서."""
+    found = db.execute("""SELECT m.id,m.spec,m.quantity,m.due_date::text,c.name FROM order_model m JOIN sales_order o ON o.id=order_id
+                          JOIN customer c ON c.id=customer_id WHERE m.id=ANY(%s) ORDER BY m.id""", (models,)).fetchall()
+    rows = []
+    for mid, spec, quantity, due, _ in found:
+        kits = -(-quantity // (spec["array_cols"] * spec["array_rows"]))
+        cells = {"name": spec["name"], "quantity": f"{quantity:,}", "kit": f"{kits:,}", "cu_outer": spec["cu_outer"] + "oz", "due": due,
+                 **{key: spec[key] for key in ("psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish")}}
+        rows.append({"model": mid, "cells": cells, "seen": {"spec": spec, "quantity": quantity, "due_date": due}})
+    _, first, _, _, company = found[0]
+    head = {"company": company, "layers": str(first["layers"]), "thickness": str(first["thickness"]), "cu_outer": first["cu_outer"] + "oz",
+            "cu_inner": first["cu_inner"] + "oz" if first["cu_inner"] else "", "due": min(row[3] for row in found)}
+    return app.save_spec(db, {"head": {"cells": head, "manual": []}, "rows": rows})
+
+
+def insert_sheets(db):
+    """사양서로 투입해 공정에 들어 있는 발주를 만든다."""
+    owner = find_customer(db, "유진산업")
+    mail = add_mail(db, owner, "최민호", "[발주] 조명 보드와 릴레이 보드 4종",
+                    letter("아래 네 모델을 발주합니다. 릴레이 보드만 새 모델입니다.", STARTED, "조명 보드를 먼저 납품해 주세요."), "13:20")
+    order = place(db, owner, [mail], with_products(db, owner, STARTED))
+    models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
+    for lines, codes in SHEETS:
+        sheet = make_sheet(db, [models[i] for i in lines])
+        number = db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sheet,)).fetchone()[0]
+        for code in codes:
+            processes.scan(db, {"text": number, "process": code}, record=app.record)
+
+
 def insert(db):
     owners = {}
     for sender, company, title, body, time in MAIL:
@@ -300,6 +339,7 @@ def insert(db):
     app.save_kit(db, {"name": "로봇 혼합 키트", "cols": 3, "rows": 1, "width": 180, "height": 40, "items": items})
     add_mail(db, owner, "정유진", *MIXED, "15:20")
     insert_orders(db)
+    insert_sheets(db)
 
 
 def add_mail(db, owner, sender, title, body, time):

@@ -2,7 +2,7 @@
 from http import HTTPStatus
 
 from flask import Flask, Response, abort, request
-from werkzeug.routing import IntegerConverter
+from werkzeug.routing import IntegerConverter, PathConverter
 
 import history
 import identity
@@ -12,6 +12,11 @@ from .common.responses import empty_response, fail
 
 class EstimateId(IntegerConverter):
     regex = r"[0-9]{1,18}"
+
+
+class Rest(PathConverter):
+    """주소의 나머지 글자 모두. 사람이 적은 글자를 담으므로 비었거나 /로 시작해도 된다."""
+    regex = ".*"
 
 
 def history_failure(error):
@@ -30,7 +35,7 @@ def create_application(config, *, base_path, blueprints, user_provider=None):
     app = Flask("app", static_folder=None)
     app.config.update(config)
     app.config["PROVIDE_AUTOMATIC_OPTIONS"] = False
-    app.url_map.converters["id18"] = EstimateId
+    app.url_map.converters.update(id18=EstimateId, rest=Rest)
     app.url_map.merge_slashes = False
     for blueprint in blueprints:
         app.register_blueprint(blueprint, url_prefix=prefix)

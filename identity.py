@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from flask import current_app, request
 
 
-ALL_PERMISSIONS = frozenset({"customers", "products", "quotes", "estimates", "orders", "mail"})
+ALL_PERMISSIONS = frozenset({"customers", "products", "quotes", "estimates", "orders", "mail", "specifications", "processes"})
 
 
 def check_identity(actor_id, display_name, kind):

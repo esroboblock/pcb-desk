@@ -146,3 +146,16 @@ common은 업무를 import하지 않는다. 신규 HTTP 조회나 브라우저 �
 KIT 화면 안의 편집은 단일 함수이므로 빈 editor.js/queries.py를 만들지 않았다.
 Docker 재귀 COPY 및 .dockerignore가 새 디렉터리를 포함하여 수정할 필요가 없다.
 정적 파일은 5개 실제 신규 JS/CSS만 허용한다. Python·미등록 파일은 계속 404다.
+
+## 최신 main 통합 (02f013c, #52)
+
+후속 충돌 해결에서 main의 사양서·공정 기능을 유지했다. 공통 요청의
+`connect/read_json/require_change/record`와 `Conflict/next_number`는 main의
+backend.common 구현을 재수출한다. 같은 예외를 사양서와 기존 업무가 공유하며
+제품/KIT Blueprint와 사양서/공정 Blueprint 및 실제 자산 허용 목록을 모두 등록한다.
+
+main이 사양서와 제품에서 함께 쓰도록 확장한 `nameKey/matchesSpec` 검색 규칙을
+search.js 한 곳에 유지하고 제품 view에 주입한다. 기존 products.nameKey/matches와
+classic matchesProduct의 호출 계약은 유지한다. PSR/SILK 양면 표시 `bothSides`는
+products 공개 순수 표시 함수로 제공하고 사양서 생성자에 전달한다. module 생성이
+끝난 후에만 최초 navigation을 시작하므로 양쪽 화면이 준비된 자료를 사용한다.
