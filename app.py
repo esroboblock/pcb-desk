@@ -20,8 +20,9 @@ import preview
 import sheet
 import mail_sync
 import virtual_mail
-from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, lock_incoming, reply_allowed
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
 from backend import EstimateId, create_application, history_failure
+from backend.common import documents
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_memo, read_text
 from backend.common.request import connect, read_json, record, require_change, save
 from backend.common.responses import empty_response, fail, json_response
@@ -35,17 +36,15 @@ from backend.products.service import (MAX_INTEGER, BASIC_SPECS, DETAIL_SPECS, PR
 from backend.kits.service import check_single_size, item_array, parts, kit_snapshot, validate_grid, kit_size
 from backend.products.routes import create_blueprint as product_routes
 from backend.kits.routes import create_blueprint as kit_routes
+from backend.quote_requests import service as quote_requests
+from backend.quote_requests.routes import create_blueprint as quote_request_routes
+from backend.quote_requests.service import ITEM_ORDER, lock_open_quote
 from backend.processes import routes as process_routes, service as processes
 from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
 
 root = Path(__file__).resolve().parent
-
-
 RECENT_REQUESTS = 25
-
-# 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
-ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
 
 
 # 공개 Python 경로 호환. 구현은 담당 서비스 한 곳에만 둔다.
@@ -75,133 +74,30 @@ def save_kit(db, data):
 
 
 def save_combo(db, data):
-    return kits.save_combo(db, data, lock_open_quote=lock_open_quote, conflict=Conflict, record=record)
+    return quote_requests.save_combo(db, data, record=record)
 
 
 def create_quote(db, mid, customer_id):
-    lock_incoming(db, mid)
-    found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
-    if found:
-        return found[0]
-    if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
-        raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
-    qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
-                      (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
-    record(db, "quote", qid, "receive", related=mid)
-    return qid
+    return quote_requests.receive(db, mid, customer_id, record=record)
 
 
-def lock_quote(db, qid):
-    """상태 변경, 품목 저장, 견적서 생성이 같은 견적요청 행을 차례로 사용하게 한다."""
-    if type(qid) is not int:
-        raise ValueError
-    quote = db.execute("SELECT customer_id,canceled FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
-    if not quote:
-        raise ValueError
-    return quote
-
-
-def lock_open_quote(db, qid):
-    customer_id, canceled = lock_quote(db, qid)
-    if canceled:
-        raise Conflict("취소한 견적요청입니다. 재개한 뒤 다시 시도해 주세요.")
-    return customer_id
-
-
-def set_canceled(db, data):
-    qid, canceled = data["quote"], data["canceled"]
-    if type(canceled) is not bool:
-        raise ValueError
-    _, before = lock_quote(db, qid)
-    if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
-        raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
-    if before != canceled:
-        db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
-        record(db, "quote", qid, "cancel" if canceled else "resume")
-
-
-def save_memo(db, data):
-    """견적요청이나 수주의 업무 메모를 저장한다. 화면이 읽은 메모(before)가 그대로일 때만 바꾼다."""
-    memo, before = read_memo(data["memo"]), data["before"]
-    if not isinstance(before, str):
-        raise ValueError
-    if "order" in data:
-        table, rid = "sales_order", data["order"]
-        lock_order(db, rid)
-    else:
-        table, rid = "quote", data["quote"]
-        lock_open_quote(db, rid)
-    if not db.execute(f"UPDATE {table} SET memo=%s WHERE id=%s AND memo=%s", (memo, rid, before)).rowcount:
-        raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
-    if memo != before:
-        record(db, table, rid, "memo")
+def register_quote(db, data):
+    return quote_requests.register(db, data, record=record)
 
 
 def update_item(db, data):
-    qid = data["quote"]
-    pid = data.get("product")
-    owner = lock_open_quote(db, qid)
-    action = data["action"]
-    if action in ("remove", "update") and type(data["item"]) is not int:
-        raise ValueError
-    if action == "remove":
-        if not db.execute("DELETE FROM quote_item WHERE id=%s AND quote_id=%s", (data["item"], qid)).rowcount:
-            raise Conflict(ITEM_GONE)
-        record(db, "quote", qid, "item_remove", related=data["item"])
-        # 하나만 남은 조합은 푼다.
-        kits.release_incomplete_combos(db, qid)
-        return
-    # 등록된 제품을 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
-    array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
-    kit = kit_size(data)
-    if action == "update":
-        item = db.execute("SELECT product_id,combo_id,kit_width FROM quote_item WHERE id=%s AND quote_id=%s",
-                          (data["item"], qid)).fetchone()
-        if not item:
-            raise Conflict(ITEM_GONE)
-        pid, combo, old_kit_width = item
-        # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
-        with db.cursor(row_factory=dict_row) as cursor:
-            current = cursor.execute(f"SELECT {','.join(MODEL_FIELDS)} FROM product WHERE id=%s FOR UPDATE",
-                                     (pid,)).fetchone()
-        values = current
-        if current.keys() & data.keys():
-            values = {"name": product_name(data), "note": product_note(data), **product_specs(data)}
-        if combo is None:
-            check_single_size({**data, **values, "kit_width": data.get("kit_width", old_kit_width)})
-        if values != current:
-            require_change("products")
-            write_product_fields(db, pid, values)
-        # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
-        # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
-        sized = "kit_width" in data
-        changed, = db.execute("""
-            UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
-                kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
-                kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
-                type=coalesce(%s,type)
-            WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*
-        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()
-        if changed:
-            record(db, "quote", qid, "item_edit", related=data["item"])
-        return
-    if action == "create":
-        # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
-        check_single_size(data)
-        pid = insert_product(db, owner, product_name(data), product_specs(data), product_note(data),
-                             copy=data.get("copy") is True)
-    elif action == "add" and type(pid) is int:
-        product = db.execute("SELECT name,width FROM product WHERE id=%s AND customer_id=%s FOR SHARE", (pid, owner)).fetchone()
-        if not product:
-            raise ValueError
-        check_single_size({**data, "name": product[0], "width": product[1]})
-    else:
-        raise ValueError
-    # 제품 창에서 고른 구분이 없으면 찾아 넣은 제품은 반복, 새 제품은 신규다. 메일에 적힌 구분은 쓰지 않는다.
-    item_id, = db.execute("""INSERT INTO quote_item(quote_id,product_id,array_none,array_cols,array_rows,kit_width,kit_height,type)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-               (qid, pid, *array, *kit, item_type(data) or ("반복" if action == "add" else "신규"))).fetchone()
-    record(db, "quote", qid, "item_add", related=item_id)
+    return quote_requests.update_item(db, data, authorize=require_change, record=record)
+
+
+def set_canceled(db, data):
+    return quote_requests.set_canceled(db, data, record=record)
+
+
+def save_memo(db, data):
+    """견적요청이나 수주의 업무 메모를 저장한다."""
+    if "order" in data:
+        return documents.save_memo(db, "sales_order", data["order"], data, lock=lock_order, record=record)
+    return quote_requests.save_memo(db, data, record=record)
 
 
 def insert_line(db, eid, kid, qty, price=None):
@@ -827,8 +723,7 @@ RECORDS = {
     "customers": ("customer", None, []),  # 처리와 관계 검사는 customers 서비스가 소유한다.
     "products": ("product", None, []),
     "kits": ("kit", None, []),
-    "quotes": ("quote", ("quote_item", "quote_id"), [
-        ("estimates", "SELECT id FROM estimate WHERE quote_id=%s")]),
+    "quotes": ("quote", None, []),
     "estimates": ("estimate", ("estimate_item", "estimate_id"), [
         ("orders", """SELECT id FROM sales_order WHERE estimate_id=%s
                       UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""")]),
@@ -843,6 +738,8 @@ def deletion_info(db, kind, rid, *, lock=False):
         return customers.deletion_info(db, rid, lock=lock)
     if kind in ("products", "kits"):
         return (products if kind == "products" else kits).deletion_info(db, rid, lock=lock)
+    if kind == "quotes":
+        return quote_requests.deletion_info(db, rid, lock=lock)
     if kind == "specs":
         return specifications.deletion_info(db, rid, lock=lock)
     table, child, checks = RECORDS[kind]
@@ -880,6 +777,8 @@ def delete_record(db, kind, rid, count):
         return products.delete_product(db, rid, count, record=record)
     if kind == "kits":
         return kits.delete_kit(db, rid, count, record=record)
+    if kind == "quotes":
+        return quote_requests.delete_quote(db, rid, count, record=record)
     if kind == "specs":
         return specifications.delete(db, rid, count, lock_models=lock_model_orders, move_models=move_models, record=record)
     with db.transaction():
@@ -1081,13 +980,6 @@ def mail_send(db, box, service):
     return service.send(draft)
 
 
-def register_quote(db, data):
-    owner = customers.find_customer(db, data["customer"])
-    if not owner:
-        raise ValueError
-    create_quote(db, data["id"], owner)
-
-
 def edit_models(db, data):
     save_models(db, lock_current_order(db, data["order"], data["version"]), data["models"])
 
@@ -1107,10 +999,6 @@ add_change("estimates", "estimate-sheet", save_sheet)
 add_change("estimates", "estimate-status", change_status)
 add_change("estimates", "estimate-mails", link_mail, target="estimate", header="Mail-Version")
 add_change("estimates", "prices", save_prices)
-add_change("quotes", "quotes", register_quote)
-add_change("quotes", "quote-items", update_item, duplicate="이미 요청에 추가한 제품입니다.")
-add_change("quotes", "quote-memo", save_memo, target="quote")
-add_change("quotes", "quote-status", set_canceled)
 
 
 @web.get("/products")
@@ -1120,7 +1008,7 @@ def catalog():
         db.row_factory = dict_row
         catalog = {
             "products": products.list_products(db),
-            "items": db.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall(),
+            "items": quote_requests.list_items(db),
             "combos": kits.list_combos(db),
             "customers": customers.list_customers(db),
             "estimates": db.execute(f"""SELECT e.*,{ESTIMATE_STATUS} FROM estimate e {LATEST_REVISION}
@@ -1273,7 +1161,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
     )
     app = create_application(config, base_path=base_path,
                              blueprints=[web, product_routes(save, create_product, update_specs, save_size),
-                                         kit_routes(save, save_kit, save_combo),
+                                         kit_routes(save, save_kit), quote_request_routes(),
                                          specification_routes.create_blueprint(save_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 

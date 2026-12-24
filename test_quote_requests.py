@@ -1,0 +1,177 @@
+"""견적요청 서비스와 HTTP 경로. 접수, 품목, 조합, 메모, 상태, 삭제의 규칙과 되돌리기."""
+import pytest
+from psycopg.rows import dict_row, tuple_row
+
+import app
+import identity
+from backend.common.documents import Conflict
+from backend.quote_requests import service
+from test_permissions import snapshot
+from test_transactions import simultaneous
+
+pytestmark = pytest.mark.module
+
+
+def client(*areas, path="/"):
+    actor = identity.Actor("tester", "검사자", set(areas))
+    return app.create_app(path, user_provider=lambda: actor).test_client()
+
+
+def mails(db, count):
+    return [row[0] for row in db.execute(
+        "INSERT INTO mail(sender,title) SELECT '합성','요청' || n FROM generate_series(1,%s) n RETURNING id", (count,))]
+
+
+def test_service_without_request(db, quote):
+    """웹 요청 없이 접수부터 삭제까지 부른다. 이력 함수를 넘기지 않으면 이력을 남기지 않는다."""
+    mid, = mails(db, 1)
+    qid = service.receive(db, mid, 1)
+    assert service.receive(db, mid, 2) == qid
+    assert service.register(db, {"id": mid, "customer": "테스트 전자"}) is None
+    service.update_item(db, {"quote": qid, "action": "create", "name": "새 제품", "layers": 2})
+    service.update_item(db, {"quote": qid, "action": "add", "product": 1})
+    service.update_item(db, {"quote": qid, "action": "add", "product": 3, "type": "수정"})
+    # 목록은 호출자가 정한 cursor의 모양을 따르지 않는다.
+    db.row_factory = dict_row
+    items = [item for item in service.list_items(db) if item["quote_id"] == qid]
+    db.row_factory = tuple_row
+    assert [item["type"] for item in items] == ["신규", "반복", "수정"]
+    assert [(item["array_cols"], item["array_rows"]) for item in items] == [(None, None), (1, 1), (1, 1)]
+    first, second, third = (item["id"] for item in items)
+    # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙는다.
+    service.save_combo(db, {"quote": qid, "action": "create", "items": [first, third]})
+    assert [item["id"] for item in service.list_items(db) if item["quote_id"] == qid] == [first, third, second]
+    # 하나만 남은 조합은 풀린다.
+    service.update_item(db, {"quote": qid, "action": "remove", "item": third})
+    assert not db.execute("SELECT * FROM quote_combo").fetchall()
+    service.save_memo(db, {"quote": qid, "memo": " 첫 줄\r\n둘째 줄 ", "before": ""})
+    assert db.execute("SELECT memo FROM quote WHERE id=%s", (qid,)).fetchone() == ("첫 줄\n둘째 줄",)
+    service.set_canceled(db, {"quote": qid, "canceled": True})
+    for change in (lambda: service.update_item(db, {"quote": qid, "action": "add", "product": 3}),
+                   lambda: service.save_combo(db, {"quote": qid, "action": "create", "items": [first, second]}),
+                   lambda: service.save_memo(db, {"quote": qid, "memo": "", "before": "첫 줄\n둘째 줄"})):
+        with pytest.raises(Conflict, match="취소한 견적요청"):
+            change()
+    assert service.deletion_info(db, qid) == {"links": [], "count": 2}
+    assert service.delete_quote(db, qid, 1) == (409, {"links": [], "count": 2})
+    assert service.delete_quote(db, qid, 2) == (200, {})
+    assert service.delete_quote(db, qid, 2) == (404, {}) and service.deletion_info(db, qid) is None
+    assert not db.execute("SELECT * FROM business_history").fetchall()
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_receiving_mail(db, quote, path):
+    desk, url = client("quotes", path=path), path + "quotes"
+    fresh, ordered, sent = mails(db, 3)
+    db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
+    db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,%s)", (ordered,))
+    db.execute("UPDATE mailbox_entry SET sent=true WHERE mid=%s", (sent,))
+    # 번호를 새로 만들어도, 이미 접수한 메일이어도 주소 없이 204다.
+    for _ in range(2):
+        response = desk.post(url, json={"id": fresh, "customer": "테스트 전자"})
+        assert response.status_code == 204 and "Location" not in response.headers and not response.data
+    assert db.execute("SELECT count(*) FROM quote WHERE mid=%s", (fresh,)).fetchone() == (1,)
+    before = snapshot(db)
+    response = desk.post(url, json={"id": ordered, "customer": "테스트 전자"})
+    assert response.status_code == 409 and "이미 수주에 이어진 메일" in response.json["message"]
+    for data in ({"id": sent, "customer": "테스트 전자"}, {"id": 999, "customer": "테스트 전자"},
+                 {"id": ordered, "customer": "없는 고객사"}, {"id": ordered}, {"customer": "테스트 전자"}):
+        assert desk.post(url, json=data).status_code == 400
+    assert snapshot(db) == before
+
+
+def test_simultaneous_receipts(db, quote, web):
+    """함께 접수해도 번호가 겹치지 않고, 같은 메일은 한 번만 접수한다."""
+    first, *others = mails(db, 5)
+    payloads = [{"id": mid, "customer": "테스트 전자"} for mid in (first, first, *others)]
+    assert simultaneous(web + "/quotes", *payloads) == [204] * 6
+    numbers = [number for number, in db.execute("SELECT number FROM quote ORDER BY number")]
+    assert len(numbers) == len(set(numbers)) == 6
+    assert [number[-4:] for number in numbers] == [f"{n:04}" for n in range(1, 7)]
+    assert db.execute("SELECT count(*) FROM business_history WHERE action='receive'").fetchone() == (5,)
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_history_failure_undoes_everything(db, quote, path):
+    mid, = mails(db, 1)
+    app.update_item(db, {"quote": quote, "action": "create", "name": "셋째"})
+    pid, = db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'ADD','추가할 제품') RETURNING id").fetchone()
+    app.save_combo(db, {"quote": quote, "action": "create", "items": [1, 2]})
+    db.execute("CREATE FUNCTION reject_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '합성'; END $$")
+    db.execute("CREATE TRIGGER reject_history BEFORE INSERT ON business_history FOR EACH ROW EXECUTE FUNCTION reject_history()")
+    desk = client("quotes", "products", path=path)
+    changes = [("quotes", dict(id=mid, customer="테스트 전자")),
+               ("quote-items", dict(quote=quote, action="add", product=pid)),
+               ("quote-items", dict(quote=quote, action="create", name="새 제품")),
+               ("quote-items", dict(quote=quote, action="update", item=1, name="제어 변경")),
+               ("quote-items", dict(quote=quote, action="update", item=1, type="수정")),
+               ("quote-items", dict(quote=quote, action="remove", item=1)),
+               ("quote-combos", dict(quote=quote, action="size", combo=1, kit_width=50, kit_height=40)),
+               ("quote-combos", dict(quote=quote, action="release", combo=1)),
+               ("quote-memo", dict(quote=quote, memo="메모", before="")),
+               ("quote-status", dict(quote=quote, canceled=True))]
+    def rows():
+        kept = snapshot(db)
+        kept.pop("sequences")  # 되돌려도 다음 번호는 건너뛴다.
+        return kept
+
+    before = rows()
+    for resource, data in changes:
+        response = desk.post(path + resource, json=data)
+        assert (response.status_code, response.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."}), (resource, data)
+        assert rows() == before
+    response = desk.delete(f"{path}records/quotes/{quote}", headers={"X-Item-Count": "3"})
+    assert response.status_code == 500 and rows() == before
+    db.execute("DROP TRIGGER reject_history ON business_history")
+    for resource, data in changes[-2:]:
+        assert desk.post(path + resource, json=data).status_code == 204
+    assert desk.delete(f"{path}records/quotes/{quote}", headers={"X-Item-Count": "3"}).status_code == 200
+    assert db.execute("SELECT action FROM business_history ORDER BY id").fetchall() == [("memo",), ("cancel",), ("delete",)]
+
+
+def test_product_permission_only_for_product_values(db, quote):
+    """제품 권한이 없어도 품목의 구분과 ARRAY는 고친다. 제품 값까지 바꾸면 품목도 저장하지 않는다."""
+    desk = client("quotes")
+    item = dict(quote=quote, action="update", item=1, name="제어", array_cols=2, array_rows=3)
+    assert desk.post("/quote-items", json=dict(item, type="수정")).status_code == 204
+    assert db.execute("SELECT type,array_cols,array_rows FROM quote_item WHERE id=1").fetchone() == ("수정", 2, 3)
+    before = snapshot(db)
+    for change in (dict(item, name="제어 변경", type="반복"), dict(item, layers=4, array_cols=1)):
+        assert desk.post("/quote-items", json=change).status_code == 403
+    assert snapshot(db) == before
+    assert client("quotes", "products").post("/quote-items", json=dict(item, name="제어 변경", type="반복")).status_code == 204
+    history = db.execute("SELECT target_kind,action FROM business_history ORDER BY id").fetchall()
+    # 이력은 제품, 품목의 차례로 남는다.
+    assert history == [("quote", "item_edit"), ("product", "edit"), ("quote", "item_edit")]
+
+
+def test_memo_takes_only_its_document(db, quote):
+    db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
+    desk, before = client("quotes", "orders", "estimates"), snapshot(db)
+    for targets in ({"order": 1}, {"quote": quote, "order": 1}, {"quote": quote, "estimate": 1}, {}):
+        response = desk.post("/quote-memo", json=dict(targets, memo="메모", before=""))
+        assert (response.status_code, response.json) == (400, {"message": "저장 경로와 대상 문서가 일치하지 않습니다."})
+    assert snapshot(db) == before
+    assert desk.post("/quote-memo", json=dict(quote=quote, memo="메모", before="")).status_code == 204
+    assert desk.post("/quote-memo", json=dict(quote=quote, memo="다른 메모", before="")).status_code == 409
+
+
+def test_mail_links_tell_their_version(db, quote):
+    """저장 응답을 함께 쓰는 수주와 견적서의 메일 연결은 새 버전을 헤더로 알린다."""
+    mid, = mails(db, 1)
+    db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
+    eid = app.create_estimate(db, {"customer": 1})
+    desk = client("orders", "estimates")
+    for key, target in (("order", 1), ("estimate", eid)):
+        def version():
+            return db.execute(f"SELECT xmin::text FROM {key}_mail WHERE mid=%s", (mid,)).fetchone()[0]
+
+        def change(**data):
+            return desk.post(f"/{key}-mails", json={key: target, "mail": mid, **data})
+
+        linked = change(action="link", note="참고")
+        assert linked.status_code == 204 and linked.headers["Mail-Version"] == version()
+        changed = change(action="update", note="고침", version=version())
+        assert changed.headers["Mail-Version"] == version() != linked.headers["Mail-Version"]
+        assert "Mail-Version" not in change(action="remove", version=version()).headers
+        assert "Mail-Version" not in desk.post(f"/{key}-memo", json={}).headers

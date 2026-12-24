@@ -39,6 +39,18 @@ def read_memo(memo):
     return memo
 
 
+def save_memo(db, kind, rid, data, *, lock, record=None):
+    """업무 메모를 저장한다. 화면이 읽은 메모(before)가 그대로일 때만 바꾼다. kind는 문서의 테이블이자 이력의 종류다."""
+    memo, before = read_memo(data["memo"]), data["before"]
+    if not isinstance(before, str):
+        raise ValueError
+    lock(db, rid)
+    if not db.execute(f"UPDATE {kind} SET memo=%s WHERE id=%s AND memo=%s", (memo, rid, before)).rowcount:
+        raise Conflict("다른 화면에서 업무 메모를 고쳤습니다. 적은 내용을 따로 복사해 두고 새로고침해 확인해 주세요.")
+    if memo != before and record is not None:
+        record(db, kind, rid, "memo")
+
+
 def delete_document(db, kind, rid, count, *, inspect, remove, record=None):
     """잠그고 다시 확인한 영향이 화면에서 본 것과 같을 때만 지운다. HTTP 상태 코드와 영향을 돌려준다."""
     with db.transaction():
