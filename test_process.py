@@ -49,8 +49,8 @@ def places(db):
     return db.execute("SELECT sheet_id,process FROM process_place ORDER BY sheet_id").fetchall()
 
 
-def records(db):
-    return db.execute("SELECT sheet_id,came_from,process FROM process_scan ORDER BY id").fetchall()
+def records(db, columns="sheet_id,came_from,process"):
+    return db.execute(f"SELECT {columns} FROM process_scan ORDER BY id").fetchall()
 
 
 def version(db):
@@ -72,7 +72,7 @@ def test_move(db, sheets, web):
     code, first = scan(web, sheets[0], "P1")
     made = db.execute("SELECT made::text FROM spec_sheet WHERE id=1").fetchone()[0]
     assert code == 200 and {**first, "entered": ""} == {
-        "sheet": 1, "number": sheets[0], "made": made, "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
+        "sheet": 1, "number": sheets[0], "made": made, "board": 1, "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
         "head": {"cells": {"company": "고객"}, "manual": ["gap"]}, "rows": [{"model": 1, "cells": {"name": "가"}}, {"model": 2, "cells": {"name": "나"}}]}
     # 화면의 시각은 접속의 시간대와 관계없이 한국 시각이다.
     now, zone = db.execute("SELECT now() AT TIME ZONE 'Asia/Seoul',current_setting('timezone')").fetchone()
@@ -128,6 +128,8 @@ def test_only_scanning_records(db, sheets, web):
     scan(web, sheets[1], "P3")
     before = records(db), places(db), version(db)
     assert find(" " + sheets[1])[1]["process"] == "P3"
+    # 답에는 그 자리를 읽은 때의 현황 번호가 있다.
+    assert find(sheets[0])[1]["board"] == find(sheets[1])[1]["board"] == scan(web, sheets[1], "P3")[1]["board"] == version(db)
     assert find("없음")[0] == find("")[0] == 400
     board = send(web + "/process-board")[1]
     assert board["version"] == 1 and [(p["sheet"], p["number"], p["process"]) for p in board["places"]] == [(2, sheets[1], "P3")]

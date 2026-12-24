@@ -12,7 +12,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from browser_permissions import serve  # noqa: E402
 from test_history import reject  # noqa: E402
-from test_process import models, places, records, scan, sheets  # noqa: E402,F401
+from test_process import models, places, records, scan, send, sheets  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 from test_spec_sheet import body  # noqa: E402
 
@@ -184,6 +184,161 @@ def test_sheet_stays(tab, db, sheets, web):  # noqa: F811
     waiting[0].continue_()
     expect(tab.locator(".foundSheet")).to_have_class("foundSheet")
     expect(tab.locator(".foundHead strong")).to_have_text(sheets[1])
+
+
+def hold(tab, address):
+    """그 주소로 보낸 요청을 서버까지 보내 답을 받아 두고, release()를 부르면 화면에 준다."""
+    held = []
+    tab.route(address, lambda route: held.append((route, route.fetch())), times=1)
+
+    def release():
+        route, answer = held.pop()
+        route.fulfill(response=answer)
+    return held, release
+
+
+def wait_for(tab, held):
+    while not held:
+        tab.wait_for_timeout(10)
+
+
+def unchanged(tab):
+    """현황이 바뀌지 않았다는 답(204)이 올 때까지 기다린다."""
+    with tab.expect_response(lambda answer: "/process-board/" in answer.url and answer.status == 204):
+        pass
+
+
+@pytest.mark.parametrize("way", ["찾기", "찍기"])
+def test_late_answer(tab, db, sheets, web, way):  # noqa: F811
+    """답이 늦게 오는 사이 다른 기기가 옮겼으면 현황의 새 자리를 옛 답이 덮지 않는다. 답이 더 새것이면 답을 따른다."""
+    place, note = tab.locator(".foundHead p"), result(tab).locator("p")
+    names = process.PROCESSES
+    if way == "찾기":
+        scan(web, sheets[0], "P1")
+        expect(column(tab, "P1").locator("li")).to_have_count(1)
+    else:
+        choose(tab, "P1")
+    held, release = hold(tab, "**/process-find/*" if way == "찾기" else "**/process-scan")
+    type_in(tab, sheets[0])
+    wait_for(tab, held)
+    scan(web, sheets[0], "P2")
+    expect(column(tab, "P2").locator("li")).to_have_count(1)
+    release()
+    said = f"지금 {names['P2']}에 있습니다." if way == "찾기" else f"{names['P1']}에 들어왔습니다."
+    for _ in range(2):
+        expect(result(tab).locator("b")).to_have_text(said)
+        expect(place).to_contain_text(names["P2"])
+        expect(column(tab, "P2").locator("li")).to_have_count(1)
+        unchanged(tab)
+    # 현황이 아직 옛것이면 답을 따른다. 답보다 먼저 떠난 현황이 늦게 와도 그대로다.
+    held, release = hold(tab, "**/process-board/*")
+    scan(web, sheets[1], "P1")
+    wait_for(tab, held)
+    if way == "찾기":
+        scan(web, sheets[0], "P4")
+    else:
+        choose(tab, "P4")
+    type_in(tab, sheets[0])
+    expect(place).to_contain_text(names["P4"])
+    expect(result(tab)).to_contain_text(names["P4"])
+    expect(column(tab, "P2").locator("li")).to_have_count(1 if way == "찾기" else 0)
+    release()
+    expect(column(tab, "P1").locator("li")).to_have_count(1)
+    expect(place).to_contain_text(names["P4"])
+    expect(column(tab, "P4").locator("li")).to_have_count(1)
+    unchanged(tab)
+    expect(place).to_contain_text(names["P4"])
+    # 찾은 뒤에 옮겨지거나 빠지면 찾기의 결과 글도 따라 바뀐다.
+    if way == "찾기":
+        scan(web, sheets[0], "P2")
+        expect(result(tab).locator("b")).to_have_text(f"지금 {names['P2']}에 있습니다.")
+        send(web + "/process-removal", {"scan": records(db, "id")[-1][0]})
+        expect(result(tab).locator("b")).to_have_text("어느 공정에도 없습니다.")
+        expect(note).to_have_text("찾기만 하고 기록하지 않았습니다. 기록하려면 이 기기의 공정을 골라 주세요.")
+        expect(place).to_have_text("지금 공정 없음")
+
+
+@pytest.mark.parametrize("ending", ["뺌", "거절", "답 없음"])
+def test_scan_while_taking_out(tab, db, sheets, web, ending):  # noqa: F811
+    """빼기를 보낸 뒤에 찍은 것은 기록하지 않고 다시 찍으라고만 한다. 뺐는지는 서버의 답대로 알린다."""
+    dialog, earlier = tab.locator("#deleteDialog"), tab.locator(".scanResult li")
+    choose(tab, "P1")
+    type_in(tab, sheets[0])
+    expect(column(tab, "P1").locator("li")).to_have_count(1)
+    held = []
+    tab.route("**/process-removal", lambda route: held.append(route), times=1)
+    tab.locator(".takeOut").click()
+    dialog.locator(".confirmDelete").click()
+    wait_for(tab, held)
+    # 답이 올 때까지 닫히지 않고, 뺐는지 아직 모르므로 그것은 말하지 않는다.
+    for _ in range(2):
+        type_in(tab, sheets[1])
+        expect(result(tab).locator("strong")).to_have_text(sheets[1])
+        expect(result(tab).locator("p")).to_have_text("빼는 중이라 받지 못했습니다.")
+        expect(dialog.locator(".missed")).to_contain_text(f"‘{sheets[1]}’ 번호를 받지 못했습니다.")
+        tab.keyboard.press("Escape")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator("button")).to_have_text(["취소", "빼는 중…"])
+    for button in dialog.locator("button").all():
+        expect(button).to_be_disabled()
+    if ending == "거절":
+        scan(web, sheets[0], "P4")
+    if ending == "답 없음":
+        held[0].abort()
+    else:
+        held[0].continue_()
+    expect(dialog).to_be_hidden()
+    again, why = "기록하지 않았습니다. 다시 찍어 주세요.", "빼는 중이라 받지 못했습니다."
+    if ending == "뺌":
+        expect(result(tab)).to_contain_text(again)
+        expect(result(tab).locator("strong")).to_have_text(sheets[1])
+        expect(earlier).to_have_text([re.compile(why), re.compile(f"{sheets[0]}.*에서 뺐습니다"), re.compile("들어왔습니다")])
+    else:
+        expect(result(tab).locator("b")).to_have_text("빼지 않았습니다." if ending == "거절" else "뺐는지 알 수 없습니다.")
+        expect(result(tab).locator("strong")).to_have_text(sheets[0])
+        expect(earlier).to_have_text([re.compile(why), re.compile(why), re.compile("들어왔습니다")])
+    expect(tab.locator(".scanResult")).not_to_contain_text("빼지도 않았습니다")
+    assert places(db) == {"뺌": [], "거절": [(1, "P4")], "답 없음": [(1, "P1")]}[ending]
+    assert not [row for row in records(db) if row[0] == 2]
+    # 다시 찍으면 기록하고 못 받았다는 안내는 사라진다. 빼기 결과는 남는다.
+    type_in(tab, sheets[1])
+    expect(result(tab)).to_have_class("in")
+    expect(tab.locator(".scanResult")).not_to_contain_text(why)
+    expect(earlier.first).to_contain_text(sheets[0])
+    expect(earlier.first).to_contain_text({"뺌": "에서 뺐습니다", "거절": "빼지 않았습니다", "답 없음": "알 수 없습니다"}[ending])
+
+
+def test_answer_while_scanning(tab, db, sheets, web):  # noqa: F811
+    """빼기의 답이 글자를 치는 도중에 오면 남은 글자가 이어져 한 번 기록된다."""
+    dialog, box, earlier = tab.locator("#deleteDialog"), tab.locator(".scanForm input"), tab.locator(".scanResult li")
+    choose(tab, "P1")
+    # 앞의 실패가 많이 쌓여 있어도 빼기 결과는 밀려나지 않는다.
+    for wrong in ("X-1", "X-2", "X-3"):
+        type_in(tab, wrong)
+        expect(result(tab).locator("strong")).to_have_text(wrong)
+        expect(result(tab)).to_have_class("no")
+    for sheet, cut in ((0, 1), (1, 7), (2, len(sheets[2]))):
+        scan(web, sheets[(sheet + 1) % 3], "P1")
+        expect(column(tab, "P1").locator("li")).to_have_count(1)
+        held, release = hold(tab, "**/process-removal")
+        tab.locator(".takeOut").click()
+        dialog.locator(".confirmDelete").click()
+        wait_for(tab, held)
+        before = len(records(db))
+        tab.keyboard.type(sheets[sheet][:cut])
+        release()
+        expect(dialog).to_be_hidden()
+        expect(box).to_have_value(sheets[sheet][:cut])
+        expect(box).to_be_focused()
+        type_in(tab, sheets[sheet][cut:])
+        expect(result(tab)).to_have_class("in")
+        expect(result(tab).locator("strong")).to_have_text(sheets[sheet])
+        expect(earlier.first).to_contain_text("에서 뺐습니다")
+        expect(tab.locator(".scanResult")).not_to_contain_text("받지 못했습니다")
+        assert records(db)[before:] == [(sheet + 1, None, "P1")]
+        # 다음 차례를 위해 비운다.
+        send(web + "/process-removal", {"scan": records(db, "id")[-1][0]})
+        expect(column(tab, "P1").locator("li")).to_have_count(0)
 
 
 def test_many_processes(page, db, sheets, web, monkeypatch):  # noqa: F811

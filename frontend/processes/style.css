@@ -23,3 +23,4 @@
 .foundHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 20px;margin-bottom:16px}.foundHead strong{margin:0}.foundHead p{margin:0 auto 0 0}
 /* 종이의 둘레 여백과 아래 빈 곳은 뺀다. 표의 너비는 종이와 같다. */
 .foundSheet .specPaper{width:194mm;min-height:0;padding:0}
+.missed{color:#a82131;font-weight:bold}.missed:empty{display:none}

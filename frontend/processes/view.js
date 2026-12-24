@@ -27,10 +27,12 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     const host=page.querySelector('.board'),note=page.querySelector('.boardNote'),found=page.querySelector('.foundSheet')
     let places,version,latest,composing=false,sending=Promise.resolve(),watching=0,timer
     // 맨 앞이 지금 크게 보이는 결과다. 잇달아 찍어 밀려난 결과는 아래에 작게 남긴다.
-    let results=[]
+    let results=[],answered,held=0
     // 아래에 양식으로 보이는 사양서와 그린 내용
     let shown,drawn
-    const oldest=(...looks)=>results.findLastIndex((r,i)=>i>0&&looks.includes(r.look))
+    const oldest=(...looks)=>results.findLastIndex((r,i)=>i>Math.max(1,held)&&looks.includes(r.look))
+    // 사양서가 지금 있는 자리. 현황이 답보다 새것이면 현황을, 아니면 답을 따르므로 늦게 온 답이 새 자리를 덮지 않는다.
+    const placeNow=s=>version>=s.board?places.find(p=>p.sheet===s.sheet)||{}:s
 
     // 기록할 권한이 없으면 공정을 고르지 못하게 해 찾기와 현황만 남긴다. 이 기기에서 고른 공정은 지우지 않는다.
     const editable=can('processes')
@@ -56,18 +58,31 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       box.focus()
     }
 
+    // 새 결과를 맨 앞에 둔다. below를 주면 그만큼 아래에 두고, 거기까지는 밀어내지 않는다.
+    function tell(entry,below=0){
+      results.splice(below,0,entry)
+      held=below
+      drawResults()
+    }
+    // 찾기의 결과 글은 자리가 바뀌면 따라 바뀐다. 찍기의 결과 글은 그때 일어난 일이라 그대로 둔다.
+    function wording(r){
+      if(r.look!=='find'||!r.sheet)return r
+      const {process,entered}=placeNow(r.sheet)
+      return {...r,title:process?`지금 ${processName(process)}에 있습니다.`:'어느 공정에도 없습니다.',note:(process?`들어온 시각 ${shortTime(entered)}. `:'')+r.note}
+    }
     function drawResults(){
-      // 기록하지 못한 것은 성공한 것보다 오래 남기고, 답을 기다리는 것은 밀어내지 않는다.
+      // 기록하지 못한 것은 성공한 것보다 오래 남기고, 바로 앞의 결과와 답을 기다리는 것은 밀어내지 않는다.
       while(results.length>4){
-        const done=oldest('in','move','same','find'),old=done<0&&!results.some(r=>r.look==='wait')?oldest('no'):done
+        const done=oldest('in','move','same','find'),old=done<0&&results.length>5&&!results.some(r=>r.look==='wait')?oldest('no'):done
         if(old<0)break
         results.splice(old,1)
       }
-      const [now,...earlier]=results
+      const [now,...earlier]=results.map(wording)
       const s=now.sheet
-      answers.innerHTML=`<div class="${now.look}"><header><b>${safe(now.title)}</b><strong>${safe(s?.number||now.typed)}</strong>${s?`<a href="#specs/${s.sheet}">사양서 열기 →</a>`:''}</header><p>${safe(now.note||'')}</p>
+      const next=`<div class="${now.look}"><header><b>${safe(now.title)}</b><strong>${safe(s?.number||now.typed)}</strong>${s?`<a href="#specs/${s.sheet}">사양서 열기 →</a>`:''}</header><p>${safe(now.note||'')}</p>
         ${s?`<div class="scanned"><table><tr><th>고객사</th><th>모델</th><th>수량</th><th>납기</th></tr>${s.rows.map(({cells:m},i)=>`<tr><td>${i?'':safe(s.head.cells.company||'')}</td><td>${safe(m.name||'')}</td><td>${safe(m.quantity||'')}</td><td>${safe(m.due||'')}</td></tr>`).join('')}</table></div>`:''}</div>
         ${earlier.length?`<ol>${earlier.map(r=>`<li class="${r.look}">${safe(r.sheet?.number||r.typed)}　${safe(r.title)}　${safe(r.note||'')}</li>`).join('')}</ol>`:''}`
+      if(next!==answered)answers.innerHTML=answered=next
       drawSheet(now)
     }
     // 크게 보이는 결과의 사양서를 보인다. 답을 기다리는 동안은 앞의 것을 흐리게 두고, 찾지 못했거나 거절되면 지운다.
@@ -83,7 +98,9 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     }
     // 현황이 바뀌면 지금 공정만 고친다. 양식은 다시 그리지 않는다.
     function drawPlace(){
-      if(shown)found.querySelector('p').innerHTML=`<b>지금 공정</b> ${shown.process?place(shown):'없음'}`
+      if(!shown)return
+      const now=placeNow(shown)
+      found.querySelector('p').innerHTML=`<b>지금 공정</b> ${now.process?place(now):'없음'}`
     }
     // 서버가 적은 까닭이 있으면 그대로, 없으면 결과를 모르는 것이므로 기록하지 못한 것으로 보인다.
     async function ask(url,options,failed){
@@ -107,16 +124,14 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     async function look(text){
       const answer=await ask('./process-find/'+encodeURIComponent(text),undefined,{look:'no',title:'찾지 못했습니다. 다시 찾아 주세요.',note:notRecorded.note}),s=answer.sheet
       if(!s)return answer
-      return {sheet:s,look:'find',title:s.process?`지금 ${processName(s.process)}에 있습니다.`:'어느 공정에도 없습니다.',
-        note:`${s.process?`들어온 시각 ${shortTime(s.entered)}. `:''}찾기만 하고 기록하지 않았습니다.${!editable?' 기록할 권한이 없습니다.':here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
+      return {sheet:s,look:'find',note:`찾기만 하고 기록하지 않았습니다.${!editable?' 기록할 권한이 없습니다.':here.value?'':' 기록하려면 이 기기의 공정을 골라 주세요.'}`}
     }
     function send(process){
       const text=box.value
       if(!text.trim())return
       box.value=''
       const entry={typed:text.trim().slice(0,40),look:'wait',title:process?'기록하는 중…':'찾는 중…'}
-      results.unshift(entry)
-      drawResults()
+      tell(entry)
       // 답이 늦어도 찍은 차례대로 하나씩 보낸다.
       sending=sending.then(async()=>{
         Object.assign(entry,await (process?put(text,process):look(text)))
@@ -171,11 +186,8 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
         if(!current())return
         if(board){
           ({places,version}=board)
-          if(shown){
-            const {process=null,entered=null}=places.find(p=>p.sheet===shown.sheet)||{}
-            Object.assign(shown,{process,entered})
-            drawPlace()
-          }
+          drawPlace()
+          if(results.length)drawResults()
         }
         if(board||scanned)drawBoard(scanned)
         note.textContent=''
@@ -203,7 +215,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     function takeOut(taken){
       const name=processName(taken.process)
       dialog.innerHTML=`<h2 id="deleteHeading">공정에서 빼기</h2><p><b>${safe(taken.number)}</b></p>
-        <p>${safe(name)}에서 뺍니다. 빼면 어느 공정에도 없게 되고, 맞는 공정에서 다시 찍으면 들어옵니다.</p>
+        <p>${safe(name)}에서 뺍니다. 빼면 어느 공정에도 없게 되고, 맞는 공정에서 다시 찍으면 들어옵니다.</p><p class="missed" role="status"></p>
         <div class="detailActions"><button type="button" autofocus>취소</button><button type="button" class="confirmDelete">빼기</button></div>`
       const [close,confirmButton]=dialog.querySelectorAll('button')
       // close 이벤트는 다음 화면을 그릴 때 온다. 그사이에 찍은 글자를 잃지 않게 닫자마자 찍는 칸으로 돌린다.
@@ -217,14 +229,20 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       }
       close.onclick=shut
       // 묻는 중에 찍으면 초점이 단추에 있든 창 밖에 있든 빼지도 기록하지도 않고 닫은 뒤 크게 알린다.
-      let typed=''
+      // 빼기를 보낸 뒤에는 뺐는지 아직 모르므로 받지 못했다고만 알리고, 답이 올 때까지 닫지 않는다.
+      let typed='',sent=false,missed=0
       const catchScan=event=>{
+        if(sent&&event.key==='Escape')return event.preventDefault()
         const letter=event.key==='Process'?event.code.replace(/^(Key|Digit)/,''):event.key
         if(event.key==='Enter'&&typed){
           event.preventDefault()
-          results.unshift({typed:typed.slice(0,40),look:'no',title:'기록하지 않았습니다. 다시 찍어 주세요.',note:'빼기를 묻는 창이 열려 있어 받지 못했습니다. 빼지도 않았습니다.'})
-          drawResults()
-          shut()
+          const number=typed.slice(0,40)
+          typed=''
+          tell({typed:number,look:'no',title:'기록하지 않았습니다. 다시 찍어 주세요.',
+            note:sent?'빼는 중이라 받지 못했습니다.':'빼기를 묻는 창이 열려 있어 받지 못했습니다. 빼지도 않았습니다.'})
+          if(!sent)return shut()
+          missed++
+          dialog.querySelector('.missed').textContent=`빼는 중이라 ‘${number}’ 번호를 받지 못했습니다. 창이 닫히면 다시 찍어 주세요.`
         }else if(letter.length===1&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(typed||letter!==' ')){
           event.preventDefault()
           typed+=letter
@@ -234,7 +252,10 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
       dialog.addEventListener('close',leave,{once:true})
       dialog.showModal()
       confirmButton.onclick=async()=>{
-        confirmButton.disabled=true
+        sent=true
+        typed=''
+        close.disabled=confirmButton.disabled=true
+        confirmButton.textContent='빼는 중…'
         let answer={look:'find',title:`${name}에서 뺐습니다.`,note:'지금은 어느 공정에도 없습니다.'}
         try{
           const result=await fetch('./process-removal',{method:'POST',body:JSON.stringify({scan:taken.scan}),signal:AbortSignal.timeout(scanLimit)})
@@ -242,8 +263,10 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
         }catch{answer={look:'no',title:'뺐는지 알 수 없습니다.',note:`${notRecorded.note} 아래 현황에서 확인해 주세요.`}}
         if(!form.isConnected)return
         shut()
-        results.unshift({typed:taken.number,taken:taken.sheet,...answer})
-        drawResults()
+        // 답이 온 순간에 찍고 있었으면 치던 글자를 찍는 칸으로 넘겨 이어지게 한다.
+        if(typed)box.value=typed
+        // 뺐으면 다시 찍으라는 안내를 크게 두고 그 아래에 알린다. 빼지 못했거나 모르면 묻히지 않게 그것을 크게 둔다.
+        tell({typed:taken.number,taken:taken.sheet,...answer},answer.look==='no'?0:missed)
         await watch()
       }
     }

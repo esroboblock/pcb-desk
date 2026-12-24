@@ -49,14 +49,14 @@ def korean(column):
 
 
 def place_of(db, sid):
-    row = db.execute(f"SELECT process,{korean('entered')} FROM process_place WHERE sheet_id=%s", (sid,)).fetchone()
-    return row or (None, None)
+    """현황의 번호와 그때 사양서가 있던 공정, 들어온 시각. 화면이 늦게 온 답을 가려내도록 한 문장으로 읽는다."""
+    return db.execute(f"SELECT version,process,{korean('entered')} FROM process_board LEFT JOIN process_place ON sheet_id=%s", (sid,)).fetchone()
 
 
 def find(db, text):
     found = find_sheet(db, text)
-    process, entered = place_of(db, found["sheet"])
-    return {**found, "process": process, "entered": entered}
+    version, process, entered = place_of(db, found["sheet"])
+    return {**found, "board": version, "process": process, "entered": entered}
 
 
 def lock_board(db):
@@ -71,7 +71,7 @@ def scan(db, data, *, record):
         raise Invalid("모르는 공정입니다. 새로고침해 이 기기의 공정을 다시 골라 주세요.")
     found = find_sheet(db, text)
     lock_board(db)
-    before, entered = place_of(db, found["sheet"])
+    version, before, entered = place_of(db, found["sheet"])
     result = "이미 있음"
     if before != process:
         result = "옮김" if before else "들어옴"
@@ -83,8 +83,8 @@ def scan(db, data, *, record):
                    (found["sheet"], process, now, sid))
         db.execute("UPDATE process_board SET version=version+1")
         record(db, "process_place", found["sheet"], "move" if before else "enter", related=sid)
-        entered = place_of(db, found["sheet"])[1]
-    return {**found, "result": result, "process": process, "came_from": before, "entered": entered}
+        version, _, entered = place_of(db, found["sheet"])
+    return {**found, "board": version, "result": result, "process": process, "came_from": before, "entered": entered}
 
 
 def remove(db, data, *, record):
@@ -103,7 +103,7 @@ def remove(db, data, *, record):
     found = db.execute("SELECT sheet_id,process FROM process_scan WHERE id=%s", (sid,)).fetchone()
     if not found:
         raise ValueError
-    now, entered = place_of(db, found[0])
+    _, now, entered = place_of(db, found[0])
     if not now:
         raise Conflict("다른 화면에서 이미 뺀 사양서입니다.")
     name = PROCESSES.get(now, now)
