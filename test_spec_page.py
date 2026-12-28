@@ -379,6 +379,7 @@ def test_refused_save_keeps_values(sheet, web, db):
 def test_type_the_number(sheet, db):
     """저장하기 전에 작지번호를 적을 수 있다. 이미 있으면 그 사양서의 링크를 보이고 적은 값을 남긴다. 저장한 번호가 양식과 인쇄, 복사에 나온다."""
     number, save, status = field(sheet, "number"), sheet.locator(".save"), sheet.locator(".specTools [role=status]")
+    db.execute("INSERT INTO spec_number VALUES ('TEST-1')")
     db.execute("""INSERT INTO spec_sheet(number,made,head,rows) VALUES ('TEST-1','2026-12-01','{"cells":{},"manual":[]}','[]')""")
     pick(sheet, "제어 보드")
     number.fill("test-1")

@@ -161,6 +161,23 @@ def test_typed_number(db, models, web):
     assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (app.specifications.spec_number(day, 4),)
 
 
+def test_deleted_number(db, models, web):
+    """사양서를 지워도 쓴 번호는 남는다. 저절로 붙일 때는 건너뛰고, 직접 적으면 저장하지 않고 알리며, 옛 종이를 찍어도 기록하지 않는다."""
+    desk = app.create_app().test_client()
+    day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
+    used = app.specifications.spec_number(day, 1)
+    assert desk.post("/specs", json=body(db, models[0], number=used)).status_code == 201
+    assert app.delete_record(db, "specs", 1, 0) == (200, {})
+    answer = desk.post("/specs", json=body(db, models[0], number=used.lower()))
+    assert (answer.status_code, answer.json) == (409, {"sheet": None, "message":
+        f"‘{used}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다. 다른 번호를 적거나 비워 두고 저장해 주세요."})
+    assert simultaneous(web + "/specs", body(db, models[0], number=used), body(db, models[1])) == [201, 409]
+    assert db.execute("SELECT number FROM spec_sheet").fetchall() == [(app.specifications.spec_number(day, 2),)]
+    answer = desk.post("/process-scan", json={"text": used, "process": "P1"})
+    assert answer.status_code == 400 and "저장한 사양서가 없습니다" in answer.json["message"]
+    assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
+
+
 @pytest.mark.parametrize("broken", [lambda day, turn: "한글 1", lambda day, turn: None, lambda day, turn: 1 / 0, lambda day, turn: "SAME"])
 def test_broken_format(db, models, broken):
     """함수가 쓸 수 없는 번호를 주거나 늘 같은 번호를 주면 저장하지 않고 알린다. 번호를 직접 적으면 저장된다."""
