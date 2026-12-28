@@ -3,6 +3,7 @@ import pytest
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from test_late_reply import hold, settle, wait_for  # noqa: E402
 from test_orders_browser import add_product, desk, history, line, page, permit, said, submit  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -111,6 +112,48 @@ def test_to_an_order(people, db):
         person.select_option("3")
     assert "다른 화면에서" in people.asked[-1]
     expect(chosen).to_contain_text("<b>김</b>")
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["저장", "거절"])
+def test_models_are_locked_while_the_contact_is_saved(people, db, done):
+    """발주의 담당자를 저장하는 동안에는 수량과 납기를 고치거나 견적서의 모델을 넣을 수 없다. 그사이 적은 메모는 남는다. 거절되면 고른 담당자를 되돌리고 다시 고칠 수 있다."""
+    people.visit("orders/1")
+    person, quantity, due = people.locator(".contactPick select"), line(people, 0).locator("[name=quantity]"), line(people, 0).locator("[name=due_date]")
+    late = hold(people, "**/estimate-models/**", "GET")
+    people.locator("#findEstimate").click()
+    people.locator("#finder [data-estimate-id]").click()
+    wait_for(people, late)
+    people.locator("#finder .productActions button").click()
+    held = hold(people, "**/order-contacts")
+    person.select_option("2")
+    wait_for(people, held)
+    for field in (quantity, due):
+        field.scroll_into_view_if_needed()
+        settle(people)
+        field.click(force=True)
+        people.keyboard.type("11")
+    expect(quantity).to_have_value("10")
+    expect(due).to_have_value("2027-01-20")
+    people.asked.clear()
+    with people.expect_event("dialog"):
+        late[0].continue_()
+    assert people.asked == ["저장하는 중이라 견적서의 모델을 넣지 않았습니다. 저장이 끝난 뒤 다시 불러와 주세요."]
+    people.locator("#memoText").fill("적던 메모")
+    people.locator("#linkedMails .mailNote input").fill("적던 메일 메모")
+    if done:
+        held[0].continue_()
+        expect(person).to_have_value("2")
+        expect(people.locator(".contactPick")).not_to_have_attribute("inert", "")
+        assert db.execute("SELECT contact_id FROM sales_order WHERE id=1").fetchone() == (2,)
+    else:
+        with people.expect_event("dialog"):
+            held[0].fulfill(status=409, json={"message": "바꿀 수 없습니다."})
+        expect(person).to_have_value("")
+    expect(people.locator("#memoText")).to_have_value("적던 메모")
+    expect(people.locator("#linkedMails .mailNote input")).to_have_value("적던 메일 메모")
+    expect(people.locator("#orderForm [data-line]")).to_have_count(3)
+    quantity.fill("12")
+    expect(said(people)).to_have_text("저장되지 않은 변경사항이 있습니다.")
 
 
 def test_new_estimate(people, db):
