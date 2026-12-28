@@ -101,7 +101,7 @@ class PostgresMailbox:
         if self.box == "staff":
             fields = """,m.type,m.sender_company_id,s.name AS company,
                 EXISTS(SELECT 1 FROM order_mail o WHERE o.mid=m.id) AS ordered,
-                q.id AS qid,q.customer_id,c.name AS customer,q.created,q.number,q.memo,q.cancel_reason,
+                q.id AS qid,q.customer_id,q.contact_id,c.name AS customer,q.created,q.number,q.memo,q.cancel_reason,
                 CASE WHEN q.canceled THEN '취소'
                      WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id AND NOT e.canceled) THEN '완료'
                      WHEN q.id IS NOT NULL THEN '접수' END AS status"""

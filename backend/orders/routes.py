@@ -23,4 +23,5 @@ def create_blueprint():
     add("order-analysis", partial(service.analyze, authorize=require_change), "quotes")
     add("order-mails", service.link_mail, target="order", header="Mail-Version")
     add("order-memo", service.save_memo, target="order")
+    add("order-contacts", service.change_contact, target="order")
     return web

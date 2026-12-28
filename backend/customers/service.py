@@ -8,6 +8,7 @@ from backend.common import documents
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, read_text
 
 MAX_NAME = 100
+MAX_PHONE = 50
 # 대소문자와 띄어쓰기 개수만 다른 이름은 같은 고객사다. 유일 색인 customer_same_name과 같은 식이다.
 SAME_NAME = r"lower(regexp_replace(normalize(btrim({}),NFC),'\s+',' ','g'))"
 
@@ -110,35 +111,86 @@ def save_contact(db, cid, name, address, *, record=None):
         record(db, "customer", cid, "contact_add", related=saved[0])
 
 
+def contact_at(db, cid, address):
+    """이 고객사에 저장한 주소의 담당자 번호. 없으면 None이다."""
+    with db.cursor(row_factory=tuple_row) as cursor:
+        found = cursor.execute("SELECT id FROM customer_contact WHERE customer_id=%s AND address=lower(btrim(%s)) AND address<>''",
+                               (cid, address)).fetchone()
+    return found and found[0]
+
+
+def choose_contact(db, cid, contact):
+    """화면에서 고른 담당자의 이름과 전화. 이 고객사의 담당자가 아니면 거절하고, 이을 때까지 지워지지 않게 고객사를 잠근다."""
+    if type(contact) is not int:
+        raise ValueError
+    get_customer(db, cid, lock=True)
+    with db.cursor(row_factory=tuple_row) as cursor:
+        found = cursor.execute("SELECT name,phone FROM customer_contact WHERE id=%s AND customer_id=%s", (contact, cid)).fetchone()
+    if not found:
+        raise Conflict("고른 담당자가 이 고객사에 없습니다. 다른 화면에서 지웠을 수 있습니다. 담당자를 다시 골라 주세요.")
+    return found
+
+
+def read_contact(cursor, cid, data, *, phone="", other_than=None):
+    """저장할 담당자의 이름, 주소, 전화. 주소와 전화는 비울 수 있다. 고객사를 잠근 뒤에 부른다."""
+    name, address = read_text(data["name"], MAX_TEXT, "담당자 이름은"), read_text(data["address"], MAX_TEXT, "메일 주소는")
+    phone = read_text(data.get("phone", phone), MAX_PHONE, "전화번호는")
+    if not name:
+        raise Invalid("담당자 이름을 적어 주세요.")
+    if address and not re.fullmatch(r"[^\s@]+@[^\s@]+", address):
+        raise Invalid("메일 주소를 확인해 주세요.")
+    address, = cursor.execute("SELECT lower(%s)", (address,)).fetchone()
+    # DB의 오류 기록에 주소가 남지 않도록 유일 색인에 걸리기 전에 본다.
+    same = cursor.execute("""SELECT id FROM customer_contact WHERE customer_id=%s AND address=%s AND address<>''
+                             AND id IS DISTINCT FROM %s""", (cid, address, other_than)).fetchone()
+    if same:
+        raise Conflict("이미 이 고객사의 담당자로 저장된 주소입니다.", contact=same[0])
+    return name, address, phone
+
+
+def add_contact(db, data, *, record=None):
+    """화면에서 적은 담당자를 고객사에 추가하고 번호를 돌려준다."""
+    cid = data["customer"]
+    if type(cid) is not int:
+        raise ValueError
+    with db.cursor(row_factory=tuple_row) as cursor:
+        if not cursor.execute("SELECT 1 FROM customer WHERE id=%s FOR UPDATE", (cid,)).fetchone():
+            raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+        added, = cursor.execute("INSERT INTO customer_contact(customer_id,name,address,phone) VALUES (%s,%s,%s,%s) RETURNING id",
+                                (cid, *read_contact(cursor, cid, data))).fetchone()
+    if record is not None:
+        record(db, "customer", cid, "contact_add", related=added)
+    return added
+
+
 def change_contact(db, data, *, record=None):
-    """담당자의 이름과 주소를 고치거나 지운다. 화면이 읽은 버전일 때만 바꾼다. 안내에는 주소를 적지 않는다."""
-    contact, version, action = data["contact"], data["version"], data["action"]
+    """담당자를 추가하거나(add) 고치거나(edit) 지운다(remove). 화면이 읽은 버전일 때만 바꾼다. 안내에는 주소를 적지 않는다."""
+    action = data["action"]
+    if action == "add":
+        return add_contact(db, data, record=record)
+    contact, version = data["contact"], data["version"]
     if type(contact) is not int or type(version) is not int or action not in ("edit", "remove"):
         raise ValueError
     with db.cursor(row_factory=tuple_row) as cursor:
+        if action == "remove":
+            # 지우면 이어진 문서의 연결이 비워진다. 문서를 잠근 채 고객사를 기다리는 요청과 엇갈리지 않게 문서를 먼저 잠근다.
+            for kind in ("quote", "sales_order"):
+                cursor.execute(f"SELECT 1 FROM {kind} WHERE contact_id=%s ORDER BY id FOR UPDATE", (contact,))
         # 고객사를 먼저 잠가, 메일을 올리며 담당자를 더하는 요청이나 고객사의 삭제와 차례를 지킨다.
         owner = cursor.execute("""SELECT id FROM customer WHERE id=(SELECT customer_id FROM customer_contact WHERE id=%s)
                                   FOR UPDATE""", (contact,)).fetchone()
-        current = owner and cursor.execute("SELECT name,address FROM customer_contact WHERE id=%s AND version=%s",
+        current = owner and cursor.execute("SELECT name,address,phone FROM customer_contact WHERE id=%s AND version=%s",
                                            (contact, version)).fetchone()
         if not current:
             raise Conflict("다른 화면에서 고치거나 지운 담당자입니다. 새로고침해 확인해 주세요.")
         if action == "remove":
             cursor.execute("DELETE FROM customer_contact WHERE id=%s", (contact,))
         else:
-            name, address = read_text(data["name"], MAX_TEXT, "담당자 이름은"), read_text(data["address"], MAX_TEXT, "메일 주소는")
-            if not name:
-                raise Invalid("담당자 이름을 적어 주세요.")
-            if not re.fullmatch(r"[^\s@]+@[^\s@]+", address):
-                raise Invalid("메일 주소를 확인해 주세요.")
-            address, = cursor.execute("SELECT lower(%s)", (address,)).fetchone()
-            if (name, address) == current:
+            # 전화 칸이 없던 화면에서 고치면 전화는 그대로 둔다.
+            values = read_contact(cursor, owner[0], data, phone=current[2], other_than=contact)
+            if values == current:
                 return
-            # DB의 오류 기록에 주소가 남지 않도록 유일 제약에 걸리기 전에 본다.
-            if cursor.execute("SELECT 1 FROM customer_contact WHERE customer_id=%s AND address=%s AND id<>%s",
-                              (owner[0], address, contact)).fetchone():
-                raise Conflict("이미 이 고객사의 담당자로 저장된 주소입니다.")
-            cursor.execute("UPDATE customer_contact SET name=%s,address=%s,version=version+1 WHERE id=%s", (name, address, contact))
+            cursor.execute("UPDATE customer_contact SET name=%s,address=%s,phone=%s,version=version+1 WHERE id=%s", (*values, contact))
     if record is not None:
         record(db, "customer", owner[0], "contact_" + action, related=contact)
 
