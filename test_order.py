@@ -599,6 +599,51 @@ def test_quoted_specs(db, quote):
     assert product() == (0.15, None, 8, 2, "OSP")
 
 
+@pytest.mark.parametrize("earlier", ["완료", "삭제"])
+def test_complete_while_deleting_the_product(db, quote, earlier):
+    """이름으로 이은 제품은 완료할 때 잠근다. 완료가 먼저면 제품을 지울 수 없고, 삭제가 먼저면 없는 번호로 완료하지 않는다."""
+    from test_permissions import client  # 그 파일이 이 파일을 부른다.
+
+    pid, = db.execute("INSERT INTO product(customer_id,code,name,min_drill) VALUES (1,'P-9','이름 보드',0.3) RETURNING id").fetchone()
+    app.create_estimate(db, {"customer": 1})
+    line = {"cells": {"model": "이름 보드", "pcs": "5", "price": "1", "amount": "1"}}
+    db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps([line]),))
+    data = {"estimate": 1, "version": 1, "action": "complete"}
+
+    def delete(connection):
+        with connection.transaction():
+            return app.delete_record(connection, "products", pid, 0)[0]
+
+    def delete_later():
+        with connect() as other:
+            return delete(other)
+
+    with ThreadPoolExecutor(1) as pool, connect() as first:
+        first.execute("SELECT 1")
+        if earlier == "완료":
+            app.change_status(first, data)
+            waiting = pool.submit(delete_later)
+        else:
+            assert delete(first) == 200
+            waiting = pool.submit(refusal, client("estimates"), "/estimate-status", data)
+        end = time.monotonic() + 10
+        while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (first.info.backend_pid,)).fetchone()[0]:
+            assert not waiting.done() and time.monotonic() < end, "나중 요청이 제품을 기다리지 않았습니다."
+            time.sleep(.01)
+        first.commit()
+        answer = waiting.result(10)
+    kept = lambda: db.execute("SELECT sheet->'rows'->0->'product',specs FROM estimate_revision").fetchall()  # noqa: E731
+    if earlier == "완료":
+        assert answer == 409 and db.execute("SELECT count(*) FROM product WHERE id=%s", (pid,)).fetchone() == (1,)
+        (linked, specs), = kept()
+        assert linked == pid and specs[str(pid)]["min_drill"] == 0.3
+        return
+    assert answer == (409, "그사이 견적서에 이어진 제품이 삭제되었습니다. 새로고침해 확인한 뒤 다시 완료해 주세요.") and kept() == []
+    assert db.execute("SELECT drafting,version,sheet->'rows'->0->'product' FROM estimate").fetchone() == (True, 1, None)
+    # 다시 완료하면 제품 없이 완료된다.
+    assert client("estimates").post("/estimate-status", json=data).status_code == 204 and kept() == [(None, {})]
+
+
 @pytest.mark.parametrize("change", ["이름 변경", "같은 이름", "다시 만듦"])
 def test_product_linked_by_name(db, quote, change):
     """이름으로 이은 제품은 완료할 때 줄에 적어 둔다. 뒤에 제품이 어떻게 바뀌어도 견적할 때의 사양이 들어가고 다음 리비전도 이어받는다."""
