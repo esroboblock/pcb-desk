@@ -12,4 +12,7 @@
   --danger:#B32926;--danger-subtle:#FFEFEE;
   /* 대화상자 뒤를 가리는 막 */
   --backdrop:#11182766;
+  --font-title:1.5rem;--font-amount:1.375rem;--font-section:1.125rem;--font-body:.875rem;--font-small:.8125rem;--font-badge:.75rem;
+  --radius-control:6px;--radius-panel:10px;--radius-dialog:12px;
+  --space-control:.5rem;--space-panel:1.25rem;--space-section:1.5rem;
 }

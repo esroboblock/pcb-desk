@@ -1,20 +1,27 @@
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px "Malgun Gothic",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--font-body)/1.5 Pretendard,"Malgun Gothic",sans-serif}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+/* 둘레가 잘리는 곳은 안쪽에 그린다. */
+:is(nav a,.item,.dependencies a):focus-visible{outline-offset:-2px}
 header,section{background:var(--surface);border:1px solid var(--border-soft)}nav,#app{width:min(1160px,94%);margin:auto}
 header:has(>nav){background:var(--nav-bg);border-color:var(--nav-bg)}
-nav,footer{display:flex;align-items:center;gap:16px}nav{height:68px;gap:32px}strong{font:800 23px Arial;color:var(--heading);margin-right:25px}
-nav{overflow-x:auto;white-space:nowrap}nav small{margin-left:auto;color:var(--nav-text)}a{color:var(--link);text-decoration:none;font-weight:bold}nav a{color:var(--nav-text);padding:22px 0}.on{border-bottom:3px solid;color:var(--primary)}
+nav,footer{display:flex;align-items:center;gap:16px}nav{height:56px;gap:32px}strong{font:800 20px Arial;color:var(--heading);margin-right:25px}
+nav{overflow-x:auto;white-space:nowrap}nav small{margin-left:auto;color:var(--nav-text)}a{color:var(--link);text-underline-offset:3px;font-weight:600}
+nav a{color:var(--nav-text);padding:16px 0 13px;border-bottom:3px solid transparent}.on{color:var(--primary)}
+/* 메뉴와 목록의 줄은 밑줄이 없고, 줄마다 딸린 둘째 링크는 가리키거나 초점이 갈 때만 긋는다. */
+:is(nav a,.item,td small a){text-decoration:none}td small a:is(:hover,:focus-visible){text-decoration:underline}
 /* .on은 견적서 표에서 고치는 칸에도 쓰므로 흰 글자는 메뉴에만 준다. */
-nav :is(strong,.on){color:var(--on-primary)}
-h1{font-size:26px;margin:28px 0 20px;color:var(--heading)}span,em{background:var(--primary-subtle-2);color:var(--primary);border-radius:20px;font:bold 14px Arial;padding:4px 9px;vertical-align:middle}
+nav :is(strong,.on){color:var(--on-primary)}nav .on{border-color:currentColor}
+h1{font-size:var(--font-title);margin:24px 0 20px;color:var(--heading)}span,em{background:var(--primary-subtle-2);color:var(--primary);border-radius:20px;font-size:var(--font-badge);font-weight:600;font-style:normal;line-height:1.5;padding:2px 8px;vertical-align:middle}
 @media(min-width:781px){main section:first-child{max-height:calc(100vh - 170px)}main{align-items:start}}
-main{display:grid;grid-template-columns:34% 1fr;gap:20px}section{border-radius:16px;overflow:auto}
-.item{display:block;padding:19px 22px;border-bottom:1px solid var(--border-soft);color:inherit;font-weight:400}.item div{margin:7px 0}.item:hover,tr:hover{background:var(--surface-2)}
-.active{background:var(--primary-subtle-2);box-shadow:inset 4px 0 var(--primary)}time,small{display:block;color:var(--text-muted);font-size:13px}time{float:right}
-.detail{padding:30px;display:flex;flex-direction:column;gap:24px}h2{margin:0;font-size:22px;color:var(--heading)}
+main{display:grid;grid-template-columns:34% 1fr;gap:20px}section{border-radius:var(--radius-panel);overflow:auto}
+.item{display:block;padding:12px 20px;border-bottom:1px solid var(--border-soft);color:inherit;font-weight:400}.item div{margin:4px 0}.item:hover,tr:hover{background:var(--surface-2)}
+.active{background:var(--primary-subtle-2);box-shadow:inset 4px 0 var(--primary)}time,small{display:block;color:var(--text-muted);font-size:var(--font-small)}time{float:right}
+.detail{padding:var(--space-panel);display:flex;flex-direction:column;gap:var(--space-section)}h2{margin:0;font-size:var(--font-section);font-weight:600;color:var(--heading)}h3{font-size:1rem;font-weight:600}
 article{white-space:pre-line;line-height:1.75;border-top:1px solid var(--border-soft);padding-top:22px;flex:1}
-footer{background:var(--surface-2);padding:18px;border-radius:12px;flex-wrap:wrap;justify-content:space-between}
-select,button{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;font:inherit;cursor:pointer}select{flex:1}
-button{background:var(--primary);color:var(--on-primary);font-weight:bold;border:1px solid transparent;padding:14px 18px}button:hover{background:var(--primary-hover)}
-em{background:var(--surface-2);color:var(--text-muted);font-size:12px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
-td,th{padding:20px;border-bottom:1px solid var(--border-soft)}th{color:var(--text-muted);font-size:13px}center{padding:75px}
+footer{background:var(--surface-2);padding:var(--space-panel);border-radius:var(--radius-panel);flex-wrap:wrap;justify-content:space-between}
+select,button,textarea,input:where(:not([type=checkbox],[type=radio])){min-height:36px;padding:6px 10px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-control);font:inherit}
+select,button{cursor:pointer}select{flex:1}
+button{background:var(--primary);color:var(--on-primary);font-weight:600;border:1px solid transparent;padding:6px 14px}:is(td,th) button{min-height:28px;padding:2px 10px}button:hover{background:var(--primary-hover)}
+em{background:var(--surface-2);color:var(--text-muted)}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+td,th{height:44px;padding:10px 12px;border-bottom:1px solid var(--border-soft)}th{color:var(--text-muted);font-size:var(--font-small);font-weight:600}center{padding:75px}
 @media(max-width:780px){main{display:block}.item{padding:12px}main section:first-child{max-height:210px;margin-bottom:14px}nav small{display:none}nav{gap:12px;font-size:13px}strong{font-size:17px;margin:0}.detail{padding:18px}button{width:100%}}
