@@ -147,9 +147,9 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | 마커 | 현재 파일 |
 |---|---|
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
-| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_contacts, test_quote_requests |
+| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_add_customer, test_contacts, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_contacts_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),
