@@ -104,7 +104,7 @@ def test_from_a_product_and_an_estimate(desk, db):
     desk.locator("#finder input").fill("견적")
     add(desk, "견적 업체", given="견적")
     expect(desk.locator("#finder .hit b")).to_have_text(["견적 업체"])
-    expect(desk.locator("#finder .hit button")).to_be_focused()
+    expect(desk.locator("#finder [data-customer]")).to_be_focused()
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (1,)
     desk.keyboard.press("Enter")
     expect(desk.locator("#app h2").first).to_contain_text("견적 업체")
