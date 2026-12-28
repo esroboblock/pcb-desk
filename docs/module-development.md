@@ -22,7 +22,7 @@ backend/quote_requests/       # 견적요청: routes.py, service.py
 backend/estimates/            # 견적서: routes.py, service.py, sheet.py(표의 규칙)
 backend/orders/               # 수주와 발주 모델: routes.py, service.py
 backend/mail/                 # 메일: routes.py, service.py(삭제, 문서에 잇기). 저장과 수집은 맨 위의 mail_store.py, mail_sync.py
-backend/specifications/       # 사양서: routes.py, service.py
+backend/specifications/       # 사양서: routes.py, service.py, holds.py(다른 화면이 넣고 있는 모델)
 backend/processes/            # 공정: routes.py, service.py
 frontend/app.js               # 자료 읽기, 화면 그리기, 업무 화면의 조립
 frontend/records.js           # 기록의 이름과 상세 화면의 삭제 단추, 삭제 창
@@ -40,7 +40,7 @@ frontend/quote_requests/      # 제품 분석 화면: view.js(목록과 견적�
 frontend/estimates/           # 견적서 화면: view.js, sheet.js(표와 계산), style.css
 frontend/orders/              # 수주 화면: view.js, style.css
 frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), guest.js(가상 고객), style.css
-frontend/specifications/      # 사양서 화면: view.js, ledger.js(엑셀 표에 붙여 넣을 내역), style.css
+frontend/specifications/      # 사양서 화면: view.js, holds.js(넣고 있는 모델을 알리기), ledger.js(엑셀 표에 붙여 넣을 내역), style.css
 frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 여러 화면이 함께 쓰는 스타일
 ```
