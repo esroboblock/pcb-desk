@@ -9,6 +9,7 @@ from typing import Callable, NamedTuple
 import pytest
 
 import app
+from conftest import desk_value
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -80,6 +81,52 @@ def reads(page):  # noqa: F811
         yield
     catalog.value.finished()
     overview.value.finished()
+    settle(page)
+
+
+def hold_reads(page):  # noqa: F811
+    """이제부터 자료 읽기의 답을 화면 안에서 붙잡고 화면을 그린 횟수를 센다. 답의 내용까지 읽어 두므로 놓으면 그리기까지 바로 이어진다."""
+    page.evaluate("""()=>{
+      const real=window.fetch
+      window.reads=[]
+      window.fetch=async(...args)=>{
+        const answer=await real(...args)
+        if(!window.reads||!/\\/(products|overview)$/.test(args[0]))return answer
+        const data=await answer.json()
+        await new Promise(go=>window.reads.push(go))
+        return {ok:true,json:()=>Promise.resolve(data)}
+      }
+      window.drawn=0
+      new MutationObserver(list=>{if(list.some(m=>m.addedNodes.length))window.drawn++}).observe(document.querySelector('#app'),{childList:true})
+    }""")
+
+
+def reading(page):  # noqa: F811
+    """붙잡을 읽기가 올 때까지 기다린다."""
+    page.wait_for_function("window.reads.length===2")
+
+
+def move(page, route):  # noqa: F811
+    """붙잡은 읽기를 화면을 옮기는 순간에 놓는다. 주소는 바뀌었고 hashchange는 아직 오지 않은 때다. 옮긴 뒤의 읽기는 다시 붙잡는다."""
+    reading(page)
+    page.evaluate("""route=>{
+      window.drawn=0
+      location.hash=route
+      window.reads.splice(0).forEach(go=>go())
+    }""", route)
+    reading(page)
+    settle(page)
+
+
+def finish(page):  # noqa: F811
+    """붙잡은 읽기를 놓고 다 그릴 때까지 기다린다. 그 뒤의 읽기는 붙잡지 않는다."""
+    reading(page)
+    page.evaluate("""()=>{
+      const held=window.reads
+      window.reads=null
+      held.forEach(go=>go())
+    }""")
+    desk_value(page, "desk=>desk.lastRead")
     settle(page)
 
 
@@ -733,12 +780,99 @@ def save_memo(page):  # noqa: F811
     page.locator("#memo button").click()
 
 
+def bring_model(page, name):  # noqa: F811
+    page.locator(".bring").click()
+    page.locator(".waitingModels tbody tr", has_text=name).locator("input").check()
+    page.locator("#finder .add").click()
+
+
 def save_spec(page):  # noqa: F811
     if not page.locator(".specModels [data-line]").count():
-        page.locator(".bring").click()
-        page.locator(".waitingModels tbody tr", has_text="고칠 보드").locator("input").check()
-        page.locator("#finder .add").click()
+        bring_model(page, "고칠 보드")
     page.locator(".save").click()
+
+
+def save_new_spec(page):  # noqa: F811
+    """새 사양서를 저장하고 그 뒤의 자료 읽기를 붙잡는다. 불러오기 창이 열리며 보낸 읽기는 먼저 끝낸다."""
+    visit(page, "specs")
+    with reads(page):
+        bring_model(page, "고칠 보드")
+    hold_reads(page)
+    save_spec(page)
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_scan_right_after_saving(desk, db):
+    """사양서를 저장한 직후 공정으로 가도 한 번만 그린다. 고른 공정과 친 번호, 초점이 남고 Enter 한 번에 한 번 기록한다."""
+    save_new_spec(desk)
+    move(desk, "process")
+    finish(desk)
+    assert desk.evaluate("window.drawn") == 1
+    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
+    process, box = desk.locator(".scanPanel select"), desk.locator(".scanForm input")
+    process.select_option("P1")
+    expect(box).to_be_focused()
+    desk.keyboard.type(number)
+    expect(box).to_have_value(number)
+    expect(box).to_be_focused()
+    desk.keyboard.press("Enter")
+    expect(desk.locator(".board li.latest a")).to_have_text(number)
+    expect(process).to_have_value("P1")
+    assert db.execute("SELECT process FROM process_scan").fetchall() == [("P1",)]
+    assert desk.evaluate("window.drawn") == 1 and not desk.asked
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_new_sheet_right_after_saving(desk, db):
+    """저장한 직후 [사양]을 눌러 새 사양서를 시작해도 한 번만 그려 넣은 모델이 남는다. 가는 주소가 마지막에 그린 주소와 같다."""
+    save_new_spec(desk)
+    move(desk, "specs")
+    finish(desk)
+    expect(desk.locator(".specModels [data-line]")).to_have_count(0)
+    bring_model(desk, "다른 보드")
+    expect(desk.locator(".specModels [data-line]")).to_have_count(1)
+    assert desk.evaluate("window.drawn") == 1 and not desk.asked
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_there_and_back(desk):
+    """다른 메뉴를 눌렀다가 바로 돌아와도 한 번만 그린다."""
+    visit(desk, "process")
+    hold_reads(desk)
+    desk.evaluate("location.hash='customers'")
+    move(desk, "process")
+    finish(desk)
+    expect(desk.locator(".scanForm input")).to_be_focused()
+    assert desk.evaluate("window.drawn") == 1
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_saved_sheet_is_shown(desk, db):
+    """저장한 뒤 그대로 있으면 저장한 사양서를 한 번 그린다."""
+    save_new_spec(desk)
+    finish(desk)
+    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
+    expect(desk.locator("h1")).to_have_text(f"사양서 {number}")
+    expect(desk).to_have_url(f"{desk.base}/#specs/1")
+    assert desk.evaluate("window.drawn") == 1
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_searching_while_mail_is_reread(desk, db):
+    """다른 탭의 알림으로 다시 읽는 동안 찾기 칸에 쳐서 주소만 바뀌어도 새 메일이 보이고, 치던 자리도 그대로다."""
+    visit(desk, "mail")
+    hold_reads(desk)
+    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','새로 온 메일')")
+    desk.evaluate("new BroadcastChannel('mail:'+new URL('./',location.href).pathname).postMessage('')")
+    reading(desk)
+    search, found = desk.locator(".search input"), desk.locator(".results .item")
+    search.type("메일")
+    expect(found).to_have_count(1)
+    assert "?q=" in desk.url
+    finish(desk)
+    expect(found).to_have_count(2)
+    expect(search).to_have_value("메일")
+    expect(search).to_be_focused()
 
 
 @pytest.mark.parametrize("route,act,url,saved,prepare", [
