@@ -89,7 +89,8 @@ def test_quote_single_sizes_round_trip(db, quote, kit_width, kit_height, pcs_cel
     # 제품이 바뀌어도 견적서에 적힌 크기를 복원해야 한다.
     db.execute("UPDATE product SET width=70,height=55 WHERE id=%s", (rows[0]["product"],))
     result = app.estimate_models(db, eid)
-    assert not result["notices"]
+    notice, = result["notices"]
+    assert notice.endswith("가로 50 (지금 70), 세로 40 (지금 55)")
     line, = result["models"]
     order_from(db, eid, {**line, "product": line["product_id"], "initial": line["spec"], "due_date": None})
     assert db.execute("""SELECT spec->'width',spec->'height',spec->'kit_width',spec->'kit_height',quantity

@@ -1,7 +1,8 @@
 """견적서의 HTTP 경로. 저장은 견적서 변경 권한을 확인하고 업무 이력을 남긴다. 조회는 로그인한 사용자 모두가 쓴다."""
+import re
 from functools import partial
 
-from flask import Blueprint
+from flask import Blueprint, request
 
 from backend.common.documents import Conflict, Invalid
 from backend.common.request import connect, record, save
@@ -50,9 +51,13 @@ def row(find, eid, target, missing):
 
 
 def models(eid):
+    """revision이 없으면 어느 리비전인지 서버가 고른다."""
+    revision = request.args.get("revision")
+    if revision is not None and not re.fullmatch("[1-9][0-9]{0,8}", revision):
+        return fail(400, "리비전 번호를 확인해 주세요.")
     try:
         with connect() as db:
-            return json_response(service.models(db, eid), charset=True)
+            return json_response(service.models(db, eid, revision and int(revision)), charset=True)
     except LookupError:
         return fail(404, "다른 화면에서 삭제한 견적서입니다. 새로고침해 확인해 주세요.")
     except Conflict as error:

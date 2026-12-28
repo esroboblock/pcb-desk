@@ -7,7 +7,7 @@ from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
-from backend.products.service import BASIC_SPECS, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
+from backend.products.service import BASIC_SPECS, FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, lock_open_quote
 
 from . import sheet
@@ -85,8 +85,11 @@ def change_status(db, data, *, record=None):
         if not draft["sheet"]:
             raise ValueError
         check_complete(draft["sheet"]["rows"])
-        db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES(%s,%s,%s)",
-                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"])))
+        products = customer_products(db, draft["customer"])
+        linked = {link_product(row, products) for row in draft["sheet"]["rows"] if not row.get("fee")} - {None}
+        # 견적서에 없는 세부 사양도 나중에 제품을 고치기 전의 값으로 발주를 받도록 함께 남긴다.
+        db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
+                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb({pid: products[pid] for pid in linked})))
         db.execute("UPDATE estimate SET drafting=false,version=version+1 WHERE id=%s", (eid,))
         if record is not None:
             record(db, "estimate", eid, action)
@@ -243,40 +246,79 @@ def from_orders(db, ids, *, record=None):
     return eid
 
 
-def models(db, eid):
-    """완료한 견적서의 모델을 발주 화면에 넣을 값으로 바꾼다. 별도 비용은 빼고, 읽지 못한 칸은 비우고 알린다."""
+def customer_products(db, customer):
+    """고객사의 제품 번호와 사양."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        return {row.pop("id"): row for row in cursor.execute(
+            f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE customer_id=%s", (customer,)).fetchall()}
+
+
+def link_product(row, products):
+    """견적서의 줄에 이어진 제품. 이어지지 않은 줄은 같은 이름의 제품이 하나일 때만 잇는다."""
+    pid = row.get("product")
+    if pid in products:
+        return pid
+    same = [key for key, product in products.items() if product["name"] == sheet.text(row, "model").strip()]
+    return same[0] if len(same) == 1 else None
+
+
+def shown(value):
+    value = "없음" if value is None else sheet.plain_number(value) if isinstance(value, (int, float)) else value
+    return value if len(value) <= 40 else value[:40] + "…"
+
+
+def changes_since(spec, quoted, product):
+    """견적한 뒤에 바뀐 제품의 항목. spec은 발주에 넣을 값, quoted와 product는 견적할 때와 지금의 제품이다."""
+    return [f"{name} {shown(spec[key])} (지금 {shown(product[key])})" for key, name in FIELD_NAMES.items()
+            if quoted[key] != product[key] and spec[key] != product[key]]
+
+
+def models(db, eid, revision=None):
+    """완료한 견적서의 모델을 발주 화면에 넣을 값으로 바꾼다. 별도 비용은 빼고, 읽지 못한 칸은 비우고 알린다.
+
+    리비전을 정하지 않으면 마지막으로 보낸 것, 보낸 것이 없으면 마지막으로 완료한 것이다. 새 리비전을 작성하는 중이어도 된다."""
     with db.cursor(row_factory=dict_row) as cursor:
         estimate = cursor.execute(f"""
-            SELECT e.sheet,r.revision,coalesce(q.customer_id,e.customer_id) AS customer,{STATUS}
+            SELECT e.sheet IS NULL AS from_kits,coalesce(q.customer_id,e.customer_id) AS customer,{STATUS}
             FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id {LATEST_REVISION} WHERE e.id=%s
         """, (eid,)).fetchone()
         if not estimate:
             raise LookupError
-        if estimate["status"] == "취소" or estimate["sheet"] and estimate["status"] not in ("완료", "발신"):
+        chosen = cursor.execute("""SELECT revision,sheet,specs FROM estimate_revision WHERE estimate_id=%(id)s AND revision=coalesce(%(revision)s,revision)
+                                   ORDER BY sent IS NULL,revision DESC LIMIT 1""", {"id": eid, "revision": revision}).fetchone()
+        if estimate["status"] == "취소" or not chosen and (revision or not estimate["from_kits"]):
             raise Conflict("완료하거나 발신한 견적서만 불러올 수 있습니다. 새로고침해 확인해 주세요.")
-        products = {row.pop("id"): row for row in cursor.execute(
-            f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE customer_id=%s", (estimate["customer"],)).fetchall()}
-        kits = [] if estimate["sheet"] else cursor.execute(
+        kits = [] if chosen else cursor.execute(
             "SELECT name,quantity,composition FROM estimate_item WHERE estimate_id=%s ORDER BY id", (eid,)).fetchall()
+    products = customer_products(db, estimate["customer"])
     # 이전 키트 견적서의 구성은 특이사항에 적는다.
-    rows = estimate["sheet"]["rows"] if estimate["sheet"] else [
+    rows = chosen["sheet"]["rows"] if chosen else [
         {"cells": {"model": kit["name"], "pcs": str(kit["quantity"]), "note": kit["composition"][:MAX_TEXT]}} for kit in kits]
+    specs = chosen and chosen["specs"]
     models, notices = [], []
     for i, row in enumerate(rows):
         if row.get("fee"):
             continue
-        pid = row.get("product")
-        if pid not in products:
-            # 제품이 이어지지 않은 줄은 같은 이름의 제품이 하나일 때만 잇는다.
-            same = [key for key, product in products.items() if product["name"] == sheet.text(row, "model").strip()]
-            pid = same[0] if len(same) == 1 else None
-        kind, spec, quantity, unread = sheet.order_model(rows, i, products.get(pid) or dict.fromkeys(MODEL_FIELDS))
+        pid = link_product(row, products)
+        # 견적할 때의 제품 사양에 견적서의 값을 덮어쓴다. 그때의 사양이 없으면 지금 제품의 값이다.
+        quoted = (specs or {}).get(str(pid or row.get("product")))
+        if quoted:
+            quoted = {key: quoted.get(key) for key in MODEL_FIELDS}
+        kind, spec, quantity, unread = sheet.order_model(rows, i, quoted or products.get(pid) or dict.fromkeys(MODEL_FIELDS))
         models.append({"product_id": pid, "type": kind if kind in ITEM_TYPES else "반복" if pid else "신규", "spec": spec,
-                       "quantity": quantity, "estimate_id": eid, "revision": estimate["revision"]})
+                       "quantity": quantity, "estimate_id": eid, "revision": chosen and chosen["revision"]})
+        line = f"{i + 1}번 줄 {spec['name']}".strip()
+        changed = changes_since(spec, quoted, products[pid]) if quoted and pid else []
+        if changed:
+            notices.append(f"{line}: 견적한 뒤에 제품이 바뀌어 견적할 때의 값을 넣었습니다. " + ", ".join(changed))
+        if specs is not None and pid and not quoted:
+            notices.append(f"{line}: 견적을 완료할 때 이어진 제품이 없어 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요.")
         notices += [f"{i + 1}번 줄의 {name} 읽지 못해 비웠습니다: {value}" for name, value in unread]
     for start, end in sheet.combo_blocks(rows):
         if sheet.text(rows[start], "kit_size"):
             notices.append(f"{start + 1}~{end}번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다.")
+    if chosen and specs is None and any(model["product_id"] for model in models):
+        notices.append("완료할 때의 세부 사양이 저장되지 않은 이전 견적서라 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요.")
     return {"models": models, "notices": notices}
 
 
@@ -408,7 +450,8 @@ def catalog(db):
         return {
             "estimates": cursor.execute(f"""SELECT e.*,{STATUS} FROM estimate e {LATEST_REVISION}
                                             ORDER BY e.id DESC""").fetchall(),
-            "revisions": cursor.execute("SELECT * FROM estimate_revision ORDER BY estimate_id,revision DESC").fetchall(),
+            "revisions": cursor.execute("""SELECT estimate_id,revision,sheet,completed,sent FROM estimate_revision
+                                           ORDER BY estimate_id,revision DESC""").fetchall(),
             "mails": cursor.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
             "lines": cursor.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
         }

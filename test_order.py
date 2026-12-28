@@ -521,6 +521,9 @@ ROWS = [
 ]
 
 
+NO_SPECS = "완료할 때의 세부 사양이 저장되지 않은 이전 견적서라 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요."
+
+
 @pytest.fixture
 def sheet_estimate(db, quote):
     """고객사 1의 완료한 견적서. 제품 1은 견적서와 이름이 다르고 '라'는 같은 이름의 제품이 하나, '다'는 둘이다."""
@@ -541,7 +544,7 @@ def test_models_from_estimate(db, sheet_estimate, web):
         (None, "신규", 15, 1, 2), (None, "신규", None, 1, 2)]
     assert read["notices"] == [
         "2번 줄의 층수를 읽지 못해 비웠습니다: 4~6", "3번 줄의 수량을 읽지 못해 비웠습니다: 없음",
-        "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "6번 줄의 수량을 읽지 못해 비웠습니다: KIT 8", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다."]
+        "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "6번 줄의 수량을 읽지 못해 비웠습니다: KIT 8", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다.", NO_SPECS]
     # 적힌 값만 덮어쓰고 견적서에 없는 세부 사양과 빈칸은 제품에서 가져온다.
     assert models[0]["spec"] == {
         **dict.fromkeys(("min_line", "min_gap", "vcut", "via", "drill_holes")), "name": "가", "note": "원래 메모",
@@ -562,6 +565,75 @@ def test_models_from_estimate(db, sheet_estimate, web):
     assert (db.execute("SELECT sheet,version FROM estimate").fetchall(), db.execute("SELECT * FROM product WHERE id<5 ORDER BY id").fetchall()) == before
     assert db.execute("SELECT DISTINCT estimate_id,revision,quantity FROM order_model").fetchall() == [(1, 2, 7)]
     assert [link["kind"] for link in app.deletion_info(db, "estimates", 1)["links"]] == ["orders", "orders"]
+
+
+def brought(model):
+    return {**model, "product": model["product_id"], "estimate": model["estimate_id"], "initial": model["spec"], "due_date": None}
+
+
+def test_quoted_specs(db, quote):
+    """완료한 뒤에 제품을 고쳐도 견적할 때의 사양이 들어가고 무엇이 바뀌었는지 알린다. 제품은 옛 값으로 돌아가지 않는다."""
+    db.execute("UPDATE product SET min_drill=0.3,vcut='1',layers=4,thickness=1.6,note='견적 메모' WHERE id=1")
+    rows = [{"product": 1, "cells": {"model": "제어", "layers": "6", "pcs": "5", "price": "1", "amount": "1"}},
+            {"cells": {"model": "전원", "pcs": "5", "price": "1", "amount": "1"}}, {"cells": {"model": "센서", "pcs": "5", "price": "1", "amount": "1"}}]
+    app.create_estimate(db, {"customer": 1})
+    db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps(rows),))
+    with db.transaction():
+        app.change_status(db, {"estimate": 1, "version": 1, "action": "complete"})
+    assert app.estimate_models(db, 1)["notices"] == []
+    db.execute("UPDATE product SET min_drill=0.15,vcut=NULL,layers=8,thickness=2 WHERE id=1")
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'P-9','센서')")
+    read = app.estimate_models(db, 1)
+    first = read["models"][0]
+    assert [first["spec"][key] for key in ("min_drill", "vcut", "layers", "thickness", "note")] == [0.3, "1", 6, 1.6, "견적 메모"]
+    assert read["notices"] == [
+        "1번 줄 제어: 견적한 뒤에 제품이 바뀌어 견적할 때의 값을 넣었습니다. 층수 6 (지금 8), 두께 1.6 (지금 2), 최소드릴 0.3 (지금 0.15), Vcut 1 (지금 없음)",
+        "3번 줄 센서: 견적을 완료할 때 이어진 제품이 없어 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요."]
+    # 불러온 그대로 올리면 제품은 바뀌지 않고, 사람이 고친 칸만 제품에 반영한다.
+    product = lambda: db.execute("SELECT min_drill,vcut,layers,thickness,finish FROM product WHERE id=1").fetchone()  # noqa: E731
+    with db.transaction():
+        app.create_order(db, new_order(*map(brought, read["models"])))
+    assert product() == (0.15, None, 8, 2, None) and specs(db, "min_drill")[0] == (0.3,)
+    with db.transaction():
+        app.create_order(db, new_order({**brought(first), "spec": {**first["spec"], "finish": "OSP"}}))
+    assert product() == (0.15, None, 8, 2, "OSP")
+
+
+def test_chosen_revision(db, quote, web):
+    """정하지 않으면 마지막으로 보낸 리비전, 보낸 것이 없으면 마지막으로 완료한 리비전이다. 작성 중이어도 불러온다."""
+    def change(action, pcs=None):
+        if pcs:
+            db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps([{"cells": {"model": "가", "pcs": str(pcs), "price": "1", "amount": "1"}}]),))
+        with db.transaction():
+            app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action})
+
+    def read(query=""):
+        with urlopen(f"{web}/estimate-models/1{query}", timeout=5) as response:
+            return [(m["revision"], m["quantity"]) for m in json.load(response)["models"]]
+
+    def refused(query=""):
+        with pytest.raises(HTTPError) as error:
+            read(query)
+        return error.value.code
+
+    app.create_estimate(db, {"customer": 1})
+    assert refused() == 409
+    change("complete", 50)
+    change("revise")
+    assert read() == [(1, 50)]
+    change("complete", 100)
+    assert read() == [(2, 100)]
+    change("send")
+    change("revise")
+    change("complete", 777)
+    change("revise")
+    db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows,0,cells,pcs}','\"9\"')")
+    assert read() == [(2, 100)] and read("?revision=3") == [(3, 777)] and read("?revision=1") == [(1, 50)]
+    assert [refused("?revision=" + n) for n in ("4", "0", "a", "9999999999", "")] == [409, 400, 400, 400, 400]
+    line, = app.estimate_models(db, 1, 3)["models"]
+    with db.transaction():
+        app.create_order(db, new_order(brought(line)))
+    assert db.execute("SELECT estimate_id,revision,quantity FROM order_model").fetchall() == [(1, 3, 777)]
 
 
 def test_only_finished_estimates_of_the_customer(db, sheet_estimate, web):
@@ -624,10 +696,11 @@ def test_estimate_from_orders(db, ordered, web):
     assert db.execute("SELECT mid,note FROM estimate_mail ORDER BY mid").fetchall() == [(2, ""), (3, "")]
     # 다시 불러오면 같은 사양과 수량이 된다.
     db.execute("UPDATE estimate SET drafting=false")
+    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
     read = app.estimate_models(db, eid)
     assert [(m["product_id"], m["quantity"], m["spec"]["width"], m["spec"]["array_none"], m["spec"]["kit_width"]) for m in read["models"]] == [
         (1, 1200, 100, False, 210), (4, 15, 50, True, None), (5, 7, None, False, None)]
-    assert read["notices"] == []
+    assert read["notices"] == [NO_SPECS]
     # 새 견적으로 복사하면 수주와 잇지 않는다. 메일이 없는 발주도 견적서를 만들 수 있다.
     with db.transaction():
         copied = app.create_estimate(db, {"copy": eid})
@@ -896,7 +969,7 @@ def numeric_rows():
 
 def test_bad_numbers_are_blank_with_original_text(db, sheet_estimate):
     db.execute("UPDATE product SET layers=6,thickness=2 WHERE id=1")
-    db.execute("UPDATE estimate SET sheet=%s", (json.dumps({"rows": numeric_rows()}),))
+    db.execute("UPDATE estimate_revision SET sheet=%s", (json.dumps({"rows": numeric_rows()}),))
     result = app.estimate_models(db, 1)
     assert [line["quantity"] for line in result["models"]] == [None, 1200, None, None, 9007199254740991]
     fields = ("layers", "thickness", "width", "height", "kit_width", "kit_height", "array_cols", "array_rows")
@@ -907,7 +980,7 @@ def test_bad_numbers_are_blank_with_original_text(db, sheet_estimate):
         (1, "층수를", "4,6"), (1, "두께를", "0T"), (1, "PCS 크기를", "?"), (1, "ARRAY를", "1.5*2"),
         (1, "KIT 크기를", "0x8"), (1, "수량을", "1,20"), (3, "층수를", "9007199254740992"), (3, "두께를", "0"),
         (3, "ARRAY를", "9007199254740991*2"), (3, "수량을", "9007199254740992"),
-        (4, "층수를", "4개"), (4, "PCS 크기를", "1..2*4"), (4, "ARRAY를", "1*2mm"), (4, "수량을", "4층")]]
+        (4, "층수를", "4개"), (4, "PCS 크기를", "1..2*4"), (4, "ARRAY를", "1*2mm"), (4, "수량을", "4층")]] + [NO_SPECS]
 
 
 def test_numeric_migration(before_models, migrate):
@@ -934,7 +1007,7 @@ def test_numeric_migration(before_models, migrate):
 
 def test_unchanged_two_layer_import_keeps_product_copper(db, sheet_estimate):
     db.execute("UPDATE product SET layers=4,cu_inner='2' WHERE id=1")
-    db.execute("""UPDATE estimate SET sheet=jsonb_set(sheet,'{rows,0,cells,layers}','"2층"')""")
+    db.execute("""UPDATE estimate_revision SET sheet=jsonb_set(sheet,'{rows,0,cells,layers}','"2층"')""")
     line = app.estimate_models(db, 1)["models"][0]
     order_from(db, 1, {**line, "product": 1, "initial": line["spec"], "due_date": None})
     assert specs(db, "layers", "cu_inner") == [(2, None)]
@@ -968,11 +1041,11 @@ def test_validate_final_product_after_partial_edit(db, quote):
 
 def test_unread_single_kit_reports_source_column(db, sheet_estimate):
     rows = [{"product": 1, "cells": {"model": "제어", "array": "무", "kit_size": "60×?", "kit": "0"}}]
-    db.execute("UPDATE estimate SET sheet=%s", (json.dumps({"rows": rows}),))
+    db.execute("UPDATE estimate_revision SET sheet=%s", (json.dumps({"rows": rows}),))
     result = app.estimate_models(db, 1)
     line, = result["models"]
     assert line["spec"]["width"] is None and line["spec"]["height"] is None and line["quantity"] is None
-    assert result["notices"] == ["1번 줄의 KIT 크기를 읽지 못해 비웠습니다: 60×?", "1번 줄의 수량을 읽지 못해 비웠습니다: 0"]
+    assert result["notices"] == ["1번 줄의 KIT 크기를 읽지 못해 비웠습니다: 60×?", "1번 줄의 수량을 읽지 못해 비웠습니다: 0", NO_SPECS]
 
 
 def test_two_lines_edit_separate_product_fields(db, quote):
