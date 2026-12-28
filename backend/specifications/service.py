@@ -137,10 +137,14 @@ def models_in(db, sid):
 
 def recall(db, data, *, lock_models, move_models, record):
     """중간에 멈춘 사양서를 회수한다. 넣은 모델은 모두 대기로 돌아가고 양식과 사유, 있던 공정은 남는다. 되돌릴 수 없다."""
-    sid, reason = data["sheet"], read_reason(data["reason"], "회수 사유")
+    sid, moves, reason = data["sheet"], data["moves"], read_reason(data["reason"], "회수 사유")
+    if type(moves) is not int:
+        raise ValueError
     # 찍기와 같은 차례(현황, 사양서)로 잠근다. 수주는 저장과 같이 맨 뒤다.
     processes.lock_board(db)
     lock_sheet(db, sid, data["version"])
+    # 찍기는 사양서의 version을 올리지 않으므로 옛 화면의 회수가 방금 찍은 공정을 지우지 않게 따로 본다.
+    processes.check_moves(db, sid, moves)
     place = processes.take_out(db, "sheet_id", sid)
     db.execute("""UPDATE spec_sheet SET recalled=clock_timestamp(),recall_reason=%s,recalled_from=%s,version=version+1 WHERE id=%s""",
                (reason, place and place[1], sid))
