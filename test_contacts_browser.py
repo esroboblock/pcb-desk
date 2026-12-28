@@ -68,6 +68,21 @@ def test_next_mail_is_linked(letters, db):
         expect(customer).to_have_value("")
 
 
+def test_personal_mail_domain(letters, db):
+    """누구나 쓰는 메일은 도메인이 같아도 후보로 알리지 않는다. 주소가 같으면 골라 둔다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','example.kim.test@naver.com')")
+    for mid, address in ((7, "example.park.test@naver.com"), (8, "Example.Kim.test@naver.com")):
+        db.execute("UPDATE mail SET sender_address=%s WHERE id=%s", (address, mid))
+    note, customer = letters.locator(".contactNote > small"), letters.locator("#customer")
+    letters.visit("mail/8")
+    expect(note).to_have_text("저장된 담당자라 골라 두었습니다: 테스트 전자 · 김담당")
+    expect(customer).to_have_value("1")
+    letters.visit("mail/7")
+    expect(letters.locator("article")).to_have_text("보드")
+    expect(customer).to_have_value("")
+    expect(note).to_be_hidden()
+
+
 def test_do_not_save(letters, db):
     """저장을 끄고 올리면 저장하지 않는다. 메일에서 끈 것은 발주 화면에서도 꺼져 있다. 주소가 없는 메일에는 묻지 않는다."""
     save = letters.locator(".contactSave")

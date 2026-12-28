@@ -1,3 +1,6 @@
+// 누구나 쓰는 메일의 도메인. 같아도 같은 회사라고 볼 수 없다.
+const personalDomains=['naver.com','gmail.com','daum.net','hanmail.net','nate.com','kakao.com','hotmail.com','outlook.com','live.com',
+  'yahoo.com','yahoo.co.kr','icloud.com','me.com']
 // 고객사 데이터는 이 인스턴스만 보관하고 다른 화면은 공개 함수를 사용한다.
 export function createCustomersView({host,getRelatedData,safe,hasWords,searchList,backLink,
   quoteTable,productTable,kitTable,can,openProductDialog,reason,redrawHere,tell,setUnsaved}){
@@ -17,10 +20,10 @@ export function createCustomersView({host,getRelatedData,safe,hasWords,searchLis
   }
   // 메일을 열 때 골라 둘 고객사(id)와 알릴 글. 한 고객사에만 저장된 주소일 때만 골라 두고, 나머지는 후보로 알리기만 한다.
   function suggest(m){
-    const known=contactsOf(m),domain='@'+addressOf(m).split('@')[1]
+    const known=contactsOf(m),domain=addressOf(m).split('@')[1]
     if(known.length===1)return {id:known[0].customer_id,note:`저장된 담당자라 골라 두었습니다: ${namesOf(known)}${known[0].name&&' · '+known[0].name}`}
     if(known.length)return {note:`여러 고객사의 담당자로 저장된 주소입니다. 고객사를 골라 주세요: ${namesOf(known)}`}
-    const near=addressOf(m).includes('@')?contacts.filter(c=>c.address.endsWith(domain)):[]
+    const near=domain&&!personalDomains.includes(domain)?contacts.filter(c=>c.address.endsWith('@'+domain)):[]
     return {note:near.length?`메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: ${namesOf(near)}`:''}
   }
   /* 메일을 보낸 주소를 고객사의 담당자로 저장할지 고르는 칸. show에 고른 고객사를 알리고 value로 읽는다. 물을 것이 없으면 숨긴다.
