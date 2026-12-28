@@ -276,7 +276,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
   // 회수하지 못했으면 그 까닭을 돌려준다.
   async function recall(s,why){
     const redraw=redrawHere()
-    const result=await fetch('./spec-recall',{method:'POST',body:JSON.stringify({sheet:s.id,version:s.version,reason:why})})
+    const result=await fetch('./spec-recall',{method:'POST',body:JSON.stringify({sheet:s.id,version:s.version,moves:s.moves,reason:why})})
     if(!result.ok)return reason(result,'회수하지 못했습니다. 새로고침해 확인해 주세요.')
     if(await redraw())refocus(`[data-why="spec/${s.id}"]`)
   }

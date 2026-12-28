@@ -192,7 +192,7 @@ def test_order_side_and_delete(db, models):
 
 
 def recall(sheet, version, reason="고객이 취소"):
-    return client("specifications").post("/spec-recall", json={"sheet": sheet, "version": version, "reason": reason})
+    return client("specifications").post("/spec-recall", json={"sheet": sheet, "version": version, "moves": 0, "reason": reason})
 
 
 def test_recall(db, models, web):
@@ -201,8 +201,8 @@ def test_recall(db, models, web):
     read = lambda: json.load(urlopen(web + "/products"))["specs"][-1]  # noqa: E731
     before, sheet = versions(db), read()
     assert (sheet["status"], sheet["recalled"]) == ("등록", None)
-    for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}):
-        assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "reason": "중단", **wrong}).status_code == 400, wrong
+    for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}, {"moves": "0"}, {"moves": None}):
+        assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단", **wrong}).status_code == 400, wrong
     assert [recall(1, 9).status_code, recall(9, 1).status_code] == [409, 409] and states(db)[0] == ("투입", 1)
     late = body(db, models[0], models[1], sheet=1, version=1)
     assert recall(1, 1).status_code == 204
@@ -229,10 +229,10 @@ def test_recall_and_save_together(db, models, web):
         assert post(web + "/specs", body(db, models[0])) == 201
         with ThreadPoolExecutor(2) as pool:
             saved = pool.submit(post, web + "/specs", body(db, models[0], models[1], sheet=sheet, version=1))
-            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "reason": "중단"})
+            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "moves": 0, "reason": "중단"})
         assert sorted((saved.result(), recalled.result())) == [204, 409]
         if recalled.result() == 409:
-            assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "reason": "중단"}) == 204
+            assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "moves": 0, "reason": "중단"}) == 204
         assert states(db) == [("대기", None)] * 4
 
 
@@ -266,7 +266,7 @@ def test_rejected_history(db, models, action):
     reject(db, action)
     before = stored()
     answer = (user.delete("/records/specs/1", headers={"X-Item-Count": "0"}) if action == "delete" else
-              user.post("/spec-recall", json={"sheet": 1, "version": 1, "reason": "중단"}) if action == "recall" else
+              user.post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단"}) if action == "recall" else
               user.post("/specs", json=body(db, models[3], **{} if new else {"sheet": 1, "version": 1})))
     assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
     assert stored() == before
