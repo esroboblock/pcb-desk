@@ -130,10 +130,13 @@ def page(filename):
     config = current_app.config
     body = (ROOT / filename).read_bytes()
     permissions = " ".join(sorted(identity.current_user().permissions))
+    # 붙인 모듈은 직원 화면에서만 쓴다.
+    extension = config["MAIL_EXTENSION"] if filename == "index.html" else None
     body = body.replace(b"<!--mail-settings-->", (
         f'<meta name="permissions" content="{permissions}">'
         f'<meta name="delivery" content="{config["MAIL_MODE"]}" data-address="{escape(config["MAIL_FROM"])}" '
         f'data-channel="{escape(config["CHANNEL_ID"] or "")}">'
+        + (f'<meta name="mail-extension" content="{escape(extension)}">' if extension else "")
     ).encode())
     if config["MAIL_DEMO"]:
         body = body.replace(b"<!--guest-link-->", '<a href="./guest">가상 고객</a>'.encode())

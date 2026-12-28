@@ -1,6 +1,7 @@
 .mailbar,.identity{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin:24px 0}
 .mailbar .chosen{background:#2357cb;color:white;border-radius:8px;padding:10px 14px}
 .mailbar small{margin-left:auto}
+.mailExtension{display:contents}
 .mailbox{overflow-wrap:anywhere}
 .mailbox section{min-width:0}
 .mailbox article,.draft output{white-space:pre-wrap}

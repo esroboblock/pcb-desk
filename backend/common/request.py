@@ -12,7 +12,15 @@ from .responses import empty_response, fail
 
 
 def connect():
-    return psycopg.connect(current_app.config["DATABASE_URL"])
+    """요청의 DB 연결. 앱을 띄우는 쪽이 연결 함수를 넘겼으면 그것만 쓰고, 그 함수가 거절하면 업무를 처리하지 않는다."""
+    given = current_app.config["CONNECT"]
+    if given is None:
+        return psycopg.connect(current_app.config["DATABASE_URL"])
+    try:
+        return given()
+    except (Exception, SystemExit):
+        current_app.logger.exception("넘겨받은 함수가 DB 연결을 거절했습니다.")
+        abort(fail(503, "데이터베이스에 연결할 수 없습니다. 관리자에게 알려 주세요."))
 
 
 def read_json():

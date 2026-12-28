@@ -85,8 +85,11 @@ def test_each_module_imports_alone():
 
 def test_image_has_every_runtime_file():
     files = runtime("*.py") | runtime("*.js") | runtime("*.css") | runtime("*.html")
-    copied = re.search(r"^COPY alembic\.ini (.+) \./$", (ROOT / "Dockerfile").read_text(), re.MULTILINE)[1].split()
-    assert sorted(copied) == sorted(files)
+    # 다른 앱에 넣을 때도 쓰는 목록이다. 이미지에 담는 것과 저장소에 있는 것이 이 목록과 같다.
+    listed = (ROOT / "runtime-files.txt").read_text().split()
+    assert sorted(listed) == sorted(files | {"requirements.txt", "alembic.ini", "migrations/", "backend/", "frontend/"})
+    copied = [name for line in re.findall(r"^COPY (.+) \S+$", (ROOT / "Dockerfile").read_text(), re.MULTILINE) for name in line.split()]
+    assert sorted(copied) == sorted(name.rstrip("/") for name in listed)
     sent = {line[1:] for line in (ROOT / ".dockerignore").read_text().splitlines() if line.startswith("!")}
     assert files <= sent and {"backend/**", "frontend/**", "migrations/"} <= sent
 

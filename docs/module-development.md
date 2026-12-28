@@ -135,8 +135,8 @@ HTML의 자산/API 주소는 `./`로, ES Modules의 import는 해당 파일을 �
 `/products` 같은 절대 URL이나 `/next/` 하드코딩은 금지한다. 서버가 생성하는 Location은
 url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한다.
 정적 파일은 명시적인 허용 목록으로만 제공한다. 저장소 루트를 static_folder로
-노출하지 않는다. 새 자산을 추가하면 허용 목록, Dockerfile, .dockerignore를 함께
-갱신한다. Python/설정 파일과 상위 경로 접근이 404인지 검사한다.
+노출하지 않는다. 새 자산을 추가하면 허용 목록을, 저장소 바로 아래에
+실행 파일을 추가하면 runtime-files.txt, Dockerfile, .dockerignore를 함께 갱신한다. Python/설정 파일과 상위 경로 접근이 404인지 검사한다.
 
 ## 테스트 분류와 실행
 
