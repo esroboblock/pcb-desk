@@ -299,6 +299,8 @@ SAVES = {
                   "#estimates/3", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다")),
     "모델로 견적서": Save("orders", quote_models, "estimates", "SELECT count(*)=3 FROM estimate",
                     "#estimates/3", '.grid [data-r="0"][data-key=model]', "고칠 보드", new_number("estimate", "견적서", "만들었습니다")),
+    "발주로 견적서": Save("orders/2", lambda page: page.locator("#quoteOrder").click(), "estimates", "SELECT count(*)=3 FROM estimate",
+                    "#estimates/3", '.grid [data-r="1"][data-key=model]', "다른 보드", new_number("estimate", "견적서", "만들었습니다")),
     "견적서 표": Save("estimates/1", save_sheet, "estimate-sheet", "SELECT version=2 FROM estimate WHERE id=1",
                   "#estimates/1", "#sheetForm footer [role=status]", "저장했습니다."),
     "키트 단가": Save("estimates/3", save_prices, "prices", "SELECT price=1500 FROM estimate_item",

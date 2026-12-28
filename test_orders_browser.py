@@ -179,6 +179,77 @@ def test_estimate_from_chosen_models(desk, db):
 
 
 @both
+def test_estimate_from_an_order(desk, db):
+    """발주 상세의 견적서 칸에는 이어진 견적서와 상태가 보인다. 누르면 취소하거나 분석 중인 모델을 뺀 나머지로 견적서 하나를 만든다."""
+    save(db, 1, model("제어", 1, 10, id=1, estimate=1, revision=1, material="FR-4", layers=4), model("전원", 3, 1200, id=2), model("새 보드", quantity=3))
+    source, base = number_of(db, "estimate"), desk.url.split("#")[0]
+    asking = ["분석 중인 모델 1개는 빠집니다. 만들까요?", f"이미 견적서가 있는 모델이 있습니다.\n제어 · {source}\n\n견적서를 새로 만들까요?"]
+    desk.visit("orders/1")
+    panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
+    expect(panel.locator("b span")).to_have_text("1")
+    expect(panel.locator("a")).to_have_text([f"{source} →"])
+    expect(panel.locator("em")).to_have_text(["완료"])
+    # 저장하지 않은 모델이나 메모가 있으면 먼저 저장하라고 한다.
+    line(desk, 0).locator("[name=quantity]").fill("12")
+    button.click()
+    assert desk.asked.pop() == "저장하지 않은 발주 모델이 있습니다. 먼저 저장해 주세요."
+    submit(desk).click()
+    expect(said(desk)).to_have_text("저장했습니다.")
+    desk.locator("#memoText").fill("적던 메모")
+    button.click()
+    assert desk.asked.pop() == "업무 메모를 먼저 저장해 주세요."
+    desk.locator("#memo button").click()
+    expect(desk.locator("#memo [role=status]")).to_have_text("업무 메모를 저장했습니다.")
+    # 빠지는 모델이나 이미 있는 견적서를 묻고, 그만두면 만들지 않는다.
+    desk.agree = False
+    button.click()
+    assert desk.asked == asking[:1] and db.execute("SELECT count(*) FROM estimate").fetchone() == (1,)
+    desk.agree = True
+    button.click()
+    expect(desk).to_have_url(base + "#estimates/2")
+    assert desk.asked == asking[:1] + asking
+    assert [(cell["cells"]["model"], cell["cells"]["pcs"], cell["order_model"]) for cell in sheet_of(db, 2)["rows"]] == [("제어", "12", 1), ("전원", "1200", 2)]
+    assert db.execute("SELECT mid FROM estimate_mail WHERE estimate_id=2").fetchall() == [(2,)]
+    assert db.execute("SELECT status,analysis FROM order_model WHERE order_id=1 ORDER BY id").fetchall() == [
+        ("대기", ""), ("대기", ""), ("취소", "분석"), ("대기", "분석")]
+    desk.visit("orders/1")
+    expect(panel.locator("a")).to_have_text([f"{source} →", f"{number_of(db, 'estimate', 2)} →"])
+    expect(panel.locator("em")).to_have_text(["완료", "접수"])
+
+
+@both
+def test_no_estimate_from_an_order(desk, db, monkeypatch):
+    """모두 분석 중이거나 취소했으면 견적서를 만들 수 없고 까닭을 보인다. 견적서 권한이 없으면 이어진 견적서만 보인다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("새 보드", quantity=3)))
+    desk.visit("orders/4")
+    panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
+    expect(panel.locator("small")).to_have_text("제품 분석을 마치면 견적서를 만들 수 있습니다.")
+    expect(button).to_be_disabled()
+    change(db, 5, "취소", "중복")
+    for route in ("orders/4", "orders/3"):  # 발주 3은 모델을 적지 않은 이전 발주다.
+        desk.visit(route)
+        expect(panel.locator("small")).to_have_text("견적서에 넣을 모델이 없습니다.")
+        expect(button).to_be_disabled()
+    desk.visit("orders/new?customer=1")
+    expect(panel).to_have_count(0)
+    # 목록에서 분석 중인 모델만 고르면 서버가 막는다.
+    change(db, 5, "대기")
+    desk.visit("orders")
+    desk.get_by_label("새 보드 고르기").check()
+    with desk.expect_event("dialog"):
+        desk.locator("#quoteModels").click()
+    expect(desk.locator("#quoteModels")).to_be_enabled()
+    assert desk.asked == ["제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드"]
+    permit(monkeypatch, "orders", "products", "quotes")
+    for route in ("orders/1", "orders/4"):
+        desk.visit(route)
+        expect(panel.locator("b")).to_contain_text("견적서")
+        expect(panel.locator("a")).to_have_count(int(route == "orders/1"))
+        expect(panel.locator("small, button")).to_have_count(0)
+
+
+@both
 def test_choose_the_customer(desk, db):
     """고객사는 하나만 남았을 때 Enter로 고른다. 한글을 이어 치는 중의 Enter는 고르지 않는다. 바꾸면 적은 모델을 비운다."""
     db.execute("INSERT INTO customer(name) VALUES ('테스트 상사')")
@@ -273,7 +344,16 @@ def test_order_from_an_estimate(desk, db):
     """완료한 견적서의 사양과 수량을 불러온다. 적은 것이 없으면 묻지 않고 나가고, 저장한 뒤에도 그 리비전으로 이어진다."""
     number, base = number_of(db, "estimate"), desk.url.split("#")[0]
     desk.visit("estimates/1")
-    desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]').click()
+    # 이미 발주에 이어진 견적서라 묻는다. 그만두면 그대로 있는다.
+    add, asked = desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]'), [f"이 견적서는 이미 {number_of(db)}에 이어져 있습니다. 발주를 새로 올릴까요?"]
+    desk.agree = False
+    add.click()
+    assert desk.asked == asked
+    expect(desk).to_have_url(base + "#estimates/1")
+    desk.agree = True
+    add.click()
+    assert desk.asked == asked * 2
+    desk.asked.clear()
     source = desk.locator("#orderForm .name a")
 
     def brought():

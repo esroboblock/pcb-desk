@@ -63,9 +63,12 @@ function render(id){
     <div id="products"><b>분석할 모델　<span>${targets.length}</span></b>
       <div class="itemTable"><table class="models"><thead><tr><th>모델</th><th>구분</th><th>제품 크기</th><th>ARRAY</th><th>수량</th><th>납기</th><th>상태</th><th>관리</th></tr></thead>
         <tbody>${targets.map(modelRow).join('')}</tbody></table></div><small role="status"></small></div>
+    ${getOrders().estimatePanel(o)}
     <div class="linked letters">${mails.map(l=>`<div>${letterEntry(messages.get(l.mid),'연결 메일')}${l.note?`<small>메모　${safe(l.note)}</small>`:''}</div>`).join('')}</div></section>`
   keepLetters(host.querySelector('.linked'),'order/'+o.id)
-  setUnsaved(bindMemo('order',o.id,()=>getOrders().all().find(now=>now.id===o.id),previous))
+  const typed=bindMemo('order',o.id,()=>getOrders().all().find(now=>now.id===o.id),previous)
+  setUnsaved(typed)
+  getOrders().bindEstimates(o,()=>typed()?'업무 메모를 먼저 저장해 주세요.':'')
   host.querySelector('#products').onclick=event=>{
     const {open,finish:done}=event.target.dataset,m=targets.find(m=>m.id===Number(open||done))
     if(open)products.openEditor({order:screen,item:m})

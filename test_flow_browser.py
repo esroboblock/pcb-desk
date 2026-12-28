@@ -96,3 +96,65 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
             ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("processes", "enter"),
         ] for action in names.split()]
     assert not errors and asked == ['완료하면 지금 저장된 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?']
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
+    """받은 발주 메일의 신규 모델이 제품 분석을 거쳐 견적서와 사양서에 들어가는 흐름."""
+    errors, asked = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    page.set_default_timeout(8000)
+    mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('발주자','흐름 보드 발주','300개 부탁드립니다.') RETURNING id").fetchone()
+
+    # 메일 → 발주. 신규는 이름과 수량만 적는다.
+    page.goto("about:blank")
+    page.goto(f"{web}/#mail/{mid}")
+    page.locator("#customer").select_option(label="테스트 전자")
+    page.locator("#receive").click()
+    page.locator("#orderForm .newProduct").click()
+    dialog = page.locator("#productDialog")
+    dialog.locator("[name=name]").fill("흐름 보드")
+    dialog.locator("[type=submit]").click()
+    page.locator("#orderForm [name=quantity]").fill("300")
+    page.locator("#orderForm footer button").click()
+    expect(page).to_have_url(f"{web}/#orders/1")
+    expect(page.locator("#orderForm .state em")).to_have_text("분석")
+    expect(page.locator("#quoteOrder")).to_be_disabled()
+
+    # 발주 → 제품 분석. 처음 값을 확인하고 빠진 사양을 적어 마친다.
+    page.locator('#products a[href="#quotes/o1"]').click()
+    page.locator('[data-open="1"]').click()
+    for name, value in dict(layers="4", cu_outer="1", width="50", height="40").items():
+        dialog.locator(f"[name={name}]").fill(value)
+    dialog.locator("[type=submit]").click()
+    expect(page.locator("#products [role=status]")).to_have_text("제품을 저장했습니다.")
+    page.locator('[data-finish="1"]').click()
+    expect(page.locator("#products tbody em")).to_have_text("대기")
+
+    # 제품 분석 → 견적서. 만들어도 모델의 상태는 그대로다.
+    page.locator("#quoteOrder").click()
+    expect(page).to_have_url(f"{web}/#estimates/1")
+    expect(page.locator(".grid [data-key=model]").first).to_have_text("흐름 보드")
+    type_cell(page, "1500", "price")
+    page.locator("#sheetForm [type=submit]").click()
+    expect(page.locator("#sheetForm footer [role=status]")).to_have_text("저장했습니다.")
+    page.locator("[data-act=complete]").click()
+    expect(page.locator("#estimateState em")).to_have_text("완료")
+    page.goto(f"{web}/#mail/{mid}")
+    expect(page.locator(".linkedEstimates a")).to_have_attribute("href", "#estimates/1")
+
+    # 발주 → 사양서
+    page.locator("#specNav").click()
+    page.locator(".bring").click()
+    page.locator(".waitingModels tbody tr", has_text="흐름 보드").locator("input").check()
+    page.locator("#finder .add").click()
+    page.locator(".save").click()
+    expect(page.locator("h1")).to_contain_text("사양서 W-")
+    spec, *rest = db.execute("SELECT spec,quantity,type,status,analysis,sheet_id FROM order_model").fetchone()
+    assert {key: spec[key] for key in ("name", "material", "layers", "thickness", "cu_outer", "width")} == {
+        "name": "흐름 보드", "material": "FR-4", "layers": 4, "thickness": 1.6, "cu_outer": "1", "width": 50}
+    assert rest == [300, "신규", "투입", "완료", 1]
+    assert [action for action, in db.execute("SELECT action FROM business_history WHERE target_kind='sales_order' ORDER BY id")] == [
+        "create", "mail_link", "model_add", "model_edit", "model_analyze", "model_release"]
+    assert not errors and len(asked) == 1 and asked[0].startswith("완료하면")

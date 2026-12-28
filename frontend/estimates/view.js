@@ -80,12 +80,17 @@ function subject(r){
   return first?first+(rest.length?` 외 ${rest.length}건`:''):''
 }
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
+// 이미 발주에 이어진 견적서로 발주를 또 올리려 하면 묻는다.
+host.addEventListener('click',event=>{
+  const link=event.target.closest('[data-ordered]')
+  if(link&&!confirm(`이 견적서는 이미 ${link.dataset.ordered}에 이어져 있습니다. 발주를 새로 올릴까요?`))event.preventDefault()
+})
 // 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다.
 function orderPanel(e){
   const linked=ordersOf(e),ready=can('orders')&&orderable(e)
   if(!linked.length&&!ready)return ''
   return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')).join('')}
-    ${ready?`<a href="#orders/new?estimate=${e.id}">＋ 발주 모델 추가</a>`:''}</div></footer>`
+    ${ready?`<a href="#orders/new?estimate=${e.id}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')

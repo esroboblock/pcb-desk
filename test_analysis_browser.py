@@ -350,6 +350,34 @@ def test_memo_and_mail(desk, db):
         assert desk.asked[-1].startswith("저장하지 않은 내용이 있습니다.") and not desk_value(desk, "desk=>desk.unsaved()")
 
 
+@both
+def test_estimate(desk, db):
+    """분석을 마친 모델이 있으면 반복까지 넣어 견적서를 만든다. 발주의 메일이 견적서에 이어지고, 분석 중인 모델은 묻고 뺀다."""
+    db.execute("DELETE FROM order_model WHERE id=3")
+    desk.visit("quotes/o1")
+    panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
+    expect(panel.locator("b span")).to_have_text("0")
+    expect(panel.locator("small")).to_have_text("제품 분석을 마치면 견적서를 만들 수 있습니다.")
+    expect(button).to_be_disabled()
+    finish(desk, 2).click()
+    expect(button).to_be_enabled()
+    save(db, 1, model("빈 보드", 4, id=1, type="신규", quantity=1200), model("<i>적은</i> 보드", 5, id=2, type="신규", **FULL), model("제어", 1, 7))
+    desk.visit("quotes/o1")
+    desk.locator("#memoText").fill("적던 메모")
+    button.click()
+    assert desk.asked.pop() == "업무 메모를 먼저 저장해 주세요."
+    desk.locator("#memoText").fill("급한 발주\n둘째 줄")
+    button.click()
+    expect(desk).to_have_url(re.compile("#estimates/1$"))
+    assert desk.asked == ["분석 중인 모델 1개는 빠집니다. 만들까요?"]
+    sheet, = db.execute("SELECT sheet FROM estimate WHERE id=1").fetchone()
+    assert [cell["cells"]["model"] for cell in sheet["rows"]] == ["<i>적은</i> 보드", "제어"]
+    assert db.execute("SELECT mid FROM estimate_mail").fetchall() == [(2,)]
+    desk.visit("quotes/o1")
+    expect(panel.locator("a")).to_have_attribute("href", "#estimates/1")
+    expect(panel.locator("em")).to_have_text("접수")
+
+
 @pytest.mark.parametrize("allowed", ["quotes", "orders", ""])
 def test_permissions(desk, db, monkeypatch, allowed):
     """제품을 고칠 수 없으면 사양을 바꾸지 않고 분석을 마칠 수 있다. 제품 분석을 고칠 수 없으면 보기만 한다."""
@@ -358,6 +386,7 @@ def test_permissions(desk, db, monkeypatch, allowed):
     box, quotes = dialog(desk), allowed == "quotes"
     expect(line(desk, 1).locator(".more")).to_have_count(int(allowed == "orders"))
     expect(desk.locator("#memo button")).to_have_count(int(allowed == "orders"))
+    expect(desk.locator("#quoteOrder")).to_have_count(0)
     expect(finish(desk, 1)).to_be_enabled(enabled=quotes)
     desk.locator('[data-open="1"]').click()
     # 제품을 고칠 수 없는 사람의 창에는 처음 값을 넣지 않는다.

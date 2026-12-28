@@ -70,6 +70,38 @@ function confirmQuoted(models,current){
   })
   return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
 }
+// 고른 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델은 알리고 뺀다.
+async function makeEstimate(models,button){
+  const ready=models.filter(m=>m.status!=='분석'),left=models.length-ready.length
+  if(ready.length&&left&&!confirm(`분석 중인 모델 ${left}개는 빠집니다. 만들까요?`))return
+  if(!confirmQuoted(ready))return
+  const redraw=redrawHere()
+  button.disabled=true
+  try{
+    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:(ready.length?ready:models).map(m=>m.id)})})
+    if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
+    await openSaved(result,redraw)
+  }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
+  finally{button.disabled=false}
+}
+// 발주와 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석 상세 아래에 둔다. 취소하지 않은 모델을 모두 넣는다.
+const quotable=o=>o.models.filter(m=>m.status!=='취소')
+function estimatePanel(o){
+  const linked=[...new Set(o.models.flatMap(m=>estimatesOf(m)))],models=quotable(o),ready=models.some(m=>m.status!=='분석')
+  return `<footer class="orderEstimates"><b>견적서 <span>${linked.length}</span></b>
+    ${linked.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimates.number(e)} →</a>${stateBadge(e)}</span>`).join('')}
+    ${!can('estimates')?'':`${ready?'':`<small>${models.length?'제품 분석을 마치면 견적서를 만들 수 있습니다.':'견적서에 넣을 모델이 없습니다.'}</small>`}
+      <button type="button" id="quoteOrder" ${ready?'':'disabled'}>견적서 작성</button>`}</footer>`
+}
+// check는 먼저 저장할 것이 있으면 그 까닭을 돌려준다.
+function bindEstimates(o,check){
+  const button=app.querySelector('#quoteOrder')
+  if(button)button.onclick=()=>{
+    const message=check()
+    if(message)return alert(message)
+    makeEstimate(quotable(o),button)
+  }
+}
 const ordersOf=e=>orders.flatMap(o=>{
   const models=o.models.filter(m=>estimatesOf(m).some(other=>other.id===e.id))
   return models.length?[[o,models]]:[]
@@ -130,15 +162,8 @@ function renderOrders(id){
     choose()
   }
   quoteModels.onclick=async()=>{
-    if(!confirmQuoted([...chosen].map(findModel).filter(Boolean)))return
-    const redraw=redrawHere()
-    quoteModels.disabled=true
-    try{
-      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:[...chosen]})})
-      if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
-      await openSaved(result,redraw)
-    }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
-    finally{if(host.isConnected)choose()}
+    await makeEstimate([...chosen].map(findModel).filter(Boolean),quoteModels)
+    if(host.isConnected)choose()
   }
   host.onclick=event=>{
     const button=event.target.closest('.specToggle')
@@ -174,6 +199,7 @@ function renderOrder(o){
         <div id="orderNotes"></div>
         <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="quiet" id="findEstimate">견적서 불러오기</button><button type="button" class="newProduct">＋ 제품 등록</button></div>
         <footer><small role="status"></small><button>${o?'저장':'수주 대기로 올리기'}</button></footer></form></div>
+    ${o?estimatePanel(o):''}
     <div id="related">${mailPanel(can('orders'))}</div></section>`
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
@@ -350,6 +376,7 @@ function renderOrder(o){
     const left=[dirty()&&(content()!==sent||'saving'),memoDirty()]
     return left.includes(true)||left.find(Boolean)||false
   })
+  if(o)bindEstimates(o,()=>dirty()?'저장하지 않은 발주 모델이 있습니다. 먼저 저장해 주세요.':memoDirty()?'업무 메모를 먼저 저장해 주세요.':'')
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)
@@ -362,5 +389,5 @@ function renderOrder(o){
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
 }
 
-return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,modelBadge,modelControl,toSpec,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,showReason,render:renderOrders}
+return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,modelBadge,modelControl,toSpec,quantityText,modelTexts,estimatesOf,confirmQuoted,estimatePanel,bindEstimates,ordersOf,orderable,menu,showReason,render:renderOrders}
 }
