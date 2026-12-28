@@ -76,7 +76,7 @@ def test_empty_migrations_and_restarts(db, migrate):
     db.execute("INSERT INTO customer(name) VALUES ('보존')")
     for _ in range(2):
         app.create_app()
-    assert db.execute("SELECT * FROM customer").fetchall() == [(1, "보존")]
+    assert db.execute("SELECT id,name FROM customer").fetchall() == [(1, "보존")]
     assert db.execute("SELECT * FROM mail").fetchall() == []
 
 

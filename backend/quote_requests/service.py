@@ -35,9 +35,14 @@ def receive(db, mid, customer_id, *, contact=False, record=None):
 
 
 def register(db, data, *, record=None):
-    """고객사 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다."""
-    owner = customers.find_customer(db, data["customer"])
-    contact = data.get("contact", False)
+    """고객사의 번호나 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다."""
+    owner, contact = data["customer"], data.get("contact", False)
+    if type(owner) is int:
+        # 화면은 번호를 보낸다. 이름은 그사이 고쳤거나 다른 고객사가 쓰고 있을 수 있다.
+        if not customers.get_customer(db, owner, lock=True):
+            raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    else:
+        owner = customers.find_customer(db, owner)
     if not owner or type(contact) is not bool:
         raise ValueError
     receive(db, data["id"], owner, contact=contact, record=record)

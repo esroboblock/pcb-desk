@@ -913,7 +913,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         assert read() == before
         migrate()
         after = read()
-        assert after[2][0][0].pop("analyzed") == []
+        assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
             before[3][0][0].update(uidvalidity="")
