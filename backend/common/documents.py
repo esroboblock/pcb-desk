@@ -12,13 +12,17 @@ class Invalid(ValueError):
     """입력값이 잘못된 이유를 화면에 그대로 보여 준다."""
 
 
-def next_number(db, counter, prefix):
-    """한국 시간 날짜와 그날의 순번으로 번호를 만든다. counter는 날짜별 마지막 순번을 둔 테이블이다."""
+def next_turn(db, counter):
+    """한국 시간 날짜와 그날의 다음 순번. counter는 날짜별 마지막 순번을 둔 테이블이다."""
     # 같은 날짜의 등록은 이 행의 잠금을 기다리므로 순번이 겹치지 않는다. 삭제한 번호도 다시 쓰지 않는다.
-    day, last = db.execute(f"""
+    return db.execute(f"""
         INSERT INTO {counter}(day,last) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,1)
         ON CONFLICT(day) DO UPDATE SET last={counter}.last+1 RETURNING day,last
     """).fetchone()
+
+
+def next_number(db, counter, prefix):
+    day, last = next_turn(db, counter)
     return f"{prefix}{day:%y%m%d}{last:04}"
 
 

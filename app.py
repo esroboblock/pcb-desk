@@ -145,8 +145,8 @@ def analyze_model(db, data):
 move_models = partial(orders.move_models, record=record)
 
 
-def save_spec(db, data):
-    return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record)
+def save_spec(db, data, make_number=specifications.spec_number):
+    return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record, make_number=make_number)
 
 
 def recall_spec(db, data):
@@ -160,8 +160,10 @@ class StartupError(RuntimeError):
 _UNSET = object()
 
 
-def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET, connect=None, mail_extension=None):
-    """화면과 API를 만든다. connect는 요청마다 DB 연결을 여는 함수, mail_extension은 직원 메일 화면에 붙일 모듈의 주소다."""
+def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET, connect=None, mail_extension=None,
+               spec_number=None):
+    """화면과 API를 만든다. connect는 요청마다 DB 연결을 여는 함수, mail_extension은 직원 메일 화면에 붙일 모듈의 주소,
+    spec_number는 날짜와 그날의 순번으로 작지번호를 만드는 함수다."""
     standalone = user_provider is _UNSET and candidate_provider is _UNSET
     if not standalone and not callable(user_provider):
         raise StartupError("현재 사용자 제공 함수가 필요합니다.")
@@ -171,6 +173,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         raise StartupError("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
     if connect is not None and not callable(connect):
         raise StartupError("DB 연결 함수를 확인하세요.")
+    if spec_number is not None and not callable(spec_number):
+        raise StartupError("작지번호를 만드는 함수를 확인하세요.")
     # 다른 서버의 코드를 불러오지 않도록 같은 서버의 주소만 받는다.
     if mail_extension is not None and not (isinstance(mail_extension, str) and re.fullmatch(r"\.?/(?!/)[!-~]+", mail_extension)
                                            and "\\" not in mail_extension):
@@ -211,7 +215,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
     app = create_application(config, base_path=base_path,
                              blueprints=[desk.web, mail_routes.web, product_routes(save, create_product, update_specs, save_size),
                                          kit_routes(save, save_kit), quote_request_routes(), estimate_routes(), order_routes(),
-                                         specification_routes.create_blueprint(save_spec, recall_spec), process_routes.blueprint],
+                                         specification_routes.create_blueprint(
+                                             partial(save_spec, make_number=spec_number or specifications.spec_number), recall_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 
     return app

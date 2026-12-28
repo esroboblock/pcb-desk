@@ -17,5 +17,5 @@ def empty_response(status, **headers):
     return response
 
 
-def fail(code, message):
-    return json_response({"message": message}, code)
+def fail(code, message, **more):
+    return json_response({"message": message, **more}, code)
