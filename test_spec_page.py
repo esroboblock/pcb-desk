@@ -6,7 +6,7 @@ import pytest
 
 import app
 import identity
-from conftest import desk_value
+from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -21,11 +21,13 @@ UNKNOWN = {"array_cols": None, "array_rows": None}
 
 
 def order(db, customer, *models):
-    """(제품명, 수량, 납기, 다른 사양)으로 대기 모델을 올린다."""
+    """(제품명, 수량, 납기, 다른 사양)으로 신규 모델을 올리고 분석을 마쳐 대기로 둔다."""
     with db.transaction():
-        return app.create_order(db, {"customer": customer, "memo": "", "mails": [], "models": [
+        oid = app.create_order(db, {"customer": customer, "memo": "", "mails": [], "models": [
             {"id": None, "product": None, "type": "신규", "spec": {**SPEC, "name": name, **spec}, "quantity": quantity, "due_date": due, "changed": False}
             for name, quantity, due, spec in models]})
+        finish_analysis(db)
+    return oid
 
 
 @pytest.fixture

@@ -43,6 +43,8 @@ def row(find, eid, target, missing):
             return json_response(find(db, eid, target), charset=True)
     except Invalid as error:
         return fail(400, str(error))
+    except Conflict as error:
+        return fail(409, str(error))
     except LookupError:
         return fail(404, missing)
 

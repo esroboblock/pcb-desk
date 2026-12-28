@@ -137,6 +137,10 @@ def change_model(db, data):
     return orders.change_model(db, data, record=record)
 
 
+def analyze_model(db, data):
+    return orders.analyze(db, data, authorize=require_change, record=record)
+
+
 # 사양서에 넣고 뺄 때 수주를 잠그고 모델의 상태를 바꾸는 함수. 사양서는 수주를 부르지 않고 넘겨받는다.
 move_models = partial(orders.move_models, record=record)
 

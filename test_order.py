@@ -1,6 +1,8 @@
 """발주 모델의 등록, 저장, 상태와 이전 수주를 옮기는 마이그레이션."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
@@ -12,6 +14,8 @@ from alembic.config import Config
 
 import app
 import identity
+from conftest import finish_analysis
+from database import connect
 from test_transactions import post, simultaneous
 
 
@@ -163,7 +167,7 @@ def test_save_models(db, quote, web):
 
 def test_status(db, quote, web):
     with db.transaction():
-        order = app.create_order(db, new_order(model("가"), model("나")))
+        order = app.create_order(db, new_order(model("제어", product=1), model("전원", product=3)))
     first, second = (line[0] for line in models_of(db, order))
 
     def ask(status, version, **data):
@@ -188,6 +192,205 @@ def test_status(db, quote, web):
     db.execute("UPDATE order_model SET quantity=NULL WHERE id=%s", (second,))
     with pytest.raises(app.Invalid, match="수량"):
         change(db, second, "투입")
+
+
+def analysis(db, mid, done=False, type=None, **spec):
+    """제품 분석 화면이 보내는 값. 화면이 읽은 사양과 구분을 함께 보낸다."""
+    read, kind = db.execute("SELECT spec,type FROM order_model WHERE id=%s", (mid,)).fetchone()
+    return {"model": mid, "seen": {"spec": read, "type": kind}, "spec": {**read, **spec}, "type": type or kind, "done": done}
+
+
+def analyses(db):
+    return [row[0] for row in db.execute("SELECT analysis FROM order_model ORDER BY id")]
+
+
+def shown(web):
+    """화면이 받는 모델의 상태."""
+    with urlopen(web + "/products", timeout=5) as response:
+        return [model["status"] for model in json.load(response)["order_models"]]
+
+
+def refusal(client, path, data):
+    answer = client.post(path, json=data)
+    return answer.status_code, answer.json["message"]
+
+
+def test_new_models_wait_for_analysis(db, quote, web):
+    """발주에 올린 신규 모델은 분석을 마쳐야 대기가 된다. 그 전에는 투입, 사양서, 견적서를 서버가 막는다."""
+    from test_permissions import client, new_sheet  # 그 파일이 이 파일을 부른다.
+
+    lines = [model("새 보드"), model("제어", product=1), model("전원", product=3, type="수정")]
+    assert post(web + "/orders", new_order(*lines)) == 201
+    assert shown(web) == ["분석", "대기", "대기"] and analyses(db) == ["분석", "", ""]
+    assert db.execute("SELECT DISTINCT status FROM order_model").fetchall() == [("대기",)]
+    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (1,'E-1','{\"rows\": []}')")
+    user = client("orders", "specifications", "estimates")
+    refused = [("/order-status", {"model": 1, "status": "투입", "version": 2}, "제품 분석이 끝나지 않은 모델입니다. 제품 분석을 마친 뒤 투입해 주세요."),
+               ("/specs", new_sheet(db, 1), "‘제품명 없음’ 모델은 제품 분석이 끝나지 않았습니다.\n줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."),
+               ("/estimates", {"order_models": [1, 2]}, "제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드")]
+    for path, data, message in refused:
+        assert refusal(user, path, data) == (409, message)
+    row = user.get("/estimate-rows/1/orders/1")
+    assert (row.status_code, row.json["message"]) == (409, refused[2][2])
+    assert db.execute("SELECT count(*),(SELECT count(*) FROM spec_sheet) FROM estimate").fetchone() == (1, 0)
+    # 취소했다가 재개하면 다시 분석이다. 마치면 대기로 돌아오고 셋 다 된다.
+    change(db, 1, "취소", "중복")
+    assert shown(web)[0] == "취소" and post(web + "/order-analysis", analysis(db, 1, True)) == 409
+    change(db, 1, "대기")
+    assert shown(web)[0] == "분석" and post(web + "/order-analysis", analysis(db, 1, True)) == 204
+    assert shown(web) == ["대기"] * 3 and analyses(db) == ["완료", "", ""]
+    change(db, 1, "취소", "중복")
+    change(db, 1, "대기")
+    assert shown(web)[0] == "대기" and user.get("/estimate-rows/1/orders/1").status_code == 200
+    assert user.post("/estimates", json=refused[2][1]).status_code == 201
+    assert user.post("/specs", json=refused[1][1]).status_code == 201 and shown(web)[0] == "투입"
+
+
+def test_analyzed_products_are_not_taken_again(db, quote):
+    """견적요청에서 분석해 견적서까지 만든 제품과 다른 발주에서 분석을 마친 제품은 신규로 올려도 바로 대기다."""
+    def add(*products):
+        with db.transaction():
+            order = app.create_order(db, new_order(*(model("보드", product=pid, type="신규") for pid in products)))
+        return [row[0] for row in db.execute("SELECT analysis FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
+
+    # 견적서를 만들기 전이면 아직 분석하지 않은 것이다. 같은 제품을 두 줄로 적으면 둘 다 분석한다.
+    assert add(1, 3, 3) == ["분석", "분석", "분석"]
+    estimate = app.create_estimate(db, {"quote": quote})
+    assert add(1, 3) == ["", ""]
+    app.change_status(db, {"estimate": estimate, "version": 1, "action": "cancel"})
+    assert add(1) == ["분석"]
+    app.change_status(db, {"estimate": estimate, "version": 1, "action": "resume"})
+    db.execute("UPDATE quote SET canceled=true")
+    assert add(1) == ["분석"]
+    # 견적요청 없이 만든 견적서는 분석한 것이 아니다.
+    app.create_estimate(db, {"customer": 1})
+    assert add(3) == ["분석"]
+    finish_analysis(db, 2)
+    assert add(3, 1) == ["", "분석"]
+    # 마친 모델이 취소돼도 분석한 제품이다. 이미 분석 중인 줄은 그대로 분석 중이다.
+    change(db, 2, "취소", "중복")
+    assert add(3) == [""]
+    assert db.execute("SELECT analysis FROM order_model WHERE id=3").fetchone() == ("분석",)
+
+
+def test_analysis_follows_the_type(db, quote, web):
+    """분석이 필요한지는 새로 올리거나 신규로 바꿀 때만 정한다."""
+    with db.transaction():
+        order = app.create_order(db, new_order(model("새 보드"), model("제어", product=1), model("전원", product=3, type="신규")))
+    db.execute("UPDATE order_model SET analysis='' WHERE id=3")  # 0022 전에 올라간 신규
+
+    def lines(first, second, third="신규", quantity=10):
+        return (model("새 보드", product=4, id=1, type=first, quantity=quantity), model("제어", product=1, id=2, type=second),
+                model("전원", product=3, id=3, type=third, quantity=quantity))
+
+    save(db, order, *lines("신규", "반복", quantity=20))
+    assert analyses(db) == ["분석", "", ""]
+    save(db, order, *lines("반복", "신규"))
+    assert analyses(db) == ["", "분석", ""] and shown(web) == ["대기", "분석", "대기"]
+    save(db, order, *lines("신규", "수정", "반복"))
+    assert analyses(db) == ["분석", "", ""]
+    # 전에 올라간 신규도 구분을 바꿨다가 신규로 되돌리면 그때 정한다.
+    save(db, order, *lines("신규", "수정", "신규"))
+    assert analyses(db) == ["분석", "", "분석"]
+    # 분석을 마친 것은 구분을 바꿔도 남아 다시 분석하지 않는다.
+    finish_analysis(db, 1)
+    for kind in ("수정", "신규"):
+        save(db, order, *lines(kind, "수정"))
+        assert analyses(db)[0] == "완료"
+
+
+def test_analyze(db, quote, web):
+    """분석한 사양은 발주 모델과 제품에 함께 저장하고, 바뀐 것이 있을 때만 수주의 버전을 올린다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("새 보드", quantity=30, due_date="2027-01-20", layers=2), model("다른 보드")))
+    url, version = web + "/order-analysis", lambda: db.execute("SELECT version FROM sales_order").fetchone()[0]
+    assert post(url, analysis(db, 1)) == 204 and version() == 2
+    db.execute("UPDATE product SET note='제품에서 적음' WHERE id=4")
+    assert post(url, analysis(db, 1, layers=4, thickness=1.6, cu_outer="1 oz", array_cols=2, array_rows=3)) == 204
+    assert version() == 3 and analyses(db) == ["분석", "분석"]
+    assert specs(db, "layers", "thickness", "cu_outer", "note", "array_cols")[0] == (4, 1.6, "1", None, 2)
+    assert db.execute("SELECT layers,thickness,cu_outer,note FROM product WHERE id=4").fetchone() == (4, 1.6, "1", "제품에서 적음")
+    assert db.execute("SELECT quantity,due_date::text,status FROM order_model WHERE id=1").fetchone() == (30, "2027-01-20", "대기")
+    # 먼저 열어 둔 수주 화면은 옛 사양으로 덮어쓰지 못한다.
+    assert post(web + "/order-models", {"order": 1, "version": 2, "models": [model("새 보드", product=4, id=1)]}) == 409
+    for wrong in ({"layers": "4~6"}, {"name": " "}, {"width": 10}, {"array_none": True, "kit_width": 60, "kit_height": 45}, {"array_cols": 0}):
+        assert post(url, analysis(db, 1, **wrong)) == 400, wrong
+    good = analysis(db, 1)
+    for wrong in ({"model": "1"}, {"type": "기타"}, {"type": None}, {"done": 1}, {"done": None}, {"seen": None}, {"seen": {}}, {"spec": None}):
+        assert post(url, {**good, **wrong}) == 400, wrong
+    assert post(url, {**good, "model": 9}) == 409 and version() == 3
+    # 마치지 않고 구분을 신규가 아니게 바꾸면 분석이 풀린다.
+    assert post(url, analysis(db, 2, type="반복")) == 204
+    assert post(url, analysis(db, 1, True, finish="HASL")) == 204
+    assert analyses(db) == ["완료", ""] and shown(web) == ["대기", "대기"] and version() == 5
+    for mid in (1, 2):
+        assert post(url, analysis(db, mid, layers=6)) == 409
+    assert specs(db, "layers", "finish")[0] == (4, "HASL")
+
+
+def test_analyze_together(db, quote, web):
+    """한 발주의 다른 모델은 함께 분석하고, 같은 모델은 먼저 저장한 사람의 것만 남는다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("가"), model("나"), model("다")))
+    url = web + "/order-analysis"
+    assert simultaneous(url, analysis(db, 1, layers=4), analysis(db, 2, layers=6)) == [204, 204]
+    assert sorted(simultaneous(url, analysis(db, 1, layers=8), analysis(db, 1, layers=10))) == [204, 409]
+    assert simultaneous(url, analysis(db, 1, True), analysis(db, 1, True)) == [204, 409]
+    # 분석하는 사이 수주 화면에서 수량만 고친 것은 그대로 저장하고, 사양이나 구분을 고쳤으면 다시 확인한다.
+    second, third = analysis(db, 2, thickness=1.6), analysis(db, 3, thickness=1.6)
+    first = {"id": 1, "product": 4, "type": "신규", "quantity": 10, "due_date": None, "spec": analysis(db, 1)["spec"]}
+    line = {**first, "id": 2, "product": 5, "quantity": 99, "spec": second["seen"]["spec"]}
+    last = {**first, "id": 3, "product": 6, "spec": {**third["seen"]["spec"], "note": "급함"}}
+    save(db, 1, first, line, last)
+    answers = [post(url, data) for data in (second, third)]
+    assert answers == [204, 409] and specs(db, "thickness", "note")[1:] == [(1.6, None), (None, "급함")]
+    assert db.execute("SELECT quantity FROM order_model WHERE id=2").fetchone() == (99,)
+    third = analysis(db, 3)
+    save(db, 1, first, {**line, "spec": analysis(db, 2)["spec"]}, {**last, "type": "수정"})
+    save(db, 1, first, {**line, "spec": analysis(db, 2)["spec"]}, {**last, "type": "신규"})
+    assert post(url, {**third, "seen": {**third["seen"], "type": "반복"}}) == 409
+    save(db, 1, first, {**line, "spec": analysis(db, 2)["spec"]})
+    assert post(url, third) == 409 and models_of(db)[-1][0] == 2
+
+
+def test_model_removed_before_the_lock(db, quote):
+    """수주 화면에서 모델을 빼는 저장을 기다린 분석은 저장하지 않고 삭제한 모델이라고 알린다."""
+    from test_permissions import client  # 그 파일이 이 파일을 부른다.
+
+    with db.transaction():
+        app.create_order(db, new_order(model("가"), model("나")))
+    data, user = analysis(db, 1, True, layers=4), client("quotes", "products")
+    with ThreadPoolExecutor(1) as pool, connect() as first:
+        app.save_models(first, app.lock_current_order(first, 1, 2), [model("나", product=5, id=2, type="신규")])
+        waiting = pool.submit(refusal, user, "/order-analysis", data)
+        end = time.monotonic() + 10
+        while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (first.info.backend_pid,)).fetchone()[0]:
+            assert time.monotonic() < end, "분석이 수주를 기다리지 않았습니다."
+            time.sleep(.01)
+        first.commit()
+        assert waiting.result(10) == (409, "다른 화면에서 삭제한 모델입니다. 새로고침해 확인해 주세요.")
+    assert db.execute("SELECT layers FROM product WHERE id=4").fetchone() == (None,) and analyses(db) == ["분석"]
+
+
+def test_analysis_permission_and_history(db, quote):
+    """분석은 견적요청 권한으로 하고, 제품의 값을 바꾸면 제품 권한도 있어야 한다."""
+    from test_permissions import client, snapshot  # 그 파일이 이 파일을 부른다.
+
+    with db.transaction():
+        app.create_order(db, new_order(model("가", layers=4), model("나"), model("다")))
+    before = snapshot(db)
+    for user, data in ((client("orders", "products"), analysis(db, 1, True)), (client("quotes"), analysis(db, 1, True, layers=6))):
+        assert user.post("/order-analysis", json=data).status_code == 403
+    assert snapshot(db) == before
+    # 사양을 그대로 두거나 이 발주에만 있는 ARRAY를 고치는 것은 견적요청 권한만으로 된다.
+    for data in (analysis(db, 1), analysis(db, 1, True), analysis(db, 2, array_cols=2, array_rows=2)):
+        assert client("quotes").post("/order-analysis", json=data).status_code == 204
+    both = client("quotes", "products")
+    assert both.post("/order-analysis", json=analysis(db, 2, True, note="무전해")).status_code == 204
+    assert both.post("/order-analysis", json=analysis(db, 3, type="수정")).status_code == 204
+    assert db.execute("SELECT area,target_kind,target_id,action,related_id FROM business_history ORDER BY id").fetchall() == [
+        ("orders", "sales_order", "1", "model_analyze", 1), ("orders", "sales_order", "1", "model_edit", 2), ("products", "product", "5", "edit", None),
+        ("orders", "sales_order", "1", "model_edit", 2), ("orders", "sales_order", "1", "model_analyze", 2), ("orders", "sales_order", "1", "model_edit", 3)]
 
 
 def test_memo_mails_and_deletion(db, mails, web):
@@ -251,7 +454,8 @@ def test_history_failure_undoes_everything(db, mails, path):
         app.create_order(db, new_order(model("가"), model("나", product=1), model("다", product=3), mails=[2]))
         app.create_order(db, new_order(model("라")))
     change(db, 3, "투입")
-    actor = identity.Actor("tester", "검사자", {"orders", "products"})
+    finish_analysis(db, 1)
+    actor = identity.Actor("tester", "검사자", {"orders", "products", "quotes"})
     desk = app.create_app(path, user_provider=lambda: actor).test_client()
 
     def rows():
@@ -268,6 +472,10 @@ def test_history_failure_undoes_everything(db, mails, path):
     def delete():
         return desk.delete(f"{path}records/orders/2", headers={"X-Item-Count": "1"})
 
+    def analyze():
+        spec, = db.execute("SELECT spec FROM order_model WHERE id=4").fetchone()
+        return {"model": 4, "seen": {"spec": spec, "type": "신규"}, "spec": {**spec, "layers": 4}, "type": "신규", "done": True}
+
     kept = [model("가 고침", product=4, id=1, layers=6), model("새 모델", copy=True)]
     changes = [
         ("orders", lambda: new_order(model("마"), model("바", product=1), memo="메모", mails=[3]),
@@ -275,6 +483,7 @@ def test_history_failure_undoes_everything(db, mails, path):
         ("order-models", lambda: {"order": 1, "version": version(1), "models": kept}, ["model_remove", "model_edit", "model_add"]),
         state(1, 1, "투입", "model_release"),
         state(1, 3, "대기", "model_resume"),
+        ("order-analysis", analyze, ["model_edit", "model_analyze"]),
         state(2, 4, "취소", "model_cancel", "중복"),
         ("order-memo", lambda: {"order": 1, "memo": "고친 메모", "before": ""}, ["memo"]),
         ("order-mails", lambda: {"order": 1, "action": "link", "mail": 1, "note": "새로"}, ["mail_link"]),
@@ -388,6 +597,7 @@ def ordered(db, mails):
                   new_order(model("다", quantity=7)), new_order(model("라"), customer=2)):
         with db.transaction():
             app.create_order(db, order)
+    finish_analysis(db)
 
 
 def quote_models(db, *ids):
@@ -526,13 +736,15 @@ def test_existing_orders(before_models, migrate):
     assert (db.execute("SELECT * FROM sales_order ORDER BY id").fetchall(), db.execute("SELECT * FROM sales_order_item").fetchall()) == old
     back()
     assert (db.execute("SELECT * FROM sales_order ORDER BY id").fetchall(), db.execute("SELECT * FROM sales_order_item").fetchall()) == old
-    migrate("0015")
+    migrate()
     # 메일로 받은 빈 수주는 모델을 처음 저장할 때 번호가 붙는다. 옮긴 줄은 그대로 저장하면 제품이 이어진다.
     save(db, 4, model("새 모델"))
     assert db.execute("SELECT number LIKE 'SO-%%0001' FROM sales_order WHERE id=4").fetchone() == (True,)
     lines = db.execute("SELECT id,product_id,type,quantity,spec FROM order_model WHERE order_id=1 ORDER BY id").fetchall()
     save(db, 1, *({"id": i, "product": p, "type": t, "quantity": q or 1, "due_date": None, "changed": False, "spec": s} for i, p, t, q, s in lines))
     assert db.execute("SELECT count(*) FROM order_model WHERE product_id IS NULL AND order_id=1").fetchone() == (0,)
+    # 새로 올린 신규만 분석하고, 전에 올라간 신규는 다시 저장해도 대기 그대로다.
+    assert db.execute("SELECT order_id,analysis,count(*) FROM order_model WHERE type='신규' GROUP BY 1,2 ORDER BY 1").fetchall() == [(1, "", 4), (4, "분석", 1)]
 
 
 def test_untouched_orders_go_all_the_way_back(before_models, migrate):
@@ -579,7 +791,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             before[3][0][0].update(uidvalidity="")
             before[4][0][0].update(requester="staff", quote_id=None, estimate_id=None, order_id=None, link_method=None)
         else:
-            assert after[4][0][0].pop("sheet_id") is None
+            assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis")) == (None, "")
         assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
@@ -649,6 +861,7 @@ def test_new_line_compares_with_imported_values(db, sheet_estimate):
 def test_single_sizes_round_trip(db, quote, from_list):
     with db.transaction():
         app.create_order(db, new_order(model("단품", array_none=True, width=50, height=40, kit_width=60, kit_height=45)))
+    finish_analysis(db)
     eid = quote_models(db, 1) if from_list else app.create_estimate(db, {"customer": 1})
     doc = sheet_of(db, eid)
     if not from_list:
@@ -731,6 +944,7 @@ def test_unchanged_two_layer_import_keeps_product_copper(db, sheet_estimate):
 def test_legacy_single_kit_not_reinterpreted(db, quote, web):
     with db.transaction():
         app.create_order(db, new_order(model("단품", array_none=True)))
+    finish_analysis(db)
     db.execute("""UPDATE order_model SET spec=spec||'{"kit_width":60,"kit_height":45}'::jsonb""")
     with pytest.raises(app.Invalid, match="PCS"):
         quote_models(db, 1)

@@ -375,8 +375,11 @@ def test_migration(db, sheets, migrate):
     read = lambda: migrations.read(db, names)  # noqa: E731
     before = read()
     command.downgrade(config, "0017")
-    assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == migrations.without_0021(before)
+    assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == migrations.without_0022(before)
     migrate()
+    # 0022를 내리면 분석을 마친 기록은 사라진다.
+    for row in before["order_model"]:
+        row["analysis"] = ""
     assert read() == before and version(db) == 0
     with db.transaction():
         process.scan(db, {"text": sheets[0], "process": "P1"}, record=app.record)

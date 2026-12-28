@@ -1,4 +1,4 @@
-"""사양서·공정(0017, 0018)이 발신 원본 연결(0017_sent)과 0019에서, 업무 이력(0018_history)과 0020에서 만난다. 0021이 그 뒤를 잇는다."""
+"""사양서·공정(0017, 0018)이 발신 원본 연결(0017_sent)과 0019에서, 업무 이력(0018_history)과 0020에서 만난다. 0021과 0022가 그 뒤를 잇는다."""
 
 import json
 import time
@@ -54,6 +54,14 @@ def without_0021(tables):
     return tables
 
 
+def without_0022(tables):
+    """0021과 0022를 함께 내린 모양. 발주 모델의 분석도 없어진다."""
+    tables = without_0021(tables)
+    for row in tables.get("order_model", []):
+        del row["analysis"]
+    return tables
+
+
 def add_order(db):
     db.execute("INSERT INTO customer(name) VALUES ('가 전자')")
     db.execute("INSERT INTO sales_order(customer_id,number,memo) VALUES (1,'SO-1','메모')")
@@ -103,7 +111,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0021"] and shape(db) == new
+        assert version(db) == ["0022"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -124,9 +132,9 @@ def test_one_side_back(db, migrate):
         migrate()
     for side, left in (("0018_history@0017_sent", "0019"), ("0017_sent@0016", "0018")):
         command.downgrade(CONFIG, side)
-        assert version(db) == [left] and read(db, SPEC_TABLES) == without_0021(kept)
+        assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0021"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0022"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -134,7 +142,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0021"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0022"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -152,7 +160,7 @@ def test_cancel_reason_and_silk_method(empty_database, migrate):
             db.execute("INSERT INTO order_model(order_id,product_id,type,spec,quantity) VALUES (1,%s,'신규',%s,3)", (product, json.dumps(spec)))
         tables = ["quote", "product", "order_model", "sales_order"]
         before = read(db, tables)
-        migrate()
+        migrate("0021")
         new, now = shape(db), read(db, tables)
         back = without_0021(now)
         assert [row.pop("cancel_reason") for row in now["quote"]] == ["", ""]
@@ -171,8 +179,33 @@ def test_cancel_reason_and_silk_method(empty_database, migrate):
         command.downgrade(CONFIG, "0020")
         assert version(db) == ["0020"] and shape(db) == old
         assert read(db, tables) == back
-        migrate()
+        migrate("0021")
         assert shape(db) == new and [row["cancel_reason"] for row in read(db, ["quote"])["quote"]] == ["", ""]
+
+
+def test_order_analysis(empty_database, migrate):
+    """0022는 이미 올라간 신규 모델을 분석으로 되돌리지 않는다. 내리면 분석 중인 모델이 대기가 되고 다른 값은 그대로다."""
+    migrate("0021")
+    with psycopg.connect(empty_database, autocommit=True) as db:
+        old = shape(db)
+        add_order(db)
+        db.execute("""INSERT INTO order_model(order_id,type,spec,quantity,status,cancel_reason) VALUES
+                      (1,'신규','{"name": "나"}',5,'투입',''), (1,'신규','{"name": "다"}',5,'취소','중복')""")
+        tables = ["order_model", "sales_order"]
+        before = read(db, tables)
+        migrate()
+        new, now = shape(db), read(db, tables)
+        assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""] and now == before
+        # 분석 중인 모델은 취소할 수 있지만 투입할 수 없다.
+        db.execute("UPDATE order_model SET analysis='분석' WHERE status<>'투입'")
+        for wrong in ("status='투입',cancel_reason='' WHERE id=1", "analysis='분석' WHERE id=2", "analysis='대기' WHERE id=1"):
+            with pytest.raises(psycopg.errors.CheckViolation):
+                db.execute(f"UPDATE order_model SET {wrong}")
+        db.execute("UPDATE order_model SET analysis='완료' WHERE id=2")
+        command.downgrade(CONFIG, "0021")
+        assert version(db) == ["0021"] and shape(db) == old and read(db, tables) == before
+        migrate()
+        assert shape(db) == new and {row["analysis"] for row in read(db, ["order_model"])["order_model"]} == {""}
 
 
 @pytest.mark.parametrize("target,scanned,error,reason", [
@@ -193,7 +226,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0021"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0022"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 

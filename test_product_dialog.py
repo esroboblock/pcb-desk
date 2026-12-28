@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 import app
-from conftest import desk_value
+from conftest import desk_value, finish_analysis
 
 pytestmark = pytest.mark.browser
 
@@ -769,6 +769,7 @@ def test_confirm_order_model_once(page, db, web):
         app.create_order(db, new_order(
             model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
             model("취소만", estimate=canceled), model("기존")))
+        finish_analysis(db)
         made = quote_models(db, 1)
         discarded = quote_models(db, 1, 2)
         db.execute("UPDATE estimate SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
@@ -860,6 +861,7 @@ def test_quote_single_from_order_list(page, db, quote):
     page.locator("#orderForm [name=quantity]").fill("10")
     page.locator("#orderForm footer button").click()
     expect(page.locator("h1")).to_have_text("발주 상세")
+    finish_analysis(db)
     visit(page, "orders")
     page.get_by_label("단품 고르기").check()
     page.locator("#quoteModels").click()
