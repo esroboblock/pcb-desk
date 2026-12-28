@@ -1,13 +1,17 @@
 """견적요청 서비스와 HTTP 경로. 접수, 품목, 조합, 메모, 상태, 삭제의 규칙과 되돌리기."""
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from psycopg.rows import dict_row, tuple_row
 
 import app
 import identity
 from backend.common.documents import Conflict
+from database import connect
 from backend.quote_requests import service
 from test_permissions import snapshot
-from test_transactions import simultaneous
+from test_transactions import post, simultaneous
 
 pytestmark = pytest.mark.module
 
@@ -46,7 +50,7 @@ def test_service_without_request(db, quote):
     assert not db.execute("SELECT * FROM quote_combo").fetchall()
     service.save_memo(db, {"quote": qid, "memo": " 첫 줄\r\n둘째 줄 ", "before": ""})
     assert db.execute("SELECT memo FROM quote WHERE id=%s", (qid,)).fetchone() == ("첫 줄\n둘째 줄",)
-    service.set_canceled(db, {"quote": qid, "canceled": True})
+    service.set_canceled(db, {"quote": qid, "canceled": True, "reason": "중복"})
     for change in (lambda: service.update_item(db, {"quote": qid, "action": "add", "product": 3}),
                    lambda: service.save_combo(db, {"quote": qid, "action": "create", "items": [first, second]}),
                    lambda: service.save_memo(db, {"quote": qid, "memo": "", "before": "첫 줄\n둘째 줄"})):
@@ -92,6 +96,61 @@ def test_simultaneous_receipts(db, quote, web):
 
 
 @pytest.mark.parametrize("path", ["/", "/next/"])
+def test_cancel_reason(db, quote, path):
+    """사유를 적어야 취소되고 재개하면 지운다. 이미 취소한 요청은 다시 취소할 수 없어 먼저 적은 사유가 남는다."""
+    desk = client("quotes", path=path)
+
+    def change(canceled, **data):
+        response = desk.post(path + "quote-status", json={"quote": quote, "canceled": canceled, **data})
+        return response.status_code, (response.get_json(silent=True) or {}).get("message", "")
+
+    def saved():
+        row, = desk.get(path + "messages/staff").json
+        return row["status"], row["cancel_reason"]
+
+    before = snapshot(db)
+    # 창이 생기기 전에 열어 둔 화면은 사유 없이 보낸다.
+    for data in ({}, {"reason": ""}, {"reason": " \r\n\t"}):
+        assert change(True, **data) == (400, "취소 사유를 적어 주세요.")
+    assert change(True, reason="가" * 301) == (400, "취소 사유는 300자까지 적을 수 있습니다.")
+    for reason in (None, 3, ["중복"], "\0"):
+        assert change(True, reason=reason)[0] == 400
+    assert snapshot(db) == before and saved() == ("접수", "")
+    first = "첫 줄\n<b>둘째</b> & 줄"
+    assert change(True, reason=f" {first.replace(chr(10), chr(13) + chr(10))} ") == (204, "")
+    assert saved() == ("취소", first)
+    before = snapshot(db)
+    for data in ({"reason": "나중 사유"}, {"reason": ""}, {}):
+        assert change(True, **data) == (409, "이미 취소한 견적요청입니다. 새로고침해 확인해 주세요.")
+    assert snapshot(db) == before
+    # 이미 재개한 요청을 또 재개하면 전처럼 아무 일도 없다.
+    for _ in range(2):
+        assert change(False, reason="쓰지 않는 값") == (204, "") and saved() == ("접수", "")
+    assert change(True, reason="가" * 300) == (204, "") and saved() == ("취소", "가" * 300)
+    # 이력에는 취소와 재개만 남고 사유는 남지 않는다.
+    history = db.execute("SELECT to_jsonb(h)::text FROM business_history h ORDER BY id").fetchall()
+    assert [action for action, in db.execute("SELECT action FROM business_history ORDER BY id")] == ["cancel", "resume", "cancel"]
+    assert not any("둘째" in row or "가가" in row for row, in history)
+
+
+def test_simultaneous_cancels(db, quote, web):
+    """두 화면에서 함께 취소하면 먼저 저장한 쪽의 사유만 남고 다른 쪽은 거절한다."""
+    with ThreadPoolExecutor(1) as pool:
+        with connect() as first:
+            service.set_canceled(first, {"quote": quote, "canceled": True, "reason": "먼저"})
+            late = pool.submit(post, web + "/quote-status", {"quote": quote, "canceled": True, "reason": "나중"})
+            limit = time.monotonic() + 20
+            while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (first.info.backend_pid,)).fetchone()[0]:
+                assert not late.done() and time.monotonic() < limit
+                time.sleep(.01)
+        assert late.result(20) == 409
+    assert db.execute("SELECT canceled,cancel_reason FROM quote").fetchone() == (True, "먼저")
+    assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
+    assert simultaneous(web + "/quote-status", *({"quote": quote, "canceled": True, "reason": f"사유 {n}"} for n in range(4))) == [204, 409, 409, 409]
+    assert db.execute("SELECT action FROM business_history ORDER BY id").fetchall() == [("resume",), ("cancel",)]
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
 def test_history_failure_undoes_everything(db, quote, path):
     mid, = mails(db, 1)
     app.update_item(db, {"quote": quote, "action": "create", "name": "셋째"})
@@ -109,7 +168,7 @@ def test_history_failure_undoes_everything(db, quote, path):
                ("quote-combos", dict(quote=quote, action="size", combo=1, kit_width=50, kit_height=40)),
                ("quote-combos", dict(quote=quote, action="release", combo=1)),
                ("quote-memo", dict(quote=quote, memo="메모", before="")),
-               ("quote-status", dict(quote=quote, canceled=True))]
+               ("quote-status", dict(quote=quote, canceled=True, reason="중복"))]
     def rows():
         kept = snapshot(db)
         kept.pop("sequences")  # 되돌려도 다음 번호는 건너뛴다.

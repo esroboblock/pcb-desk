@@ -30,7 +30,7 @@ def test_memo(db, quote, web):
     assert save("가" * 5001, memo()) == 400
     assert save("가" * 5000, memo()) == 204
     assert save(None, memo()) == 400
-    assert post(web + "/quote-status", {"quote": quote, "canceled": True}) == 204
+    assert post(web + "/quote-status", {"quote": quote, "canceled": True, "reason": "중복"}) == 204
     assert save("취소한 뒤", memo()) == 409
     assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
     app.create_estimate(db, {"quote": quote})

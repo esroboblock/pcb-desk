@@ -2,7 +2,7 @@
 from psycopg.rows import dict_row, tuple_row
 
 from backend.common import documents
-from backend.common.documents import Conflict, next_number
+from backend.common.documents import Conflict, next_number, read_cancel_reason
 from backend.customers import service as customers
 from backend.kits import service as kits
 from backend.kits.service import check_single_size, item_array, kit_size
@@ -56,14 +56,21 @@ def lock_open_quote(db, qid):
 
 
 def set_canceled(db, data, *, record=None):
+    """취소하면서 사유를 적고 재개하면 지운다. 먼저 취소한 사람의 사유는 덮어쓰지 않는다."""
     qid, canceled = data["quote"], data["canceled"]
     if type(canceled) is not bool:
         raise ValueError
     _, before = lock_quote(db, qid)
-    if canceled and db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
-        raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
+    reason = ""
+    if canceled:
+        if before:
+            raise Conflict("이미 취소한 견적요청입니다. 새로고침해 확인해 주세요.")
+        if db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
+            raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
+        # 사유를 적는 창이 생기기 전에 열어 둔 화면은 사유를 보내지 않는다.
+        reason = read_cancel_reason(data.get("reason", ""))
     if before != canceled:
-        db.execute("UPDATE quote SET canceled=%s WHERE id=%s", (canceled, qid))
+        db.execute("UPDATE quote SET canceled=%s,cancel_reason=%s WHERE id=%s", (canceled, reason, qid))
         if record is not None:
             record(db, "quote", qid, "cancel" if canceled else "resume")
 

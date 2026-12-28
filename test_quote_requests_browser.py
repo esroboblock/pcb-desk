@@ -172,7 +172,7 @@ def test_failure_keeps_input(desk, db, act, url, answer):
 def test_closed_request(desk, db, monkeypatch, why):
     """취소했거나 볼 수만 있으면 품목과 메모를 고칠 수 없다. 제품 창과 메일은 열어 볼 수 있다."""
     if why == "취소한 요청":
-        app.set_canceled(db, {"quote": 1, "canceled": True})
+        app.set_canceled(db, {"quote": 1, "canceled": True, "reason": "중복"})
     else:
         monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "독자", set()))
     desk.visit("quotes/1")
