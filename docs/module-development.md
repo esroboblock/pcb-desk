@@ -1,5 +1,7 @@
 # 업무 모듈 개발 지침
 
+화면을 추가하거나 바꿀 때는 [디자인 시스템](design-system.md)에서 화면 유형과 입력 방식을 고르고, 변경 범위에 맞는 검증 항목을 확인한다.
+
 [기준선](foundation-baseline.md)과 [실행 검증](foundation-validation.md)을 함께 참고한다.
 고객사 분리의 실제 구조·공개 함수·전수 조사·임시 연결·후속 절차는
 [고객사 구현 사례](customers-module.md), 실행 근거는 [검증 기록](customers-validation.md)을 참고한다.
