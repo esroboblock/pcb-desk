@@ -273,6 +273,27 @@ def test_analyzed_products_are_not_taken_again(db, quote):
     assert db.execute("SELECT analysis FROM order_model WHERE id=3").fetchone() == ("분석",)
 
 
+def test_analyzed_when_the_estimate_was_made(db, quote):
+    """견적서를 만든 뒤에 견적요청에 더한 제품은 분석을 받고, 요청에서 뺀 제품은 분석을 마친 그대로다."""
+    def add(*products):
+        with db.transaction():
+            order = app.create_order(db, new_order(*(model("보드", product=pid, type="신규") for pid in products)))
+        return [row[0] for row in db.execute("SELECT analysis FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
+
+    db.execute("DELETE FROM quote_item WHERE product_id=3")
+    first = app.create_estimate(db, {"quote": quote})
+    db.execute("DELETE FROM quote_item")
+    db.execute("INSERT INTO quote_item(quote_id,product_id) VALUES (1,3)")
+    assert add(1, 3) == ["", "분석"]
+    # 복사한 견적서는 원본을 만들 때의 제품이고, 새로 만든 견적서는 지금 요청의 제품이다.
+    app.copy_estimate(db, first)
+    app.change_status(db, {"estimate": first, "version": 1, "action": "cancel"})
+    assert add(1, 3) == ["", "분석"]
+    app.create_estimate(db, {"quote": quote})
+    assert add(1, 3) == ["", ""]
+    assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([1],), ([3],)]
+
+
 def test_analysis_follows_the_type(db, quote, web):
     """분석이 필요한지는 새로 올리거나 신규로 바꿀 때만 정한다."""
     with db.transaction():
@@ -859,6 +880,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         assert read() == before
         migrate()
         after = read()
+        assert after[2][0][0].pop("analyzed") == []
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
             before[3][0][0].update(uidvalidity="")

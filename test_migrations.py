@@ -115,7 +115,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0025"] and shape(db) == new
+        assert version(db) == ["0026"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -138,7 +138,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0025"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0026"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -146,7 +146,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0025"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0026"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -228,7 +228,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0025"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0026"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -242,6 +242,19 @@ def test_quoted_specs(db, migrate):
     command.downgrade(CONFIG, "0023")
     migrate()
     assert shape(db) == new and read(db, ["estimate", "estimate_revision"]) == kept
+
+
+def test_analyzed_products(db, quote, migrate):
+    """0026은 전에 만든 견적서에 지금 표와 모든 리비전의 제품을 적는다. 이어진 줄이 없으면 지금 견적요청의 제품이다."""
+    new = shape(db)
+    lines = ['{"rows": [{"product": 3}, {"product": 2}, {"cells": {}}]}', '{"rows": [{"product": 2}, {"fee": true}]}', '{"rows": [{"cells": {}}]}']
+    for number, (source, sheet) in enumerate(((1, lines[0]), (1, lines[2]), (1, None), (None, lines[0]))):
+        db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES (%s,%s,%s,%s)", (source, None if source else 1, number, sheet))
+    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,1,%s), (1,2,'{\"rows\": [{\"product\": 1}]}')", (lines[1],))
+    command.downgrade(CONFIG, "0025")
+    migrate()
+    assert shape(db) == new
+    assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1, 2, 3],), ([1, 3],), ([1, 3],), ([],)]
 
 
 @pytest.mark.parametrize("target,scanned,error,reason", [
@@ -262,7 +275,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0025"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0026"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 

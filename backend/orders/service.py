@@ -127,8 +127,9 @@ def first_analysis(db, model, pid):
     """새로 올리거나 신규로 바꾼 모델의 분석. 견적요청에서 분석해 견적서까지 만든 제품과 다른 발주에서 분석을 마친 제품은 다시 받지 않는다."""
     if model["type"] != "신규":
         return ""
-    done, = db.execute("""SELECT EXISTS(SELECT 1 FROM quote_item i JOIN quote q ON q.id=i.quote_id JOIN estimate e ON e.quote_id=q.id
-                                        WHERE i.product_id=%s AND NOT q.canceled AND NOT e.canceled)
+    # 요청의 제품은 견적서를 만든 뒤에도 더하고 뺄 수 있으므로 견적서를 만들 때 있던 제품(analyzed)으로 본다.
+    done, = db.execute("""SELECT EXISTS(SELECT 1 FROM estimate e JOIN quote q ON q.id=e.quote_id
+                                        WHERE %s=ANY(e.analyzed) AND NOT q.canceled AND NOT e.canceled)
                               OR EXISTS(SELECT 1 FROM order_model WHERE product_id=%s AND analysis='완료')""", (pid, pid)).fetchone()
     return "" if done else "분석"
 
