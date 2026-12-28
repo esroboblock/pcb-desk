@@ -1,8 +1,8 @@
 """사양서를 적는 화면이 쓰고 있는 수주 대기 모델을 잠시 기록한다."""
 from alembic import op
 
-revision = "0025"
-down_revision = "0024"
+revision = "0026"
+down_revision = "0025"
 
 
 def upgrade():

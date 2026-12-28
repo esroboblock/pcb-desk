@@ -13,6 +13,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+import database
 import test_migrations as migrations
 from backend.processes import service as process
 from test_history import reject, stored
@@ -342,8 +343,12 @@ def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
     assert kept and kept + freed == 20
 
 
-def recall(web, sheet, version):
-    return send(web + "/spec-recall", {"sheet": sheet, "version": version, "reason": "고객이 취소"})[0]
+def recall(web, sheet, version, moves=0):
+    return send(web + "/spec-recall", {"sheet": sheet, "version": version, "moves": moves, "reason": "고객이 취소"})[0]
+
+
+def moves(web, sheet):
+    return next(s["moves"] for s in send(web + "/products")[1]["specs"] if s["id"] == sheet)
 
 
 def test_recall(db, sheets, web):
@@ -356,7 +361,8 @@ def test_recall(db, sheets, web):
     # 잘못 찍어 모두 뺀 사양서는 등록으로 돌아간다.
     assert status() == ["진행", "등록", "등록"]
     seen, count = version(db), len(records(db))
-    assert recall(web, 1, 1) == 204 and places(db) == [] and status() == ["회수", "등록", "등록"]
+    assert [moves(web, sheet) for sheet in (1, 2, 3)] == [2, 2, 0]
+    assert recall(web, 1, 1, 2) == 204 and places(db) == [] and status() == ["회수", "등록", "등록"]
     assert db.execute("SELECT recalled_from FROM spec_sheet WHERE id=1").fetchone() == ("P2",)
     assert db.execute("SELECT process FROM process_removal WHERE sheet_id=1").fetchall() == [("P2",)] and version(db) == seen + 1
     code, answer = scan(web, sheets[0], "P3")
@@ -365,6 +371,28 @@ def test_recall(db, sheets, web):
     code, found = send(web + "/process-find/" + encode(sheets[0]))
     assert code == 200 and found["recalled"] and found["process"] is None
     assert send(web + "/process-removal", {"scan": 2}) == (409, {"message": "다른 화면에서 이미 뺀 사양서입니다."})
+
+
+def test_recall_from_an_old_screen(db, models, sheets, web):  # noqa: F811
+    """화면을 연 뒤에 공정이 바뀌었으면 회수하지 않는다. 겹치면 먼저 한 쪽만 된다."""
+    # 찍기가 먼저 시작했으면 끝나기를 기다렸다가 거절한다.
+    with ThreadPoolExecutor(1) as pool, database.connect() as first:
+        process.scan(first, {"text": sheets[0], "process": "P1"}, record=app.record)
+        waiting = pool.submit(send, web + "/spec-recall", {"sheet": 1, "version": 1, "moves": 0, "reason": "중단"})
+        while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (first.info.backend_pid,)).fetchone()[0]:
+            assert not waiting.done()
+        first.commit()
+        assert waiting.result() == (409, {"message": f"그사이 공정이 바뀌었습니다. 지금 {process.PROCESSES['P1']}에 있습니다. 새로고침해 확인한 뒤 다시 회수해 주세요."})
+    assert places(db) == [(1, "P1")] and db.execute("SELECT status,sheet_id FROM order_model WHERE id=%s", (models[0],)).fetchone() == ("투입", 1)
+    # 찍었다가 뺀 것도 바뀐 것이다. 같은 공정에서 다시 찍은 것은 아니다.
+    assert send(web + "/process-removal", {"scan": 1})[0] == 204
+    code, answer = send(web + "/spec-recall", {"sheet": 1, "version": 1, "moves": 0, "reason": "중단"})
+    assert code == 409 and "지금 어느 공정에도 없습니다." in answer["message"]
+    scan(web, sheets[1], "P2")
+    scan(web, sheets[1], "P2")
+    # 회수가 먼저면 찍기를 거절한다.
+    assert recall(web, 2, 1, 1) == 204 and scan(web, sheets[1], "P3")[0] == 400
+    assert places(db) == [] and records(db) == [(1, None, "P1"), (2, None, "P2")]
 
 
 def test_recall_while_scanning(db, models, sheets, web):  # noqa: F811
@@ -378,7 +406,8 @@ def test_recall_while_scanning(db, models, sheets, web):  # noqa: F811
             first, recalled, second, saved = [job.result() for job in jobs]
             assert {first[0], second[0]} <= {200, 400} and saved in (204, 409) and recalled in (204, 409)
             if recalled == 409:
-                assert saved == 204 and recall(web, sheet, 2) == 204
+                # 먼저 저장했거나 먼저 찍은 것이다. 다시 읽은 화면에서는 회수된다.
+                assert recall(web, sheet, 1 + (saved == 204), moves(web, sheet)) == 204
             assert places(db) == [] and db.execute("SELECT count(*) FROM order_model WHERE sheet_id=%s", (sheet,)).fetchone() == (0,)
             assert post(web + "/specs", body(db, models[0])) == 201
 
@@ -412,7 +441,7 @@ def test_rejected_history(db, sheets, action):
 
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold')")]
+    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number')")]
     read = lambda: migrations.read(db, names)  # noqa: E731
     before = read()
     command.downgrade(config, "0017")
