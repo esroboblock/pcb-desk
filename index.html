@@ -70,16 +70,18 @@ button:disabled{background:#8897b3;cursor:default}
 .itemTable .textButton{background:none;color:#255acb;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .itemTable .textButton:hover{text-decoration:underline}
 .itemTable .copy{background:#edf4ff;color:#2255be}
-.sheet{min-width:0;border:1px solid #cfd8e4;padding:26px 20px;background:white}
-.sheet h3{margin:0 0 18px;text-align:center;font:700 30px "Malgun Gothic",serif;letter-spacing:14px;text-indent:14px}
+/* 견적서 양식은 화면의 색, 글꼴, 줄 높이를 물려받지 않게 값을 직접 적는다. 줄 높이가 달라지면 쪽수까지 바뀐다. */
+.sheet{min-width:0;border:1px solid #cfd8e4;padding:26px 20px;background:white;color:#192941;font:15px/normal "Malgun Gothic",sans-serif;letter-spacing:normal}
+.sheet small{color:#697990}
+.sheet h3{margin:0 0 18px;color:inherit;text-align:center;font:700 30px "Malgun Gothic",serif;letter-spacing:14px;text-indent:14px}
 .sheet h3 small{display:block;margin-top:5px;font-size:12px;font-weight:400;letter-spacing:3px;text-indent:3px}
 .sheet p{margin:0 0 12px}
 .sheetHead{display:flex;gap:18px;align-items:end;margin-bottom:14px}.sheetHead>div{flex:0 0 32%;min-width:0}.sheetHead>:last-child{flex-basis:42%}
 .sheetNotice{flex:1;min-width:0;align-self:center;text-align:center;white-space:pre-line;overflow-wrap:anywhere;color:#d0202e;font-size:20px;font-weight:bold;line-height:1.45}
 .sheet table{white-space:normal;font-size:13px}
 .sheetHead input{width:100%;margin:-4px -6px;padding:4px 6px;border:1px solid #d5deea;border-radius:4px;font:inherit}
-:is(.sheetHead,.sheetTotal,.sheetTerms) :is(td,th){padding:7px 9px;border:1px solid #bfcad8;color:inherit}
-:is(.sheetHead,.sheetTotal,.sheetTerms) th{width:1%;white-space:nowrap;background:#f3f6fa}
+:is(.sheetHead,.sheetTotal,.sheetTerms) :is(td,th){height:auto;padding:7px 9px;border:1px solid #bfcad8;color:inherit;font-size:inherit}
+:is(.sheetHead,.sheetTotal,.sheetTerms) th{width:1%;font-weight:bold;white-space:nowrap;background:#f3f6fa}
 .sheetHead .party{white-space:normal;width:34px;text-align:center;line-height:1.5;word-break:break-all}
 :is(.sheetTotal,.sheetTerms) :is(td,th){text-align:center}
 .sheet .sheetTotal td{font-size:16px;font-weight:bold}.sheetTotal tr>*{border-bottom:0}

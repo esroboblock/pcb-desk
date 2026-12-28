@@ -10,7 +10,9 @@
 .specTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0;padding:10px 0;background:#f5f7fb}
 .specTools small{flex:1 1 260px;white-space:pre-line}.specTools button{width:auto}
 .specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specPlace>:is(.state,.why,em):first-child{margin-right:14px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
-.specPaper{position:relative;width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+/* 사양서 양식은 화면의 색, 글꼴, 줄 높이를 물려받지 않게 값을 직접 적는다. 공정 화면의 양식은 둘레가 없다. */
+:where(section).specPaper{border:1px solid #dee5ef;background:white}
+.specPaper{position:relative;width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black;font:15px/normal "Malgun Gothic",sans-serif;letter-spacing:normal;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .specPaper table{width:100%;table-layout:fixed;border-collapse:collapse;font:11px/1.3 "Malgun Gothic",sans-serif}.specPaper table+table{margin-top:-1px}
 .specPaper :is(td,th){height:21px;padding:2px;border:1px solid black;text-align:center;vertical-align:middle;overflow-wrap:anywhere;font-size:inherit}.specPaper td{white-space:pre-wrap}
 .specPaper th{background:#f2f2f2;color:black;font-weight:bold}.specPaper tr:hover{background:none}
@@ -26,9 +28,9 @@
 .specPaper [data-key]{scroll-margin-top:calc(var(--tools,70px) + 8px)}
 .specPaper [contenteditable]{min-height:15px;white-space:pre-wrap;outline:none;cursor:text}.specPaper td:has([contenteditable]):hover{background:#eef4ff}
 .specPaper td:has([contenteditable]:focus){outline:2px solid #265ddb;outline-offset:-1px;background:white}
-.specPaper select{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}
+.specPaper select{width:100%;min-height:0;padding:12px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:center;text-align-last:center}
 /* 모든 칸에 relative를 주면 칸의 배경이 표의 선을 가린다. */
-.specPaper td:has(.drop){position:relative}.specPaper .drop{position:absolute;top:50%;right:-27px;width:22px;height:22px;margin-top:-11px;padding:0;border-radius:6px;background:white;color:#b03b40;border:1px solid #edc6ca;font-size:14px;line-height:1}
+.specPaper td:has(.drop){position:relative}.specPaper .drop{position:absolute;top:50%;right:-27px;width:22px;height:22px;min-height:0;margin-top:-11px;padding:0;font-weight:bold;border-radius:6px;background:white;color:#b03b40;border:1px solid #edc6ca;font-size:14px;line-height:1}
 .specPaper [data-key=print]:empty::before{content:attr(aria-label);color:#9aa5b5;font-size:12px;font-weight:400}
 /* 회수한 사양서에 겹쳐 찍는 표시. 여러 쪽이면 쪽마다 찍힌다. */
 .recallMark{position:absolute;top:90mm;left:50%;z-index:1;transform:translateX(-50%) rotate(-18deg);padding:4mm 14mm;border:2mm solid #c22f3a;border-radius:4mm;color:#c22f3a;font:700 30mm/1.1 "Malgun Gothic",sans-serif;text-align:center;opacity:.55;pointer-events:none}

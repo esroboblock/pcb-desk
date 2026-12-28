@@ -3,7 +3,7 @@
 .sheetScroll{overflow-x:auto}
 .sheetItems{font-size:12px}
 .sheetItems :is(td,th){height:34px;padding:4px 5px;border:1px solid #bfcad8;text-align:center}
-.sheetItems th{background:#f3f6fa;font-size:11px;color:inherit}
+.sheetItems th{background:#f3f6fa;font-size:11px;font-weight:bold;color:inherit}
 .sheetItems td{white-space:pre-line;overflow-wrap:anywhere}
 .sheetItems .words{min-width:110px;text-align:left}.sheetItems [data-key=note]{min-width:80px}
 .sheetItems .count{text-align:right;font-variant-numeric:tabular-nums}
