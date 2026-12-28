@@ -77,12 +77,15 @@ def test_registered_actions(db, kit_estimate):
         },
         "specifications": {
             "specs": None,
+            "spec-recall": dict(sheet=1, version=1, reason="중단"),
         },
         "processes": {
             "process-scan": None,
             "process-removal": dict(scan=1),
         },
     }
+    # 회수한 사양서는 찍을 수 없으므로 공정 다음에 본다.
+    actions["specifications recall"] = {"spec-recall": actions["specifications"].pop("spec-recall")}
     registered = {rule.rule for rule in app.create_app().url_map.iter_rules()
                   if rule.methods - {"GET", "HEAD", "OPTIONS"}}
     assert registered == {"/" + key for group in actions.values() for key in group} | {
@@ -103,7 +106,7 @@ def test_registered_actions(db, kit_estimate):
             if key == "process-scan":
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
             status = 201 if key in ("products", "kits", "estimates", "orders", "specs") else 200 if key == "process-scan" else 204
-            checked(db, area, "/" + key, data, status)
+            checked(db, area.split()[0], "/" + key, data, status)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
             ("products", "create edit resize save"),
@@ -114,6 +117,8 @@ def test_registered_actions(db, kit_estimate):
             ("specifications", "create"),
             ("orders", "model_release"),
             ("processes", "enter remove"),
+            ("specifications", "recall"),
+            ("orders", "model_resume"),
         ] for action in names.split()]
     assert client("orders").post("/order-models", json=actions["orders"]["order-models"]).status_code == 409
     assert client("quotes").post("/quote-memo", json=actions["quotes"]["quote-memo"]).status_code == 409

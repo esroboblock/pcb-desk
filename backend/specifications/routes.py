@@ -9,30 +9,39 @@ from backend.common.responses import empty_response, fail
 from . import service
 
 
-def create_blueprint(save):
-    """save는 수주 모델의 상태를 바꾸는 함수까지 이어 둔 사양서 저장 함수다."""
+def create_blueprint(save, recall):
+    """save와 recall은 수주 모델의 상태를 바꾸는 함수까지 이어 둔 사양서 저장과 회수 함수다."""
     blueprint = Blueprint("specifications", __name__)
 
-    @blueprint.post("/specs")
-    def save_sheet():
+    def change(action):
+        """바꾸고 결과를 돌려준다. 거절하면 저장하지 않고 그 까닭을 보낸다."""
         require_change("specifications")
         try:
             data = read_json()
             if not isinstance(data, dict):
                 raise TypeError
             with connect() as db:
-                created = save(db, data)
+                return action(db, data)
         except Conflict as error:
-            return fail(409, str(error))
+            abort(fail(409, str(error)))
         except psycopg.errors.UniqueViolation:
-            return fail(409, "이미 저장된 내용입니다. 새로고침해 확인해 주세요.")
+            abort(fail(409, "이미 저장된 내용입니다. 새로고침해 확인해 주세요."))
         except Invalid as error:
-            return fail(400, str(error))
+            abort(fail(400, str(error)))
         except (KeyError, ValueError, TypeError, psycopg.IntegrityError, psycopg.DataError, OverflowError):
             abort(400)
+
+    @blueprint.post("/specs")
+    def save_sheet():
+        created = change(save)
         if created is None:
             return empty_response(204)
         return empty_response(201, Location=url_for("desk.index", _anchor=f"specs/{created}"))
+
+    @blueprint.post("/spec-recall")
+    def recall_sheet():
+        change(recall)
+        return empty_response(204)
 
     @blueprint.get("/spec-qr/<rest:number>")
     def qr(number):

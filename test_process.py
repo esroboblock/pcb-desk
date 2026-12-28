@@ -73,7 +73,7 @@ def test_move(db, sheets, web):
     code, first = scan(web, sheets[0], "P1")
     made = db.execute("SELECT made::text FROM spec_sheet WHERE id=1").fetchone()[0]
     assert code == 200 and {**first, "entered": ""} == {
-        "sheet": 1, "number": sheets[0], "made": made, "board": 1, "result": "들어옴", "process": "P1", "came_from": None, "entered": "",
+        "sheet": 1, "number": sheets[0], "made": made, "board": 1, "result": "들어옴", "process": "P1", "came_from": None, "entered": "", "recalled": None,
         "head": {"cells": {"company": "고객"}, "manual": ["gap"]}, "rows": [{"model": 1, "cells": {"name": "가"}}, {"model": 2, "cells": {"name": "나"}}]}
     # 화면의 시각은 접속의 시간대와 관계없이 한국 시각이다.
     now, zone = db.execute("SELECT now() AT TIME ZONE 'Asia/Seoul',current_setting('timezone')").fetchone()
@@ -340,6 +340,47 @@ def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
                 freed += 1
             assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 204
     assert kept and kept + freed == 20
+
+
+def recall(web, sheet, version):
+    return send(web + "/spec-recall", {"sheet": sheet, "version": version, "reason": "고객이 취소"})[0]
+
+
+def test_recall(db, sheets, web):
+    """공정에 든 사양서를 회수하면 자리에서 빠지고 멈춘 공정이 남는다. 그 종이를 찍으면 알리고 기록하지 않는다."""
+    status = lambda: [s["status"] for s in reversed(send(web + "/products")[1]["specs"])]  # noqa: E731
+    scan(web, sheets[0], "P1")
+    scan(web, sheets[0], "P2")
+    scan(web, sheets[1], "P1")
+    assert send(web + "/process-removal", {"scan": 3})[0] == 204
+    # 잘못 찍어 모두 뺀 사양서는 등록으로 돌아간다.
+    assert status() == ["진행", "등록", "등록"]
+    seen, count = version(db), len(records(db))
+    assert recall(web, 1, 1) == 204 and places(db) == [] and status() == ["회수", "등록", "등록"]
+    assert db.execute("SELECT recalled_from FROM spec_sheet WHERE id=1").fetchone() == ("P2",)
+    assert db.execute("SELECT process FROM process_removal WHERE sheet_id=1").fetchall() == [("P2",)] and version(db) == seen + 1
+    code, answer = scan(web, sheets[0], "P3")
+    assert code == 400 and answer["message"].startswith("회수한 사양서입니다. 공정에 넣지 마세요. (회수한 시각 ")
+    assert (len(records(db)), version(db)) == (count, seen + 1)
+    code, found = send(web + "/process-find/" + encode(sheets[0]))
+    assert code == 200 and found["recalled"] and found["process"] is None
+    assert send(web + "/process-removal", {"scan": 2}) == (409, {"message": "다른 화면에서 이미 뺀 사양서입니다."})
+
+
+def test_recall_while_scanning(db, models, sheets, web):  # noqa: F811
+    """찍기, 저장, 회수가 겹쳐도 서로 기다리다 멈추지 않는다. 회수한 사양서는 공정에 남지 않는다."""
+    with ThreadPoolExecutor(4) as pool:
+        for turn in range(12):
+            sheet, number = db.execute("SELECT max(id),max(number) FROM spec_sheet WHERE recalled IS NULL AND rows @> jsonb_build_array(jsonb_build_object('model',%s::bigint))",
+                                       (models[0],)).fetchone()
+            jobs = [pool.submit(scan, web, number, "P1"), pool.submit(recall, web, sheet, 1), pool.submit(scan, web, number, "P2"),
+                    pool.submit(post, web + "/specs", body(db, models[0], sheet=sheet, version=1))]
+            first, recalled, second, saved = [job.result() for job in jobs]
+            assert {first[0], second[0]} <= {200, 400} and saved in (204, 409) and recalled in (204, 409)
+            if recalled == 409:
+                assert saved == 204 and recall(web, sheet, 2) == 204
+            assert places(db) == [] and db.execute("SELECT count(*) FROM order_model WHERE sheet_id=%s", (sheet,)).fetchone() == (0,)
+            assert post(web + "/specs", body(db, models[0])) == 201
 
 
 def test_history(db, sheets):
