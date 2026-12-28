@@ -160,7 +160,8 @@ class StartupError(RuntimeError):
 _UNSET = object()
 
 
-def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET):
+def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET, connect=None, mail_extension=None):
+    """화면과 API를 만든다. connect는 요청마다 DB 연결을 여는 함수, mail_extension은 직원 메일 화면에 붙일 모듈의 주소다."""
     standalone = user_provider is _UNSET and candidate_provider is _UNSET
     if not standalone and not callable(user_provider):
         raise StartupError("현재 사용자 제공 함수가 필요합니다.")
@@ -168,6 +169,12 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         raise StartupError("담당자 후보 제공 함수를 확인하세요.")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*", base_path):
         raise StartupError("기준 경로는 / 또는 /next/ 형식으로 지정하세요.")
+    if connect is not None and not callable(connect):
+        raise StartupError("DB 연결 함수를 확인하세요.")
+    # 다른 서버의 코드를 불러오지 않도록 같은 서버의 주소만 받는다.
+    if mail_extension is not None and not (isinstance(mail_extension, str) and re.fullmatch(r"\.?/(?!/)[!-~]+", mail_extension)
+                                           and "\\" not in mail_extension):
+        raise StartupError("메일 화면에 붙일 모듈은 ./ 또는 /로 시작하는 주소로 지정하세요.")
     prefix = base_path.rstrip("/")
     try:
         check_database(allow_demo=not prefix)
@@ -190,6 +197,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         mode, sender = "off", ""
     config = dict(
         DATABASE_URL=os.environ["DATABASE_URL"],
+        CONNECT=connect,
+        MAIL_EXTENSION=mail_extension,
         MAIL_MODE=mode,
         MAIL_FROM=sender,
         MAIL_DEMO=mode == "virtual" and os.environ.get("MAIL_DEMO") == "1",
