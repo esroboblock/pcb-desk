@@ -391,6 +391,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     // 저장하지 않아도 화면에 보이는 값으로 복사한다.
     copy.onclick=()=>{
       const mixed=new Set(sameSpecs.filter(key=>groupsOf(models(),key).size>1))
+      if(new Set(models().map(m=>m.order.customer_id)).size>1)mixed.add('company')
       const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:contactOf})
       status.textContent=copyRows(rows)?`${sheet.lines.length}줄을 복사했습니다.${rows.missing.length?` 비어 있는 칸: ${rows.missing.join(', ')}`:''}`:'복사하지 못했습니다.'
     }

@@ -70,10 +70,11 @@ function confirmQuoted(models,current){
   })
   return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
 }
-// 고른 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델은 알리고 뺀다.
+// 넘긴 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델과 취소한 모델은 빼고, 먼저 알린다.
 async function makeEstimate(models,button){
-  const ready=models.filter(m=>m.status!=='분석'),left=models.length-ready.length
-  if(ready.length&&left&&!confirm(`분석 중인 모델 ${left}개는 빠집니다. 만들까요?`))return
+  const ready=models.filter(quotable)
+  const left=[['분석 중','분석'],['취소','취소']].map(([name,state])=>[name,models.filter(m=>m.status===state).length]).filter(([,count])=>count)
+  if(ready.length&&left.length&&!confirm(`모델 ${ready.length}개로 견적서를 만듭니다.\n빠지는 모델: ${left.map(([name,count])=>`${name} ${count}개`).join(', ')}\n\n만들까요?`))return
   if(!confirmQuoted(ready))return
   const redraw=redrawHere()
   button.disabled=true
@@ -84,13 +85,13 @@ async function makeEstimate(models,button){
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
   finally{button.disabled=false}
 }
-// 발주와 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석 상세 아래에 둔다. 취소하지 않은 모델을 모두 넣는다.
-const quotable=o=>o.models.filter(m=>m.status!=='취소')
+// 발주와 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석 상세 아래에 둔다.
+const quotable=m=>!['분석','취소'].includes(m.status)
 function estimatePanel(o){
-  const linked=[...new Set(o.models.flatMap(m=>estimatesOf(m)))],models=quotable(o),ready=models.some(m=>m.status!=='분석')
+  const linked=[...new Set(o.models.flatMap(m=>estimatesOf(m)))],ready=o.models.some(quotable)
   return `<footer class="orderEstimates"><b>견적서 <span>${linked.length}</span></b>
     ${linked.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimates.number(e)} →</a>${stateBadge(e)}</span>`).join('')}
-    ${!can('estimates')?'':`${ready?'':`<small>${models.length?'제품 분석을 마치면 견적서를 만들 수 있습니다.':'견적서에 넣을 모델이 없습니다.'}</small>`}
+    ${!can('estimates')?'':`${ready?'':`<small>${o.models.some(m=>m.status==='분석')?'제품 분석을 마치면 견적서를 만들 수 있습니다.':'견적서에 넣을 모델이 없습니다.'}</small>`}
       <button type="button" id="quoteOrder" ${ready?'':'disabled'}>견적서 작성</button>`}</footer>`
 }
 // check는 먼저 저장할 것이 있으면 그 까닭을 돌려준다.
@@ -99,7 +100,7 @@ function bindEstimates(o,check){
   if(button)button.onclick=()=>{
     const message=check()
     if(message)return alert(message)
-    makeEstimate(quotable(o),button)
+    makeEstimate(o.models,button)
   }
 }
 const ordersOf=e=>orders.flatMap(o=>{
@@ -260,8 +261,10 @@ function renderOrder(o){
     found.onclick=async event=>{
       const id=Number(event.target.dataset.estimateId)
       if(!id||found.inert)return
+      const e=list.find(e=>e.id===id),used=ordersOf(e).map(([o])=>orderNo(o))
+      if(used.length&&!confirm(`이 견적서는 이미 ${used.join(', ')}에 이어져 있습니다. 그래도 불러올까요?`))return
       found.inert=true
-      const message=await bring(list.find(e=>e.id===id),event.target.closest('.hit').querySelector('select')?.value).catch(()=>'서버 연결을 확인해 주세요.')
+      const message=await bring(e,event.target.closest('.hit').querySelector('select')?.value).catch(()=>'서버 연결을 확인해 주세요.')
       found.inert=false
       if(message)finding.querySelector('[role=status]').textContent=message
       else if(finding.isConnected)finder.close()

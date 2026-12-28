@@ -17,14 +17,14 @@ const size=(width,height)=>width&&height?`${width}*${height}`:''
 // 한쪽만 있으면 다른 쪽은 없다는 표시를 넣는다.
 const sides=(top,bottom)=>[plain(top),plain(bottom)].map((text,i,both)=>text||(both[1-i]?'X':''))
 
-/* line은 {m,cells}: 수주 모델과 양식에서 고친 줄의 값, head는 양식의 머리 칸, mixed는 모델마다 달라 머리 칸을 쓰지 않을 사양이다. */
+/* line은 {m,cells}: 수주 모델과 양식에서 고친 줄의 값, head는 양식의 머리 칸, mixed는 모델마다 달라 머리 칸을 쓰지 않을 칸이다. */
 function rowOf({m,cells},{number,head,mixed,contact}){
   const {spec}=m,shared=(key,own)=>mixed.has(key)?own:head[key]
   const layers=amount(shared('layers',spec.layers))
   const kit=size(spec.kit_width,spec.kit_height),pcs=size(spec.width,spec.height),row=Array(width).fill('')
   row[0]=m.created_day
   row[1]=plain(cells.due)
-  row[6]=plain(m.order.customer)
+  row[6]=plain(shared('company',m.order.customer))
   row[7]=plain(contact(m))
   row[9]=plain(number)
   row[10]=plain(cells.name)
@@ -47,7 +47,7 @@ function rowOf({m,cells},{number,head,mixed,contact}){
   return row
 }
 // 비었으면 알릴 칸. 2층 이하의 내층 동박과 ARRAY가 없는 모델의 PCS 크기는 비는 것이 맞고, 특이사항은 없는 모델이 많아 알리지 않는다.
-const wanted=[[9,'작지번호'],[7,'담당자'],[1,'납기'],[12,'재질'],[13,'층수'],[14,'두께'],[15,'내층 동박',row=>!(row[13]<=2)||row[13]===''],[16,'외층 동박'],[17,'PSR'],[19,'SILK'],
+const wanted=[[9,'작지번호'],[6,'고객사'],[7,'담당자'],[1,'납기'],[10,'제품명'],[12,'재질'],[13,'층수'],[14,'두께'],[15,'내층 동박',row=>!(row[13]<=2)||row[13]===''],[16,'외층 동박'],[17,'PSR'],[19,'SILK'],
   [21,'표면처리'],[25,'ARRAY'],[26,'PCS 크기',row=>row[25]!=='무'],[27,'KIT 크기'],[28,'수량'],[29,'KIT']]
 
 function cellHtml(value,i){

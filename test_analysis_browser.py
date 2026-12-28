@@ -357,8 +357,8 @@ def test_memo_and_mail(desk, db):
 
 @both
 def test_estimate(desk, db):
-    """분석을 마친 모델이 있으면 반복까지 넣어 견적서를 만든다. 발주의 메일이 견적서에 이어지고, 분석 중인 모델은 묻고 뺀다."""
-    db.execute("DELETE FROM order_model WHERE id=3")
+    """분석을 마친 모델이 있으면 반복까지 넣어 견적서를 만든다. 발주의 메일이 견적서에 이어지고, 분석 중이거나 취소한 모델은 묻고 뺀다."""
+    change(db, 3, "취소", "중복")
     desk.visit("quotes/o1")
     panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
     expect(panel.locator("b span")).to_have_text("0")
@@ -372,9 +372,13 @@ def test_estimate(desk, db):
     button.click()
     assert desk.asked.pop() == "업무 메모를 먼저 저장해 주세요."
     desk.locator("#memoText").fill("급한 발주\n둘째 줄")
+    desk.agree = False
+    button.click()
+    assert desk.asked == ["모델 2개로 견적서를 만듭니다.\n빠지는 모델: 분석 중 1개, 취소 1개\n\n만들까요?"]
+    assert db.execute("SELECT count(*) FROM estimate").fetchone() == (0,)
+    desk.agree = True
     button.click()
     expect(desk).to_have_url(re.compile("#estimates/1$"))
-    assert desk.asked == ["분석 중인 모델 1개는 빠집니다. 만들까요?"]
     sheet, = db.execute("SELECT sheet FROM estimate WHERE id=1").fetchone()
     assert [cell["cells"]["model"] for cell in sheet["rows"]] == ["<i>적은</i> 보드", "제어"]
     assert db.execute("SELECT mid FROM estimate_mail").fetchall() == [(2,)]
