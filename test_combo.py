@@ -88,7 +88,7 @@ def test_rejected_combos(db, items):
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         db.execute("UPDATE quote_item SET combo_id=%s WHERE quote_id=%s", (first, other))
 
-    app.set_canceled(db, {"quote": items, "canceled": True})
+    app.set_canceled(db, {"quote": items, "canceled": True, "reason": "중복"})
     for data in (
         {"action": "create", "items": [3, 4]},
         {"action": "size", "combo": first, "kit_width": 1, "kit_height": 1},

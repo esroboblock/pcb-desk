@@ -58,7 +58,7 @@ def test_registered_actions(db, kit_estimate):
             "quote-items": dict(quote=2, action="add", product=4),
             "quote-combos": dict(quote=1, action="create", items=[1, 2]),
             "quote-memo": dict(quote=2, before="", memo="참고"),
-            "quote-status": dict(quote=2, canceled=True),
+            "quote-status": dict(quote=2, canceled=True, reason="중복"),
         },
         "estimates": {
             "estimates": dict(quote=1),

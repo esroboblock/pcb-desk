@@ -56,8 +56,8 @@ def test_acceptance(db, quote):
     assert memo("둘째", " 둘째 ") == 204
     assert memo("첫째", "충돌") == 409
     user = identity.Actor("A", "변경", identity.ALL_PERMISSIONS)
-    for canceled in (True, True, False):
-        assert client.post("/quote-status", json=dict(quote=1, canceled=canceled)).status_code == 204
+    for canceled, code in ((True, 204), (True, 409), (False, 204)):
+        assert client.post("/quote-status", json=dict(quote=1, canceled=canceled, reason="중복")).status_code == code
     assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 200
     assert not db.execute("SELECT 1 FROM quote").fetchone()
     assert len(calls) == 13
@@ -310,8 +310,11 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert not after.pop("business_history")
     for state in (before, after):
         state.pop("alembic_version")
-    # 사양서·공정의 표와 발주 모델의 빈 칸이 더해질 뿐이다.
+    # 사양서·공정의 표, 발주 모델과 취소 사유의 빈 칸이 더해지고 SILK 방식이 없어질 뿐이다.
     assert {row.pop("sheet_id") for row, in after["order_model"]} == {None}
+    assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
+    for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:
+        row.pop("silk_method", None)
     assert {name: after[name] for name in before} == before
     client = app.create_app().test_client()
     assert client.post("/products", json=dict(customer_id=1, name="신규")).status_code == 201

@@ -363,7 +363,7 @@ def test_cancel_and_resume(db, request_items, web):
     with pytest.raises(app.Conflict, match="취소 상태"):
         save(db, priced())
     # 견적요청까지 취소하면 견적서를 재개하거나 복사할 수 없다.
-    app.set_canceled(db, {"quote": request_items, "canceled": True})
+    app.set_canceled(db, {"quote": request_items, "canceled": True, "reason": "중복"})
     with pytest.raises(app.Conflict, match="견적요청"):
         change(db, "resume")
     with pytest.raises(app.Conflict):
@@ -372,7 +372,7 @@ def test_cancel_and_resume(db, request_items, web):
     change(db, "resume")
     assert (status(db), quote_status(), sheet_of(db)) == ("접수", "완료", original)
     with pytest.raises(app.Conflict):
-        app.set_canceled(db, {"quote": request_items, "canceled": True})
+        app.set_canceled(db, {"quote": request_items, "canceled": True, "reason": "중복"})
     save(db, priced())
     change(db, "cancel")
     change(db, "resume")

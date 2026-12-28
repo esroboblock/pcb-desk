@@ -43,7 +43,7 @@ function specTable(p){
       ['SILK',bothSides(p.silk_top,p.silk_bottom)],['표면처리',p.finish],['PCS 크기',sizeText(p)],
       ...('array_none' in p?[['ARRAY',arrayText(p)],['KIT 크기',kitSizeText(p)]]:[])])}
     <h4>세부 사양</h4>${table([['드릴 타수',p.drill_holes?.toLocaleString('ko-KR')],['최소드릴',unit(p.min_drill,' mm')],['최소회로',p.min_line],
-      ['최소간격',p.min_gap],['Vcut',unit(p.vcut,' line up')],['비아공법',p.via],['SILK 방식',p.silk_method]])}
+      ['최소간격',p.min_gap],['Vcut',unit(p.vcut,' line up')],['비아공법',p.via]])}
     ${p.note?`<h4>특이사항</h4><p>${safe(p.note)}</p>`:''}`
 }
 const productFacts=p=>safe([p.code,p.material,p.layers&&p.layers+'층',p.thickness&&p.thickness+' mm',p.width&&sizeText(p)].filter(Boolean).join(' · '))

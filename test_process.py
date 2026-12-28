@@ -13,6 +13,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+import test_migrations as migrations
 from backend.processes import service as process
 from test_history import reject, stored
 from test_permissions import client
@@ -371,10 +372,10 @@ def test_rejected_history(db, sheets, action):
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
     names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename<>'alembic_version'")]
-    read = lambda: {name: db.execute(f"SELECT to_jsonb(t) FROM {name} t ORDER BY to_jsonb(t)::text").fetchall() for name in names}  # noqa: E731
+    read = lambda: migrations.read(db, names)  # noqa: E731
     before = read()
     command.downgrade(config, "0017")
-    assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == before
+    assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == migrations.without_0021(before)
     migrate()
     assert read() == before and version(db) == 0
     with db.transaction():

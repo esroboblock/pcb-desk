@@ -8,7 +8,7 @@ MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰
 
 BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
                "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "width", "height")
-DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via", "silk_method")
+DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 MODEL_FIELDS = ("name", "note", *PRODUCT_SPECS)
 ITEM_TYPES = ("신규", "반복", "수정")

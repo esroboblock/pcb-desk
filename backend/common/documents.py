@@ -30,6 +30,13 @@ def read_text(value, limit, what):
     return value.replace("\r\n", "\n").strip()
 
 
+def read_cancel_reason(value):
+    reason = read_text(value, MAX_TEXT, "취소 사유는")
+    if not reason:
+        raise Invalid("취소 사유를 적어 주세요.")
+    return reason
+
+
 def read_memo(memo):
     if not isinstance(memo, str):
         raise ValueError

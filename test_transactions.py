@@ -124,7 +124,7 @@ def test_quote_status(db, quote, web):
             return json.load(response)[0]["status"]
 
     def change(canceled):
-        return post(web + "/quote-status", {"quote": quote, "canceled": canceled})
+        return post(web + "/quote-status", {"quote": quote, "canceled": canceled, "reason": "중복"})
 
     assert status() == "접수"
     assert change(True) == 204
@@ -150,7 +150,7 @@ def test_quote_status(db, quote, web):
     assert app.delete_record(db, "estimates", 1, 2)[0] == 200
     assert status() == "접수"
     assert change("yes") == 400
-    assert post(web + "/quote-status", {"quote": 99, "canceled": True}) == 400
+    assert post(web + "/quote-status", {"quote": 99, "canceled": True, "reason": "중복"}) == 400
 
 
 def test_cancel_and_estimate_race(db, quote, web):
@@ -166,7 +166,7 @@ def test_cancel_and_estimate_race(db, quote, web):
             send,
             [
                 (web + "/estimates", {"quote": quote}),
-                (web + "/quote-status", {"quote": quote, "canceled": True}),
+                (web + "/quote-status", {"quote": quote, "canceled": True, "reason": "중복"}),
             ],
         )
     assert (made, canceled) in ((201, 409), (409, 204))

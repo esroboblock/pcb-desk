@@ -82,7 +82,6 @@ SPECS = {
     "min_gap": "100 ↑",
     "vcut": "1",
     "via": "",
-    "silk_method": "잉크젯",
 }
 
 

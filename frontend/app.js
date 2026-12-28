@@ -1,5 +1,6 @@
 // 직원 화면의 조립. 자료를 읽어 각 업무에 나누어 주고, 주소에 맞는 화면을 그리고, 업무끼리 쓰는 함수를 넘긴다.
 import {reason,requestJSON} from './common/api.js'
+import {createCancelDialog} from './common/cancel.js'
 import {foundLimit,moreFound,openFinder} from './common/finder.js'
 import {createMemo} from './common/memo.js'
 import {route,setShown,shownHash,startNavigation} from './common/navigation.js'
@@ -33,6 +34,11 @@ let rows=[]
 const number=r=>r.number
 const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
+  const why=event.target.closest('[data-why]')
+  if(why){
+    const [kind,id]=why.dataset.why.split('/')
+    return {quote:quoteRequests,model:orders}[kind].showReason(Number(id))
+  }
   const button=event.target.closest('[data-state],[data-estimate],[data-model]')
   if(!button)return
   let items
@@ -242,6 +248,7 @@ const {letterEntry,keepLetter,mailPanel,bindMails}=createLinkedMails({host:app,f
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load})
 const memo=createMemo({app,safe,can,reason,refresh})
+const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
@@ -253,7 +260,7 @@ const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSp
   bindRows:(...args)=>estimates.bindRows(...args)})
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,openSaved})
-const quoteRequests=createQuoteRequestsView({host:app,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
+const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 const estimates=createEstimatesView({host:app,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
@@ -261,7 +268,7 @@ const estimates=createEstimatesView({host:app,finder,memoDialog,safe,can,custome
   ordersOf:e=>orders.ordersOf(e),orderLine:(...args)=>orders.line(...args),orderable:e=>orders.orderable(e),orderNo:o=>orders.number(o),estimatesOf:(...args)=>orders.estimatesOf(...args),
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),
   getRows:()=>rows,getOrders:()=>orders.all(),shownHash:()=>shownHash,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
-const orders=createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,
+const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,can,customers,products,estimates,
   getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,openFinder,foundLimit,moreFound,
   reason,refocus,redrawHere,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,

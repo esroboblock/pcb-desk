@@ -5,7 +5,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from backend.common import documents
-from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_memo, read_text
+from backend.common.documents import Conflict, Invalid, next_number, read_cancel_reason, read_memo
 from backend.customers import service as customers
 from backend.kits.service import check_single_size, item_array, kit_size
 from backend.mail import service as mail
@@ -190,9 +190,7 @@ def change_model(db, data, *, record=None):
         raise Conflict("이미 바뀐 모델입니다. 새로고침해 확인해 주세요.")
     if used:
         raise Conflict(f"사양서 {used}에 들어 있는 모델입니다. 사양서 {used}에서 빼 주세요.")
-    reason = read_text(data["reason"], MAX_TEXT, "취소 사유는") if status == "취소" else ""
-    if status == "취소" and not reason:
-        raise Invalid("취소 사유를 적어 주세요.")
+    reason = read_cancel_reason(data["reason"]) if status == "취소" else ""
     if status == "투입" and quantity is None:
         raise Invalid("수량을 적고 저장한 뒤 투입해 주세요.")
     db.execute("UPDATE order_model SET status=%s,cancel_reason=%s WHERE id=%s", (status, reason, mid))

@@ -128,6 +128,8 @@ def test_upgrade_drops_supplements(empty_database, migrate):
         kept = lambda: [db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall() for table in tables]
         before = kept()
         migrate()
+        # 견적요청에는 취소 사유의 빈 칸만 더해진다.
+        before[2] = [(*quote, "") for quote in before[2]]
         assert kept() == before
         assert db.execute("SELECT * FROM estimate_mail ORDER BY mid").fetchall() == [(1, 1, ""), (1, 2, "도면")]
         assert db.execute("SELECT to_regclass('quote_extra')").fetchone() == (None,)

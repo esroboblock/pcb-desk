@@ -1,5 +1,5 @@
 // 견적요청의 목록과 상세, 품목, 상태. 요청 자체는 받은 메일의 목록(getRows)에 실려 오고 여기에는 품목만 보관한다.
-export function createQuoteRequestsView({host,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
+export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
   getRows,unsaved,setUnsaved,shownHash}){
 let data=[]
@@ -43,22 +43,40 @@ function sentDrafts(panel,key){
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
 const typed=()=>[...host.querySelectorAll('[data-draft]:not([type=checkbox])')].some(el=>el.value!==savedValue(el))
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
-const stateControl=r=>`<span class="state">${stateBadge(r)}${!can('quotes')||r.status==='완료'?'':
+const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||r.status==='완료'?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
-async function changeState(qid,canceled){
+const unsure='새로고침해 견적요청 상태를 확인해 주세요.'
+const sendState=data=>fetch('./quote-status',{method:'POST',body:JSON.stringify(data)})
+// 취소하지 못했으면 그 까닭을 돌려준다. 다시 그리면 창이 닫혀 적던 사유가 사라지므로 화면은 그대로 둔다.
+async function cancel(qid,why){
+  const redraw=redrawHere()
+  const result=await sendState({quote:qid,canceled:true,reason:why})
+  if(!result.ok)return reason(result,'취소하지 못했습니다. 새로고침해 확인해 주세요.')
+  if(await redraw())refocus(`[data-state="${qid}"]`)
+}
+async function resume(qid){
   const redraw=redrawHere()
   try{
-    const result=await fetch('./quote-status',{method:'POST',body:JSON.stringify({quote:qid,canceled})})
+    const result=await sendState({quote:qid,canceled:false})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     const drawn=result.status!==403&&await redraw()
     if(message)alert(message)
     else if(drawn)refocus(`[data-state="${qid}"]`)
-  }catch{alert('새로고침해 견적요청 상태를 확인해 주세요.')}
+  }catch{alert(unsure)}
+}
+const requestOf=qid=>getRows().find(r=>r.qid===qid)
+function showReason(qid){
+  const r=requestOf(qid)
+  cancelDialog.show(number(r),r.cancel_reason)
 }
 // 상태 메뉴에 넣을 이름과 할 일이다.
 function menu(qid){
-  const cancel=getRows().find(r=>r.qid===qid).status!=='취소'
-  return [[cancel?'취소':'재개',()=>{if(!unsaved()||confirm('저장하지 않은 업무 메모는 사라집니다. 계속할까요?'))changeState(qid,cancel)}]]
+  const r=requestOf(qid),canceled=r.status==='취소'
+  return [[canceled?'재개':'취소',()=>{
+    if(unsaved()&&!confirm('저장하지 않은 업무 메모는 사라집니다. 계속할까요?'))return
+    if(canceled)resume(qid)
+    else cancelDialog.ask({title:'견적요청 취소',name:number(r),send:why=>cancel(qid,why),unsure})
+  }]]
 }
 function table(list,control=stateBadge){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
@@ -157,5 +175,5 @@ function render(id){
     issueEstimate(m.qid,issue)
   }
 }
-return {replace:items=>{data=items},items:()=>data,list:requests,table,render,menu,register,screen,typed}
+return {replace:items=>{data=items},items:()=>data,list:requests,table,render,menu,showReason,register,screen,typed}
 }

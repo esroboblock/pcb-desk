@@ -32,6 +32,7 @@ frontend/common/page.js       # 권한과 글자 바꾸기
 frontend/common/search.js     # 목록의 찾기와 거르기 (search.css)
 frontend/common/finder.js     # 찾기 창
 frontend/common/memo.js       # 견적요청과 수주가 함께 쓰는 업무 메모 칸
+frontend/common/cancel.js     # 견적요청과 수주가 함께 쓰는 취소 창. 사유를 적거나 본다
 frontend/common/common.css    # 공용 스타일
 frontend/products/            # 제품 화면: view.js, editor.js, style.css
 frontend/kits/                # KIT 화면: view.js, style.css
@@ -148,7 +149,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_products_kits_browser, test_quote_requests_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),

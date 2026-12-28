@@ -178,6 +178,7 @@ def test_migration(db, models, migrate):
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
     app.delete_record(db, "specs", 1, 0)
     command.downgrade(config, "0016")
-    assert read() == before
+    # 0021을 내리면 지운 SILK 방식의 빈 칸이 사양에 다시 생긴다.
+    assert read() == [(*line[:4], {**line[4], "silk_method": None}, *line[5:]) for line in before]
     migrate()
     assert read() == before and states(db) == [("대기", None)] * 4

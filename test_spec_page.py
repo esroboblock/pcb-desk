@@ -11,7 +11,7 @@ from conftest import desk_value
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from browser_permissions import serve  # noqa: E402
-from test_product_dialog import page  # noqa: E402,F401
+from test_product_dialog import give_reason, page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 
@@ -502,6 +502,8 @@ def test_late_status_change(sheet, db, page_of, button, address, changed):
     else:
         sheet.locator(button).first.click()
     sheet.get_by_role("menuitem", name=changed).click()
+    if page_of == "#quotes":
+        give_reason(sheet)
     wait_for(sheet, held)
     sheet.evaluate("location.hash='#specs'")
     sheet.locator(".bring").click()

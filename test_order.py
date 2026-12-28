@@ -120,6 +120,16 @@ def test_specs_are_copied(db, quote):
         ("제어 B", 2, 2, None, "무전해"), ("타사 제품", None, None, None, None), ("전원", None, None, None, None)]
 
 
+def test_silk_method_is_ignored(db, quote, web):
+    """SILK 방식을 없애기 전에 열어 둔 화면이 그 값을 보내와도 저장하고, 값은 남기지 않는다."""
+    assert post(web + "/orders", new_order(model("제어", product=1, silk_method="잉크젯", silk_top="흰색"))) == 201
+    assert post(web + "/quote-items", {"quote": quote, "action": "create", "name": "새 보드", "silk_method": "노광"}) == 204
+    assert post(web + "/product-specs", {"product": 3, "layers": 2, "silk_method": ["틀린 값"]}) == 204
+    assert db.execute("SELECT spec->>'silk_top',spec ? 'silk_method' FROM order_model").fetchall() == [("흰색", False)]
+    with urlopen(web + "/products", timeout=5) as response:
+        assert not any("silk_method" in product for product in json.load(response)["products"])
+
+
 def test_save_models(db, quote, web):
     with db.transaction():
         order = app.create_order(db, new_order(model("제어", product=1), model("전원", product=3), model("새 보드")))
@@ -325,7 +335,7 @@ def test_models_from_estimate(db, sheet_estimate, web):
         "4번 줄의 ARRAY를 읽지 못해 비웠습니다: 이상함", "6번 줄의 수량을 읽지 못해 비웠습니다: KIT 8", "3~4번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다."]
     # 적힌 값만 덮어쓰고 견적서에 없는 세부 사양과 빈칸은 제품에서 가져온다.
     assert models[0]["spec"] == {
-        **dict.fromkeys(("min_line", "min_gap", "vcut", "via", "silk_method", "drill_holes")), "name": "가", "note": "원래 메모",
+        **dict.fromkeys(("min_line", "min_gap", "vcut", "via", "drill_holes")), "name": "가", "note": "원래 메모",
         "material": "FR-4", "layers": 4, "thickness": 1.6, "cu_inner": "1", "cu_outer": "1/3", "psr_top": "GREEN", "psr_bottom": None,
         "silk_top": "흰색", "silk_bottom": "검정", "finish": "HASL", "width": 100, "height": 80, "min_drill": 0.3,
         "array_none": False, "array_cols": 2, "array_rows": 3, "kit_width": 210, "kit_height": 250}
@@ -525,6 +535,20 @@ def test_existing_orders(before_models, migrate):
     assert db.execute("SELECT count(*) FROM order_model WHERE product_id IS NULL AND order_id=1").fetchone() == (0,)
 
 
+def test_untouched_orders_go_all_the_way_back(before_models, migrate):
+    """0021이 발주 모델에서 지운 SILK 방식 때문에 손대지 않은 수주를 0014로 되돌리지 못하는 일이 없다."""
+    db = before_models
+    db.execute("UPDATE product SET silk_method='잉크젯' WHERE id=1")
+    old = db.execute("SELECT * FROM sales_order ORDER BY id").fetchall()
+    migrate("0015")
+    assert [value for value, in specs(db, "silk_method")][:2] == ["잉크젯", None]
+    migrate()
+    assert db.execute("SELECT count(*) FILTER (WHERE spec ? 'silk_method'),count(*) FILTER (WHERE product_id=1) FROM order_model").fetchone() == (0, 1)
+    back()
+    assert db.execute("SELECT * FROM sales_order ORDER BY id").fetchall() == old
+    assert db.execute("SELECT silk_method FROM product WHERE id=1").fetchone() == (None,)
+
+
 @pytest.mark.parametrize("start", ["0015", "0014_mail"])
 def test_join_mail_and_orders(empty_database, migrate, start):
     """수주까지만 올린 DB와 외부 메일까지만 올린 DB 모두 자료를 그대로 두고 같은 버전이 된다."""
@@ -565,6 +589,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             command.downgrade(config, "0015")
             command.downgrade(config, "0014_mail@0013")
             assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [("0015",)]
+            before[4][0][0]["spec"]["silk_method"] = None
             assert read() == before
 
 

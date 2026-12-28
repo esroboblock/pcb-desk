@@ -29,6 +29,13 @@ def page(web, quote, db):
             browser.close()
 
 
+def give_reason(page, why="중복"):
+    """[취소]를 골라 열린 창에 사유를 적고 보낸다."""
+    dialog = page.locator("#cancelDialog")
+    dialog.locator("[name=reason]").fill(why)
+    dialog.locator("button").last.click()
+
+
 def test_edit_item(page, db, quote):
     """제품 창에서 저장해도 표에서 적던 조합 크기와 고른 제품은 남고, 저장에 실패하면 창의 값도 남는다."""
     app.update_item(db, dict(action="create", quote=quote, name="센서"))
@@ -405,11 +412,13 @@ def test_memo_save_refresh_and_cancel(page, db):
     memo.fill("버릴 초안")
     page.on("dialog", lambda dialog: dialog.accept())
     # 스크롤로 메뉴가 닫히기 전에 취소를 선택한다.
+    page.evaluate("""()=>{
+        document.querySelector('[data-state]').click()
+        document.querySelector('#stateMenu button').click()
+    }""")
+    expect(memo).to_have_value("버릴 초안")
     with page.expect_response("**/quote-status") as canceled:
-        page.evaluate("""()=>{
-            document.querySelector('[data-state]').click()
-            document.querySelector('#stateMenu button').click()
-        }""")
+        give_reason(page)
     assert canceled.value.ok
     expect(memo).not_to_be_editable()
     expect(memo).to_have_value("다음 저장", timeout=1000)

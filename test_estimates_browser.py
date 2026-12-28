@@ -288,7 +288,7 @@ def test_cancel_and_resume(desk, db):
     choose(desk, "취소")
     expect(state(desk)).to_have_text("취소")
     assert len(desk.asked) == 2
-    app.set_canceled(db, {"quote": 1, "canceled": True})
+    app.set_canceled(db, {"quote": 1, "canceled": True, "reason": "중복"})
     desk.visit("estimates/1")
     expect(desk.locator("#estimateActions")).to_contain_text("견적요청을 먼저 재개해 주세요.")
     expect(desk.locator("#estimateState button")).to_have_count(0)
