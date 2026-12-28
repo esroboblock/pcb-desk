@@ -132,6 +132,7 @@ button.addCustomer{width:auto;white-space:nowrap;justify-self:start;align-self:s
 #products .comboCell input[type=number]{flex:0 0 74px;width:74px}
 #memo{display:grid;gap:8px}#memo label{font-weight:600}#memo textarea{width:100%;resize:vertical;field-sizing:content;min-height:76px;max-height:320px}
 #memo textarea[readonly]{background:var(--surface-2)}#memo footer{background:none;padding:0}#memo button{width:auto}
+@media(min-width:1024px){:is(#memo,.measure,#orderOwner,.mailNote){max-width:var(--width-form)}}
 :is(.linkedEstimates,.linkedOrders)>div{display:grid;gap:9px;justify-items:end}.memoLine{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .tableActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}#products .tableActions .newProduct{margin:0}
 .working{background:var(--primary-subtle-2);color:var(--primary)}.done{background:var(--success-subtle);color:var(--success)}.canceled{background:var(--danger-subtle);color:var(--danger)}.drafting{background:var(--warning-subtle);color:var(--warning)}.sent{background:var(--success);color:var(--on-primary)}

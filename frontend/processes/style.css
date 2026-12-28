@@ -5,6 +5,7 @@
 .switched:empty,.boardNote:empty{display:none}.switched{font-size:15px;color:var(--primary);font-weight:bold}
 .scanForm{flex:1 1 420px;min-width:0;display:flex;flex-wrap:wrap;gap:10px}.scanForm input{flex:1 1 220px;min-width:0;padding:13px 14px;border:2px solid var(--border);border-radius:var(--radius-control);font:600 22px Arial,"Malgun Gothic",sans-serif}
 .scanForm input::placeholder{font:400 15px "Malgun Gothic",sans-serif}.scanForm input:focus{border-color:var(--primary);outline:none}.scanForm button{width:auto;min-width:86px}
+@media(min-width:1024px){#app:has(.board){width:calc(100% - 2*var(--space-page))}.scanForm{max-width:var(--width-form)}}
 .scanResult{min-height:96px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}.scanResult>div{padding:14px 20px;border-radius:var(--radius-panel);border-left:8px solid}
 .scanResult header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;background:none;border:0}.scanResult b{font-size:28px}.scanResult strong{margin:0;color:inherit;font-size:24px;overflow-wrap:anywhere}.scanResult header a{margin-left:auto}
 .scanResult p{margin:4px 0 0;font-size:15px;overflow-wrap:anywhere}.scanResult p:empty{display:none}
@@ -17,7 +18,9 @@
 /* 펼친 공정 목록이 왼쪽을 가리므로 오른쪽에 둔다. */
 .scanResult .picking{text-align:right}.scanResult .picking header{justify-content:flex-end}
 .boardNote{padding:12px 18px;border-radius:var(--radius-panel);background:var(--danger-subtle);color:var(--danger);font-weight:bold}
-.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(214px,1fr));gap:12px;margin:var(--space-section) 0}
+/* 양식처럼 한 줄에 다섯까지 둔다. 열 개가 한 줄에 다 들어가는 넓은 화면에서는 한 줄로 편다. */
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(max(214px,(100% - 49px)/5),1fr));gap:12px;margin:var(--space-section) 0}
+@media(min-width:2330px){.board{grid-template-columns:repeat(auto-fit,minmax(214px,1fr))}}
 .board h2{padding:12px 14px;font-size:17px;border-bottom:1px solid var(--border-soft)}.board ol{position:relative;margin:0;padding:0;list-style:none;min-height:80px;max-height:26vh;overflow:auto}
 .board li{display:flex;align-items:center;gap:4px;padding:5px 6px 5px 14px;border-bottom:1px solid var(--border-soft);font-size:var(--font-body);white-space:nowrap}.board li small{margin-left:auto;font-size:var(--font-badge)}
 .board .own{border:2px solid var(--primary)}.board .own h2{background:var(--primary-subtle-2)}.board .latest{background:var(--warning-subtle);box-shadow:inset 4px 0 var(--warning)}
