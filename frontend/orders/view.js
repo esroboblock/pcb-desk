@@ -249,6 +249,8 @@ function renderOrder(o){
     if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
     const read=await result.json()
     if(!form.isConnected||owner!==e.customer_id)return
+    // 저장을 보낸 뒤에 넣은 줄은 화면을 다시 그리면서 사라진다.
+    if(form.inert)return alert('저장하는 중이라 견적서의 모델을 넣지 않았습니다. 저장이 끝난 뒤 다시 불러와 주세요.')
     notices.push(...read.notices.map(note=>`${estimates.number(e)}　${note}`))
     push(...read.models)
   }
@@ -401,14 +403,15 @@ function renderOrder(o){
       alert(message)
     }
     if(note)return failed(note)
+    // 다시 그리면 적던 모델이 사라지므로 표도 함께 잠근다. 업무 메모와 메일 메모는 다시 그려도 옮겨진다.
     const redraw=redrawHere()
-    pick.inert=true
+    form.inert=pick.inert=true
     try{
       const result=await fetch('./order-contacts',{method:'POST',body:JSON.stringify({order:o.id,version:o.version,contact_id:person.value()})})
       if(!result.ok)return failed(await reason(result,'담당자를 바꾸지 못했습니다. 새로고침해 확인해 주세요.'))
       if(await redraw())refocus('.contactPick select')
-    }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
-    finally{pick.inert=false}
+    }catch{failed('저장 결과를 확인하려면 새로고침해 주세요.')}
+    finally{form.inert=pick.inert=false}
   }
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
