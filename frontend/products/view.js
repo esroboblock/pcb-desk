@@ -154,7 +154,7 @@ function renderCatalog(id,list){
     ${relatedKits.length?'<h3>구성 키트</h3>'+kitTable(relatedKits):''}
     <h3>연결된 견적요청 <span>${requests.length}</span></h3>
     <section>${requests.length?quoteTable(requests):
-      '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">견적요청 목록으로 이동 →</a></p></center>'}</section>`
+      '<center>연결된 견적요청이 없습니다.<p><a href="#quotes">제품 분석 목록으로 이동 →</a></p></center>'}</section>`
   const specs=app.querySelector('#productSpecs')
   bindSpecs(specs,p)
   if(!can('products'))specs.querySelector('button').disabled=true

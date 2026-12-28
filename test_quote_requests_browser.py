@@ -52,7 +52,7 @@ def test_from_mail_to_memo(desk, db):
     expect(link).to_contain_text("테스트 전자")
     expect(desk.locator("#count")).to_have_text("2")
     link.click()
-    expect(desk.locator("#app h1")).to_have_text("견적요청 상세")
+    expect(desk.locator("#app h1")).to_have_text("제품 분석 상세")
     expect(items(desk)).to_contain_text("[제품 찾기]로 등록된 제품을 넣거나")
     expect(desk.locator("#issue")).to_have_count(0)
     # 등록된 제품을 넣고 닫으면 찾기 버튼으로 돌아온다.
@@ -239,4 +239,4 @@ def test_requests_on_other_screens(desk, db, kit_estimate):
     desk.visit("products/2")
     expect(desk.locator("#app")).to_contain_text("연결된 견적요청이 없습니다.")
     desk.visit("quotes/99")
-    expect(desk.locator("#app h1")).to_have_text("견적요청 목록")
+    expect(desk.locator("#app h1")).to_have_text("제품 분석 목록")

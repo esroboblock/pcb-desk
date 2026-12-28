@@ -101,7 +101,7 @@ def catalog():
 FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/search.js",
                    "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/guest.js", "mail/style.css",
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
-                   "kits/view.js", "kits/style.css", "quote_requests/view.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
+                   "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
 

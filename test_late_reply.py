@@ -14,6 +14,7 @@ from conftest import desk_value
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
+from test_order import model, new_order  # noqa: E402
 from test_product_dialog import give_reason, page  # noqa: E402,F401
 from test_spec_page import order, wait_for  # noqa: E402
 
@@ -234,6 +235,18 @@ def kit_estimate(db):
     app.insert_line(db, app.insert_estimate(db, 1, None), 2, 10)
 
 
+def analyzing(db):
+    """분석할 모델 4가 있는 발주 3."""
+    with db.transaction():
+        app.create_order(db, new_order(model("분석할 보드")))
+
+
+def edit_analysis(page):  # noqa: F811
+    page.locator('[data-open="4"]').click()
+    page.locator("#productDialog [name=thickness]").fill("2")
+    page.locator("#productDialog [type=submit]").click()
+
+
 def save_prices(page):  # noqa: F811
     page.get_by_label("1행 단가").fill("1500")
     page.locator("#pricing [type=submit]").click()
@@ -292,6 +305,11 @@ SAVES = {
                   "#estimates/3", "#pricing [role=status]", "저장했습니다.", prepare=kit_estimate),
     "발주 고치기": Save("orders/2", edit_order, "order-models", "SELECT quantity=77 FROM order_model WHERE id=2",
                    "#orders/2", "#orderForm footer [role=status]", "저장했습니다."),
+    "분석 저장": Save("quotes/o3", edit_analysis, "order-analysis", "SELECT spec->'thickness'='2' FROM order_model WHERE id=4",
+                  "#quotes/o3", "#products [role=status]", "제품을 저장했습니다.", prepare=analyzing),
+    "분석 완료": Save("quotes/o3", lambda page: page.locator("[data-finish]").click(), "order-analysis",
+                  "SELECT analysis='완료' FROM order_model WHERE id=4", "#quotes/o3", "#products [role=status]",
+                  "‘분석할 보드’ 모델의 분석을 마쳤습니다. 이제 수주 대기입니다.", prepare=analyzing),
     "새 발주": Save("orders/new?customer=1", create_order, "orders", "SELECT count(*)=3 FROM sales_order",
                  "#orders/3", "#app h1", "발주 상세", new_number("sales_order", "발주", "올렸습니다")),
     "기록 삭제": Save("estimates/1", delete, "records/estimates/1", "SELECT count(*)=1 FROM estimate",

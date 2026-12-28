@@ -18,8 +18,8 @@ function replace(catalog){
 }
 const modelBadge=m=>m.status==='취소'?cancelDialog.reasonButton('model',m.id,m.spec.name,stateBadge(m)):stateBadge(m)
 const modelControl=m=>!can('orders')?modelBadge(m):`<span class="state">${modelBadge(m)}<button type="button" class="more" data-model="${m.id}" aria-haspopup="menu" aria-label="${safe(m.spec.name)} 상태 변경">…</button></span>`
-// 대기인 모델만 투입하거나 취소할 수 있다.
-const modelMenu={대기:[['투입','투입'],['취소','취소']],투입:[['대기로 되돌리기','대기']],취소:[['재개','대기']]}
+// 대기인 모델만 투입할 수 있다. 분석 중인 모델은 제품 분석에서 마쳐야 대기가 된다.
+const modelMenu={분석:[['취소','취소']],대기:[['투입','투입'],['취소','취소']],투입:[['대기로 되돌리기','대기']],취소:[['재개','대기']]}
 // 상태 메뉴에 넣을 이름과 할 일이다.
 function menu(id){
   const m=findModel(id)
@@ -40,11 +40,11 @@ function showReason(id){
   const m=findModel(id)
   cancelDialog.show(m.spec.name,m.cancel_reason)
 }
-const modelStates=['대기','투입','취소']
+const modelStates=['분석','대기','투입','취소']
 const orderNo=o=>o.number||'번호 없음'
 const modelCounts=models=>modelStates.flatMap(status=>{
   const n=models.filter(m=>m.status===status).length
-  return n?[`<em class="${{투입:'done',취소:'canceled'}[status]||''}">${status} ${n}</em>`]:[]
+  return n?[`<em class="${{분석:'drafting',투입:'done',취소:'canceled'}[status]||''}">${status} ${n}</em>`]:[]
 }).join(' ')
 const orderLine=(o,models=o.models,about=' · '+safe(o.customer))=>`<div><a href="#orders/${o.id}">${orderNo(o)}${about} ↗</a> ${modelCounts(models)}</div>`
 const findModel=id=>orders.flatMap(o=>o.models).find(m=>m.id===Number(id))
@@ -159,7 +159,8 @@ function renderOrder(o){
   let notices=[]
   const mails=new Map(from?[[from.id,'']]:[])
   // 모델을 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
-  const previousMemo=o&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
+  // 제품 분석에도 같은 메모 칸이 있다. 그 화면에서 적다가 버린 메모는 옮기지 않는다.
+  const previousMemo=o&&app.querySelector('#orderForm')&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
   app.innerHTML=`<h1>${o?'발주 상세':'발주 모델 추가'}</h1><section class="detail">${backLink('orders')}
     ${o?`<div><h2>${orderNo(o)}　${customers.link(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
@@ -357,5 +358,5 @@ function renderOrder(o){
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
 }
 
-return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,showReason,render:renderOrders}
+return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,modelBadge,modelControl,toSpec,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,showReason,render:renderOrders}
 }

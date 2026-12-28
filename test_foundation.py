@@ -15,6 +15,7 @@ ASSETS = {
     'frontend/kits/view.js': 'text/javascript',
     'frontend/kits/style.css': 'text/css',
     'frontend/quote_requests/view.js': 'text/javascript',
+    'frontend/quote_requests/analysis.js': 'text/javascript',
     'frontend/common/api.js': 'text/javascript',
     'frontend/common/cancel.js': 'text/javascript',
     'frontend/common/memo.js': 'text/javascript',

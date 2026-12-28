@@ -1,8 +1,13 @@
-// 견적요청의 목록과 상세, 품목, 상태. 요청 자체는 받은 메일의 목록(getRows)에 실려 오고 여기에는 품목만 보관한다.
+// 제품 분석 목록과 견적요청의 상세, 품목, 상태. 요청 자체는 받은 메일의 목록(getRows)에 실려 오고 여기에는 품목만 보관한다.
+// 목록에 함께 보이는 발주는 analysis.js가 맡는다.
+import {createOrderAnalysis} from './analysis.js'
+
 export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
-  getRows,unsaved,setUnsaved,shownHash}){
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
 let data=[]
+const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText:kits.arrayText,stateBadge,backLink,
+  memoPanel,bindMemo,memoOf,letterEntry,keepLetters,reason,redrawHere,setUnsaved})
 const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
 const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
 function connected(qid){
@@ -78,9 +83,14 @@ function menu(qid){
     else cancelDialog.ask({title:'견적요청 취소',name:number(r),send:why=>cancel(qid,why),unsure})
   }]]
 }
-function table(list,control=stateBadge){
-  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th><th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.qid}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.qid}">${safe(r.title)}</a></td><td>${connected(r.qid).length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${control(r)}</td></tr>`).join('')}</table>`
+// 제품 분석 목록의 줄. 등록한 때의 내림차순이고 때가 같으면 견적요청이 먼저다. key는 상세의 주소다.
+const line=r=>({...r,key:r.qid,source:'견적',names:connected(r.qid).map(p=>p.name)})
+const lines=()=>[...requests().map(line),...analysis.lines()].sort((a,b)=>b.created.localeCompare(a.created))
+const table=list=>drawTable(list.map(line))
+// 요청 칸은 견적요청과 발주가 함께 있는 목록에서만 보인다.
+function drawTable(list,both=false){
+  return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th>${both?'<th>요청</th>':''}<th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
+    ${list.map(r=>`<tr><td><a href="#quotes/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
 }
 function itemPanel(request){
   const items=itemsOf(request.qid)
@@ -149,22 +159,23 @@ async function register(mid,customerId){
     const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customers.get(customerId).name})})
     if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
     if(!await redraw())alert(madeNote('quotes',mid))
-  }catch{alert('견적요청 목록을 새로고침해 등록 여부를 확인해 주세요.')}
+  }catch{alert('제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
 }
 function renderList(){
-  host.innerHTML='<h1>견적요청 목록</h1><div id="list"></div>'
-  searchList(host.querySelector('#list'),{page:'quotes',name:'견적요청',hint:'요청 번호, 고객사, 제목, 제품명, 업무 메모',list:requests(),
-    texts:r=>[number(r),r.customer,r.title,r.memo,...connected(r.qid).map(p=>p.name)],states:['접수','완료','취소'],stateOf:r=>r.status,
-    draw:found=>`<section>${table(found,stateControl)}</section>`,
+  host.innerHTML='<h1>제품 분석 목록</h1><div id="list"></div>'
+  searchList(host.querySelector('#list'),{page:'quotes',name:'견적요청이나 발주',hint:'요청 번호, 고객사, 제목, 견적·발주, 제품명, 업무 메모',list:lines(),
+    texts:r=>[number(r),r.customer,r.title,r.source,r.memo,...r.names],states:['접수','완료','취소'],stateOf:r=>r.status,
+    draw:found=>`<section>${drawTable(found,true)}</section>`,
     none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
 }
 function render(id){
   if(!id)return renderList()
+  if(/^o\d+$/.test(id))return analysis.render(Number(id.slice(1)))
   const m=requests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>견적요청 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
-  keepLetter(host.querySelector('.linked details'),m.qid)
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
+  keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)
   restore()
@@ -175,5 +186,5 @@ function render(id){
     issueEstimate(m.qid,issue)
   }
 }
-return {replace:items=>{data=items},items:()=>data,list:requests,table,render,menu,showReason,register,screen,typed}
+return {replace:items=>{data=items},items:()=>data,list:requests,lines,table,render,menu,showReason,register,screen,typed}
 }

@@ -14,7 +14,7 @@ import {createKitsView} from './kits/view.js'
 import {createQuoteRequestsView} from './quote_requests/view.js'
 import {createEstimatesView} from './estimates/view.js'
 import {createOrdersView,setKeys} from './orders/view.js'
-import {createRecords,recordNames} from './records.js'
+import {createRecords,listNames} from './records.js'
 import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
@@ -32,7 +32,7 @@ const appTitle=document.title
 let unsaved=()=>false
 let rows=[]
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
+const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',분석:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
   const why=event.target.closest('[data-why]')
   if(why){
@@ -108,7 +108,7 @@ function madeNote(kind,id){
     products:['제품','등록했습니다',products.all(),p=>p.code+' · '+p.name],
     kits:['키트','만들었습니다',kits.all(),k=>kits.no(k)+' · '+kits.title(k)]}[kind]
   const text=list.filter(r=>r.id===id).map(title)[0]
-  return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${recordNames[kind]} 목록을 새로고침해 확인해 주세요.`
+  return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${listNames[kind]} 목록을 새로고침해 확인해 주세요.`
 }
 // 저장한 문서로 넘어간다. 그사이 떠났거나 창을 열었거나 더 적었으면 화면은 그대로 두고, 새로 만든 것이면 알린다.
 async function openSaved(result,redraw,made=true){
@@ -163,7 +163,7 @@ async function readData(){
   orders.replace(catalog)
   return true
 }
-const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${recordNames[kind]} 목록</a>`
+const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${listNames[kind]} 목록</a>`
 // 같은 화면을 다시 그릴 때 찾기 칸이나 업무 메모에 적고 있었으면 초점과 커서를 돌려준다.
 function keepFocus(){
   const el=document.activeElement,{selectionStart,selectionEnd}=el
@@ -194,7 +194,7 @@ function renderPage(){
   const [page,id,mode]=route()
   const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=quoteRequests.list()
-  count.textContent=list.length
+  count.textContent=quoteRequests.lines().length
   waiting.textContent=orders.all().flatMap(o=>o.models).filter(m=>m.status==='대기').length
   waiting.hidden=waiting.textContent==='0'
   mailNav.className=inbox?'on':''
@@ -244,7 +244,7 @@ function mailActions(panel,id){
 }
 
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
-const {letterEntry,keepLetter,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
+const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load})
 const memo=createMemo({app,safe,can,reason,refresh})
@@ -261,8 +261,8 @@ const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSp
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,openSaved})
 const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetter,reason,refocus,redrawHere,madeNote,
-  getRows:()=>rows,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
+  ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  getRows:()=>rows,getOrders:()=>orders,getMessages:()=>messages,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 const estimates=createEstimatesView({host:app,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf:e=>orders.ordersOf(e),orderLine:(...args)=>orders.line(...args),orderable:e=>orders.orderable(e),orderNo:o=>orders.number(o),estimatesOf:(...args)=>orders.estimatesOf(...args),

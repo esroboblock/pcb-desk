@@ -116,7 +116,7 @@ def test_list(desk, db):
     expect(rows.locator(".name small")).to_have_text(["다른 고객", *["테스트 전자"] * 3])
     expect(rows.locator("em")).to_have_text(["투입", "대기", "대기", "취소"])
     expect(rows.nth(2).locator("td").nth(4)).to_have_text("1,200")
-    expect(filters).to_have_text(["대기 2", "투입 1", "취소 1"])
+    expect(filters).to_have_text(["분석 0", "대기 2", "투입 1", "취소 1"])
     old = desk.locator(".note a")
     expect(desk.locator(".note")).to_contain_text("모델을 적지 않은 이전 발주가 1건 있습니다.")
     expect(old).to_have_text("번호 없음 · 테스트 전자")
