@@ -2,10 +2,13 @@
 import pytest
 
 import samples
+from virtual_mail import STAFF
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from test_mail_browser import virtual  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
+from test_virtual_mail import draft, enabled, read  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 # 1263px은 1280px 창에서 세로 스크롤 막대를 뺀 폭이다.
@@ -19,7 +22,7 @@ MEASURE = """() => {
         over: page.scrollWidth - page.clientWidth,
         cut: [...app.querySelectorAll('section,.itemTable,.sheetScroll')].filter(el => seen(el) && el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName),
         text: across('article', 'none'), form: across('input,textarea', '.sheet,.specPaper'),
-        aligned: left(app) === left(document.querySelector('nav')), wide: app.getBoundingClientRect().width,
+        aligned: left(app) === left(document.querySelector('nav,body > a')), wide: app.getBoundingClientRect().width,
         buttons: [...app.querySelectorAll('button')].filter(seen).map(el => el.textContent.trim()),
     }
 }"""
@@ -30,22 +33,33 @@ def desk(page, web, db):  # noqa: F811
     with db.transaction():
         samples.insert(db)
 
-    def visit(route):
+    def visit(route, start="#"):
         page.goto("about:blank")
-        page.goto(f"{web}/#{route}")
+        page.goto(f"{web}/{start}{route}")
         expect(page.locator("#app h1, .mailbar").first).to_be_visible()
 
-    page.visit = visit
+    page.visit, page.base = visit, web
     return page
 
 
-def test_every_width(desk, db):
+@pytest.fixture
+def long_mail(virtual, desk):  # noqa: F811
+    """가상 고객이 보낸 긴 메일. 이 고객의 메일함에 메일이 열둘 있다."""
+    url = desk.base + "/messages/a@example.test"
+    for n in range(11):
+        read(url, draft(title=f"문의 {n}", files=[]))
+    return read(url, draft(title="긴 문의", body="센서 보드 견적을 부탁드립니다.\n" * 80, files=[]))
+
+
+def test_every_width(long_mail, desk, db):
     """폭마다 페이지가 옆으로 밀리지 않고, 글과 입력칸은 정한 폭을 넘지 않는다. 1280px 창부터 목록과 견적서 표가 다 보인다."""
-    draft = db.execute("SELECT max(id) FROM estimate").fetchone()[0]
+    drafted = db.execute("SELECT max(id) FROM estimate").fetchone()[0]
     mail = db.execute("SELECT mid FROM mailbox_entry WHERE mailbox='staff' AND NOT sent ORDER BY mid DESC LIMIT 1").fetchone()[0]
     wrong = []
-    for route in (*LISTS, f"mail/{mail}", "write", "orders/1", "orders/new", "products/1", f"estimates/{draft}", "process", "specs/1"):
-        desk.visit(route)
+    guest = "guest?box=a@example.test#"
+    for route, start in (*((name, "#") for name in (*LISTS, f"mail/{mail}", "write", "orders/1", "orders/new", "products/1", f"estimates/{drafted}", "process", "specs/1")),
+                         (f"sent/{long_mail}", guest), ("write", guest)):
+        desk.visit(route, start)
         desk.wait_for_load_state("networkidle")
         buttons = None
         for width in WIDTHS:
@@ -62,7 +76,7 @@ def test_every_width(desk, db):
                 "화면 폭": width >= 1024 and now["wide"] != (width - 64 if full else min(width - 64, 1600)),
                 "메뉴와 어긋남": not full and not now["aligned"],
             }
-            wrong += [(route, width, name, now["cut"]) for name, bad in checks.items() if bad]
+            wrong += [(start + route, width, name, now["cut"]) for name, bad in checks.items() if bad]
     assert not wrong
 
 
@@ -97,3 +111,21 @@ def test_low_window(desk):
     save = desk.locator("#productDialog .productActions button").last
     save.scroll_into_view_if_needed()
     expect(save).to_be_in_viewport(ratio=1)
+
+
+def test_guest_reads_apart(long_mail, desk):
+    """가상 고객 메일함에서도 긴 본문을 끝까지 내려 읽는 동안 목록과 페이지가 움직이지 않는다."""
+    for width, height in ((1024, 768), (1366, 768), (1920, 1080)):
+        desk.set_viewport_size({"width": width, "height": height})
+        desk.visit(f"sent/{long_mail}", "guest?box=a@example.test#")
+        listed, opened = desk.locator("main > section").first, desk.locator("main > section.detail")
+        opened.locator("article").wait_for()
+        opened.hover()
+        desk.mouse.wheel(0, 20000)
+        desk.wait_for_function("el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1", arg=opened.element_handle())
+        desk.mouse.wheel(0, 500)
+        expect(desk.locator(".item.active")).to_be_in_viewport(ratio=1)
+        assert (listed.evaluate("el => el.scrollTop"), desk.evaluate("scrollY")) == (0, 0)
+        listed.hover()
+        desk.mouse.wheel(0, 200)
+        desk.wait_for_function("el => el.scrollTop > 0", arg=listed.element_handle())
