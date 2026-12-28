@@ -3,14 +3,14 @@ import pytest
 
 import app
 import identity
-from conftest import desk_value
+from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_estimate import change as change_estimate, row, save as save_sheet, sheet_of  # noqa: E402
 from test_late_reply import settle  # noqa: E402
-from test_order import change, model, new_order, save  # noqa: E402
-from test_product_dialog import page  # noqa: E402,F401
+from test_order import analysis, change, model, new_order, save  # noqa: E402
+from test_product_dialog import give_reason, page  # noqa: E402,F401
 from test_spec_sheet import body  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -296,6 +296,11 @@ def test_order_from_an_estimate(desk, db):
     change_estimate(db, "revise")
     submit(desk).click()
     expect(desk.locator("h1")).to_have_text("발주 상세")
+    # 올린 뒤에는 신규 모델이 제품 분석을 기다린다고 알리고 그리로 가는 길을 보인다.
+    note = desk.locator("#products > .note")
+    expect(note).to_contain_text("신규 모델 1개는 제품 분석을 마치면 대기가 됩니다.")
+    expect(note.locator("a")).to_have_attribute("href", "#quotes/o4")
+    expect(desk.locator("#orderForm .state em")).to_have_text(["대기", "분석"])
     brought()
     assert db.execute("SELECT product_id,estimate_id,revision,type FROM order_model WHERE order_id=4 ORDER BY id").fetchall() == [
         (1, 1, 1, "반복"), (db.execute("SELECT max(id) FROM product").fetchone()[0], 1, 1, "신규")]
@@ -367,6 +372,73 @@ def test_edit_lines(desk, db):
     assert lines_of(db) == [("제어", 12, None, "대기"), ("뺄 보드", 5, None, "취소"), ("다시 넣은 보드", 4, None, "대기")]
     assert db.execute("SELECT type,product_id=(SELECT max(id) FROM product) FROM order_model WHERE id=5").fetchone() == ("신규", True)
     assert history(db)[-3:] == ["model_remove", "model_edit", "model_add"]
+
+
+@both
+def test_models_under_analysis(desk, db):
+    """분석 중인 모델도 고치고 뺄 수 있지만 투입할 수 없고, 메뉴의 대기 수와 사양서, 견적서의 찾기 창에는 들지 않는다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("새 보드", quantity=3), model("둘째 보드", quantity=4), model("제어", 1)))
+    app.create_estimate(db, {"customer": 1})
+    desk.visit("orders/4")
+    state, note = desk.locator("#orderForm .state em"), desk.locator("#products > .note")
+    expect(state).to_have_text(["분석", "분석", "대기"])
+    expect(state.first).to_have_class("drafting")
+    expect(desk.locator("#waiting")).to_have_text("3")
+    expect(note).to_contain_text("신규 모델 2개는 제품 분석을 마치면 대기가 됩니다.")
+    # 이름과 수량, 사양을 고친다.
+    line(desk, 0).locator("[name=quantity]").fill("30")
+    names(desk).first.click()
+    dialog = desk.locator("#productDialog")
+    expect(dialog.locator("h2")).to_have_text("제품 수정")
+    expect(dialog.locator("[name=material]")).to_have_value("")  # 처음 값은 제품 분석에서만 넣는다.
+    dialog.locator("[name=layers]").fill("6")
+    dialog.locator("[type=submit]").click()
+    line(desk, 1).locator(".remove").click()
+    submit(desk).click()
+    expect(said(desk)).to_have_text("저장했습니다.")
+    expect(note).to_contain_text("신규 모델 1개는")
+    assert db.execute("SELECT spec->'layers',quantity,analysis FROM order_model WHERE order_id=4 ORDER BY id").fetchall() == [(6, 30, "분석"), (None, 10, "")]
+    choose(desk, 5, "취소", pick="취소")
+    give_reason(desk)
+    expect(state).to_have_text(["취소", "대기"])
+    expect(note).to_have_count(0)
+    choose(desk, 5, "재개", pick="재개")
+    expect(state).to_have_text(["분석", "대기"])
+    # 목록에서 '분석'으로 거르고, 사양서와 견적서의 찾기 창에는 없다.
+    desk.visit("orders")
+    desk.locator("#list .filter", has_text="분석").click()
+    expect(desk.locator("#list tr[data-id] .name > a")).to_have_text(["새 보드"])
+    desk.visit("specs")
+    desk.locator(".bring").click()
+    expect(desk.locator(".waitingModels tbody b").first).to_be_visible()
+    expect(desk.locator(".waitingModels tbody", has_text="새 보드")).to_have_count(0)
+    desk.locator("#finder .productActions button").first.click()
+    desk.visit("estimates/2")
+    desk.locator(".findOrder").click()
+    expect(desk.locator("#finder [data-order-model='7']")).to_have_count(1)
+    expect(desk.locator("#finder [data-order-model='5']")).to_have_count(0)
+    # 분석을 마치면 대기가 되어 모두 할 수 있다.
+    finish_analysis(db)
+    desk.visit("orders/4")
+    expect(state).to_have_text(["대기", "대기"])
+    expect(note).to_have_count(0)
+    choose(desk, 5, "투입", "취소", pick="투입")
+    expect(state).to_have_text(["투입", "대기"])
+
+
+@both
+def test_saved_while_analyzed(desk, db):
+    """열어 둔 발주를 저장하기 전에 분석이 저장됐으면 옛 사양으로 덮어쓰지 않고 알린다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("새 보드", quantity=3)))
+    desk.visit("orders/4")
+    line(desk, 0).locator("[name=quantity]").fill("30")
+    app.analyze_model(db, analysis(db, 5, True, layers=8))
+    submit(desk).click()
+    expect(said(desk)).to_contain_text("다른 화면에서 이 수주를 먼저 바꿨습니다.")
+    expect(line(desk, 0).locator("[name=quantity]")).to_have_value("30")
+    assert db.execute("SELECT spec->'layers',quantity,analysis FROM order_model WHERE id=5").fetchone() == (8, 3, "완료")
 
 
 @both

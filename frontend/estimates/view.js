@@ -502,9 +502,9 @@ function openBubble(chip,group,rows,show){
   bubble.style.left=Math.max(8,Math.min(spot.left,document.documentElement.clientWidth-width-8))+scrollX+'px'
   bubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
 }
-// 같은 고객사의 취소하지 않은 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다.
+// 같은 고객사의 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다. 취소했거나 분석 중인 모델은 넣을 수 없다.
 function findOrdered(e,lines,insert,show){
-  const models=getOrders().filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>m.status!=='취소')
+  const models=getOrders().filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>!['취소','분석'].includes(m.status))
   const form=openFinder('수주 모델 불러오기','모델명, 발주 번호, 사양, 메모',words=>{
     const used=new Set(lines().map(row=>row.order_model))
     const list=models.filter(m=>hasWords(words,modelTexts(m)))

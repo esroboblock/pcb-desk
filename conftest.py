@@ -99,7 +99,7 @@ def finish_analysis(db, *models):
     """발주에 올린 신규 모델의 제품 분석을 적힌 사양 그대로 마친다. 고르지 않으면 분석 중인 모델 모두다."""
     import app
 
-    for mid, spec, kind in db.execute("SELECT id,spec,type FROM order_model WHERE analysis='분석' ORDER BY id").fetchall():
+    for mid, spec, kind in db.execute("SELECT id,spec,type FROM order_model WHERE status='대기' AND analysis='분석' ORDER BY id").fetchall():
         if not models or mid in models:
             app.analyze_model(db, {"model": mid, "seen": {"spec": spec, "type": kind}, "spec": spec, "type": kind, "done": True})
 

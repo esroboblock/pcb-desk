@@ -41,6 +41,8 @@ function showReason(id){
   cancelDialog.show(m.spec.name,m.cancel_reason)
 }
 const modelStates=['분석','대기','투입','취소']
+// 투입하거나 취소하기 전의 모델만 고치거나 뺄 수 있다.
+const editable=line=>['분석','대기'].includes(line.status)
 const orderNo=o=>o.number||'번호 없음'
 const modelCounts=models=>modelStates.flatMap(status=>{
   const n=models.filter(m=>m.status===status).length
@@ -158,6 +160,7 @@ function renderOrder(o){
   let lines=(o?.models||[]).map(m=>({...m}))
   let notices=[]
   const mails=new Map(from?[[from.id,'']]:[])
+  const analyzing=o?o.models.filter(m=>m.status==='분석').length:0
   // 모델을 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일 메모는 옮긴다.
   // 제품 분석에도 같은 메모 칸이 있다. 그 화면에서 적다가 버린 메모는 옮기지 않는다.
   const previousMemo=o&&app.querySelector('#orderForm')&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
@@ -166,6 +169,7 @@ function renderOrder(o){
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
     ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
     <div id="products"><b>발주 모델　<span></span></b>
+      ${analyzing?`<small class="note">신규 모델 ${analyzing}개는 제품 분석을 마치면 대기가 됩니다.　<a href="#quotes/o${o.id}">제품 분석 ↗</a></small>`:''}
       <form id="orderForm"><div class="itemTable"><table class="models"><thead><tr><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>납기</th>${o?'<th>상태</th>':''}<th>관리</th></tr></thead><tbody></tbody></table></div>
         <div id="orderNotes"></div>
         <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="quiet" id="findEstimate">견적서 불러오기</button><button type="button" class="newProduct">＋ 제품 등록</button></div>
@@ -173,9 +177,9 @@ function renderOrder(o){
     <div id="related">${mailPanel(can('orders'))}</div></section>`
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
-  const waiting=()=>lines.filter(line=>line.status==='대기')
+  const open=()=>lines.filter(editable)
   const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
-  const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],waiting().map(toModel)])
+  const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],open().map(toModel)])
   let saved=content(),sent
   const dirty=()=>content()!==saved
   const cells=o?7:6
@@ -183,7 +187,7 @@ function renderOrder(o){
   function draw(){
     app.querySelector('#products>b span').textContent=lines.length
     body.innerHTML=lines.map((line,i)=>{
-      const fixed=!can('orders')||line.status!=='대기',name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),getSpecs().link(line.sheet_id)].filter(Boolean).join('　')
+      const fixed=!can('orders')||!editable(line),name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),getSpecs().link(line.sheet_id)].filter(Boolean).join('　')
       return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}</td>
         <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
         <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>
@@ -196,7 +200,7 @@ function renderOrder(o){
     update()
   }
   function update(){
-    const needsProduct=!can('products')&&waiting().some(line=>!line.product_id)
+    const needsProduct=!can('products')&&open().some(line=>!line.product_id)
     submit.disabled=!can('orders')||needsProduct||(o?!dirty():!owner||!lines.length)
     status.textContent=needsProduct?'제품 등록 권한이 없습니다. 제품이 연결되지 않은 모델을 빼고 저장해 주세요.':o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
   }
@@ -313,7 +317,7 @@ function renderOrder(o){
   form.onsubmit=async event=>{
     event.preventDefault()
     if(submit.disabled)return
-    const models=waiting().map(toModel),nameless=lines.findIndex(line=>line.status==='대기'&&!line.spec.name)
+    const models=open().map(toModel),nameless=lines.findIndex(line=>editable(line)&&!line.spec.name)
     if(nameless>=0){
       status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
       return
