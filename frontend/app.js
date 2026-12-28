@@ -124,10 +124,13 @@ const refocus=selector=>{if(document.activeElement===document.body)app.querySele
 let messages=[],dispatches=[],loadVersion=0,lastRead,lastDraw=0
 // 그리지 않는 갱신(refresh)에 밀리면 그 갱신이 끝난 뒤에 그린다. 다른 load에 밀리면 그쪽이 그린다.
 async function load(){
-  const draw=++lastDraw
+  const draw=++lastDraw,at=location.hash,shown=shownHash
   let read=refresh()
   while(!await read&&draw===lastDraw)read=lastRead
-  if(draw===lastDraw)await render()
+  // 읽는 사이 화면을 옮겼으면 곧 올 hashchange가 그린다. 여기서 먼저 그리면 두 번 그려 그사이 적은 값이 사라진다.
+  // 찾기와 삭제는 hashchange 없이 주소와 shownHash를 함께 바꾸므로 여기서 그린다.
+  const renamed=shownHash!==shown&&location.hash===shownHash
+  if(draw===lastDraw&&(location.hash===at||renamed))await render()
 }
 // 다른 갱신이 나중에 시작됐으면 늦게 온 응답을 버리고 false를 돌려준다.
 const refresh=()=>lastRead=readData()
