@@ -13,6 +13,7 @@
 | 발주에서 제품을 새로 만들거나 고치기 | orders가 products의 `insert_product`, `write_product_fields`를 부른다 |
 | order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 수주를 잠그는 함수는 orders가 넘긴다 |
 | 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 읽고 잠그기만 한다 |
+| 발주에 올린 신규 모델의 분석 | 서버와 상태는 orders, 화면은 `frontend/quote_requests/analysis.js`. [견적요청](quote-requests-module.md)의 목록에 함께 보인다 |
 | 업무 메모 칸 | `frontend/common/memo.js`. 견적요청과 수주가 함께 쓴다 |
 | 취소 사유를 적고 보는 창 | `frontend/common/cancel.js`. 견적요청과 수주가 함께 쓴다 |
 
@@ -25,16 +26,17 @@ import하지 않는다. 견적서가 있는지 확인하고 잠그는 것은 SQL
 | HTTP | 함수 | 응답 |
 |---|---|---|
 | POST /orders | `create` | 201과 주소. 고객사, 업무 메모, 메일, 모델을 한 번에 저장한다 |
-| POST /order-models | `save` | 204. 대기 모델만 교체한다. 먼저 바꾼 사람이 있으면 409 |
-| POST /order-status | `change_model` | 204. 모델을 투입, 취소, 대기로 바꾼다 |
+| POST /order-models | `save` | 204. 분석 중이거나 대기인 모델만 교체한다. 먼저 바꾼 사람이 있으면 409 |
+| POST /order-status | `change_model` | 204. 모델을 투입, 취소, 대기로 바꾼다. 분석 중인 모델의 투입은 409 |
+| POST /order-analysis | `analyze` | 204. 분석 중인 모델의 사양과 구분을 저장한다. `done`이면 분석을 마친다. 그 모델이 화면에서 읽은 것(`seen`)과 다르거나 분석 중이 아니면 409 |
 | POST /order-mails | `link_mail` | 204와 `Mail-Version`. `order`만 받는다 |
 | POST /order-memo | `save_memo` | 204. `order`만 받는다 |
 | GET·DELETE /records/orders/번호 | `deletion_info`, `delete_order` | 공통 삭제 경로(desk.py)가 부른다 |
 
-POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거나 제품의 값이 바뀌는 저장은 제품(products)
+`/order-analysis`는 견적요청(quotes), 나머지 POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거나 제품의 값이 바뀌는 저장은 제품(products)
 변경 권한도 본다. 서비스에는 Flask가 없다. 연결은 호출자가 넘기고 이력(`record`)과 제품 권한을 확인하는
 함수(`authorize`)도 넘겨받는다. **넘기지 않으면 이력을 남기지 않고 권한도 보지 않으므로** 요청 안에서
-부를 때는 `app.py`에 남긴 이름(`create_order`, `save_models`, `change_model`, `link_mail`, `save_memo`,
+부를 때는 `app.py`에 남긴 이름(`create_order`, `save_models`, `change_model`, `analyze_model`, `link_mail`, `save_memo`,
 `save_spec`)을 쓴다. `lock_order`와 `lock_current_order`는 app에서 그대로 다시 내보낸다.
 
 그 밖의 공개 함수는 `catalog(db)`(통합 조회에 담는 수주, 모델, 이은 메일), `lock_models(db, models)`,
@@ -47,8 +49,13 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 - 고치기: 수주 잠금과 버전 확인 → 제품을 번호 순서로 잠금 → 견적서(FOR KEY SHARE) → 대기 모델 읽기 →
   뺀 모델 삭제 → 제품 저장 → 모델마다 저장과 이력 → 번호와 버전.
 - 상태: 모델의 수주를 찾음 → 수주 잠금과 버전 확인 → 모델 읽기 → 저장과 버전 → 이력.
+- 분석: 모델의 수주를 찾음 → 수주 잠금(버전은 보지 않음) → 모델 읽기 → 분석 중인지 → 화면이 읽은 값과 견주기 →
+  제품 잠금 → 제품 저장 → 모델과 버전 → 이력(model_edit, model_analyze). 바뀐 것이 없으면 아무것도 저장하지 않는다.
 - 사양서: `lock_models`로 수주를 번호 순서로 잠그고 버전을 올린 뒤 `move_models`로 상태를 바꾼다.
 - 삭제: 수주 잠금 → 이어진 사양서 → 모델의 수 → 투입한 모델이 있는지 → 모델 → 이전 품목 → 수주 → 이력.
+
+`catalog`가 내보내는 모델의 `status`는 저장한 값이 아니라 분석까지 보고 계산한 값(`STATUS`)이다. 화면은 이 값으로
+분석 / 대기 / 투입 / 취소를 가른다. 분석이 필요한지는 `first_analysis`가 정하고 새 줄이거나 구분이 신규로 바뀔 때만 묻는다.
 
 수주 번호는 모델을 처음 올릴 때 붙는다. 모델을 적지 않은 이전 발주에는 번호가 없을 수 있다.
 
@@ -64,6 +71,8 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 | `showReason(id)` | 목록과 상세에서 '취소'를 눌렀을 때 사유를 보여 준다 |
 | `number`, `line` | 수주 번호, 다른 화면에 보이는 수주 한 줄. 메일, 견적서, 사양서, 제품 찾기가 쓴다 |
 | `findModel`, `modelTexts`, `quantityText` | 모델 찾기, 찾을 때 읽는 글, 수량의 글. 견적서와 사양서가 쓴다 |
+| `modelBadge`, `modelControl`, `toSpec` | 모델의 상태 글자와 `…`, 제품 창의 입력을 저장할 모양으로 바꾸기. 제품 분석이 쓴다 |
+| `estimatePanel`, `bindEstimates` | 발주에 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석이 쓴다. 수주 목록의 [견적서 작성]과 같은 함수로 만든다 |
 | `estimatesOf`, `ordersOf`, `orderable`, `confirmQuoted` | 모델과 견적서의 연결, 발주에 넣을 수 있는 견적서인지, 이미 견적서가 있을 때의 물음. 견적서가 쓴다 |
 
 `setKeys`(ARRAY와 KIT 크기의 이름)는 제품 화면을 만들 때 값으로 필요해서 함수 밖에 두고 내보낸다.
@@ -77,6 +86,8 @@ POST 다섯은 수주(orders) 변경 권한을 본다. 새 제품을 만들거�
 - 새 발주를 올리는 동안에는 모델 표와 고객사, 메모, 메일을 모두 잠근다. 고칠 때는 모델 표만 잠근다.
 - 저장하거나 상태를 바꿔 다시 그려도 저장하지 않은 업무 메모와 메일의 메모는 남는다.
 - 다른 곳에서 먼저 바꿨으면 적은 값을 두고 알린다. DB와 이력은 그대로다.
+- 저장하지 않은 모델이나 메모가 있으면 견적서를 만들지 않고 먼저 저장하라고 알린다.
+- 업무 메모는 제품 분석에도 같은 칸이 있다. 한쪽에서 적다가 버린 메모를 다른 쪽으로 옮기지 않는다.
 - 투입하거나 취소한 모델은 저장해도 바뀌지 않는다. 복사는 할 수 있다.
 - 견적서에서 온 발주는 불러온 내용을 저장한 값으로 보아, 고치지 않고 나가면 묻지 않는다.
 - 답이 오기 전에 떠났으면 옮겨 간 화면을 건드리지 않고, 새로 올린 발주는 번호로 알린다.
