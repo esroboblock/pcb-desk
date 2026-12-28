@@ -26,7 +26,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 | POST /quote-items | `update_item` | 204. 같은 제품을 또 넣으면 409 |
 | POST /quote-combos | `save_combo` | 204 |
 | POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
-| POST /quote-status | `set_canceled` | 204 |
+| POST /quote-status | `set_canceled` | 204. 취소에는 `reason`이 있어야 하고(없으면 400), 이미 취소했으면 409로 먼저 적은 사유를 남긴다. 재개하면 사유를 지운다 |
 | GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(desk.py)가 부른다 |
 
 다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 제품을 등록하거나 제품 값이
@@ -49,7 +49,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 | 자리 | 내용 |
 |---|---|
-| backend/common/documents.py | `Invalid`, `Conflict`, `next_number`, `read_text`, `read_memo`, `save_memo`(견적요청과 수주의 메모), `delete_document`(잠그고 영향 확인 → 비교 → 삭제 → 이력) |
+| backend/common/documents.py | `Invalid`, `Conflict`, `next_number`, `read_text`, `read_cancel_reason`(견적요청과 발주 모델의 취소 사유), `read_memo`, `save_memo`(견적요청과 수주의 메모), `delete_document`(잠그고 영향 확인 → 비교 → 삭제 → 이력) |
 | backend/common/request.py | `save(action, resource, area, *, created, duplicate, target, header)`. JSON 저장 한 건의 권한, 입력, 연결, 오류 응답 |
 | backend/kits/service.py | `check_single_size`, `item_array` |
 | backend/products/service.py | `item_type`, `ITEM_TYPES`, `ITEM_GONE` |
@@ -67,9 +67,10 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 |---|---|
 | `replace(items)`, `items()` | 품목을 새로 받고 내놓는다. 자료를 읽는 곳, 제품 화면 |
 | `list()` | 번호가 큰 것부터 늘어놓은 견적요청. 메뉴의 건수, 고객사와 제품 상세 |
-| `table(list)` | 견적요청 표. 고객사, 제품, KIT 상세. 상태를 바꾸는 단추는 없다 |
+| `table(list)` | 견적요청 표. 고객사, 제품, KIT 상세. 상태를 바꾸거나 취소 사유를 보는 단추는 없다 |
 | `render(id)` | 목록 또는 상세를 그린다 |
-| `menu(qid)` | 함께 쓰는 상태 메뉴에 넣을 [이름, 할 일] |
+| `menu(qid)` | 함께 쓰는 상태 메뉴에 넣을 [이름, 할 일]. 취소는 사유를 적는 창을 연다 |
+| `showReason(qid)` | 목록과 상세에서 '취소'를 눌렀을 때 사유를 보여 준다 |
 | `register(mid, customerId)` | 메일 상세의 [견적요청 등록] |
 | `screen(request)` | 제품 찾기와 제품 창이 제품을 넣을 곳(used, create, add, onClose) |
 | `typed()` | 품목 표에 적고 저장하지 않은 값이 있는지. 저장한 문서로 넘어가기 전에 본다 |
@@ -83,6 +84,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 - 저장한 칸만 새 값으로 바꾼다. 보낸 뒤에 고친 칸은 적던 값으로 남는다.
 - 조합하려고 고른 제품, 업무 메모, 펼친 메일과 읽던 자리가 남는다.
 - 상태를 바꾸면 그 단추로, 제품 찾기를 닫으면 [제품 찾기]로 초점이 돌아온다.
+- 취소하지 못하면 다시 그리지 않고 창에 까닭을 적는다. 다시 그리면 창이 닫혀 적던 사유가 사라진다.
 - 견적서를 만들기 전에 KIT 크기, 업무 메모의 순서로 저장하지 않은 값을 묻는다.
 
 ## 임시 연결의 정리
