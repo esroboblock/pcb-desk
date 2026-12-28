@@ -95,6 +95,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     // 찾기의 결과 글은 자리가 바뀌면 따라 바뀐다. 찍기의 결과 글은 그때 일어난 일이라 그대로 둔다.
     function wording(r){
       if(r.look!=='find'||!r.sheet)return r
+      if(r.sheet.recalled)return {...r,title:'회수한 사양서입니다. 공정에 넣지 마세요.',note:`회수한 시각 ${shortTime(r.sheet.recalled)}. ${r.note}`}
       const {process,entered}=placeNow(r.sheet)
       return {...r,title:process?`지금 ${processName(process)}에 있습니다.`:'어느 공정에도 없습니다.',note:(process?`들어온 시각 ${shortTime(entered)}. `:'')+r.note}
     }
@@ -143,7 +144,7 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     function drawPlace(){
       if(!shown)return
       const now=placeNow(shown)
-      found.querySelector('p').innerHTML=`<b>지금 공정</b> ${now.process?place(now):'없음'}`
+      found.querySelector('p').innerHTML=shown.recalled?`<b>회수</b> ${shown.recalled}`:`<b>지금 공정</b> ${now.process?place(now):'없음'}`
     }
     // 서버가 적은 까닭이 있으면 그대로 보인다. 없으면 중간에서 온 답일 수 있어 기록됐는지 모른다.
     async function ask(url,options,failed){
@@ -330,5 +331,5 @@ export function createProcessesView({host:page,dialog,safe,can,reason,paper}){
     watch()
     box.focus()
   }
-  return {replace:list=>{processes=list},list:()=>processes,place,render}
+  return {replace:list=>{processes=list},list:()=>processes,name:processName,place,render}
 }

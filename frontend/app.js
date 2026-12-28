@@ -32,20 +32,22 @@ const appTitle=document.title
 let unsaved=()=>false
 let rows=[]
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',분석:'drafting',발신:'sent'}[r.status]||''}">${r.status}</em>`
+const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',분석:'drafting',진행:'drafting',회수:'canceled',발신:'sent'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
   const why=event.target.closest('[data-why]')
   if(why){
     const [kind,id]=why.dataset.why.split('/')
-    return {quote:quoteRequests,model:orders}[kind].showReason(Number(id))
+    return {quote:quoteRequests,model:orders,spec:specs}[kind].showReason(Number(id))
   }
-  const button=event.target.closest('[data-state],[data-estimate],[data-model]')
+  const button=event.target.closest('[data-state],[data-estimate],[data-model],[data-spec]')
   if(!button)return
   let items
   if(button.dataset.estimate){
     items=estimates.menu(Number(button.dataset.estimate))
   }else if(button.dataset.model){
     items=orders.menu(button.dataset.model)
+  }else if(button.dataset.spec){
+    items=specs.menu(Number(button.dataset.spec))
   }else{
     items=quoteRequests.menu(Number(button.dataset.state))
   }
@@ -274,7 +276,8 @@ const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,ca
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
 const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,
-  nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,setUnsaved:check=>{unsaved=check}})
+  nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,
+  cancelDialog:cancelReason,searchList,backLink,stateBadge,redrawHere,refocus,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
   sources:()=>({messages,rows,customers,products,kits,estimates,orders,specs})})
 

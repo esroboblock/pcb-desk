@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 import app
 import identity
+from backend.processes import service as process
 from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -41,7 +42,7 @@ def sheet(page, web, db):  # noqa: F811
     db.execute("UPDATE order_model SET status='취소',cancel_reason='중복' WHERE spec->>'name'='취소한 보드'")
     db.execute("""UPDATE order_model SET spec=spec||'{"thickness":"1.60","cu_outer":"1 "}' WHERE spec->>'name'='전원 보드'""")
     page.goto("about:blank")
-    page.goto(f"{web}/#specs")
+    page.goto(f"{web}/#specs/new")
     page.locator(".bring").click()
     # 창을 열며 보낸 읽기가 끝난 뒤에 돌려준다. 늦으면 검사가 붙잡으려는 요청 대신 그것이 붙잡힌다.
     desk_value(page, "desk=>desk.lastRead")
@@ -342,7 +343,7 @@ def test_save_edit_and_delete(sheet, db):
     sheet.get_by_role("button", name="사양서 삭제").click()
     expect(sheet.locator("#deleteDialog")).to_contain_text("수주 대기로 돌아갑니다")
     sheet.locator(".confirmDelete").click()
-    expect(sheet.locator("h1")).to_have_text("사양서")
+    expect(sheet.locator("h1")).to_have_text("사양서 목록 0")
     assert db.execute("SELECT count(*) FROM order_model WHERE status='투입'").fetchone() == (1,)
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
 
@@ -352,7 +353,7 @@ def test_refused_save_keeps_values(sheet, web, db):
     pick(sheet, "제어 보드", "센서 보드", "전원 보드")
     field(sheet, "panels").fill("12")
     other = sheet.context.browser.new_page()
-    other.goto(f"{web}/#specs")
+    other.goto(f"{web}/#specs/new")
     other.locator(".bring").click()
     pick(other, "센서 보드")
     other.locator(".save").click()
@@ -419,7 +420,7 @@ def test_late_save(sheet, web, db, saving, answer):
     else:
         assert saved in ([], [(None,)])
     expect(row).to_contain_text("투입" if saved else "대기")
-    sheet.evaluate(f"location.hash='#specs{'/1' if saved else ''}'")
+    sheet.evaluate(f"location.hash='#specs/{1 if saved else 'new'}'")
     expect(sheet.locator("h1")).to_have_text(re.compile("사양서 W-" if saved else "^사양서$"))
     expect(field(sheet, "panels")).to_have_text("12" if answer == "저장" else "")
 
@@ -447,7 +448,7 @@ def test_locked_after_save(sheet, db, saving):
     assert not sheet.evaluate(locked) and sheet.evaluate("location.hash") == "#specs/1"
     # 저장은 됐는데 다시 읽기만 실패한다.
     if saving == "새 사양서":
-        sheet.evaluate("location.hash='#specs'")
+        sheet.evaluate("location.hash='#specs/new'")
         expect(sheet.locator("h1")).to_have_text("사양서")
         bring.click()
         pick(sheet, "센서 보드")
@@ -508,7 +509,7 @@ def test_late_status_change(sheet, db, page_of, button, address, changed):
     if page_of == "#quotes":
         give_reason(sheet)
     wait_for(sheet, held)
-    sheet.evaluate("location.hash='#specs'")
+    sheet.evaluate("location.hash='#specs/new'")
     sheet.locator(".bring").click()
     pick(sheet, "제어 보드")
     field(sheet, "panels").fill("33")
@@ -540,8 +541,93 @@ def test_unknown_save(sheet, db):
     pick(sheet, "제어 보드")
     sheet.route("**/specs", lost, times=1)
     sheet.locator(".save").click()
-    expect(sheet.locator(".specTools [role=status]")).to_have_text("저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.")
+    expect(sheet.locator(".specTools [role=status]")).to_have_text("저장 결과를 확인하지 못했습니다. 사양서 목록을 새 탭에서 확인해 주세요.")
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
+
+
+def test_list(sheet, db):
+    """사양 탭은 등록한 사양서의 목록이다. 찾고, 상태로 거르고, 상세와 새 사양서로 오간다."""
+    pick(sheet, "제어 보드", "전원 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
+    sheet.get_by_role("link", name="← 사양서 목록").click()
+    sheet.locator("#newSpec").click()
+    expect(sheet).to_have_url(re.compile("#specs/new$"))
+    sheet.locator(".bring").click()
+    pick(sheet, "센서 보드")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("0002")
+    process.scan(db, {"text": number[:-1] + "2", "process": "P1"}, record=app.record)
+    sheet.locator("#specNav").click()
+    expect(sheet.locator("h1")).to_have_text("사양서 목록 2")
+    rows = sheet.locator("#list tr")
+    made, entered = db.execute("SELECT made::text,(SELECT to_char(entered AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI') FROM process_place) FROM spec_sheet LIMIT 1").fetchone()
+    expect(rows.nth(1).locator("td")).to_have_text([number[:-1] + "2", "다른 고객", "센서 보드", "2층 · 1 mm", "2027-01-20", made, f"{process.PROCESSES['P1']} {entered}", "진행…"])
+    expect(rows.nth(2).locator("td")).to_have_text([number, "테스트 전자", "제어 보드 외 1개", "4층 · 1.6 mm", "2027-02-10", made, "—", "등록…"])
+    search = sheet.locator(".search input")
+    for words, found in (("0001", 1), ("전원", 1), ("다른 고객", 1), ("so-", 2), ("없는 말", 0)):
+        search.fill(words)
+        expect(sheet.locator("#list td:first-child")).to_have_count(found)
+    search.fill("")
+    sheet.locator(".filter", has_text="진행").click()
+    expect(sheet.locator("#list td:first-child")).to_have_text([number[:-1] + "2"])
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_recall(sheet, web, db):
+    """사유를 적어 회수하면 모델이 대기로 돌아가고, 양식은 남아 발주를 지워도 보인다. 종이에는 회수한 것임이 보인다."""
+    pick(sheet, "센서 보드")
+    field(sheet, "panels").fill("12")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    process.scan(db, {"text": db.execute("SELECT number FROM spec_sheet").fetchone()[0], "process": "P1"}, record=app.record)
+    sheet.reload()
+    expect(sheet.locator(".specPlace")).to_contain_text("진행")
+    late = sheet.context.browser.new_page()
+    late.goto(f"{web}/#specs/1")
+    field(late, "panels").fill("99")
+    sheet.locator("[data-spec]").click()
+    sheet.get_by_role("menuitem", name="회수").click()
+    dialog = sheet.locator("#cancelDialog")
+    expect(dialog).to_contain_text("넣은 모델 1개가 수주 대기로 돌아갑니다. 회수는 되돌릴 수 없고, 현장에 있는 종이는 따로 거두어야 합니다.")
+    expect(dialog.locator("label")).to_have_text("회수 사유")
+    dialog.locator("textarea").fill("<b>고객</b> 취소")
+    dialog.get_by_role("button", name="사양서 회수").click()
+    expect(sheet.locator(".specPlace")).to_contain_text("멈춘 공정 " + process.PROCESSES["P1"])
+    assert db.execute("SELECT status,sheet_id FROM order_model WHERE spec->>'name'='센서 보드'").fetchone() == ("대기", None)
+    why = sheet.locator('[data-why="spec/1"]')
+    expect(why).to_be_focused()
+    why.click()
+    expect(dialog.locator("p:visible")).to_have_text("<b>고객</b> 취소")
+    sheet.keyboard.press("Escape")
+    expect(sheet.locator("[data-spec],[data-key]")).to_have_count(0)
+    expect(sheet.locator(".specOrders")).to_contain_text("대기 1")
+    # 먼저 열어 둔 화면의 저장은 거절되고 적은 값은 남는다.
+    late.locator(".save").click()
+    expect(late.locator(".specTools [role=status]")).to_contain_text("이미 회수한 사양서입니다.")
+    expect(field(late, "panels")).to_have_text("99")
+    db.execute("DELETE FROM order_model WHERE order_id=2")
+    db.execute("DELETE FROM sales_order WHERE id=2")
+    sheet.goto("about:blank")
+    sheet.goto(f"{web}/#specs?state=회수")
+    expect(sheet.locator("#list td:nth-child(n+7)")).to_have_text([process.PROCESSES["P1"] + " 에서 멈춤", "회수"])
+    sheet.locator("#list td a").click()
+    expect(sheet.locator(".specModels td").first).to_have_text("센서 보드")
+    expect(sheet.locator(".save")).to_be_disabled()
+    sheet.goto("about:blank")
+    sheet.goto(f"{web}/#specs/1/print")
+    expect(sheet.locator("#papers .recallMark")).to_contain_text("회수")
+    # 현장에 남은 종이를 찾거나 찍어도 알린다.
+    sheet.goto("about:blank")
+    sheet.goto(f"{web}/#process")
+    for button, note in (("찾기", "회수한 사양서입니다. 공정에 넣지 마세요."), ("기록", "회수한 사양서입니다. 공정에 넣지 마세요. (회수한 시각")):
+        if button == "기록":
+            sheet.locator(".scanPanel select").select_option("P2")
+        sheet.locator(".scanForm input").fill(db.execute("SELECT number FROM spec_sheet").fetchone()[0])
+        sheet.locator(".scanForm button", has_text=button).click()
+        expect(sheet.locator(".scanResult > div")).to_contain_text(note)
+    assert db.execute("SELECT count(*) FROM process_place").fetchone() == (0,)
 
 
 def test_permissions(sheet, db):
@@ -553,7 +639,7 @@ def test_permissions(sheet, db):
     seen = lambda: db.execute("SELECT version,head->'cells'->>'panels',(SELECT count(*) FROM business_history) FROM spec_sheet").fetchone()  # noqa: E731
     rights = {"specifications"}
     with serve("/", "독자", identity.ALL_PERMISSIONS - {"specifications"}) as reader, serve("/", "편집자", rights) as editor:
-        for page in ("#specs", "#specs/1"):  # noqa: F402
+        for page in ("#specs/new", "#specs/1"):  # noqa: F402
             sheet.goto("about:blank")
             sheet.goto(reader + page)
             expect(status).to_contain_text("조회 전용입니다.")
@@ -562,6 +648,12 @@ def test_permissions(sheet, db):
             expect(bring).to_be_disabled()
             expect(save).to_be_disabled()
         expect(sheet.locator(".specModels td").first).to_have_text("제어 보드")
+        expect(sheet.locator("[data-spec]")).to_have_count(0)
+        sheet.get_by_role("link", name="← 사양서 목록").click()
+        expect(sheet.locator("#newSpec")).to_be_disabled()
+        expect(sheet.locator("#list td")).to_have_count(8)
+        expect(sheet.locator("[data-spec]")).to_have_count(0)
+        sheet.locator("#list td a").first.click()
         sheet.get_by_role("button", name="사양서 삭제 영향 조회").click()
         expect(sheet.locator("#deleteDialog")).to_be_visible()
         expect(sheet.locator(".confirmDelete")).to_have_count(0)
@@ -595,7 +687,7 @@ def test_permissions(sheet, db):
         rights.add("specifications")
         remove.click()
         sheet.locator(".confirmDelete").click()
-        expect(sheet.locator("h1")).to_have_text("사양서")
+        expect(sheet.locator("h1")).to_have_text("사양서 목록 0")
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
     assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id IS NOT NULL").fetchone() == (0,)
 

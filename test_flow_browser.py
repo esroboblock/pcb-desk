@@ -62,6 +62,7 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
 
     # 발주 → 사양서
     page.locator("#specNav").click()
+    page.locator("#newSpec").click()
     page.locator(".bring").click()
     page.locator(".waitingModels tbody tr", has_text="흐름 보드").locator("input").check()
     page.locator("#finder .add").click()
@@ -146,6 +147,7 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
 
     # 발주 → 사양서
     page.locator("#specNav").click()
+    page.locator("#newSpec").click()
     page.locator(".bring").click()
     page.locator(".waitingModels tbody tr", has_text="흐름 보드").locator("input").check()
     page.locator("#finder .add").click()
