@@ -260,6 +260,7 @@ def test_analyzed_products_are_not_taken_again(db, quote):
     app.change_status(db, {"estimate": estimate, "version": 1, "action": "cancel"})
     assert add(1) == ["분석"]
     app.change_status(db, {"estimate": estimate, "version": 1, "action": "resume"})
+    assert add(1) == [""]
     db.execute("UPDATE quote SET canceled=true")
     assert add(1) == ["분석"]
     # 견적요청 없이 만든 견적서는 분석한 것이 아니다.
