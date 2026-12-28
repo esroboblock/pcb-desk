@@ -1,5 +1,6 @@
 // 사양 탭. 등록한 사양서의 목록과, 수주 대기 모델을 골라 채우는 사양서 양식이다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
+import {createHolds} from './holds.js'
 import {copyRows,ledgerRows} from './ledger.js'
 
 export const sheetSetup={
@@ -37,6 +38,9 @@ const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_out
 export function createSpecificationsView({host,finder,processes,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
   openFinder,bothSides,arrayText,quantityText,reason,load,refresh,cancelDialog,searchList,backLink,stateBadge,redrawHere,refocus,unsaved,setUnsaved}){
   let specs=[]
+  // 다른 화면이 사양서에 넣고 있는 모델과 그 사람의 이름
+  let holders=new Map()
+  const holds=createHolds(reason)
   const get=id=>specs.find(s=>s.id===id)
   // 수주 화면에서 모델이 든 사양서와 지금 있는 공정을 보인다.
   function link(id){
@@ -57,7 +61,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     return text?(nameKey(text)||plainText(text)).replace(/\d+(\.\d+)?/g,n=>String(Number(n))):''
   }
 
-  /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델을 넣는 함수다.
+  /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델과 창이 아직 열려 있는지 알려 주는 함수를 받아 넣고, 넣지 못했으면 그 까닭을 돌려주는 함수다.
      own은 고치고 있는 사양서다. 뺐지만 아직 저장하지 않은 모델은 투입이어도 다시 넣을 수 있다.
      칸의 필터에는 찾는 말과 다른 칸의 필터에 맞는 모델이 가진 값만 보인다. */
   function findWaiting(first,used,add,own){
@@ -66,7 +70,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     const dueOf=m=>m.due_date||'9999-12-32'
     const gather=()=>getOrders().flatMap(o=>o.models).filter(m=>m.status==='대기'||own&&m.sheet_id===own)
       .sort((a,b)=>dueOf(a).localeCompare(dueOf(b))||a.id-b.id)
-      .map(m=>({m,names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
+      .map(m=>({m,holder:used.has(m.id)?undefined:holders.get(m.id),names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
         keys:Object.fromEntries(Object.keys(specFilters).map(key=>[key,specKey(m.spec,key)]))}))
     let entries=gather(),gone=0
     const passes=(entry,but)=>Object.entries(filters).every(([key,value])=>key===but||entry.keys[key]===value)
@@ -93,7 +97,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       return `<table class="waitingModels"><thead><tr><th><input type="checkbox" name="all" aria-label="보이는 모델 모두 고르기"></th><th>모델</th>
           ${Object.entries(specFilters).map(([key,[name]])=>`<th><label>${name}<select name="${key}" class="${key in filters?'on':''}">${options(hits,key)}</select></label></th>`).join('')}
           <th>ARRAY</th><th>수량</th><th>납기</th></tr></thead><tbody>
-        ${shown.map(({m})=>`<tr><td>${used.has(m.id)?'<small>들어 있음</small>':m.quantity===null?'<small title="발주에서 수량을 적어 주세요.">수량 없음</small>':`<input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}>`}</td>
+        ${shown.map(({m,holder})=>`<tr><td>${used.has(m.id)?'<small>들어 있음</small>':holder?`<small title="다른 사양서에 넣는 중입니다.">사용 중 · ${safe(holder)}</small>`:m.quantity===null?'<small title="발주에서 수량을 적어 주세요.">수량 없음</small>':`<input type="checkbox" value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}>`}</td>
           <td><b>${safe(m.spec.name)}</b><small>${safe(m.order.customer)} · ${orderNo(m.order)}</small></td>
           ${Object.keys(specFilters).map(key=>`<td>${safe(specValue(m.spec,key))}</td>`).join('')}
           <td>${arrayText(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.due_date||'미정'}</td></tr>`).join('')
@@ -110,7 +114,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     function update(){
       const hidden=[...chosen].filter(id=>!shown.some(({m})=>m.id===id)).length
       total.textContent=`대기 모델 ${entries.length}개 가운데 ${shown.length}개`
-      status.textContent=(gone?`고른 모델 가운데 ${gone}개는 그사이 대기 모델이 아니게 되어 뺐습니다. `:'')+(hidden?`고른 모델 가운데 ${hidden}개는 지금 조건에 맞지 않아 보이지 않습니다. 넣을 때는 함께 들어갑니다.`:'')
+      status.textContent=(gone?`고른 모델 가운데 ${gone}개는 그사이 대기 모델이 아니게 되었거나 다른 사람이 쓰고 있어 뺐습니다. `:'')+(hidden?`고른 모델 가운데 ${hidden}개는 지금 조건에 맞지 않아 보이지 않습니다. 넣을 때는 함께 들어갑니다.`:'')
       submit.textContent=chosen.size?`사양서에 넣기 (${chosen.size})`:'사양서에 넣기'
       submit.disabled=!chosen.size
       same.disabled=!base()
@@ -151,20 +155,30 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     found.onclick=event=>{
       if(!event.target.closest('input,label'))event.target.closest('tbody tr')?.querySelector('input')?.click()
     }
-    form.onsubmit=event=>{
+    form.onsubmit=async event=>{
       event.preventDefault()
-      if(!chosen.size)return
-      finder.close()
-      add([...chosen].map(findModel).filter(Boolean))
+      if(!chosen.size||form.inert)return
+      // 먼저 쓰고 있는 사람이 없는지 서버가 답할 때까지 기다린다. 확인하지 못했으면 고른 것을 둔 채 다시 누르게 한다.
+      form.inert=true
+      const failed=await add([...chosen].map(findModel).filter(Boolean),()=>finder.open&&form.isConnected)
+      if(!failed)return
+      form.inert=false
+      update()
+      status.textContent=[failed,status.textContent].filter(Boolean).join(' ')
+      submit.focus()
     }
     // 화면을 연 뒤에 올라온 모델도 보이게 다시 읽고, 달라졌으면 고른 것과 필터를 남긴 채 목록만 바꾼다. 읽지 못하면 있던 목록을 쓴다.
     async function reread(){
-      try{while(!await refresh());}catch{return}
-      if(!finder.open||!form.isConnected)return
-      const facts=()=>JSON.stringify(entries.map(({m,names})=>[m.id,m.quantity,m.due_date,m.spec,names])),before=facts()
+      // 방금 뺀 모델이 풀린 뒤에 읽는다.
+      try{
+        await holds.settled()
+        while(!await refresh());
+      }catch{return}
+      if(!finder.open||!form.isConnected||form.inert)return
+      const facts=()=>JSON.stringify(entries.map(({m,holder,names})=>[m.id,holder,m.quantity,m.due_date,m.spec,names])),before=facts()
       entries=gather()
       if(facts()===before)return
-      for(const id of chosen)if(!entries.some(({m})=>m.id===id&&m.quantity!==null)){
+      for(const id of chosen)if(!entries.some(({m,holder})=>m.id===id&&m.quantity!==null&&!holder)){
         chosen.delete(id)
         gone++
       }
@@ -329,16 +343,34 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     const content=()=>JSON.stringify([sheet.typed,filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
     let saved,sent
     const dirty=()=>content()!==saved
+    // 아직 저장하지 않아 다른 화면도 고를 수 있는 모델. 저장한 사양서에 든 것은 이미 투입이다.
+    const adding=()=>sheet.lines.flatMap(({m})=>m?.status==='대기'?m.id:[])
+    // 넣은 뒤에 다른 화면으로 넘어간 모델과 지금 쓰는 사람. 적은 값은 지우지 않고 알리기만 한다.
+    let lost=new Map(),noted=''
+    const hold=editable?holds.open(adding,list=>{
+      // 저장의 답을 기다리는 동안에는 저장한 모델도 넘어간 것으로 나온다.
+      if(sent!==undefined)return
+      lost=new Map(list.map(({model,holder})=>[model,holder]))
+      if(paper.isConnected)drawNotes()
+    }):null
     function update(){
       save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
       copy.disabled=!sheet.lines.length||!!recalled
       bring.classList.toggle('quiet',sheet.lines.length>0)
       status.textContent=recalled?'회수한 사양서라 고칠 수 없습니다. 모델은 수주 대기로 돌아갔고, 다시 만들 때는 새 사양서로 만듭니다.':!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 작지번호가 정해지고 모델이 투입으로 바뀝니다. 그 뒤에는 번호를 바꿀 수 없습니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
     }
+    function drawNotes(){
+      const taken=sheet.lines.filter(({m})=>m&&lost.has(m.id))
+      const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[],
+        ...taken.map(({m})=>`‘${m.spec.name}’ 모델은 ${lost.get(m.id)?`그사이 다른 사양서에 넣는 중입니다. (사용 중 · ${lost.get(m.id)})`:'이제 수주 대기 모델이 아닙니다.'} 적은 값은 남아 있고 저장할 때 다시 확인합니다.`)]
+      const html=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
+      // 1분마다 다시 볼 때 같은 글을 또 읽어 주지 않게 한다.
+      if(noted!==html)notes.innerHTML=noted=html
+      for(const row of paper.querySelectorAll('[data-line]'))row.classList.toggle('taken',taken.includes(sheet.lines[row.dataset.line]))
+    }
     function draw(){
-      const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
-      notes.innerHTML=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
       paper.innerHTML=specPaper(sheet,editable)
+      drawNotes()
       update()
     }
     // 모델을 넣거나 빼면 고치지 않은 머리 칸을 다시 채운다.
@@ -350,7 +382,18 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       bring.focus()
     }
     bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),
-      added=>change([...sheet.lines,...added.map(m=>({m,cells:modelCells(m)}))]),s?.id)
+      async(picked,open)=>{
+        const {lost:refused,failed}=await hold.tell([...adding(),...picked.flatMap(m=>m.status==='대기'?m.id:[])])
+        // 답을 기다리는 사이 창을 닫았으면 넣지 않는다. 화면을 떠났으면 이미 모두 풀었다.
+        if(!paper.isConnected)return
+        if(!open())return void hold.tell()
+        if(failed)return failed
+        lost=new Map(refused.map(({model,holder})=>[model,holder]))
+        finder.close()
+        change([...sheet.lines,...picked.filter(m=>!lost.has(m.id)).map(m=>({m,cells:modelCells(m)}))])
+        const missed=picked.filter(m=>lost.has(m.id))
+        if(missed.length)status.textContent=missed.map(m=>`‘${m.spec.name}’ 모델은 ${lost.get(m.id)?`다른 사양서에 넣는 중이라 넣지 않았습니다. (사용 중 · ${lost.get(m.id)})`:'이제 수주 대기 모델이 아니라 넣지 않았습니다.'}`).join('\n')
+      },s?.id)
     // 저장하지 않아도 화면에 보이는 값으로 복사한다.
     copy.onclick=()=>{
       const mixed=new Set(sameSpecs.filter(key=>groupsOf(models(),key).size>1))
@@ -360,7 +403,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
-        rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s?{sheet:s.id,version:s.version}:{number:sheet.typed}}
+        rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s?{sheet:s.id,version:s.version}:{number:sheet.typed},screen:hold.screen}
       const unknown='저장 결과를 확인하지 못했습니다. 사양서 목록을 새 탭에서 확인해 주세요.'
       // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
       const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
@@ -391,6 +434,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       }
       // 저장했으면 새 화면을 그릴 때까지 잠가 두어 그사이 적은 값을 잃지 않게 한다. 다시 읽지 못했으면 잠근 채로 알린다.
       saved=content()
+      hold.saved()
       const stale='저장했습니다. 새로고침해 주세요.'
       if(left())return stale
       try{
@@ -439,6 +483,9 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       const line=sheet.lines[drop.closest('tr').dataset.line]
       if(JSON.stringify(filled(line.cells))!==JSON.stringify(filled(modelCells(line.m)))&&!confirm(`‘${line.cells.name||'제품명 없음'}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
       change(sheet.lines.filter(other=>other!==line))
+      // 뺀 모델은 바로 다른 사람이 고를 수 있다.
+      if(line.m)holders.delete(line.m.id)
+      hold.again()
     }
     // Enter는 다음 칸으로 간다. 한글을 정하는 Enter와 여러 줄을 적는 특이사항은 그대로 둔다.
     paper.onkeydown=event=>{
@@ -462,5 +509,5 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     draw()
   }
 
-  return {replace:list=>{specs=list},get,link,menu,showReason,paper,render}
+  return {replace:(list,held)=>{specs=list;holders=new Map(held.map(({model,holder})=>[model,holder]))},leave:holds.leave,get,link,menu,showReason,paper,render}
 }

@@ -34,7 +34,8 @@ def desk(page, web, db):  # noqa: F811
         with db.transaction():
             app.create_order(db, data)
     change(db, 3, "취소", "규격 변경")
-    assert app.save_spec(db, body(db, 4)) == 1
+    with db.transaction():
+        assert app.save_spec(db, body(db, 4)) == 1
     db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
     page.agree, page.asked, page.errors = True, [], []
 

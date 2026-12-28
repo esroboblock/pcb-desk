@@ -10,7 +10,7 @@ from werkzeug.serving import WSGIRequestHandler, run_simple
 import mail_sync
 import virtual_mail
 from backend import create_application, desk
-from backend.common.request import record, require_change, save
+from backend.common.request import current_actor, record, require_change, save
 from backend.estimates import service as estimates
 from backend.estimates.routes import create_blueprint as estimate_routes
 from backend.kits import service as kits
@@ -146,7 +146,7 @@ move_models = partial(orders.move_models, record=record)
 
 
 def save_spec(db, data, make_number=specifications.spec_number):
-    return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record, make_number=make_number)
+    return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record, actor=current_actor(), make_number=make_number)
 
 
 def recall_spec(db, data):

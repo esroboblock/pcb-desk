@@ -11,6 +11,8 @@ from psycopg.types.json import Jsonb
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_turn, read_reason, read_text
 from backend.processes import service as processes
 
+from . import holds
+
 HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
         "layers", "thickness", "cu_inner", "cu_outer", "link", "special", "gap", "loss_width", "loss_height", "panels", "due", "method")
 ROW = ("name", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
@@ -103,9 +105,9 @@ def create_sheet(db, number, head, rows, make_number):
         return created
     tried = set()
     while True:
-        made = None
+        turn, made = next_turn(db, "spec_counter"), None
         try:
-            made = make_number(*next_turn(db, "spec_counter"))
+            made = make_number(*turn)
             usable = NUMBER.fullmatch(made) and made not in tried
         except Exception:
             logging.getLogger(__name__).exception("작지번호를 만드는 함수가 실패했습니다.")
@@ -151,21 +153,25 @@ def refused_model(raw, found):
         return f"‘{name}’ 모델은 이미 {found['status']} 상태입니다."
     if found["quantity"] is None:
         return f"‘{name}’ 모델은 수주에 수량이 없습니다."
+    if found["holder"]:
+        return f"‘{name}’ 모델은 다른 사양서에 넣는 중입니다. (사용 중 · {found['holder']})"
     due = found["due_date"] and found["due_date"].isoformat()
     if (seen["spec"], seen["quantity"], seen["due_date"]) != (found["spec"], found["quantity"], due):
         return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
 
 
-def save(db, data, *, lock_models, move_models, record, make_number=spec_number):
+def save(db, data, *, lock_models, move_models, record, actor=None, make_number=spec_number):
     """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다.
 
     lock_models와 move_models는 수주 업무가 모델의 수주를 잠그고 상태를 바꾸는 함수, record는 업무 이력을 남기는 함수다.
+    actor는 저장하는 사람이다. 다른 화면이 쓰고 있는 모델은 넣지 않는다.
     """
     head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
     # 인쇄한 종이와 찍은 기록이 번호로 이어지므로 저장한 뒤에는 바꾸지 않는다.
     if sid is not None and "number" in data:
         raise ValueError
     number = read_new_number(data.get("number", ""))
+    screen = holds.read_screen(data["screen"]) if "screen" in data else None
     wanted, before = {row["model"] for row in rows}, set()
     if sid is not None:
         stored = lock_sheet(db, sid, data["version"])
@@ -176,8 +182,11 @@ def save(db, data, *, lock_models, move_models, record, make_number=spec_number)
     added, removed = wanted - before, before - wanted
     # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
     lock_models(db, added | removed)
+    if added:
+        holds.lock(db)
+    holders = holds.others(db, added, screen, actor)
     with db.cursor(row_factory=dict_row) as cursor:
-        models = {model["id"]: model for model in cursor.execute("""
+        models = {model["id"]: {**model, "holder": holders.get(model["id"])} for model in cursor.execute("""
             SELECT m.id,CASE WHEN m.status='대기' AND m.analysis='분석' THEN '분석' ELSE m.status END AS status,
                    m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
             WHERE m.id=ANY(%s)""", (list(added),))}
@@ -195,6 +204,7 @@ def save(db, data, *, lock_models, move_models, record, make_number=spec_number)
             record(db, "spec_sheet", sid, "edit")
     move_models(db, removed, "대기", None)
     move_models(db, added, "투입", created or sid)
+    holds.release(db, added, screen, actor)
     return created
 
 

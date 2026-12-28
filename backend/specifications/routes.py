@@ -3,10 +3,10 @@ import psycopg
 from flask import Blueprint, Response, abort, url_for
 
 from backend.common.documents import Conflict, Invalid
-from backend.common.request import connect, read_json, require_change
-from backend.common.responses import empty_response, fail
+from backend.common.request import connect, current_actor, read_json, require_change
+from backend.common.responses import empty_response, fail, json_response
 
-from . import service
+from . import holds, service
 
 
 def create_blueprint(save, recall):
@@ -44,6 +44,10 @@ def create_blueprint(save, recall):
     def recall_sheet():
         change(recall)
         return empty_response(204)
+
+    @blueprint.post("/spec-holds")
+    def hold_models():
+        return json_response(change(lambda db, data: holds.hold(db, data, current_actor())))
 
     @blueprint.get("/spec-qr/<rest:number>")
     def qr(number):
