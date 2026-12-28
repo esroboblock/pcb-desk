@@ -4,22 +4,13 @@
 <!--mail-settings-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>가상 고객 메일함</title>
-<link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
+<link rel="stylesheet" href="./frontend/common/tokens.css"><link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
+<link rel="stylesheet" href="./frontend/common/common.css">
 <style>
-*{box-sizing:border-box}
-body{width:min(1160px,94%);margin:32px auto;background:#f5f7fb;color:#192941;font:15px sans-serif}
-main{display:grid;grid-template-columns:34% 1fr;gap:20px;align-items:start}
-section{border:1px solid #dee5ef;background:white;border-radius:16px;overflow:auto}
-section:first-child{max-height:65vh}
-.detail{padding:30px;display:grid;gap:20px}
-a{color:#255acb;text-decoration:none;font-weight:bold}
-.item{display:block;padding:20px;color:inherit;border-bottom:1px solid #edf0f5;font-weight:400}
-.item div{margin:8px 0}
-.active{background:#edf4ff}
-time,small{color:#697990;font-size:13px}time{float:right}
-button,select{font:inherit;border:1px solid #ced8e6;border-radius:8px;padding:12px;background:white}
-button{background:#2357cb;color:white;cursor:pointer}
-@media(max-width:780px){main{display:block}section:first-child{max-height:200px;margin-bottom:14px}}
+/* 직원 화면과 함께 쓰는 규칙은 common.css에 있다. 여기에는 메뉴가 없는 이 화면의 둘레와 고객을 고르는 줄만 둔다. */
+body{width:min(1160px,94%);margin:32px auto}#app{width:auto}
+.identity :is(select,button){flex:none;width:auto}
+@media(min-width:781px){main section:first-child{max-height:65vh}}
 </style>
 <a href="./">← 직원 화면</a>
 <h1>가상 고객 메일함</h1>

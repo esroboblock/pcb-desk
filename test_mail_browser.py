@@ -9,7 +9,7 @@ import mail_sync
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_late_reply import settle  # noqa: E402
+from test_late_reply import hold, settle  # noqa: E402
 from test_mail_sync import CHANNEL, LETTER, external, sent_letter, submit  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
 from test_preview import xlsx  # noqa: E402
@@ -388,4 +388,29 @@ def test_virtual_customer(virtual, desk):
     guest.goto(f"{desk.base}/guest")
     expect(guest.get_by_label("가상 고객 선택").locator("option")).to_have_text(
         ["합성 고객 선택", "새 고객 · new@example.test", "가상 고객 A · a@example.test", "가상 고객 B · b@example.test"])
+    assert guest.errors == []
+
+
+def test_guest_send_waits(virtual, desk):
+    """가상 고객이 보낸 답을 기다리는 동안 단추는 직원 화면의 막힌 단추와 같은 모양이고, 실패하면 적은 글을 두고 돌아온다."""
+    look = "button => {const {backgroundColor, color, cursor} = getComputedStyle(button); return [backgroundColor, color, cursor]}"
+    guest = new_tab(desk)
+    guest.goto(f"{desk.base}/guest?box=a@example.test#write")
+    guest.locator(".draft [name=title]").fill("가상 문의")
+    guest.locator(".draft textarea").fill("적던 글")
+    button, alert = guest.locator(".draft button"), guest.locator(".draft [role=alert]")
+    ready = button.evaluate(look)
+    held = hold(guest, "**/messages/**")
+    button.click()
+    expect(button).to_be_disabled()
+    desk.visit("write")
+    blocked = desk.locator(".draft button").evaluate("button => {button.disabled = true; return (" + look + ")(button)}")
+    assert button.evaluate(look) == blocked and blocked[2] == "default"
+    assert all(now != before for now, before in zip(blocked, ready))
+    held[0].fulfill(status=500, json={"message": "보내지 못했습니다."})
+    expect(alert).to_have_text("보내지 못했습니다.")
+    expect(button).to_be_enabled()
+    guest.locator(".draft h2").hover()
+    assert button.evaluate(look) == ready
+    expect(guest.locator(".draft textarea")).to_have_value("적던 글")
     assert guest.errors == []

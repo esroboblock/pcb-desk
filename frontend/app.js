@@ -32,7 +32,7 @@ const appTitle=document.title
 let unsaved=()=>false
 let rows=[]
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{완료:'done',투입:'done',취소:'canceled',작성중:'drafting',분석:'drafting',진행:'drafting',회수:'canceled',발신:'sent'}[r.status]||''}">${r.status}</em>`
+const stateBadge=r=>`<em class="${{작성중:'working',투입:'working',진행:'working',분석:'drafting',완료:'done',발신:'sent',취소:'canceled',회수:'canceled'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
   const why=event.target.closest('[data-why]')
   if(why){

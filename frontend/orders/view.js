@@ -46,7 +46,7 @@ const editable=line=>['분석','대기'].includes(line.status)
 const orderNo=o=>o.number||'번호 없음'
 const modelCounts=models=>modelStates.flatMap(status=>{
   const n=models.filter(m=>m.status===status).length
-  return n?[`<em class="${{분석:'drafting',투입:'done',취소:'canceled'}[status]||''}">${status} ${n}</em>`]:[]
+  return n?[`<em class="${{분석:'drafting',투입:'working',취소:'canceled'}[status]||''}">${status} ${n}</em>`]:[]
 }).join(' ')
 const orderLine=(o,models=o.models,about=' · '+safe(o.customer))=>`<div><a href="#orders/${o.id}">${orderNo(o)}${about} ↗</a> ${modelCounts(models)}</div>`
 const findModel=id=>orders.flatMap(o=>o.models).find(m=>m.id===Number(id))
