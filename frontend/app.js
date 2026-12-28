@@ -273,7 +273,7 @@ const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,ca
   reason,refocus,redrawHere,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
-const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,
+const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,
   nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,setUnsaved:check=>{unsaved=check}})
 const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
   sources:()=>({messages,rows,customers,products,kits,estimates,orders,specs})})

@@ -3,6 +3,7 @@
 import re
 
 import pytest
+from psycopg.types.json import Jsonb
 
 import app
 import identity
@@ -597,6 +598,86 @@ def test_permissions(sheet, db):
         expect(sheet.locator("h1")).to_have_text("사양서")
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
     assert db.execute("SELECT count(*) FROM order_model WHERE sheet_id IS NOT NULL").fetchone() == (0,)
+
+
+def pasted(page):  # noqa: F811
+    """[내역 복사]로 넣은 것을 붙여 넣어 읽는다. 줄마다 (글자, 엑셀 서식) 36칸, 탭으로 나눈 글, 알린 글."""
+    page.locator(".copyRows").click()
+    said = page.locator(".specTools [role=status]").inner_text()
+    page.evaluate("""() => {
+        const box = document.body.appendChild(document.createElement('textarea'))
+        box.addEventListener('paste', event => {
+            event.preventDefault()
+            window.took = [event.clipboardData.getData('text/html'), event.clipboardData.getData('text/plain')]
+            box.remove()
+        })
+        box.focus()
+    }""")
+    page.keyboard.press("Control+V")
+    rows, text = page.evaluate("""() => [[...new DOMParser().parseFromString(took[0], 'text/html').querySelectorAll('tr')].map(row =>
+        [...row.cells].map(cell => [cell.textContent, cell.getAttribute('style').match(/mso-number-format:'(.*?)'/)?.[1] || ''])), took[1]]""")
+    return rows, text, said
+
+
+def test_copy_rows(sheet, db):
+    """화면에 보이는 값을 정해진 36칸으로 복사한다. 수로 읽힐 이름은 글자로 두고, 빈칸은 이름으로 알린다."""
+    day = db.execute("SELECT to_char(created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') FROM order_model WHERE id=1").fetchone()[0]
+    db.execute("INSERT INTO mail(id,sender,title,body) OVERRIDING SYSTEM VALUE VALUES (50,'<b>김</b> 담당','발주','보드')")
+    db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,50)")
+    db.execute("""UPDATE order_model SET spec=spec||'{"width":50,"height":40,"kit_width":160,"kit_height":90.5,"note":"첫 줄\\n둘째","silk_bottom":null}' WHERE id=1""")
+    db.execute("""UPDATE order_model SET spec=spec||'{"width":30,"height":20}' WHERE id=2""")
+    db.execute("""UPDATE order_model SET spec=spec||'{"array_cols":1,"array_rows":1,"array_none":false,"psr_top":null,"psr_bottom":null}' WHERE id=4""")
+    sheet.reload()
+    expect(sheet.locator(".copyRows")).to_be_disabled()
+    expect(sheet.locator(".copyRows + .bring")).to_be_visible()
+    sheet.locator(".bring").click()
+    pick(sheet, "제어 보드", "전원 보드", "센서 보드")
+    field(sheet, "name", 0).fill("0012")
+    field(sheet, "name", 2).fill("SEP-21")
+    field(sheet, "quantity", 0).fill("1,300")
+    field(sheet, "due", 1).fill("협의")
+    field(sheet, "thickness").fill("1.55")
+    rows, text, said = pasted(sheet)
+    blank = [""] * 5
+    assert [[value for value, _ in row] for row in rows] == [
+        [day, "2027-02-10", "", "", "", "", "테스트 전자", "<b>김</b> 담당", "", "", "0012", "신규", "FR-4", "4", "1.6", "1oz", "1oz", "GREEN", "GREEN", "WHITE", "X", "금도금", "1",
+         "", "", "3*2", "50*40", "160*90.5", "1300", "217", *blank, "첫 줄, 둘째"],
+        [day, "협의", "", "", "", "", "테스트 전자", "<b>김</b> 담당", "", "", "전원 보드", "신규", "FR-4", "4", "1.6", "1oz", "1 oz", "GREEN", "GREEN", "WHITE", "WHITE", "무연납", "1",
+         "", "", "무", "", "30*20", "61", "61", *blank, ""],
+        [day, "2027-01-20", "", "", "", "", "다른 고객", "", "", "", "SEP-21", "신규", "", "2", "1", "", "1oz", "", "", "WHITE", "WHITE", "금도금", "1",
+         "", "", "1*1", "", "", "1000", "1000", *blank, ""]]
+    # 층수와 두께가 다른 모델이 섞여 머리 칸이 아니라 모델의 값이다. 날짜와 글자로 둘 칸에만 서식이 있다.
+    assert [{i: style for i, (_, style) in enumerate(row) if style} for row in rows] == [
+        {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}, {0: r"yy\/m\/d"}, {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}]
+    assert text.replace("\r", "").split("\n") == ["\t".join(value for value, _ in row) for row in rows]
+    assert said == "3줄을 복사했습니다. 비어 있는 칸: 작지번호, 담당자, 재질, PSR, PCS 크기, KIT 크기"
+    # 사양이 같은 모델만 남으면 머리 칸에서 고친 값이고, 저장하면 작지번호가 들어간다.
+    sheet.once("dialog", lambda dialog: dialog.accept())
+    sheet.locator('[data-line="2"] .drop').click()
+    field(sheet, "thickness").fill("1.55")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    rows, _, said = pasted(sheet)
+    assert [(row[9][0], row[14][0]) for row in rows] == [(db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
+    assert said == "2줄을 복사했습니다."
+
+
+def test_copied_contact(sheet, db, monkeypatch):
+    """이은 메일이 없으면 모델을 불러온 견적서 리비전의 담당자다. 조회만 하는 사람도 복사한다."""
+    app.create_estimate(db, {"customer": 1})
+    head = db.execute("SELECT sheet FROM estimate WHERE id=1").fetchone()[0]
+    for revision, person in ((1, "앞 담당"), (2, "뒤 담당")):
+        head["head"]["person"] = person
+        db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,%s,%s)", (revision, Jsonb(head)))
+    db.execute("UPDATE order_model SET estimate_id=1,revision=1 WHERE id=1")
+    spec, quantity, due = db.execute("SELECT spec,quantity,due_date::text FROM order_model WHERE id=1").fetchone()
+    app.save_spec(db, {"head": {"cells": {"layers": "4"}, "manual": []}, "rows": [
+        {"model": 1, "cells": {"name": "제어 보드"}, "seen": {"spec": spec, "quantity": quantity, "due_date": due}}]})
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
+    sheet.goto("about:blank")
+    sheet.goto(f"{sheet.base}/#specs/1")
+    rows, _, _ = pasted(sheet)
+    assert [rows[0][i][0] for i in (7, 10, 13)] == ["앞 담당", "제어 보드", "4"]
 
 
 def test_print(sheet, db):

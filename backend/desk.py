@@ -103,7 +103,7 @@ FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", 
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
-                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/style.css")
+                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/ledger.js", "specifications/style.css")
 
 
 @web.get('/frontend/<path:filename>')
