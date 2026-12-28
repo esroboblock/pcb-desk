@@ -313,10 +313,11 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert not after.pop("business_history")
     for state in (before, after):
         state.pop("alembic_version")
-    # 사양서·공정의 표, 발주 모델과 취소 사유와 리비전에 남긴 사양의 빈 칸이 더해지고 SILK 방식이 없어질 뿐이다.
+    # 사양서·공정의 표, 발주 모델과 취소 사유와 리비전에 남긴 사양의 빈 칸, 견적요청으로 만든 견적서의 제품이 더해지고 SILK 방식이 없어질 뿐이다.
     assert {(row.pop("sheet_id"), row.pop("analysis")) for row, in after["order_model"]} == {(None, "")}
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     assert {row.pop("specs") for row, in after["estimate_revision"]} == {None}
+    assert all(bool(row.pop("analyzed")) == bool(row["quote_id"]) for row, in after["estimate"])
     for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:
         row.pop("silk_method", None)
     assert {name: after[name] for name in before} == before

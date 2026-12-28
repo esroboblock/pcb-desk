@@ -868,6 +868,7 @@ def test_copy_rows(sheet, db):
     field(sheet, "quantity", 0).fill("1,300")
     field(sheet, "due", 1).fill("협의")
     field(sheet, "thickness").fill("1.55")
+    field(sheet, "company").fill("고친 상호")
     rows, text, said = pasted(sheet)
     blank = [""] * 5
     assert [[value for value, _ in row] for row in rows] == [
@@ -877,7 +878,7 @@ def test_copy_rows(sheet, db):
          "", "", "무", "", "30*20", "61", "61", *blank, ""],
         [day, "2027-01-20", "", "", "", "", "다른 고객", "", "", "", "SEP-21", "신규", "", "2", "1", "", "1oz", "", "", "WHITE", "WHITE", "금도금", "1",
          "", "", "1*1", "", "", "1000", "1000", *blank, ""]]
-    # 층수와 두께가 다른 모델이 섞여 머리 칸이 아니라 모델의 값이다. 날짜와 글자로 둘 칸에만 서식이 있다.
+    # 고객사와 층수, 두께가 다른 모델이 섞여 머리 칸이 아니라 모델의 값이다. 날짜와 글자로 둘 칸에만 서식이 있다.
     assert [{i: style for i, (_, style) in enumerate(row) if style} for row in rows] == [
         {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}, {0: r"yy\/m\/d"}, {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}]
     assert text.replace("\r", "").split("\n") == ["\t".join(value for value, _ in row) for row in rows]
@@ -886,11 +887,20 @@ def test_copy_rows(sheet, db):
     sheet.once("dialog", lambda dialog: dialog.accept())
     sheet.locator('[data-line="2"] .drop').click()
     field(sheet, "thickness").fill("1.55")
+    rows, text, _ = pasted(sheet)
+    assert [row[6][0] for row in rows] == [line.split("\t")[6] for line in text.splitlines()] == ["고친 상호"] * 2
     sheet.locator(".save").click()
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     rows, _, said = pasted(sheet)
     assert [(row[9][0], row[14][0]) for row in rows] == [(db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
     assert said == "2줄을 복사했습니다."
+    # 고객사를 비우거나 한 줄이라도 제품명을 비우면 알린다. 복사는 된다.
+    field(sheet, "company").fill("")
+    field(sheet, "name", 1).fill("")
+    rows, text, said = pasted(sheet)
+    assert [(row[6][0], row[10][0]) for row in rows] == [("", "0012"), ("", "")]
+    assert [line.split("\t")[6:11:4] for line in text.replace("\r", "").split("\n")] == [["", "0012"], ["", ""]]
+    assert said == "2줄을 복사했습니다. 비어 있는 칸: 고객사, 제품명"
 
 
 def test_copied_contact(sheet, db, monkeypatch):

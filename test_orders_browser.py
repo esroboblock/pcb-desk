@@ -167,7 +167,13 @@ def test_estimate_from_chosen_models(desk, db):
     expect(every).not_to_be_checked()
     every.check()
     expect(button).to_have_text("견적서 작성 (2)")
+    # 취소한 모델도 함께 골랐으면 빠진다고 먼저 알리고, 그만두면 만들지 않는다.
+    desk.locator("#list [type=search]").fill("")
+    desk.get_by_label("뺄 보드 고르기").check()
     desk.agree = False
+    button.click()
+    assert desk.asked.pop() == "모델 2개로 견적서를 만듭니다.\n빠지는 모델: 취소 1개\n\n만들까요?" and not desk.asked
+    desk.get_by_label("뺄 보드 고르기").uncheck()
     button.click()
     assert desk.asked == [f"이미 견적서가 있는 모델이 있습니다.\n제어 · {number_of(db, 'estimate')}\n\n견적서를 새로 만들까요?"]
     expect(button).to_be_enabled()
@@ -184,7 +190,7 @@ def test_estimate_from_an_order(desk, db):
     """발주 상세의 견적서 칸에는 이어진 견적서와 상태가 보인다. 누르면 취소하거나 분석 중인 모델을 뺀 나머지로 견적서 하나를 만든다."""
     save(db, 1, model("제어", 1, 10, id=1, estimate=1, revision=1, material="FR-4", layers=4), model("전원", 3, 1200, id=2), model("새 보드", quantity=3))
     source, base = number_of(db, "estimate"), desk.url.split("#")[0]
-    asking = ["분석 중인 모델 1개는 빠집니다. 만들까요?", f"이미 견적서가 있는 모델이 있습니다.\n제어 · {source}\n\n견적서를 새로 만들까요?"]
+    asking = ["모델 2개로 견적서를 만듭니다.\n빠지는 모델: 분석 중 1개, 취소 1개\n\n만들까요?", f"이미 견적서가 있는 모델이 있습니다.\n제어 · {source}\n\n견적서를 새로 만들까요?"]
     desk.visit("orders/1")
     panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
     expect(panel.locator("b span")).to_have_text("1")
@@ -234,14 +240,19 @@ def test_no_estimate_from_an_order(desk, db, monkeypatch):
         expect(button).to_be_disabled()
     desk.visit("orders/new?customer=1")
     expect(panel).to_have_count(0)
-    # 목록에서 분석 중인 모델만 고르면 서버가 막는다.
+    # 목록에서 그런 모델만 고르면 요청하지 않고 알린다. 고른 것은 그대로 남는다.
     change(db, 5, "대기")
     desk.visit("orders")
-    desk.get_by_label("새 보드 고르기").check()
-    with desk.expect_event("dialog"):
+    sent = []
+    desk.on("request", lambda request: sent.append(request.method))
+    for picked, left in ((["새 보드"], "분석 중 1개"), (["뺄 보드"], "취소 1개"), (["새 보드", "뺄 보드"], "분석 중 1개, 취소 1개")):
+        for name in ("새 보드", "뺄 보드"):
+            desk.get_by_label(f"{name} 고르기").set_checked(name in picked)
         desk.locator("#quoteModels").click()
-    expect(desk.locator("#quoteModels")).to_be_enabled()
-    assert desk.asked == ["제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드"]
+        assert desk.asked.pop() == f"견적서에 넣을 모델이 없습니다. ({left})" and not desk.asked
+        expect(desk.locator("#quoteModels")).to_have_text(f"견적서 작성 ({len(picked)})")
+        expect(desk.locator("tbody .pick input:checked")).to_have_count(len(picked))
+    assert "POST" not in sent
     permit(monkeypatch, "orders", "products", "quotes")
     for route in ("orders/1", "orders/4"):
         desk.visit(route)
@@ -432,7 +443,7 @@ def test_choose_a_revision(desk, db):
 
 @both
 def test_bring_another_estimate(desk, db):
-    """새 발주에서 견적서를 찾아 불러온다. 이미 올린 발주를 알리고, 읽지 못한 값도 알린다. 이름 없는 모델은 올리지 못한다."""
+    """새 발주에서 견적서를 찾아 불러온다. 이미 발주에 이어진 견적서면 먼저 묻고, 읽지 못한 값도 알린다. 이름 없는 모델은 올리지 못한다."""
     app.create_estimate(db, {"customer": 1})
     save_sheet(db, [row(pcs=3, kit=3, price=5, material="FR-4", layers="4~6")], 2)
     change_estimate(db, "complete", 2)
@@ -452,9 +463,14 @@ def test_bring_another_estimate(desk, db):
     desk.locator("#finder [type=search]").fill("없는 말")
     expect(desk.locator("#finder .found")).to_have_text("'없는 말'이 든 견적서가 없습니다.")
     desk.locator("#finder [type=search]").fill("")
+    # 묻고 그만두면 창과 적던 목록이 그대로다. 이어지지 않은 견적서는 묻지 않는다.
+    desk.agree = False
+    desk.locator('#finder [data-estimate-id="1"]').click()
+    assert desk.asked == [f"이 견적서는 이미 {number_of(db)}에 이어져 있습니다. 그래도 불러올까요?"]
     desk.locator('#finder [data-estimate-id="2"]').click()
     expect(desk.locator("#finder")).to_be_hidden()
     expect(names(desk)).to_have_text(["모델명 없음"])
+    assert len(desk.asked) == 1
     expect(desk.locator("#orderNotes")).to_have_text(f"{number_of(db, 'estimate', 2)}　1번 줄의 층수를 읽지 못해 비웠습니다: 4~6")
     submit(desk).click()
     expect(said(desk)).to_have_text("1번 줄의 모델명을 적어 주세요.")

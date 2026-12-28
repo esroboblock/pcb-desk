@@ -54,9 +54,12 @@ def test_existing_requests_and_estimates(empty_database, migrate):
             INSERT INTO estimate_mail(estimate_id,mid,note) VALUES (1,3,'도면'), (2,1,'전화 문의 뒤')
         """)
         kept = "SELECT quote_id,product_id,array_cols,array_rows,type FROM quote_item ORDER BY id"
-        before = db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate").fetchall()
+        before = db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate ORDER BY id").fetchall()
         migrate()
-        assert (db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate").fetchall()) == before
+        # 견적서에는 견적요청에서 분석한 제품만 더해진다.
+        estimates = db.execute("SELECT * FROM estimate ORDER BY id").fetchall()
+        assert (db.execute(kept).fetchall(), [row[:-1] for row in estimates]) == before
+        assert [row[-1] for row in estimates] == [[1], [], []]
         columns = "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quote_item'"
         assert not {"quantity", "verdict", "reason"} & {name for name, in db.execute(columns)}
         assert db.execute("SELECT memo FROM quote ORDER BY id").fetchall() == [("확인 중",), ("",)]
