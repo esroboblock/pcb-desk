@@ -111,6 +111,11 @@ def test_list(desk, db):
     db.execute("DELETE FROM order_model WHERE id=2")
     desk.visit("quotes")
     expect(rows.nth(1).locator("td:nth-child(3)")).to_have_text("빈 보드")
+    # 제목과 메모에 없는 말이어도 요청 칸의 말로 찾는다.
+    db.execute("UPDATE sales_order SET memo=''")
+    desk.visit("quotes")
+    search.fill("발주")
+    expect(desk.locator("#list td:nth-child(4)")).to_have_text(["발주"])
     desk.visit("customers/1")
     table = desk.locator("table", has=desk.locator('a[href="#quotes/1"]'))
     expect(table.locator("th")).to_have_text(["요청 번호", "고객사", "제목", "제품 종류", "업무 메모", "등록 일시", "상태"])

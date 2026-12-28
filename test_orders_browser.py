@@ -395,6 +395,11 @@ def test_bring_another_estimate(desk, db):
     save_sheet(db, [row(pcs=3, kit=3, price=5, material="FR-4", layers="4~6")], 2)
     change_estimate(db, "complete", 2)
     app.create_estimate(db, {"customer": 1})  # 작성하지 않은 견적서는 불러오지 못한다.
+    # 아직 발주에 이어지지 않은 견적서는 묻지 않고 연다.
+    desk.visit("estimates/2")
+    desk.locator('.linkedOrders a[href="#orders/new?estimate=2"]').click()
+    expect(names(desk)).to_have_count(1)
+    assert desk.asked == []
     desk.visit("orders/new?customer=1")
     desk.locator("#findEstimate").click()
     hits = desk.locator("#finder .hit")
