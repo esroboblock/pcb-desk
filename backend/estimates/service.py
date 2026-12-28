@@ -99,9 +99,13 @@ def change_status(db, data, *, record=None):
                 linked.add(pid)
                 # 이름으로 이은 제품은 번호를 적어 둔다. 나중에 제품의 이름을 바꾸거나 같은 이름의 제품을 더해도 같은 제품이다.
                 row.setdefault("product", pid)
+        # 잠근 뒤에 읽은 사양을 남긴다. 그사이 삭제가 먼저 끝났으면 없는 제품의 번호를 남기지 않는다.
+        specs = lock_products(db, draft["customer"], linked)
+        if len(specs) != len(linked):
+            raise Conflict("그사이 견적서에 이어진 제품이 삭제되었습니다. 새로고침해 확인한 뒤 다시 완료해 주세요.")
         # 견적서에 없는 세부 사양도 나중에 제품을 고치기 전의 값으로 발주를 받도록 함께 남긴다.
         db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
-                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb({pid: products[pid] for pid in linked})))
+                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb(specs)))
         db.execute("UPDATE estimate SET drafting=false,version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
         if record is not None:
             record(db, "estimate", eid, action)
@@ -265,6 +269,14 @@ def customer_products(db, customer):
             f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE customer_id=%s", (customer,)).fetchall()}
 
 
+def lock_products(db, customer, ids):
+    """견적서에 이을 제품을 제품 삭제와 겹치지 않게 잠그고 번호와 사양을 읽는다. 이미 삭제했거나 다른 고객사의 제품이면 빠진다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        return {row.pop("id"): row for row in cursor.execute(f"""
+            SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE id=ANY(%s) AND customer_id=%s ORDER BY id FOR SHARE
+        """, (list(ids), customer)).fetchall()}
+
+
 def link_product(row, products):
     """견적서의 줄에 이어진 제품. 이어지지 않은 줄은 같은 이름의 제품이 하나일 때만 잇는다."""
     pid = row.get("product")
@@ -396,9 +408,7 @@ def save_sheet(db, data, *, record=None):
         db.execute("UPDATE estimate SET version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
         products = {row["product"] for row in document["rows"] if "product" in row}
-        found = db.execute("SELECT id FROM product WHERE id=ANY(%s) AND customer_id=%s FOR SHARE",
-                           (list(products), draft["customer"])).fetchall()
-        if len(found) != len(products):
+        if len(lock_products(db, draft["customer"], products)) != len(products):
             raise ValueError
         if (draft["sheet"] != document or draft["status"] == "접수") and record is not None:
             record(db, "estimate", eid, "sheet")
