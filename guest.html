@@ -4,21 +4,21 @@
 <!--mail-settings-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>가상 고객 메일함</title>
-<link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
+<link rel="stylesheet" href="./frontend/common/tokens.css"><link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
 <style>
 *{box-sizing:border-box}
-body{width:min(1160px,94%);margin:32px auto;background:#f5f7fb;color:#192941;font:15px sans-serif}
+body{width:min(1160px,94%);margin:32px auto;background:var(--bg);color:var(--text);font:15px sans-serif}
 main{display:grid;grid-template-columns:34% 1fr;gap:20px;align-items:start}
-section{border:1px solid #dee5ef;background:white;border-radius:16px;overflow:auto}
+section{border:1px solid var(--border-soft);background:var(--surface);border-radius:16px;overflow:auto}
 section:first-child{max-height:65vh}
 .detail{padding:30px;display:grid;gap:20px}
-a{color:#255acb;text-decoration:none;font-weight:bold}
-.item{display:block;padding:20px;color:inherit;border-bottom:1px solid #edf0f5;font-weight:400}
+a{color:var(--link);text-decoration:none;font-weight:bold}
+.item{display:block;padding:20px;color:inherit;border-bottom:1px solid var(--border-soft);font-weight:400}
 .item div{margin:8px 0}
-.active{background:#edf4ff}
-time,small{color:#697990;font-size:13px}time{float:right}
-button,select{font:inherit;border:1px solid #ced8e6;border-radius:8px;padding:12px;background:white}
-button{background:#2357cb;color:white;cursor:pointer}
+.active{background:var(--primary-subtle-2)}
+time,small{color:var(--text-muted);font-size:13px}time{float:right}
+button,select{font:inherit;border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface)}
+button{background:var(--primary);color:var(--on-primary);cursor:pointer}
 @media(max-width:780px){main{display:block}section:first-child{max-height:200px;margin-bottom:14px}}
 </style>
 <a href="./">← 직원 화면</a>

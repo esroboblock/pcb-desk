@@ -1,0 +1,15 @@
+/* 화면이 함께 쓰는 색, 글자, 간격의 이름. 값과 쓰는 곳은 docs/design-system.md를 따른다.
+   화면의 규칙에는 이 이름만 쓴다. 인쇄하는 양식과 도면은 화면을 바꿔도 달라지지 않게 값을 직접 적는다. */
+:root{
+  --nav-bg:#111827;--nav-text:#E5E7EB;
+  --heading:#002D5C;--text:#16212F;--text-muted:#5D6977;
+  --bg:#F8FAFC;--surface:#FFFFFF;--surface-2:#F0F3F6;
+  --border:#D0D6DD;--border-soft:#E3E7EC;
+  --primary:#22538D;--on-primary:#FFFFFF;--primary-hover:#003C77;--primary-subtle-2:#E5EEF9;
+  --link:var(--primary);--focus:#5F86B5;
+  --success:#217541;--success-subtle:#E5FBEB;
+  --warning:#9C5906;--warning-subtle:#FFF5DD;
+  --danger:#B32926;--danger-subtle:#FFEFEE;
+  /* 대화상자 뒤를 가리는 막 */
+  --backdrop:#11182766;
+}

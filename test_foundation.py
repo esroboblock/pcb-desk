@@ -20,6 +20,7 @@ ASSETS = {
     'frontend/common/cancel.js': 'text/javascript',
     'frontend/common/memo.js': 'text/javascript',
     'frontend/common/navigation.js': 'text/javascript',
+    'frontend/common/tokens.css': 'text/css',
     'frontend/common/common.css': 'text/css',
     'frontend/customers/view.js': 'text/javascript',
     'frontend/estimates/view.js': 'text/javascript',
