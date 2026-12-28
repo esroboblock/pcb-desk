@@ -333,6 +333,37 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 - 요청 중 `identity.assignee_candidates()`를 호출할 때만 동기 함수 `candidate_provider(current_user())`가 실행됩니다. `Candidate(user_id, display_name)`의 리스트를 반환하세요. 후보가 없거나 제공 함수를 생략하면 `[]`입니다. 예외나 잘못된 반환은 `identity.CandidateError`로 전달되며 현재 사용자 식별에 영향을 주지 않습니다.
 - 업무 이력에는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다.
 
+### 다른 앱에 넣어 실행
+
+이 앱을 다른 앱의 하위 경로에 넣을 때는 안쪽의 함수나 전역 변수를 바꿔 끼우지 말고 `create_app`의 인자로 넘깁니다. 넘기지 않으면 독립 실행과 같습니다.
+
+```python
+application = create_app("/next/", user_provider=identify, connect=open_database, mail_extension="./staff-tool.js")
+```
+
+- `user_provider`가 돌려주는 사용자에게는 [업무 변경 권한](#업무-변경-권한)의 여덟 영역을 하나씩 정해 주세요. 빠뜨린 영역은 조회만 됩니다. 예를 들어 `specifications`와 `processes`를 빠뜨리면 아무도 사양서를 저장하거나 공정을 찍지 못합니다.
+- `connect`는 인자 없이 psycopg 연결을 새로 열어 돌려주는 함수입니다. 화면과 API의 모든 요청이 이 함수로만 연결하고 끝나면 닫습니다. DB의 소유자를 확인하는 일처럼 요청마다 할 검사를 여기에 둡니다. 함수가 예외를 내면 업무를 처리하지 않고 503으로 답하며 까닭은 서버 기록에만 남깁니다. 앱을 시작할 때의 버전 확인, 마이그레이션, 메일 수집과 발송 작업은 요청이 아니므로 `database.connect`를 씁니다.
+- `mail_extension`은 직원 메일 화면이 불러올 ES 모듈의 주소입니다. 같은 서버의 `./` 또는 `/`로 시작하는 주소만 받으며 파일은 넣는 쪽이 제공합니다.
+
+모듈은 다음 함수를 내보냅니다. 불러오지 못하거나 고장 나면 도구 줄에 알리고 메일 화면은 그대로 씁니다.
+
+```js
+// 도구 줄이 생길 때마다 한 번 부른다. 받은 메일과 보낸 메일을 오가면 다시 부른다.
+export function extend({bar, list, refresh}) {
+  // bar: 단추와 글을 넣을 빈 자리. 화면을 떠나면 bar.isConnected가 false가 되므로 타이머를 멈춘다.
+  // list: 'mail'(받은 메일) 또는 'sent'(보낸 메일)
+  // refresh(): 찾는 말, 고른 메일, 적던 답장을 두고 목록만 새로 읽는다. 다시 그렸으면 true, 떠났거나 다른 읽기에 밀렸으면 false다.
+}
+// 없어도 된다. 메일 상세에서 가져온 곳과 계정 대신 보일 글을 돌려준다.
+export function account({provider, account}) { return '공용 메일' }
+```
+
+`account`는 화면의 글만 바꿉니다. 브라우저에 계정을 보내지 않으려면 서버의 응답도 넣는 쪽에서 가려야 합니다. 모듈을 불러오지 못했을 때는 계정을 보이지 않고 ‘외부 메일’이라고 적습니다.
+
+실행에 필요한 파일과 폴더는 `runtime-files.txt`에 한 줄에 하나씩 있습니다. 폴더는 `/`로 끝납니다. 파일 이름을 따로 적어 두지 말고 이 목록을 읽어 모두 복사하세요. 새 버전에서 파일이 늘거나 옮겨져도 빠지지 않습니다.
+
+DB는 시작할 때마다 `alembic upgrade head`를 실행하면 됩니다. 비어 있는 DB와 `0001`부터 지금까지의 모든 버전을 받고, `0018`, `0019`, `0018_history`처럼 갈라진 버전도 하나로 잇습니다. 이미 최신이면 아무것도 바꾸지 않으므로 다시 시작해도 결과가 같습니다. 넣는 쪽에서 받을 버전을 하나로 정해 두고 비교하면 올린 뒤의 두 번째 시작이 멈춥니다. 비교해야 하면 옛 버전과 함께 `alembic heads`가 알려 주는 최신 버전도 받으세요. 자료를 지우는 버전이 있으므로 올리기 전에 [위](#별도-postgresql-db로-실행하기)의 `0013`과 `0021`을 읽고 DB를 백업하세요.
+
 ### 업무 변경 권한
 
 화면은 페이지를 열 때 전달된 권한에 따라 변경 동작을 숨기거나 비활성화합니다. 서버는 매 요청에서 `identity.current_user().permissions`로 최종 판정합니다. 변경 권한이 부족하면 403과 안내 메시지를 반환합니다. 권한이 바뀌었다면 작성하던 내용을 보관하고 새로고침하세요. 기존 문서 상태·버전 충돌(409), 메일함과 발송 모드 제약은 별도로 적용됩니다.
