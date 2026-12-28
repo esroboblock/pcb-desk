@@ -46,7 +46,11 @@ def new_sheet(db, mid):
 
 def test_registered_actions(db, kit_estimate):
     db.execute("INSERT INTO mail(sender,title) VALUES ('합성','요청'), ('합성','참고')")
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (2,'합성','contact@example.test')")
     actions = {
+        "customers": {
+            "customer-contacts": dict(contact=1, version=1, action="remove"),
+        },
         "products": {
             "products": dict(name="신제품", customer_id=1),
             "product-specs": dict(product=4, layers=2),
@@ -110,6 +114,7 @@ def test_registered_actions(db, kit_estimate):
             checked(db, area.split()[0], "/" + key, data, status)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
+            ("customers", "contact_remove"),
             ("products", "create edit resize save"),
             ("quotes", "receive item_add combo_create memo cancel"),
             ("orders", "model_analyze"),

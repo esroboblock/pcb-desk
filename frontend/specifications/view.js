@@ -35,7 +35,7 @@ const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_out
   silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
 
 // 사양서 자료는 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
-export function createSpecificationsView({host,finder,processes,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
+export function createSpecificationsView({host,finder,processes,customers,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
   openFinder,bothSides,arrayText,quantityText,reason,load,refresh,cancelDialog,searchList,backLink,stateBadge,redrawHere,refocus,unsaved,setUnsaved}){
   let specs=[]
   // 다른 화면이 사양서에 넣고 있는 모델과 그 사람의 이름
@@ -214,9 +214,9 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     })
   }
 
-  // 고객사의 담당자. 발주에 처음 이은 받은 메일의 보낸 사람이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
+  // 고객사의 담당자. 발주에 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름)이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
   function contactOf(m){
-    const sender=m.order.mails.map(l=>getRows().find(row=>row.id===l.mid)?.sender).find(Boolean)
+    const sender=m.order.mails.map(l=>customers.senderName(m.order.customer_id,getRows().find(row=>row.id===l.mid))).find(Boolean)
     return sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
   }
 

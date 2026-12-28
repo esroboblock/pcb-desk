@@ -192,7 +192,7 @@ function renderOrder(o){
   // 제품 분석에도 같은 메모 칸이 있다. 그 화면에서 적다가 버린 메모는 옮기지 않는다.
   const previousMemo=o&&app.querySelector('#orderForm')&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
   app.innerHTML=`<h1>${o?'발주 상세':'발주 모델 추가'}</h1><section class="detail">${backLink('orders')}
-    ${o?`<div><h2>${orderNo(o)}　${customers.link(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
+    ${o?`<div><h2>${orderNo(o)}　${customers.link(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div><div class="contactSave" hidden></div>'}
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
     ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
     <div id="products"><b>발주 모델　<span></span></b>
@@ -205,6 +205,9 @@ function renderOrder(o){
     <div id="related">${mailPanel(can('orders'))}</div></section>`
   const form=app.querySelector('#orderForm'),body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),submit=form.querySelector('footer button')
   const memo=app.querySelector('#memoText'),host=app.querySelector('#orderOwner')
+  // 메일에서 왔으면 보낸 주소를 고객사의 담당자로 저장할지 고른다. 그 메일을 빼면 묻지 않는다.
+  const contact=from&&customers.contactChoice(app.querySelector('.contactSave'),from,query.has('contact')?query.get('contact')==='1':undefined)
+  const drawContact=()=>contact?.show(can('orders')&&mails.has(from.id)?owner:undefined)
   const open=()=>lines.filter(editable)
   const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
   const content=()=>JSON.stringify([owner,o?'':memo.value,o?[]:[...mails],open().map(toModel)])
@@ -311,6 +314,7 @@ function renderOrder(o){
     form.querySelector('.findItem').focus()
   }
   function drawOwner(){
+    drawContact()
     const c=customers.get(owner)
     if(c){
       host.innerHTML=`<div><b>고객사　${safe(c.name)}</b><button type="button" class="quiet">바꾸기</button></div>`
@@ -354,9 +358,9 @@ function renderOrder(o){
       status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
       return
     }
-    const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models}
+    const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models,contact:contact?.value()?from.id:null}
     // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
-    const redraw=redrawHere(),locked=o?[form]:[form,host,memo.form,app.querySelector('#related')]
+    const redraw=redrawHere(),locked=o?[form]:[form,host,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')]
     locked.forEach(el=>{el.inert=true})
     sent=content()
     try{
@@ -386,6 +390,7 @@ function renderOrder(o){
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)
+    drawContact()
   }})
   // 메일에서 왔으면 발주 내용을 보면서 적을 수 있게 펼쳐 둔다.
   if(from)app.querySelector('#linkedMails details').open=true

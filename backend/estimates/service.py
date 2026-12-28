@@ -250,11 +250,13 @@ def from_orders(db, ids, *, record=None):
         raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
     check_analyzed(models)
     orders = list({model["order_id"] for model in models})
-    # 담당자는 가장 먼저 이은 받은 메일의 보낸 사람이다.
+    # 담당자는 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름을 쓴다.
     person = db.execute("""
-        SELECT m.sender FROM order_mail l JOIN mail m ON m.id=l.mid WHERE l.order_id=ANY(%s) AND m.sender IS NOT NULL
+        SELECT coalesce(nullif(k.name,''),m.sender) FROM order_mail l JOIN mail m ON m.id=l.mid
+        LEFT JOIN customer_contact k ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address))
+        WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
-    """, (orders,)).fetchone()
+    """, (models[0]["customer_id"], orders)).fetchone()
     eid = insert(db, None, new_document(db, companies[0], person[0] if person else "", order_rows(models)),
                  models[0]["customer_id"], record=record)
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT DISTINCT %s::bigint,mid FROM order_mail WHERE order_id=ANY(%s)",
@@ -373,7 +375,7 @@ def create(db, data, *, record=None):
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
-    # 업체명과 담당자는 요청의 고객사와 보낸 사람으로 채워 두고 견적서에서 고친다.
+    # 업체명과 담당자는 요청의 고객사와 보낸 사람(담당자로 저장했으면 그 이름)으로 채워 두고 견적서에서 고친다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT p.id,p.name,p.note,i.type,{",".join("p." + key for key in BASIC_SPECS)},
@@ -386,7 +388,8 @@ def create(db, data, *, record=None):
     if not items:
         raise Invalid("견적요청에 제품을 추가해 주세요.")
     company, person = db.execute("""
-        SELECT c.name,coalesce(m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid WHERE q.id=%s
+        SELECT c.name,coalesce(nullif(k.name,''),m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid
+        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) WHERE q.id=%s
     """, (qid,)).fetchone()
     return insert(db, qid, new_document(db, company, person, sheet.product_rows(items)), record=record)
 

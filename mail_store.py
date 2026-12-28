@@ -64,6 +64,14 @@ def lock_incoming(db, mid):
         raise ValueError
 
 
+def incoming_sender(db, mid):
+    """받은 메일의 보낸 사람과 주소. 모르는 것은 빈 글이고, 보낸 메일이면 둘 다 빈 글이다."""
+    return db.execute("""
+        SELECT coalesce(sender,''),coalesce(sender_address,'') FROM mail JOIN mailbox_entry ON mid=id
+        WHERE id=%s AND mailbox='staff' AND NOT sent
+    """, (mid,)).fetchone() or ("", "")
+
+
 def decode_files(draft):
     files = [(f["filename"], base64.b64decode(f["data"], validate=True)) for f in draft.get("files", [])]
     validate_files(files)

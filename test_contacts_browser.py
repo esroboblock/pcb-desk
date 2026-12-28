@@ -1,0 +1,167 @@
+"""메일을 올리며 담당자를 저장하고, 같은 주소의 다음 메일에 고객사를 골라 두고, 고객사 상세에서 고치고 지우는 화면."""
+import pytest
+
+expect = pytest.importorskip("playwright.sync_api").expect
+
+from test_late_reply import settle  # noqa: E402
+from test_orders_browser import add_product, desk, line, page, permit, submit  # noqa: E402,F401
+
+pytestmark = pytest.mark.browser
+both = pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+
+
+@pytest.fixture
+def letters(db, desk):  # noqa: F811
+    """메일 4~6은 대소문자만 다른 같은 주소이고, 7은 도메인만 같고, 8은 처음 보는 주소다."""
+    for sender, address in (("<b>김</b> 담당", " Kim@Example.test "), ("다른 이름", "kim@example.TEST"), ("김담당", "KIM@example.test"),
+                            ("박담당", "park@example.test"), ("최담당", "choi@other.test")):
+        db.execute("INSERT INTO mail(sender,sender_address,title,body) VALUES (%s,%s,'문의','보드')", (sender, address))
+    return desk
+
+
+def saved(db):
+    return db.execute("SELECT customer_id,name,address FROM customer_contact ORDER BY id").fetchall()
+
+
+@both
+def test_next_mail_is_linked(letters, db):
+    """처음 온 주소를 올리면 저장되고, 다음 메일은 까닭과 함께 고객사가 골라져 있다. 바꿀 수 있고, 올리는 것은 사람이 한다."""
+    note, save, customer = letters.locator(".contactNote > small"), letters.locator(".contactSave"), letters.locator("#customer")
+    letters.visit("mail/4")
+    expect(customer).to_have_value("")
+    expect(note).to_be_hidden()
+    expect(save).to_be_hidden()
+    customer.select_option("1")
+    expect(save).to_have_text("이 주소(kim@example.test)를 테스트 전자의 담당자로 저장")
+    expect(save.get_by_role("checkbox")).to_be_checked()
+    letters.locator("#register").click()
+    expect(letters.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    first = (1, "<b>김</b> 담당", "kim@example.test")
+    assert saved(db) == [first]
+
+    letters.visit("mail/5")
+    expect(customer).to_have_value("1")
+    expect(note).to_have_text("저장된 담당자라 골라 두었습니다: 테스트 전자 · <b>김</b> 담당")
+    expect(save).to_be_hidden()
+    settle(letters)
+    assert db.execute("SELECT (SELECT count(*) FROM quote),(SELECT count(*) FROM sales_order)").fetchone() == (2, 3)
+    # 다른 고객사로 바꾸면 저장은 꺼져 있다. 켜고 발주로 가면 고른 대로 이어진다.
+    customer.select_option("2")
+    expect(note).to_be_hidden()
+    expect(save).to_contain_text("테스트 전자의 담당자로 저장된 주소입니다.")
+    expect(save.get_by_role("checkbox")).not_to_be_checked()
+    save.get_by_role("checkbox").check()
+    letters.locator("#receive").click()
+    expect(letters.locator("#orderOwner b")).to_have_text("고객사　다른 고객")
+    expect(save.get_by_role("checkbox")).to_be_checked()
+    add_product(letters, 2)
+    line(letters, 0).locator("[name=quantity]").fill("5")
+    submit(letters).click()
+    expect(letters.locator("h1")).to_have_text("발주 상세")
+    assert saved(db) == [first, (2, "다른 이름", "kim@example.test")]
+
+    # 둘 이상에 저장된 주소와 도메인만 같은 주소는 고르지 않고 후보만 알린다.
+    for mid, text in ((6, "여러 고객사의 담당자로 저장된 주소입니다. 고객사를 골라 주세요: 테스트 전자, 다른 고객"),
+                      (7, "메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: 테스트 전자, 다른 고객")):
+        letters.visit(f"mail/{mid}")
+        expect(note).to_have_text(text)
+        expect(customer).to_have_value("")
+
+
+def test_personal_mail_domain(letters, db):
+    """누구나 쓰는 메일은 도메인이 같아도 후보로 알리지 않는다. 주소가 같으면 골라 둔다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','example.kim.test@naver.com')")
+    for mid, address in ((7, "example.park.test@naver.com"), (8, "Example.Kim.test@naver.com")):
+        db.execute("UPDATE mail SET sender_address=%s WHERE id=%s", (address, mid))
+    note, customer = letters.locator(".contactNote > small"), letters.locator("#customer")
+    letters.visit("mail/8")
+    expect(note).to_have_text("저장된 담당자라 골라 두었습니다: 테스트 전자 · 김담당")
+    expect(customer).to_have_value("1")
+    letters.visit("mail/7")
+    expect(letters.locator("article")).to_have_text("보드")
+    expect(customer).to_have_value("")
+    expect(note).to_be_hidden()
+
+
+def test_do_not_save(letters, db):
+    """저장을 끄고 올리면 저장하지 않는다. 메일에서 끈 것은 발주 화면에서도 꺼져 있다. 주소가 없는 메일에는 묻지 않는다."""
+    save = letters.locator(".contactSave")
+    letters.visit("mail/8")
+    letters.locator("#customer").select_option("1")
+    save.get_by_role("checkbox").uncheck()
+    letters.locator("#receive").click()
+    expect(letters.locator("h1")).to_have_text("발주 모델 추가")
+    expect(save.get_by_role("checkbox")).not_to_be_checked()
+    add_product(letters, 1)
+    line(letters, 0).locator("[name=quantity]").fill("5")
+    submit(letters).click()
+    expect(letters.locator("h1")).to_have_text("발주 상세")
+    letters.visit("mail/7")
+    letters.locator("#customer").select_option("1")
+    save.get_by_role("checkbox").uncheck()
+    letters.locator("#register").click()
+    expect(letters.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    letters.visit("mail/3")
+    letters.locator("#customer").select_option("1")
+    expect(save).to_be_hidden()
+    assert saved(db) == []
+
+
+def test_remove_while_editing_another(letters, db):
+    """담당자를 고치던 중 다른 담당자를 지우려 하면 먼저 묻는다. 아니라고 하면 지우지 않고 고치던 값이 남는다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','kim@example.test'), (1,'이담당','lee@example.test')")
+    letters.visit("customers/1")
+    first, second = (letters.locator(f'.contacts [data-contact="{cid}"]') for cid in (1, 2))
+    first.get_by_role("button", name="고치기").click()
+    first.get_by_label("담당자 이름").fill("김 과장")
+    letters.agree = False
+    second.get_by_role("button", name="삭제").click()
+    assert letters.asked == ["고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?"]
+    expect(first.get_by_label("담당자 이름")).to_have_value("김 과장")
+    assert len(saved(db)) == 2
+    letters.agree = True
+    second.get_by_role("button", name="삭제").click()
+    expect(second).to_have_count(0)
+    assert letters.asked[1] == letters.asked[0] and "‘이담당’" in letters.asked[2] and saved(db) == [(1, "김담당", "kim@example.test")]
+
+
+@both
+def test_contacts_of_a_customer(letters, db, monkeypatch):
+    """고객사 상세에서 담당자를 고치고 지운다. 다른 화면에서 먼저 바꿨으면 알리고 적은 값은 남긴다. 권한이 없으면 보기만 한다."""
+    for name, address in (("<b>김</b>", "kim@example.test"), ("", "lee@example.test")):
+        db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,%s,%s)", (name, address))
+    letters.visit("customers/1")
+    rows, status = letters.locator(".contacts tbody tr"), letters.locator(".contacts [role=status]")
+    first, second = (letters.locator(f'.contacts [data-contact="{cid}"]') for cid in (1, 2))
+    expect(rows).to_have_count(2)
+    expect(first).to_contain_text("<b>김</b>")
+    expect(second).to_contain_text("이름 없음")
+    second.get_by_role("button", name="고치기").click()
+    name, address = letters.get_by_label("담당자 이름"), letters.get_by_label("메일 주소")
+    expect(name).to_be_focused()
+    name.fill("이 대리")
+    address.fill("kim@example.test")
+    letters.get_by_role("button", name="저장", exact=True).click()
+    expect(status).to_have_text("이미 이 고객사의 담당자로 저장된 주소입니다.")
+    expect(name).to_have_value("이 대리")
+    address.fill("Lee.New@example.test")
+    # 저장하지 않은 값이 있으면 다른 줄로 넘어가기 전에 묻는다.
+    letters.agree = False
+    first.get_by_role("button", name="고치기").click()
+    assert letters.asked == ["고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?"]
+    letters.agree = True
+    name.press("Enter")
+    expect(second).to_contain_text("lee.new@example.test")
+    assert saved(db)[1] == (1, "이 대리", "lee.new@example.test")
+
+    db.execute("UPDATE customer_contact SET name='먼저 고침',version=version+1 WHERE id=2")
+    second.get_by_role("button", name="삭제").click()
+    expect(status).to_have_text("다른 화면에서 고치거나 지운 담당자입니다. 새로고침해 확인해 주세요.")
+    first.get_by_role("button", name="삭제").click()
+    expect(rows).to_contain_text(["먼저 고침"])
+    assert letters.asked[1:] == ["‘이 대리’ 담당자를 삭제할까요? 이미 만든 견적서와 메일은 그대로입니다.", "‘<b>김</b>’ 담당자를 삭제할까요? 이미 만든 견적서와 메일은 그대로입니다."]
+    assert saved(db) == [(1, "먼저 고침", "lee.new@example.test")]
+    permit(monkeypatch, "quotes")
+    letters.visit("customers/1")
+    for button in ("고치기", "삭제"):
+        expect(rows.first.get_by_role("button", name=button)).to_be_disabled()

@@ -11,6 +11,7 @@ import mail_sync
 import virtual_mail
 from backend import create_application, desk
 from backend.common.request import current_actor, record, require_change, save
+from backend.customers.routes import create_blueprint as customer_routes
 from backend.estimates import service as estimates
 from backend.estimates.routes import create_blueprint as estimate_routes
 from backend.kits import service as kits
@@ -213,7 +214,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
     app = create_application(config, base_path=base_path,
-                             blueprints=[desk.web, mail_routes.web, product_routes(save, create_product, update_specs, save_size),
+                             blueprints=[desk.web, mail_routes.web, customer_routes(), product_routes(save, create_product, update_specs, save_size),
                                          kit_routes(save, save_kit), quote_request_routes(), estimate_routes(), order_routes(),
                                          specification_routes.create_blueprint(
                                              partial(save_spec, make_number=spec_number or specifications.spec_number), recall_spec), process_routes.blueprint],
