@@ -14,7 +14,7 @@ from conftest import desk_value
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
-from test_product_dialog import page  # noqa: E402,F401
+from test_product_dialog import give_reason, page  # noqa: E402,F401
 from test_spec_page import order, wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -367,6 +367,8 @@ def test_status_button_gets_focus_back(desk, route, button, menu, url, name):
     visit(desk, route)
     desk.locator(button).click()
     desk.get_by_role("menuitem", name=menu, exact=True).click()
+    if url == "quote-status":
+        give_reason(desk)
     expect(desk.locator(".state", has=desk.locator(button)).locator("em")).to_have_text(name)
     expect(desk.locator(button)).to_be_focused()
 
@@ -413,6 +415,9 @@ def test_later_product_dialog(desk, db, late):
     else:
         desk.locator("[data-state]").click()
         desk.get_by_role("menuitem", name="취소").click()
+        give_reason(desk)
+        wait_for(desk, held)
+        desk.locator("#cancelDialog").get_by_role("button", name="닫기").click()
     wait_for(desk, held)
     desk.asked.clear()
     desk.locator('[data-open="2"]').click()

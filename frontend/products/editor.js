@@ -4,7 +4,7 @@ export function createProductEditor({app,safe,can,setKeys,customers,getProduct,g
 const productDialog=document.querySelector('#productDialog')
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
-  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',silk_method:'잉크젯',array_cols:1,array_rows:1}
+  min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',array_cols:1,array_rows:1}
 const plating='+단자금'
 function specInput(label,name,{list='',attrs='maxlength="100"',unit=''}={}){
   return `<label>${label}<span class="combo"><input name="${name}" ${attrs}>${unit?`<i>${unit}</i>`:''}
@@ -45,7 +45,6 @@ function detailFields(){
     ${specInput('최소간격','min_gap',{list:'100 ↑|99 ↓'})}
     ${specInput('Vcut','vcut',{unit:'line up'})}
     ${specInput('비아공법','via',{list:'오픈|도포|HP|HPL'})}
-    ${specInput('SILK 방식','silk_method',{list:'잉크젯|노광'})}
   </div></details>`
 }
 // 막은 칸은 비운다. 다시 풀면 정한 처음 값이나 막기 전에 적은 값을 넣는다.

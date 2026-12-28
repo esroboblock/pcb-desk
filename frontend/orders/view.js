@@ -1,6 +1,6 @@
 // 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
 const productKeys=['name','note','material','layers','thickness','cu_inner','cu_outer','psr_top','psr_bottom','silk_top','silk_bottom','finish','width','height',
-  'drill_holes','min_drill','min_line','min_gap','vcut','via','silk_method']
+  'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
 export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
   memoPanel,bindMemo,memoOf,mailPanel,bindMails,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,openSaved,tell,unsaved,setUnsaved}){
@@ -16,7 +16,8 @@ function replace(catalog){
     return o
   })
 }
-const modelControl=m=>!can('orders')?stateBadge(m):`<span class="state">${stateBadge(m)}<button type="button" class="more" data-model="${m.id}" aria-haspopup="menu" aria-label="${safe(m.spec.name)} 상태 변경">…</button></span>`
+const modelBadge=m=>m.status==='취소'?cancelDialog.reasonButton('model',m.id,m.spec.name,stateBadge(m)):stateBadge(m)
+const modelControl=m=>!can('orders')?modelBadge(m):`<span class="state">${modelBadge(m)}<button type="button" class="more" data-model="${m.id}" aria-haspopup="menu" aria-label="${safe(m.spec.name)} 상태 변경">…</button></span>`
 // 대기인 모델만 투입하거나 취소할 수 있다.
 const modelMenu={대기:[['투입','투입'],['취소','취소']],투입:[['대기로 되돌리기','대기']],취소:[['재개','대기']]}
 // 상태 메뉴에 넣을 이름과 할 일이다.
@@ -24,7 +25,7 @@ function menu(id){
   const m=findModel(id)
   return modelMenu[m.status].map(([label,status])=>[label,()=>{
     if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
-    if(status==='취소')cancelModel(m)
+    if(status==='취소')cancelDialog.ask({title:'모델 취소',name:m.spec.name,send:why=>changeModel(m,status,why),unsure:'새로고침해 모델의 상태를 확인해 주세요.'})
     else changeModel(m,status).then(message=>message&&alert(message),()=>alert('새로고침해 모델의 상태를 확인해 주세요.'))
   }])
 }
@@ -35,25 +36,9 @@ async function changeModel(m,status,why=''){
   if(!result.ok)return reason(result,'상태를 바꾸지 못했습니다. 새로고침해 확인해 주세요.')
   if(await redraw())refocus(`[data-model="${m.id}"]`)
 }
-function cancelModel(m){
-  const form=cancelDialog.querySelector('form'),status=form.querySelector('small'),[close,submit]=form.querySelectorAll('button')
-  form.reset()
-  form.querySelector('b').textContent=m.spec.name
-  status.textContent=''
-  close.onclick=()=>cancelDialog.close()
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    submit.disabled=true
-    // 답이 오기 전에 창을 닫고 다른 모델의 창을 열었을 수 있다.
-    const {closings}=cancelDialog
-    const answer=message=>cancelDialog.closings===closings?tell(status,message):alert(message)
-    try{
-      const message=await changeModel(m,'취소',form.elements.reason.value)
-      if(message)answer(message)
-    }catch{answer('새로고침해 모델의 상태를 확인해 주세요.')}
-    finally{submit.disabled=false}
-  }
-  cancelDialog.showModal()
+function showReason(id){
+  const m=findModel(id)
+  cancelDialog.show(m.spec.name,m.cancel_reason)
 }
 const modelStates=['대기','투입','취소']
 const orderNo=o=>o.number||'번호 없음'
@@ -372,5 +357,5 @@ function renderOrder(o){
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
 }
 
-return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,render:renderOrders}
+return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,quantityText,modelTexts,estimatesOf,confirmQuoted,ordersOf,orderable,menu,showReason,render:renderOrders}
 }

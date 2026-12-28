@@ -7,7 +7,7 @@ import identity
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import hold, settle  # noqa: E402
-from test_product_dialog import page  # noqa: E402,F401
+from test_product_dialog import give_reason, page  # noqa: E402,F401
 from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -108,6 +108,7 @@ def test_from_mail_to_memo(desk, db):
     # 목록에서 상태를 바꾸면 초점이 그 단추로 돌아온다.
     row.locator("[data-state]").click()
     desk.get_by_role("menuitem", name="취소").click()
+    give_reason(desk)
     expect(row.locator(".state em")).to_have_text("취소")
     expect(row.locator("[data-state]")).to_be_focused()
     desk.locator(".search input").fill("새 보드")
@@ -144,15 +145,30 @@ def test_failure_keeps_input(desk, db, act, url, answer):
             settle(desk)  # 화면이 움직이면 메뉴가 닫히므로 다 움직인 뒤에 누른다.
             desk.locator("[data-state]").click()
             desk.get_by_role("menuitem", name="취소").click()
+            give_reason(desk, "적던 사유")
         else:
             desk.locator("#memo button").click()
 
     send()
     wait_for(desk, held)
     desk.asked.clear()
-    with desk.expect_event("dialog"):
+
+    def fail():
         held[0].fulfill(status=409, json={"message": "먼저 바뀌었습니다."}) if answer == "거절" else held[0].abort()
-    assert len(desk.asked) == 1 and ("먼저 바뀌었습니다." == desk.asked[0]) == (answer == "거절")
+
+    if act == "상태":
+        # 취소는 사유를 적던 창에 까닭을 보여 준다.
+        dialog = desk.locator("#cancelDialog")
+        fail()
+        expect(dialog.locator("[role=status]")).to_have_text(
+            "먼저 바뀌었습니다." if answer == "거절" else "새로고침해 견적요청 상태를 확인해 주세요.")
+        expect(dialog.locator("[name=reason]")).to_have_value("적던 사유")
+        dialog.get_by_role("button", name="닫기").click()
+        assert not desk.asked
+    else:
+        with desk.expect_event("dialog"):
+            fail()
+        assert len(desk.asked) == 1 and ("먼저 바뀌었습니다." == desk.asked[0]) == (answer == "거절")
     expect(width).to_have_value("150")
     expect(memo).to_have_value("적던 메모")
     expect(picks.nth(0)).to_be_checked()
