@@ -78,7 +78,7 @@ erDiagram
 | 수주 | `sales_order` | 발주 한 건의 고객사, 번호, 받은 일시(`created`), 업무 메모를 기록한다. 모델을 저장하거나 상태를 바꿀 때마다 `version`을 올린다. 납기, 등록 일시, 취소 여부와 사유, 견적서, `sheet`는 `0014`까지 쓰던 열로 이전 값만 남아 있다. |
 | 발주 모델 | `order_model` | 발주 안의 모델 한 줄이다. 제품, 구분, 사양 사본(`spec`), 수량, 납기, 상태와 취소 사유, 제품 분석(`analysis`), 불러온 견적서와 리비전, 든 사양서(`sheet_id`), 올린 일시를 기록한다. `id` 순서로 보여 준다. 수주를 삭제하면 함께 지워진다. |
 | 사양서 순번 | `spec_counter` | 날짜별로 마지막에 사용한 사양서 순번을 보관한다. |
-| 사양서 | `spec_sheet` | 사양서의 번호, 만든 날, 머리 칸(`head`), 모델 줄(`rows`)을 기록한다. 저장할 때마다 `version`을 올린다. |
+| 사양서 | `spec_sheet` | 사양서의 번호, 만든 날, 머리 칸(`head`), 모델 줄(`rows`)을 기록한다. 저장할 때마다 `version`을 올린다. 회수하면 시각(`recalled`), 사유(`recall_reason`), 그때 있던 공정(`recalled_from`)이 남는다. |
 | 찍은 기록 | `process_scan` | 사양서를 새로 들이거나 옮긴 기록이다. 사양서, 공정, 옮겨 오기 전 공정(처음이거나 뺀 뒤면 NULL), 찍은 시각을 쌓기만 하고 고치거나 지우지 않는다. |
 | 지금 있는 공정 | `process_place` | 사양서 ID가 기본 키라 한 장은 한 공정에만 있다. 공정, 들어온 시각, 들어온 기록의 번호를 기록한다. |
 | 뺀 기록 | `process_removal` | 들어온 기록의 번호가 기본 키라 한 번만 뺀다. 사양서, 빼기 전 공정, 뺀 시각을 쌓기만 한다. |
@@ -98,7 +98,7 @@ erDiagram
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
 | orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
-| specifications | spec_sheet | create, edit, delete | |
+| specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
 | mail | mail_dispatch | send, reply, retry, manual_link, claim, success, failed, unknown, recover, blocked, auto_link, auto_unlink | 답장 대상 또는 연결·해제한 원본 메일 ID |
@@ -107,7 +107,7 @@ erDiagram
 
 - 문서 ID를 중심으로 품목·조합·모델·메일 연결은 각각 변경한 행별로 기록한다. 수주 등록 시 선택한 모델과 메일도 포함한다. 새 제품이나 수정한 제품은 별도 대상이다. 같은 제품을 여러 모델에서 고치면 최종 반영값으로 한 번만 판정한다. 단순 참조에는 이력이 없다. 견적요청과 발주의 제품 복사 버튼은 새 제품을 만들 때 `copy`를 표시한다. 기존 클라이언트가 표시 없이 신규 등록하면 create로 남는다.
 - 기본 KIT, 견적서 작성 시 따라오는 메일, 번호 발급, 품목 제거에 따른 조합 정리, 삭제에 딸린 구성 정리 등은 원래 행위에 포함한다. 문서 리비전의 내용과 발신 시각은 계속 `estimate_revision`에 보관한다. 새 리비전 시작·폐기·완료는 내용이 같아도 구분한다.
-- 사양서를 저장하거나 삭제해 투입이나 대기로 바뀐 수주 모델은 수주 화면에서 바꾼 것과 같이 수주의 model_release, model_resume으로 모델마다 남긴다. 그대로 둔 모델은 남기지 않는다. 내용이 같은 사양서 저장과 이미 있는 공정에서 다시 찍은 것은 무변경이다.
+- 사양서를 저장하거나 회수하거나 삭제해 투입이나 대기로 바뀐 수주 모델은 수주 화면에서 바꾼 것과 같이 수주의 model_release, model_resume으로 모델마다 남긴다. 그대로 둔 모델은 남기지 않는다. 내용이 같은 사양서 저장과 이미 있는 공정에서 다시 찍은 것은 무변경이다.
 - 기존 잠금, 버전과 고유 키를 유지한다. PostgreSQL 18의 `RETURNING`에서 변경 전후 행을 비교하거나 잠근 문서의 정규화된 값과 비교한다. KIT는 구성 순서와 수량까지 본다. 첫 저장으로 접수에서 작성중으로 바뀌면 기록하고 이후 버전만 증가한 저장은 제외한다. 같은 UID·요청 UUID는 최초 저장만, 기존 미수집 원문은 최초 수집 완료만 기록한다.
 - 조회·검색·미리보기·다운로드·읽음·비교·삭제 영향 조회, 인증·권한·검증·버전 거부, 롤백과 무변경은 제외한다. 본문·첨부·전송 자료·오류 응답·사양·양식·필드별 값·인증 자료는 복사하지 않는다.
 
@@ -142,6 +142,8 @@ erDiagram
 `0021`은 견적요청에 취소 사유를 더하고 제품과 발주 모델의 사양에서 `silk_method`(SILK 방식)를 값까지 지운다. `0020`으로 되돌리면 빈 `silk_method`가 다시 생기고 적어 둔 취소 사유는 지워진다.
 
 `0022`는 발주 모델에 `analysis`를 더한다. 이미 있는 모델은 모두 빈 값이라 분석을 받지 않는다. `0021`로 되돌리면 이 열이 없어져 분석 중이던 모델이 대기가 되고 분석을 마친 표시도 사라진다.
+
+`0023`은 `spec_sheet`에 `recalled`, `recall_reason`, `recalled_from`을 더한다. 회수한 사양서가 있으면 `0022`로 되돌리지 않는다. 회수할 때 모델을 수주로 돌려보내 어느 모델이 들어 있었는지 되살릴 수 없기 때문이다.
 
 ## 제품 사양과 ARRAY
 
@@ -230,9 +232,11 @@ ARRAY는 같은 제품도 요청마다 다를 수 있어 `quote_item`에 저장�
 
 어느 모델이 들었는지는 `order_model.sheet_id`가 정한다. 값이 있으면 상태는 투입이어야 하므로 한 모델은 한 장에만 들어간다. 저장은 사양서 행, 넣거나 뺄 모델의 수주 행(번호 순서), 그날의 순번 행 순서로 잠근 뒤 모델의 상태를 다시 본다. 화면이 불러올 때 읽은 사양, 수량, 납기가 지금과 다르면 저장하지 않는다. 모델을 넣거나 빼면 그 수주의 `version`을 올려 먼저 열어 둔 수주 화면이 덮어쓰지 못하게 한다.
 
+사양서의 상태는 저장하지 않는다. `recalled`가 있으면 회수, 찍은 기록 가운데 빼지 않은 것이 있으면 진행, 아니면 등록이다. 회수는 `process_board`의 줄, 사양서 행, 수주 행 순서로 잠근다. 찍기와 순서가 같아 겹쳐도 서로 기다리지 않고, 회수한 뒤에 온 찍기는 거절한다. 찍기와 빼기는 사양서의 `version`을 올리지 않으므로 화면이 읽은 `moves`(찍은 기록과 뺀 기록의 수)를 함께 받아, 잠근 뒤에 센 수와 다르면 회수하지 않는다. 공정에 있으면 빼기와 같은 기록을 남기고 자리를 지운 뒤 넣은 모델을 모두 대기로 돌린다. `rows`에는 들어 있던 모델의 번호와 칸이 그대로 남지만 `order_model.sheet_id`는 비므로 그 모델은 새 사양서에 들어간다. 회수한 것은 다시 고치거나 회수하거나 삭제하지 않는다.
+
 ## 공정 이동
 
-공정은 이름이 아니라 `P1` 같은 부호로 저장하고 이름과 순서는 `backend/processes/service.py`에만 둔다. 찍기는 사양서 행(지워지지 않게)과 `process_board`의 줄을 차례로 잠근 뒤 지금 공정을 본다. 그래서 여러 기기에서 섞어 찍어도 기록이 한 줄로 이어지고 `process_place`는 그 사양서의 마지막 기록과 같다. 같은 공정이면 아무것도 쓰지 않는다. 시각은 잠금을 얻은 뒤의 시각이라 기록의 번호와 순서가 같다.
+공정은 이름이 아니라 `P1` 같은 부호로 저장하고 이름과 순서는 `backend/processes/service.py`에만 둔다. 찍기는 `process_board`의 줄과 사양서 행(지워지지 않게)을 차례로 잠근 뒤 지금 공정을 본다. 그래서 여러 기기에서 섞어 찍어도 기록이 한 줄로 이어지고 `process_place`는 그 사양서의 마지막 기록과 같다. 같은 공정이면 아무것도 쓰지 않는다. 시각은 잠금을 얻은 뒤의 시각이라 기록의 번호와 순서가 같다.
 
 빼기는 화면에서 본 들어온 기록의 번호를 받아 그 자리가 그대로일 때만 지운다. 그사이 옮겼거나 뺐다가 다시 들어왔으면 번호가 다르므로 빠지지 않는다. 자리와 뺀 기록은 들어온 기록의 사양서, 공정과 늘 같도록 복합 외래 키로 잇는다. 찍은 기록이 있는 사양서는 외래 키 때문에 삭제할 수 없다.
 

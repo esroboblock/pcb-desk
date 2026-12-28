@@ -30,11 +30,16 @@ def read_text(value, limit, what):
     return value.replace("\r\n", "\n").strip()
 
 
-def read_cancel_reason(value):
-    reason = read_text(value, MAX_TEXT, "취소 사유는")
+def read_reason(value, what):
+    """꼭 적어야 하는 사유. what은 받침이 없는 말로 끝난다."""
+    reason = read_text(value, MAX_TEXT, f"{what}는")
     if not reason:
-        raise Invalid("취소 사유를 적어 주세요.")
+        raise Invalid(f"{what}를 적어 주세요.")
     return reason
+
+
+def read_cancel_reason(value):
+    return read_reason(value, "취소 사유")
 
 
 def read_memo(memo):

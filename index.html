@@ -105,8 +105,8 @@ button:disabled{background:#8897b3;cursor:default}
 :is(#memoDialog,#cancelDialog)::backdrop{background:#14203969}
 :is(#memoDialog,#cancelDialog) form{display:grid;gap:18px}:is(#memoDialog,#cancelDialog) label{display:grid;gap:8px;font-size:14px}
 :is(#memoDialog,#cancelDialog) :is(textarea,input){border:1px solid #ced8e6;border-radius:8px;padding:11px;font:inherit}
-#cancelDialog small{color:#aa2935}#cancelDialog small:empty,#cancelDialog [hidden]{display:none}
-#cancelDialog{overflow-wrap:anywhere}#cancelDialog p{margin:0;max-height:45vh;overflow:auto;white-space:pre-wrap;line-height:1.6}
+#cancelDialog small{color:#aa2935}#cancelDialog :is(small,.warning):empty,#cancelDialog [hidden]{display:none}#cancelDialog label span{padding:0;background:none;color:inherit;font:inherit}
+#cancelDialog{overflow-wrap:anywhere}#cancelDialog p{margin:0;max-height:45vh;overflow:auto;white-space:pre-wrap}#cancelDialog :is(p,.warning){line-height:1.6}
 .sheetTerms{margin-top:14px}
 @media(max-width:640px){.sheet:not(.paper){:is(.sheetTotal,.sheetTerms) :is(td,th){padding:6px 4px;font-size:12px}.sheetHead{display:block}.sheetHead>*+*{display:block;margin-top:14px}}.sheet:not(.paper){padding:18px 10px}}
 #app:has(#papers){width:auto;margin:0}body:has(#papers)>header{display:none}
@@ -142,7 +142,7 @@ button.why:hover em,button.why:focus-visible em{background:#f9ccd0}
 <div id="app"></div><dialog id="productDialog" aria-labelledby="productHeading"></dialog><dialog id="deleteDialog" aria-labelledby="deleteHeading"></dialog>
 <dialog id="memoDialog" aria-labelledby="memoHeading"></dialog><dialog id="finder" aria-labelledby="finderHeading"></dialog>
 <dialog id="cancelDialog" aria-labelledby="cancelHeading"><form><h2 id="cancelHeading"></h2><b></b>
-  <label>취소 사유<textarea name="reason" rows="3" maxlength="300" required></textarea></label><p></p><small role="status"></small>
+  <div class="warning"></div><label><span></span><textarea name="reason" rows="3" maxlength="300" required></textarea></label><p></p><small role="status"></small>
   <div class="productActions"><button type="button">닫기</button><button></button></div></form></dialog>
 <div id="stateMenu" popover role="menu"></div>
 <script type="module" src="./frontend/app.js"></script></html>

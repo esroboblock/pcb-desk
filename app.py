@@ -149,6 +149,10 @@ def save_spec(db, data):
     return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record)
 
 
+def recall_spec(db, data):
+    return specifications.recall(db, data, lock_models=orders.lock_models, move_models=move_models, record=record)
+
+
 class StartupError(RuntimeError):
     """WSGI 서버에 워커 기동 실패를 알린다."""
 
@@ -198,7 +202,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
     app = create_application(config, base_path=base_path,
                              blueprints=[desk.web, mail_routes.web, product_routes(save, create_product, update_specs, save_size),
                                          kit_routes(save, save_kit), quote_request_routes(), estimate_routes(), order_routes(),
-                                         specification_routes.create_blueprint(save_spec), process_routes.blueprint],
+                                         specification_routes.create_blueprint(save_spec, recall_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 
     return app

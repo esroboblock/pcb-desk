@@ -1,4 +1,4 @@
-"""사양서 저장과 삭제, 작지번호의 QR. 칸의 이름은 화면(frontend/specifications/view.js)의 headNames, rowNames와 같다."""
+"""사양서 저장과 회수, 삭제, 작지번호의 QR. 칸의 이름은 화면(frontend/specifications/view.js)의 headNames, rowNames와 같다."""
 
 import io
 
@@ -6,7 +6,7 @@ import segno
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_text
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_reason, read_text
 from backend.processes import service as processes
 
 HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
@@ -55,6 +55,24 @@ def read_rows(raws):
     return [{"model": raw["model"], "cells": read_cells(raw["cells"], ROW)} for raw in raws]
 
 
+GONE = "다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요."
+CHANGED = "다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요."
+
+
+def lock_sheet(db, sid, version):
+    """화면에서 본 그대로이고 회수하지 않은 사양서를 잠그고 저장된 줄을 돌려준다."""
+    if type(sid) is not int or type(version) is not int:
+        raise ValueError
+    found = db.execute("SELECT version,rows,recalled FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
+    if not found:
+        raise Conflict(GONE)
+    if found[2]:
+        raise Conflict("이미 회수한 사양서입니다. 고치거나 다시 회수할 수 없습니다. 새로고침해 확인해 주세요.")
+    if found[0] != version:
+        raise Conflict(CHANGED)
+    return found[1]
+
+
 def refused_model(raw, found):
     """사양서에 넣을 수 없는 까닭. seen은 화면이 불러올 때 읽은 수주의 값이다."""
     name, seen = raw["cells"].get("name") or "제품명 없음", raw["seen"]
@@ -81,16 +99,10 @@ def save(db, data, *, lock_models, move_models, record):
     head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
     wanted, before = {row["model"] for row in rows}, set()
     if sid is not None:
-        if type(sid) is not int:
-            raise ValueError
-        found = db.execute("SELECT version,rows FROM spec_sheet WHERE id=%s FOR UPDATE", (sid,)).fetchone()
-        if not found:
-            raise Conflict("다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
-        if found[0] != data["version"]:
-            raise Conflict("다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
-        before = {row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))}
+        stored = lock_sheet(db, sid, data["version"])
+        before = set(models_in(db, sid))
         # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 잠기지 않는다. 빼기는 겹쳐도 풀기만 한다.
-        if processes.locked(db, sid) and amounts(rows) != amounts(found[1]):
+        if processes.locked(db, sid) and amounts(rows) != amounts(stored):
             raise Conflict("공정에 들어간 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
     added, removed = wanted - before, before - wanted
     # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
@@ -119,12 +131,38 @@ def save(db, data, *, lock_models, move_models, record):
     return created
 
 
+def models_in(db, sid):
+    return [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))]
+
+
+def recall(db, data, *, lock_models, move_models, record):
+    """중간에 멈춘 사양서를 회수한다. 넣은 모델은 모두 대기로 돌아가고 양식과 사유, 있던 공정은 남는다. 되돌릴 수 없다."""
+    sid, moves, reason = data["sheet"], data["moves"], read_reason(data["reason"], "회수 사유")
+    if type(moves) is not int:
+        raise ValueError
+    # 찍기와 같은 차례(현황, 사양서)로 잠근다. 수주는 저장과 같이 맨 뒤다.
+    processes.lock_board(db)
+    lock_sheet(db, sid, data["version"])
+    # 찍기는 사양서의 version을 올리지 않으므로 옛 화면의 회수가 방금 찍은 공정을 지우지 않게 따로 본다.
+    processes.check_moves(db, sid, moves)
+    place = processes.take_out(db, "sheet_id", sid)
+    db.execute("""UPDATE spec_sheet SET recalled=clock_timestamp(),recall_reason=%s,recalled_from=%s,version=version+1 WHERE id=%s""",
+               (reason, place and place[1], sid))
+    record(db, "spec_sheet", sid, "recall")
+    models = models_in(db, sid)
+    lock_models(db, models)
+    move_models(db, models, "대기", None)
+
+
 def deletion_info(db, sid, *, lock=False):
     clause = " FOR UPDATE" if lock else ""
-    if not db.execute(f"SELECT 1 FROM spec_sheet WHERE id=%s{clause}", (sid,)).fetchone():
+    found = db.execute(f"SELECT recalled FROM spec_sheet WHERE id=%s{clause}", (sid,)).fetchone()
+    if not found:
         return None
     info = {"links": [], "count": 0}
-    if processes.recorded(db, sid):
+    if found[0]:
+        info["blocked"] = "회수한 사양서는 멈춘 기록으로 남기므로 삭제할 수 없습니다."
+    elif processes.recorded(db, sid):
         info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info
 
@@ -137,7 +175,7 @@ def delete(db, sid, count, *, lock_models, move_models, record):
             return 404, {}
         if info.get("blocked") or info["count"] != count:
             return 409, info
-        models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE sheet_id=%s", (sid,))]
+        models = models_in(db, sid)
         lock_models(db, models)
         move_models(db, models, "대기", None)
         db.execute("DELETE FROM spec_sheet WHERE id=%s", (sid,))

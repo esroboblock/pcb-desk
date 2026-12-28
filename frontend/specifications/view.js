@@ -1,4 +1,4 @@
-// 사양 탭. 수주 대기 모델을 골라 사양서 양식을 채운다. 양식의 값은 모두 글자다.
+// 사양 탭. 등록한 사양서의 목록과, 수주 대기 모델을 골라 채우는 사양서 양식이다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
 import {copyRows,ledgerRows} from './ledger.js'
 
@@ -33,9 +33,9 @@ const headNames={print:'인쇄 종류',kind:'생산 구분',cut:'원판당 재�
 const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_outer:['외층 동박',9],psr_top:['PSR TOP',9],psr_bottom:['PSR BOT',9],
   silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
 
-// 사양서 목록은 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
+// 사양서 자료는 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
 export function createSpecificationsView({host,finder,processes,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
-  openFinder,bothSides,arrayText,quantityText,reason,load,refresh,setUnsaved}){
+  openFinder,bothSides,arrayText,quantityText,reason,load,refresh,cancelDialog,searchList,backLink,stateBadge,redrawHere,refocus,unsaved,setUnsaved}){
   let specs=[]
   const get=id=>specs.find(s=>s.id===id)
   // 수주 화면에서 모델이 든 사양서와 지금 있는 공정을 보인다.
@@ -207,14 +207,15 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
   }
 
   /* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */
-  function specPaper({number,made,cells,lines,fixed},edit){
+  function specPaper({number,made,cells,lines,fixed,recalled},edit){
     const field=(key,name,text='')=>edit?`<div role="textbox" contenteditable="plaintext-only" data-key="${key}" aria-label="${safe(name)}" ${key==='special'?'aria-multiline="true"':''}>${safe(text)}</div>`:safe(text)
     const cell=(span,key,look='',rows=1)=>`<td colspan="${span}" rowspan="${rows}" class="${look}">${field(key,headNames[key],cells[key])}</td>`
     const label=(span,text,look='',rows=1)=>`<th colspan="${span}" rowspan="${rows}" class="${look}">${text}</th>`
     const {prints,steps}=sheetSetup
     const print=edit&&prints.length?`<select data-key="print" aria-label="인쇄 종류">${[...new Set([...prints,cells.print||''])].map(text=>
       `<option ${text===(cells.print||'')?'selected':''}>${safe(text)}</option>`).join('')}</select>`:field('print','인쇄 종류',cells.print)
-    return `<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
+    // 회수한 종이인 줄 알도록 양식 위에 크게 겹쳐 찍는다.
+    return `${recalled?`<div class="recallMark">회수<small>${safe(recalled)}</small></div>`:''}<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
       <tr><td colspan="4" rowspan="3" class="qr">${number?`<img src="./spec-qr/${encodeURIComponent(number)}" alt="작지번호 QR">`:''}</td><td colspan="10" rowspan="3" class="print ${cells.print&&cells.print===prints[0]?'usual':''}">${print}</td>
         <td colspan="18" class="number">${number?safe(number):edit?'<small>저장하면 작지번호가 붙습니다.</small>':''}</td></tr>
       <tr>${label(4,'생산 번호')}<td colspan="6"></td>${label(4,'생산 구분')}${cell(4,'kind')}</tr>
@@ -238,13 +239,13 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
   }
 
   // 저장한 사양서를 읽기만 하는 양식. 인쇄와 공정 화면이 함께 쓴다.
-  const paper=({number,made,head,rows})=>specPaper({number,made,cells:head.cells,lines:rows})
+  const paper=({number,made,head,rows,recalled})=>specPaper({number,made,cells:head.cells,lines:rows,recalled})
 
   // 저장한 사양서만 새 탭에 연다.
   function printSheet(id){
     const s=get(Number(id))
     if(!s){
-      host.innerHTML='<h1>사양서 보기</h1><section class="empty">사양서를 찾을 수 없습니다. <a href="#orders">수주 목록 →</a></section>'
+      host.innerHTML='<h1>사양서 보기</h1><section class="empty">사양서를 찾을 수 없습니다. <a href="#specs">사양서 목록 →</a></section>'
       return
     }
     const {number}=s
@@ -259,37 +260,80 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     }
   }
 
-  // s가 없으면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다. 변경 권한이 없으면 양식을 보이기만 한다.
+  // 상태와 `…`. 회수했으면 누르면 사유가 보이고, 더 할 수 있는 일이 없다.
+  const badge=s=>s.status==='회수'?cancelDialog.reasonButton('spec',s.id,s.number,stateBadge(s),'회수 사유'):stateBadge(s)
+  const control=s=>!can('specifications')||s.status==='회수'?badge(s):`<span class="state">${badge(s)}<button type="button" class="more" data-spec="${s.id}" aria-haspopup="menu" aria-label="${safe(s.number)} 상태 변경">…</button></span>`
+  const showReason=id=>cancelDialog.show(get(id).number,get(id).recall_reason,'회수 사유')
+  // 상태 메뉴에 넣을 이름과 할 일이다.
+  function menu(id){
+    const s=get(id)
+    return [['회수',()=>{
+      if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
+      cancelDialog.ask({title:'사양서 회수',name:s.number,reason:'회수 사유',unsure:'새로고침해 사양서의 상태를 확인해 주세요.',
+        warn:`넣은 모델 ${s.rows.length}개가 수주 대기로 돌아갑니다. 회수는 되돌릴 수 없고, 현장에 있는 종이는 따로 거두어야 합니다.`,send:why=>recall(s,why)})
+    }]]
+  }
+  // 회수하지 못했으면 그 까닭을 돌려준다.
+  async function recall(s,why){
+    const redraw=redrawHere()
+    const result=await fetch('./spec-recall',{method:'POST',body:JSON.stringify({sheet:s.id,version:s.version,moves:s.moves,reason:why})})
+    if(!result.ok)return reason(result,'회수하지 못했습니다. 새로고침해 확인해 주세요.')
+    if(await redraw())refocus(`[data-why="spec/${s.id}"]`)
+  }
+
+  // 목록의 값은 모두 저장한 양식에서 읽는다. 회수한 뒤 발주나 모델이 지워져도 그대로 보인다.
+  const namesOf=s=>s.rows.map(({cells})=>cells.name||'제품명 없음')
+  const placeText=s=>s.status==='회수'?(s.recalled_from?safe(processes.name(s.recalled_from))+' <small>에서 멈춤</small>':'—'):s.process?processes.place(s):'—'
+  function drawTable(list){
+    return `<section><table class="specList"><tr><th>작지번호</th><th>고객사</th><th>모델</th><th>층수 · 두께</th><th>납기</th><th>작성일</th><th>지금 공정</th><th>상태</th></tr>
+      ${list.map(s=>{
+        const {cells}=s.head,names=namesOf(s)
+        return `<tr><td><a href="#specs/${s.id}">${safe(s.number)}</a></td><td>${safe(cells.company||'')}</td><td>${safe(names[0])}${names.length>1?` 외 ${names.length-1}개`:''}</td>
+          <td>${safe([cells.layers&&cells.layers+'층',cells.thickness&&cells.thickness+' mm'].filter(Boolean).join(' · ')||'미입력')}</td><td>${safe(cells.due||'미정')}</td><td>${s.made}</td><td>${placeText(s)}</td><td>${control(s)}</td></tr>`
+      }).join('')}</table></section>`
+  }
+  function renderList(){
+    host.innerHTML=`<div class="productTitle"><h1>사양서 목록 <span>${specs.length}</span></h1><button type="button" id="newSpec" ${can('specifications')?'':'disabled title="사양서를 변경할 권한이 없습니다."'}>＋ 신규 발주</button></div><div id="list"></div>`
+    host.querySelector('#newSpec').onclick=()=>{location.hash='specs/new'}
+    searchList(host.querySelector('#list'),{page:'specs',name:'사양서',hint:'작지번호, 고객사, 모델명, 발주 번호',list:specs,
+      texts:s=>[s.number,s.head.cells.company,...namesOf(s),...s.rows.map(row=>findModel(row.model)?.order.number)],
+      states:['등록','진행','회수'],stateOf:s=>s.status,draw:drawTable,none:'<section><center>등록한 사양서가 없습니다.</center></section>'})
+  }
+
+  // id가 new이면 새 사양서다. 저장하기 전에는 적은 값을 이 화면에만 둔다. 변경 권한이 없거나 회수했으면 양식을 보이기만 한다.
   function render(id,mode){
+    if(!id)return renderList()
     if(mode==='print')return printSheet(id)
-    const editable=can('specifications')
-    const s=id&&get(Number(id))
-    if(id&&!s){location.hash='specs';return}
+    const s=id!=='new'&&get(Number(id))
+    if(id!=='new'&&!s){location.hash='specs';return}
+    const recalled=s?.recalled,editable=can('specifications')&&!recalled
     // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
-    const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
+    const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,recalled,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
       {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
-    const barred=!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
+    const barred=recalled?'disabled title="회수한 사양서입니다."':!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
     const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet copyRows">내역 복사${sheetSetup.ledger?`(${safe(sheetSetup.ledger)})`:''}</button><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
       <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
-    host.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
-      ${s?`<section class="detail">${editable?'<a href="#specs">＋ 새 사양서</a>':''}<div class="specPlace"><b>지금 공정</b> ${s.process?processes.place(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}</div><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
-        orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
+    host.innerHTML=`<div class="productTitle"><h1>${s?`사양서 ${safe(s.number)}`:'사양서'}</h1></div>
+      ${s?`<section class="detail">${backLink('specs')}<div class="specPlace">${control(s)} ${recalled?`<b>회수</b> ${recalled}　${s.recalled_from?`<b>멈춘 공정</b> ${safe(processes.name(s.recalled_from))}`:'공정에 넣기 전'}`:
+        `<b>지금 공정</b> ${s.process?processes.place(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}`}</div><div class="specOrders">${
+        [...Map.groupBy(sheet.lines.flatMap(line=>line.m||[]),m=>m.order)].map(([o,own])=>orderLine(o,own)).join('')}</div></section>`:`<p>${backLink('specs')}</p>`}
       ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
     const paper=host.querySelector('.specPaper'),notes=host.querySelector('.specNotes'),copy=host.querySelector('.copyRows'),bring=host.querySelector('.bring'),save=host.querySelector('.save'),view=host.querySelector('.view')
     const status=host.querySelector('.specTools [role=status]')
     // 위로 옮겨 가도 적는 칸이 도구 줄에 가리지 않게 한다. 도구 줄은 좁은 화면에서 두 줄이 된다.
     new ResizeObserver(([{target}])=>paper.style.setProperty('--tools',target.offsetHeight+'px')).observe(host.querySelector('.specTools'))
-    const models=()=>sheet.lines.map(line=>line.m)
+    // 회수한 사양서의 모델은 그 뒤에 고치거나 지웠을 수 있어 저장한 칸만 보인다.
+    const models=()=>recalled?[]:sheet.lines.map(line=>line.m)
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
-    const content=()=>JSON.stringify([filled(sheet.cells),sheet.lines.map(({m,cells})=>[m.id,filled(cells)])])
+    const content=()=>JSON.stringify([filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
     let saved,sent
     const dirty=()=>content()!==saved
     function update(){
       save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
-      copy.disabled=!sheet.lines.length
+      copy.disabled=!sheet.lines.length||!!recalled
       bring.classList.toggle('quiet',sheet.lines.length>0)
-      status.textContent=!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
+      status.textContent=recalled?'회수한 사양서라 고칠 수 없습니다. 모델은 수주 대기로 돌아갔고, 다시 만들 때는 새 사양서로 만듭니다.':!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
     }
     function draw(){
       const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
@@ -317,7 +361,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
         rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
-      const unknown='저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.'
+      const unknown='저장 결과를 확인하지 못했습니다. 사양서 목록을 새 탭에서 확인해 주세요.'
       // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
       const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
       const lock=on=>{
@@ -415,5 +459,5 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     draw()
   }
 
-  return {replace:list=>{specs=list},get,link,paper,render}
+  return {replace:list=>{specs=list},get,link,menu,showReason,paper,render}
 }

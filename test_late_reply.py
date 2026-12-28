@@ -819,7 +819,7 @@ def save_spec(page):  # noqa: F811
 
 def save_new_spec(page):  # noqa: F811
     """새 사양서를 저장하고 그 뒤의 자료 읽기를 붙잡는다. 불러오기 창이 열리며 보낸 읽기는 먼저 끝낸다."""
-    visit(page, "specs")
+    visit(page, "specs/new")
     with reads(page):
         bring_model(page, "고칠 보드")
     hold_reads(page)
@@ -849,9 +849,9 @@ def test_scan_right_after_saving(desk, db):
 
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
 def test_new_sheet_right_after_saving(desk, db):
-    """저장한 직후 [사양]을 눌러 새 사양서를 시작해도 한 번만 그려 넣은 모델이 남는다. 가는 주소가 마지막에 그린 주소와 같다."""
+    """저장한 직후 새 사양서를 시작해도 한 번만 그려 넣은 모델이 남는다. 가는 주소가 마지막에 그린 주소와 같다."""
     save_new_spec(desk)
-    move(desk, "specs")
+    move(desk, "specs/new")
     finish(desk)
     expect(desk.locator(".specModels [data-line]")).to_have_count(0)
     bring_model(desk, "다른 보드")
@@ -907,7 +907,7 @@ def test_searching_while_mail_is_reread(desk, db):
     ("estimates/3", save_prices, "prices", "#pricing [role=status]:text-is('저장했습니다.')", kit_estimate),
     ("quotes/1", save_memo, "quote-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
     ("orders/2", save_memo, "order-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
-    ("specs", save_spec, "specs", "h1:has-text('사양서 W-')", None),
+    ("specs/new", save_spec, "specs", "h1:has-text('사양서 W-')", None),
 ], ids=["발주", "새 발주", "견적서 표", "키트 단가", "요청 메모", "발주 메모", "사양서"])
 def test_leaving_while_saving(desk, db, route, act, url, saved, prepare):
     """저장을 보낸 뒤 나가면 저장하는 중이라고 묻는다. 실패하면 다시 저장하지 않은 내용이고, 저장했으면 묻지 않는다."""

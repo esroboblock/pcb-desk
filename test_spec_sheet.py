@@ -2,6 +2,7 @@
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -133,6 +134,51 @@ def test_order_side_and_delete(db, models):
     assert db.execute("SELECT number FROM spec_sheet").fetchone()[0][-4:] == "0002"
 
 
+def recall(sheet, version, reason="고객이 취소"):
+    return client("specifications").post("/spec-recall", json={"sheet": sheet, "version": version, "moves": 0, "reason": reason})
+
+
+def test_recall(db, models, web):
+    """회수하면 모델은 모두 대기로 돌아가 새 사양서에 들어가고, 회수한 것은 양식과 사유를 둔 채 고치거나 지우지 못한다."""
+    assert post(web + "/specs", body(db, models[0], models[3])) == 201
+    read = lambda: json.load(urlopen(web + "/products"))["specs"][-1]  # noqa: E731
+    before, sheet = versions(db), read()
+    assert (sheet["status"], sheet["recalled"]) == ("등록", None)
+    for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}, {"moves": "0"}, {"moves": None}):
+        assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단", **wrong}).status_code == 400, wrong
+    assert [recall(1, 9).status_code, recall(9, 1).status_code] == [409, 409] and states(db)[0] == ("투입", 1)
+    late = body(db, models[0], models[1], sheet=1, version=1)
+    assert recall(1, 1).status_code == 204
+    assert states(db) == [("대기", None)] * 4 and versions(db) == [n + 1 for n in before]
+    # 분석을 마친 모델은 다시 분석하지 않는다.
+    assert db.execute("SELECT analysis FROM order_model WHERE id=%s", (models[0],)).fetchone() == ("완료",)
+    now = read()
+    assert (now["status"], now["recall_reason"], now["recalled_from"], now["rows"]) == ("회수", "고객이 취소", None, sheet["rows"]) and now["recalled"]
+    # 먼저 적은 사유를 덮지 않는다.
+    for answer in (recall(1, 2, "다른 사유"), recall(1, 1), client("specifications").post("/specs", json=late),
+                   client("specifications").post("/specs", json={**late, "version": 2})):
+        assert answer.status_code == 409 and "이미 회수한 사양서" in answer.json["message"]
+    code, info = app.delete_record(db, "specs", 1, 0)
+    assert code == 409 and "회수한 사양서" in info["blocked"] and read() == now
+    # 돌아온 모델은 새 사양서에 넣고, 수주에서 지울 수도 있다.
+    assert post(web + "/specs", body(db, models[0])) == 201 and states(db)[0] == ("투입", 2)
+    assert app.delete_record(db, "orders", 2, 1) == (200, {}) and read() == now
+    assert db.execute("SELECT action,related_id FROM business_history WHERE target_kind='spec_sheet' AND target_id='1'").fetchall() == [("create", None), ("recall", None)]
+
+
+def test_recall_and_save_together(db, models, web):
+    """저장과 회수가 겹치면 한쪽만 된다."""
+    for sheet in range(1, 9):
+        assert post(web + "/specs", body(db, models[0])) == 201
+        with ThreadPoolExecutor(2) as pool:
+            saved = pool.submit(post, web + "/specs", body(db, models[0], models[1], sheet=sheet, version=1))
+            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "moves": 0, "reason": "중단"})
+        assert sorted((saved.result(), recalled.result())) == [204, 409]
+        if recalled.result() == 409:
+            assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "moves": 0, "reason": "중단"}) == 204
+        assert states(db) == [("대기", None)] * 4
+
+
 def test_history(db, models):
     """사양서의 만들기, 고치기, 삭제와 그 때문에 투입이나 대기로 바뀐 모델을 남긴다. 사양서 권한만 있으면 된다."""
     user = client("specifications")
@@ -154,7 +200,7 @@ def test_history(db, models):
         order(1, "model_resume", b), order(2, "model_resume", d), sheet("delete")]
 
 
-@pytest.mark.parametrize("action", ["create", "model_release", "edit", "model_resume", "delete"])
+@pytest.mark.parametrize("action", ["create", "model_release", "edit", "model_resume", "delete", "recall"])
 def test_rejected_history(db, models, action):
     """이력을 남기지 못하면 저장과 삭제, 모델의 상태와 번호도 그대로다."""
     user, new = client("specifications"), action in ("create", "model_release")
@@ -163,6 +209,7 @@ def test_rejected_history(db, models, action):
     reject(db, action)
     before = stored()
     answer = (user.delete("/records/specs/1", headers={"X-Item-Count": "0"}) if action == "delete" else
+              user.post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단"}) if action == "recall" else
               user.post("/specs", json=body(db, models[3], **{} if new else {"sheet": 1, "version": 1})))
     assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
     assert stored() == before

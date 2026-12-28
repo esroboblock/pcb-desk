@@ -35,12 +35,12 @@ def find_sheet(db, text):
     if not number:
         raise Invalid("작지번호가 비어 있습니다.")
     # 기록하는 사이에 사양서가 지워지거나 바뀌지 않게 한다.
-    found = db.execute("SELECT id,made,head,rows FROM spec_sheet WHERE number=%s FOR KEY SHARE", (number,)).fetchone()
+    found = db.execute(f"SELECT id,made,head,rows,{korean('recalled')} FROM spec_sheet WHERE number=%s FOR KEY SHARE", (number,)).fetchone()
     if not found:
         shown = number if len(number) <= 40 else number[:40] + "…"
         raise Invalid(f"‘{shown}’ 번호로 저장한 사양서가 없습니다.")
-    sid, made, head, rows = found
-    return {"sheet": sid, "number": number, "made": made, "head": head, "rows": rows}
+    sid, made, head, rows, recalled = found
+    return {"sheet": sid, "number": number, "made": made, "head": head, "rows": rows, "recalled": recalled}
 
 
 def korean(column):
@@ -59,7 +59,7 @@ def find(db, text):
 
 
 def lock_board(db):
-    """찍기와 빼기를 한 줄로 세운다."""
+    """찍기와 빼기, 회수를 한 줄로 세운다. 회수가 이 줄에서 기다리는 찍기와 서로 기다리지 않게 사양서보다 먼저 잠근다."""
     db.execute("SELECT 1 FROM process_board FOR UPDATE")
 
 
@@ -68,8 +68,10 @@ def scan(db, data, *, record):
     process, text = data["process"], data["text"]
     if process not in PROCESSES:
         raise Invalid("모르는 공정입니다. 새로고침해 이 기기의 공정을 다시 골라 주세요.")
-    found = find_sheet(db, text)
     lock_board(db)
+    found = find_sheet(db, text)
+    if found["recalled"]:
+        raise Invalid(f"회수한 사양서입니다. 공정에 넣지 마세요. (회수한 시각 {found['recalled']})")
     version, before, entered = place_of(db, found["sheet"])
     result = "이미 있음"
     if before != process:
@@ -86,17 +88,24 @@ def scan(db, data, *, record):
     return {**found, "board": version, "result": result, "process": process, "came_from": before, "entered": entered}
 
 
+def take_out(db, key, value):
+    """그 자리의 사양서를 공정에서 빼고 뺀 기록과 현황의 번호를 남긴다. 뺀 사양서와 공정을 돌려주고, 자리가 없으면 None이다."""
+    gone = db.execute(f"""WITH gone AS (DELETE FROM process_place WHERE {key}=%s RETURNING *)
+                          INSERT INTO process_removal(scan_id,sheet_id,process,removed)
+                          SELECT scan_id,sheet_id,process,clock_timestamp() FROM gone RETURNING sheet_id,process""", (value,)).fetchone()
+    if gone:
+        db.execute("UPDATE process_board SET version=version+1")
+    return gone
+
+
 def remove(db, data, *, record):
     """화면에서 본 자리에 그대로 있으면 공정에서 뺀다. 그사이 옮겨졌으면 빼지 않는다."""
     sid = data["scan"]
     if type(sid) is not int:
         raise ValueError
     lock_board(db)
-    removed = db.execute("""WITH gone AS (DELETE FROM process_place WHERE scan_id=%s RETURNING *)
-                            INSERT INTO process_removal(scan_id,sheet_id,process,removed)
-                            SELECT scan_id,sheet_id,process,clock_timestamp() FROM gone RETURNING sheet_id""", (sid,)).fetchone()
+    removed = take_out(db, "scan_id", sid)
     if removed:
-        db.execute("UPDATE process_board SET version=version+1")
         record(db, "process_place", removed[0], "remove", related=sid)
         return
     found = db.execute("SELECT sheet_id,process FROM process_scan WHERE id=%s", (sid,)).fetchone()
@@ -120,15 +129,33 @@ def recorded(db, sheet):
 LOCKED = """EXISTS(SELECT 1 FROM process_scan WHERE sheet_id={} AND NOT EXISTS(SELECT 1 FROM process_removal WHERE scan_id=process_scan.id))"""
 
 
+# 회수한 것이 아니면 모델과 수량이 잠겼을 때가 진행이다. 저장하지 않고 읽을 때마다 정한다.
+STATUS = f"CASE WHEN s.recalled IS NOT NULL THEN '회수' WHEN {LOCKED.format('s.id')} THEN '진행' ELSE '등록' END AS status"
+
+
+# 공정이 바뀐 횟수. 찍은 기록과 뺀 기록을 센다. 화면이 본 뒤에 옮기거나 뺐는지를 이 수로 안다.
+MOVES = "SELECT p.sheet_id AS moved,count(*)+count(r.scan_id) AS moves FROM process_scan p LEFT JOIN process_removal r ON r.scan_id=p.id"
+
+
+def check_moves(db, sheet, seen):
+    """화면에서 본 뒤에 공정이 바뀌었으면 지금 있는 공정을 알리고 멈춘다. 현황을 잠근 뒤에 부른다."""
+    found = db.execute(f"{MOVES} WHERE p.sheet_id=%s GROUP BY 1", (sheet,)).fetchone()
+    if (found[1] if found else 0) == seen:
+        return
+    _, now, _ = place_of(db, sheet)
+    place = f"지금 {PROCESSES.get(now, now)}에 있습니다." if now else "지금 어느 공정에도 없습니다."
+    raise Conflict(f"그사이 공정이 바뀌었습니다. {place} 새로고침해 확인한 뒤 다시 회수해 주세요.")
+
+
 def locked(db, sheet):
     return db.execute(f"SELECT {LOCKED.format('%s')}", (sheet,)).fetchone()[0]
 
 
 def with_places(db):
-    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지, 모델과 수량이 잠겼는지를 붙인다."""
-    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded,
-                                 {LOCKED.format('s.id')} AS locked
-                          FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id ORDER BY id DESC""").fetchall()
+    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지, 공정이 바뀐 횟수, 모델과 수량이 잠겼는지, 상태를 붙인다."""
+    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded,coalesce(m.moves,0) AS moves,
+                                 {LOCKED.format('s.id')} AS locked,{STATUS},{korean('s.recalled')} AS recalled
+                          FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id LEFT JOIN ({MOVES} GROUP BY 1) m ON moved=id ORDER BY id DESC""").fetchall()
 
 
 def board(db, seen=None):

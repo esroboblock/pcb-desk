@@ -494,7 +494,7 @@ def test_models_under_analysis(desk, db):
     desk.visit("orders")
     desk.locator("#list .filter", has_text="분석").click()
     expect(desk.locator("#list tr[data-id] .name > a")).to_have_text(["새 보드"])
-    desk.visit("specs")
+    desk.visit("specs/new")
     desk.locator(".bring").click()
     expect(desk.locator(".waitingModels tbody b").first).to_be_visible()
     expect(desk.locator(".waitingModels tbody", has_text="새 보드")).to_have_count(0)
