@@ -132,6 +132,13 @@ def test_list_and_rename(desk, db, monkeypatch):
     save.click()
     expect(title).to_have_text("고친 업체")
     expect(box).to_be_hidden()
+    # 새 이름으로 고르고 찾는다.
+    desk.visit("mail/3")
+    desk.locator("#customer").select_option(label="고친 업체")
+    desk.visit("customers")
+    desk.locator("#list input").fill("고친")
+    desk.locator("#list table a").click()
+    expect(title).to_have_text("고친 업체")
     db.execute("UPDATE customer SET version=version+1 WHERE id=3")
     rename.click()
     name.fill("늦은 이름")
