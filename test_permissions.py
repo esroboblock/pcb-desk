@@ -59,6 +59,7 @@ def test_registered_actions(db, kit_estimate):
             "quote-combos": dict(quote=1, action="create", items=[1, 2]),
             "quote-memo": dict(quote=2, before="", memo="참고"),
             "quote-status": dict(quote=2, canceled=True, reason="중복"),
+            "order-analysis": None,
         },
         "estimates": {
             "estimates": dict(quote=1),
@@ -69,10 +70,10 @@ def test_registered_actions(db, kit_estimate):
         },
         "orders": {
             "orders": new_order(model("제어", 1)),
-            "order-models": dict(order=1, version=2, models=[model("제어", 1, id=1, quantity=5)]),
-            "order-memo": dict(order=1, before="", memo="발주"),
-            "order-mails": dict(order=1, action="link", mail=3),
-            "order-status": dict(model=1, version=3, status="투입"),
+            "order-models": dict(order=2, version=2, models=[model("제어", 1, id=2, quantity=5)]),
+            "order-memo": dict(order=2, before="", memo="발주"),
+            "order-mails": dict(order=2, action="link", mail=3),
+            "order-status": dict(model=2, version=3, status="투입"),
         },
         "specifications": {
             "specs": None,
@@ -90,10 +91,15 @@ def test_registered_actions(db, kit_estimate):
         for key, data in group.items():
             if key == "estimate-sheet":
                 data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
+            if key == "order-analysis":
+                # 발주에 올린 신규 모델의 분석은 견적요청 권한으로 마친다.
+                app.create_order(db, new_order(model("새 보드")))
+                spec, = db.execute("SELECT spec FROM order_model").fetchone()
+                data = dict(model=1, seen=dict(spec=spec, type="신규"), spec=spec, type="신규", done=True)
             if key == "specs":
                 # 앞의 모델은 투입해 사양서에 넣을 수 없으므로 대기 모델을 하나 더 둔다.
-                app.create_order(db, new_order(model("전원")))
-                data = new_sheet(db, 2)
+                app.create_order(db, new_order(model("전원", 3)))
+                data = new_sheet(db, 3)
             if key == "process-scan":
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
             status = 201 if key in ("products", "kits", "estimates", "orders", "specs") else 200 if key == "process-scan" else 204
@@ -102,6 +108,7 @@ def test_registered_actions(db, kit_estimate):
         (area, action) for area, names in [
             ("products", "create edit resize save"),
             ("quotes", "receive item_add combo_create memo cancel"),
+            ("orders", "model_analyze"),
             ("estimates", "create sheet mail_link cancel prices"),
             ("orders", "create model_add model_edit memo mail_link model_release"),
             ("specifications", "create"),

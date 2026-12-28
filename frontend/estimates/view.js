@@ -80,12 +80,17 @@ function subject(r){
   return first?first+(rest.length?` 외 ${rest.length}건`:''):''
 }
 const itemCount=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee):r.lines).length+'종'
+// 이미 발주에 이어진 견적서로 발주를 또 올리려 하면 묻는다.
+host.addEventListener('click',event=>{
+  const link=event.target.closest('[data-ordered]')
+  if(link&&!confirm(`이 견적서는 이미 ${link.dataset.ordered}에 이어져 있습니다. 발주를 새로 올릴까요?`))event.preventDefault()
+})
 // 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다.
 function orderPanel(e){
   const linked=ordersOf(e),ready=can('orders')&&orderable(e)
   if(!linked.length&&!ready)return ''
   return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')).join('')}
-    ${ready?`<a href="#orders/new?estimate=${e.id}">＋ 발주 모델 추가</a>`:''}</div></footer>`
+    ${ready?`<a href="#orders/new?estimate=${e.id}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')
@@ -502,9 +507,9 @@ function openBubble(chip,group,rows,show){
   bubble.style.left=Math.max(8,Math.min(spot.left,document.documentElement.clientWidth-width-8))+scrollX+'px'
   bubble.style.top=(above>below?spot.top-height-8:spot.bottom+8)+scrollY+'px'
 }
-// 같은 고객사의 취소하지 않은 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다.
+// 같은 고객사의 수주 모델을 찾아 사양과 수량을 빈 줄에 넣는다. 취소했거나 분석 중인 모델은 넣을 수 없다.
 function findOrdered(e,lines,insert,show){
-  const models=getOrders().filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>m.status!=='취소')
+  const models=getOrders().filter(o=>o.customer_id===e.customer_id).flatMap(o=>o.models).filter(m=>!['취소','분석'].includes(m.status))
   const form=openFinder('수주 모델 불러오기','모델명, 발주 번호, 사양, 메모',words=>{
     const used=new Set(lines().map(row=>row.order_model))
     const list=models.filter(m=>hasWords(words,modelTexts(m)))

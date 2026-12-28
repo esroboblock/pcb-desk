@@ -95,6 +95,15 @@ def web(db, request):
 SCREEN = "import(new URL('./frontend/app.js',document.baseURI))"
 
 
+def finish_analysis(db, *models):
+    """발주에 올린 신규 모델의 제품 분석을 적힌 사양 그대로 마친다. 고르지 않으면 분석 중인 모델 모두다."""
+    import app
+
+    for mid, spec, kind in db.execute("SELECT id,spec,type FROM order_model WHERE status='대기' AND analysis='분석' ORDER BY id").fetchall():
+        if not models or mid in models:
+            app.analyze_model(db, {"model": mid, "seen": {"spec": spec, "type": kind}, "spec": spec, "type": kind, "done": True})
+
+
 def desk_value(page, code):
     """열린 화면이 쓰는 자료와 상태를 읽는다. code는 frontend/app.js가 내보낸 것(desk)을 받는 함수다."""
     return page.evaluate(code, page.evaluate_handle(SCREEN))

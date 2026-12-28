@@ -67,14 +67,14 @@ def test_order_examples_added_once(db):
     assert samples.insert_orders(db)
     rows = db.execute("""
         SELECT c.name,m.spec->>'name',m.type,m.quantity,m.status,m.estimate_id IS NOT NULL,
-               (SELECT count(*) FROM order_mail WHERE order_id=o.id),
+               m.analysis,(SELECT count(*) FROM order_mail WHERE order_id=o.id),
                (SELECT count(*) FROM estimate e, jsonb_array_elements(e.sheet->'rows') r WHERE (r->>'order_model')::int=m.id)
         FROM order_model m JOIN sales_order o ON o.id=m.order_id JOIN customer c ON c.id=o.customer_id ORDER BY m.id""").fetchall()
     assert rows == [
-        ("한빛전자", "HB-PD05 전원 분배 보드", "신규", 200, "대기", True, 1, 0), ("한빛전자", "HB-DP01 표시 보드", "반복", 500, "대기", True, 1, 0),
-        ("다온시스템", "DS-CM03 통신 모듈 보드", "반복", 1000, "대기", False, 1, 0), ("다온시스템", "DS-IO08 입출력 보드", "신규", 60, "대기", False, 1, 0),
-        ("세림테크", "SR-HM01 습도 센서 보드", "반복", 900, "대기", False, 1, 1), ("세림테크", "SR-HM02 습도 센서 연결 보드", "신규", 300, "대기", False, 1, 1),
-        ("모아로보틱스", "MR-DV06 구동 보드", "반복", 240, "대기", False, 2, 0), ("모아로보틱스", "MR-SW02 스위치 보드", "신규", 480, "대기", False, 2, 0)]
+        ("한빛전자", "HB-PD05 전원 분배 보드", "신규", 200, "대기", True, "", 1, 0), ("한빛전자", "HB-DP01 표시 보드", "반복", 500, "대기", True, "", 1, 0),
+        ("다온시스템", "DS-CM03 통신 모듈 보드", "반복", 1000, "대기", False, "", 1, 0), ("다온시스템", "DS-IO08 입출력 보드", "신규", 60, "대기", False, "분석", 1, 0),
+        ("세림테크", "SR-HM01 습도 센서 보드", "반복", 900, "대기", False, "", 1, 1), ("세림테크", "SR-HM02 습도 센서 연결 보드", "신규", 300, "대기", False, "완료", 1, 1),
+        ("모아로보틱스", "MR-DV06 구동 보드", "반복", 240, "대기", False, "", 2, 0), ("모아로보틱스", "MR-SW02 스위치 보드", "신규", 480, "대기", False, "완료", 2, 0)]
     # 견적서는 단가가 있고, 발주로 늘린 수량은 견적서에 적은 수량과 다르다.
     assert db.execute("""SELECT drafting,(SELECT count(sent) FROM estimate_revision WHERE estimate_id=e.id),
                                 jsonb_path_query_array(sheet,'$.rows[*].cells.pcs'),jsonb_path_query_array(sheet,'$.rows[*].cells.amount')

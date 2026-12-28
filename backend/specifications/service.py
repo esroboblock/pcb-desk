@@ -62,6 +62,8 @@ def refused_model(raw, found):
         return f"‘{name}’ 모델은 다른 화면에서 삭제했습니다."
     if found["number"]:
         return f"‘{name}’ 모델은 사양서 {found['number']}에 들어 있습니다."
+    if found["status"] == "분석":
+        return f"‘{name}’ 모델은 제품 분석이 끝나지 않았습니다."
     if found["status"] != "대기":
         return f"‘{name}’ 모델은 이미 {found['status']} 상태입니다."
     if found["quantity"] is None:
@@ -95,7 +97,8 @@ def save(db, data, *, lock_models, move_models, record):
     lock_models(db, added | removed)
     with db.cursor(row_factory=dict_row) as cursor:
         models = {model["id"]: model for model in cursor.execute("""
-            SELECT m.id,m.status,m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
+            SELECT m.id,CASE WHEN m.status='대기' AND m.analysis='분석' THEN '분석' ELSE m.status END AS status,
+                   m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
             WHERE m.id=ANY(%s)""", (list(added),))}
     refused = [reason for raw in data["rows"] if raw["model"] in added and (reason := refused_model(raw, models.get(raw["model"])))]
     if refused:

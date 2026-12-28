@@ -3,7 +3,7 @@ import pytest
 
 import app
 import identity
-from conftest import desk_value
+from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -116,6 +116,7 @@ def test_saving_keeps_the_sheet(desk, db):
 def test_line_added_while_saving(desk, db, button, find, hit):
     """저장하는 동안 찾기 창으로 넣은 줄은 남고, 아직 저장하지 않았다고 알린다. 다시 저장하면 함께 저장된다."""
     order_from(db, None, model("전원", quantity=40))
+    finish_analysis(db)
     desk.visit("estimates/1")
     type_cell(desk, "적은 보드")
     held = hold(desk, "**/estimate-sheet")
@@ -179,6 +180,7 @@ def test_print_tab_opens_before_saving(desk, db):
 def test_finder_goes_to_the_last_line(desk, db):
     """제품과 수주 모델 찾기는 넣은 뒤에도 열려 있고, 닫으면 마지막에 넣은 줄로 간다. 넣지 않고 닫으면 그 자리에 있다."""
     order_from(db, None, model("발주한 보드", quantity=40))
+    finish_analysis(db)
     desk.visit("estimates/1")
     finder, at = desk.locator("#finder"), desk.locator(".gridArea textarea")
     grid_cell(desk, "note").click()
@@ -218,6 +220,7 @@ def test_full_sheet(desk, db):
 def test_orders_follow_the_saved_sheet(desk, db):
     """불러온 줄을 지우고 저장하면 아래의 수주도 새로 그려 연결이 끊긴 것을 보인다."""
     order_from(db, None, model("발주한 보드"), model("다른 보드"))
+    finish_analysis(db)
     eid = quote_models(db, 1, 2)
     desk.visit(f"estimates/{eid}")
     linked = desk.locator("#orderLinks")

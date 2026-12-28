@@ -204,6 +204,7 @@ def insert_orders(db):
         owner = find_customer(db, "다온시스템")
         mail = add_mail(db, owner, "박현우", "[발주] 통신 모듈 보드 재발주와 신규 입출력 보드",
                         letter("아래와 같이 발주합니다. 통신 모듈 보드는 지난번과 같은 사양입니다.", ORDERED, "두 모델은 나누어 납품해 주셔도 됩니다."), "16:35")
+        # 새 모델은 제품 분석에서 직접 마쳐 볼 수 있게 두었다. 아래의 다른 발주는 마친 것으로 둔다.
         place(db, owner, [mail], with_products(db, owner, ORDERED))
 
         # 발주하면서 견적서도 요청.
@@ -211,6 +212,7 @@ def insert_orders(db):
         mail = add_mail(db, owner, "이수민", "[발주] 습도 센서 보드 2종 발주와 견적서 요청",
                         letter("아래 두 모델을 발주합니다. 내부 결재에 필요하니 같은 내용의 견적서도 보내 주세요.", BOTH, "견적서를 받는 대로 결재를 올리겠습니다."), "16:50")
         order = place(db, owner, [mail], with_products(db, owner, BOTH))
+        finish_analysis(db, order)
         models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
         fill_prices(db, app.create_estimate(db, {"order_models": models}), BOTH)
 
@@ -220,7 +222,7 @@ def insert_orders(db):
                          letter("아래 두 모델을 발주합니다. 구동 보드는 지난번과 같은 사양입니다.", LATER, "진행 일정을 알려 주세요."), "17:05")
         second = add_mail(db, owner, "정유진", "구동 보드와 스위치 보드 견적서 요청",
                           "앞서 발주한 MR-DV06 구동 보드 240개와 MR-SW02 스위치 보드 480개의 견적서를 보내 주세요. 사양과 수량은 발주 메일과 같습니다.", "17:30")
-        place(db, owner, [first, second], with_products(db, owner, LATER))
+        finish_analysis(db, place(db, owner, [first, second], with_products(db, owner, LATER)))
         return True
 
 
@@ -239,6 +241,12 @@ def place(db, owner, mails, models):
         {"id": None, "product": model["product_id"], "type": model["type"], "spec": model["spec"], "quantity": model["quantity"],
          "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision")}
         for model in models]})
+
+
+def finish_analysis(db, order):
+    """발주에 올린 신규 모델의 제품 분석을 적은 사양 그대로 마친다."""
+    for model, spec, kind in db.execute("SELECT id,spec,type FROM order_model WHERE order_id=%s AND analysis='분석' ORDER BY id", (order,)).fetchall():
+        app.analyze_model(db, {"model": model, "seen": {"spec": spec, "type": kind}, "spec": spec, "type": kind, "done": True})
 
 
 def version_of(db, estimate):
@@ -275,6 +283,7 @@ def insert_sheets(db):
     mail = add_mail(db, owner, "최민호", "[발주] 조명 보드와 릴레이 보드 4종",
                     letter("아래 네 모델을 발주합니다. 릴레이 보드만 새 모델입니다.", STARTED, "조명 보드를 먼저 납품해 주세요."), "13:20")
     order = place(db, owner, [mail], with_products(db, owner, STARTED))
+    finish_analysis(db, order)
     models = [row[0] for row in db.execute("SELECT id FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
     for lines, codes in SHEETS:
         sheet = make_sheet(db, [models[i] for i in lines])

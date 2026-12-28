@@ -287,11 +287,14 @@ def test_reconcile_savepoint(db, external):
 
 
 def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
-    migrate("0017_sent")
-    # 이 버전에는 사양서와 공정 기록을 둘 곳이 없다.
+    # 자료는 지금 버전에서 넣고 내린다. 사양서와 공정 기록이 있으면 내릴 수 없다.
+    migrate()
     monkeypatch.setattr(samples, "insert_sheets", lambda db: None)
     with database.connect() as db:
         samples.insert(db)
+    command.downgrade(Config("alembic.ini"), "0016")
+    migrate("0017_sent")
+    with database.connect() as db:
         mid, = db.execute("INSERT INTO mail(source,title) VALUES ('external','보낸 메일') RETURNING id").fetchone()
         db.execute("INSERT INTO mail_file(mid,filename,content) VALUES (%s,'자료','abc')", (mid,))
         db.execute("""INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent)
@@ -311,7 +314,7 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     for state in (before, after):
         state.pop("alembic_version")
     # 사양서·공정의 표, 발주 모델과 취소 사유의 빈 칸이 더해지고 SILK 방식이 없어질 뿐이다.
-    assert {row.pop("sheet_id") for row, in after["order_model"]} == {None}
+    assert {(row.pop("sheet_id"), row.pop("analysis")) for row, in after["order_model"]} == {(None, "")}
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:
         row.pop("silk_method", None)

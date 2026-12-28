@@ -2,9 +2,14 @@
 export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getQuoteItems,getCombos,
   reason,redrawHere,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
 const productDialog=document.querySelector('#productDialog')
-// 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다.
+// 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다. 발주에 적는 새 모델은 빈칸으로 열고 제품 분석에서 넣는다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
   min_line:'100 ↑',min_gap:'100 ↑',vcut:'1',array_cols:1,array_rows:1}
+const specNames={material:'재질',layers:'층수',thickness:'두께',finish:'표면처리',drill_holes:'드릴 타수',min_drill:'최소드릴',
+  min_line:'최소회로',min_gap:'최소간격',vcut:'Vcut',array_cols:'ARRAY',array_rows:'ARRAY'}
+// 비어 있는 칸에 넣을 처음 값. 층수를 넣으면 막혀 지워질 내층 동박이 있으면 층수는 비워 둔다.
+const blankSpecs=spec=>Object.fromEntries(Object.entries(newSpecs).filter(([key])=>
+  spec[key]===null&&!(key.startsWith('array_')&&spec.array_none)&&!(key==='layers'&&spec.cu_inner)))
 const plating='+단자금'
 function specInput(label,name,{list='',attrs='maxlength="100"',unit=''}={}){
   return `<label>${label}<span class="combo"><input name="${name}" ${attrs}>${unit?`<i>${unit}</i>`:''}
@@ -122,7 +127,7 @@ function readSpecs(form){
   if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
   return data
 }
-async function submitProduct(form,url,extra){
+async function submitProduct(form,url,extra,body=data=>({...data,...extra})){
   const notice=form.querySelector('[role=status]')
   const button=form.querySelector('[type=submit]')
   let data
@@ -130,7 +135,7 @@ async function submitProduct(form,url,extra){
   const redraw=redrawHere()
   button.disabled=true
   try{
-    const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...extra})})
+    const result=await fetch(url,{method:'POST',body:JSON.stringify(body(data))})
     if(!result.ok){
       tell(notice,await reason(result,'제품 정보를 확인해 주세요.'))
       return
@@ -168,22 +173,27 @@ function followType(form){
   })
 }
 // request가 있으면 견적요청의 품목을 저장하고, order가 있으면 발주 화면에 모델로 담고, 없으면 제품 목록에 제품을 등록한다.
+// order.analysis가 있으면 제품 분석에서 연 발주 모델이고 바로 저장한다.
 // item과 copy로 수정과 복사를 구분한다.
 function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
   const dialog=document.querySelector('#productDialog')
   const product=item&&getProduct(item.product_id)
   const editing=item&&!copy,model=request||order
-  const readOnly=!can(request?'quotes':order?'orders':'products')
-  const locked=readOnly||request?.status==='취소'||!!order&&editing&&item.status!=='대기'
+  const {analysis}=order||{},readOnly=!can(request||analysis?'quotes':order?'orders':'products')
+  const locked=readOnly||request?.status==='취소'||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
   const others=editing&&request?getQuoteItems().filter(i=>i.product_id===product.id&&i.quote_id!==request.qid).length:0
   const combo=item&&getCombos().find(c=>c.id===item.combo_id)
   const kit=combo||item
-  const values=!item?{...newSpecs,name}:order?item.spec:{...product,...item,kit_width:kit.kit_width,kit_height:kit.kit_height}
+  const filled=analysis&&!locked&&can('products')?blankSpecs(item.spec):{}
+  const values=!item?{...order?{}:newSpecs,name}:order?{...item.spec,...filled}:{...product,...item,kit_width:kit.kit_width,kit_height:kit.kit_height}
   const notes=[
     copy?`‘${values.name}’의 값을 복사했습니다. ${order?'올리면':'저장하면'} 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
-    readOnly?'조회 전용입니다.':locked?request?'취소한 견적요청이라 고칠 수 없습니다.':`${item.status}한 모델이라 고칠 수 없습니다. 대기로 되돌리면 고칠 수 있습니다.`:'',
+    readOnly?'조회 전용입니다.':locked?request?'취소한 견적요청이라 고칠 수 없습니다.':analysis&&item.status!=='취소'?'분석을 마친 모델입니다. 사양은 발주 상세에서 고칩니다.':
+      `${item.status}한 모델이라 고칠 수 없습니다. ${analysis?'재개하면':'대기로 되돌리면'} 고칠 수 있습니다.`:'',
+    Object.keys(filled).length?`빈칸에 처음 값을 넣었습니다: ${[...new Set(Object.keys(filled).map(key=>specNames[key]))].join(', ')}. 확인해 주세요.`:'',
     !locked&&!can('products')?'제품은 조회 전용입니다. 구분, KIT 크기, ARRAY만 변경할 수 있습니다.':'',
-    can('products')&&order&&editing&&item.product_id&&!locked?'고친 사양은 발주를 저장할 때 제품에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 발주에만 저장됩니다.':'',
+    can('products')&&order&&editing&&item.product_id&&!locked?`고친 사양은 ${analysis?'저장하면':'발주를 저장할 때'} 제품에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 발주에만 저장됩니다.`:'',
+    analysis&&!locked?'구분을 신규가 아닌 것으로 바꾸면 분석하지 않고 바로 수주 대기가 됩니다.':'',
     can('products')&&others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 요청에만 저장됩니다.`:'',
     editing&&item.type==='반복'&&!locked?'하나라도 바꾸면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
@@ -213,7 +223,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     ${detailFields()}
     <div role="status"></div>
     <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
-      ${locked?'':`<button type="submit">${order?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
+      ${locked?'':`<button type="submit">${order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
   const form=dialog.querySelector('form')
   bindSpecs(form,values)
   // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
@@ -245,6 +255,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
   form.onsubmit=event=>{
     event.preventDefault()
     if(locked)return
+    if(analysis)return submitProduct(form,'./order-analysis',{action:'update'},data=>order.body(data,item))
     if(order){
       try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
         form.querySelector('[role=status]').textContent=error.message

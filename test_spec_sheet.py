@@ -10,6 +10,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+from conftest import finish_analysis
 from test_history import reject, stored
 from test_permissions import client
 from test_transactions import post, simultaneous
@@ -27,6 +28,7 @@ def models(db, quote):
             app.create_order(db, {"customer": customer, "memo": "", "mails": [], "models": [
                 {"id": None, "product": None, "type": "신규", "spec": {**SPEC, "name": name}, "quantity": 100, "due_date": "2027-01-20", "changed": False}
                 for name in names]})
+        finish_analysis(db)
     return [row[0] for row in db.execute("SELECT id FROM order_model ORDER BY id")]
 
 

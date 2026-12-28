@@ -1,4 +1,4 @@
-// 견적서와 수주 아래의 연결된 메일, 견적요청에 펼쳐 두는 메일.
+// 견적서와 수주 아래의 연결된 메일, 제품 분석에 펼쳐 두는 메일.
 import {reason} from '../common/api.js'
 import {foundLimit,moreFound,openFinder} from '../common/finder.js'
 import {safe} from '../common/page.js'
@@ -30,22 +30,25 @@ async function openLetter(details,tab=''){
     host.querySelector('button').onclick=()=>openLetter(details,tab)
   }
 }
-// 견적요청 상세가 다시 그려져도 펼친 메일과 읽던 위치를 그대로 둔다. 다른 견적요청에서는 접힌 채로 시작한다.
+// 제품 분석 상세가 다시 그려져도 펼친 메일과 읽던 위치를 그대로 둔다. 다른 견적요청이나 발주(key)에서는 접힌 채로 시작한다.
 let reading={}
-function keepLetter(details,qid){
-  if(reading.qid!==qid)reading={qid}
-  const now=reading,letter=details.querySelector('.letter')
-  details.ontoggle=()=>{
-    if(!details.isConnected)return
-    if(!details.open)return delete now.top
-    now.top??=0
+function keepLetters(host,key){
+  if(reading.key!==key)reading={key,tops:new Map()}
+  const {tops}=reading
+  for(const details of host.querySelectorAll('details')){
+    const mid=details.dataset.letter,letter=details.querySelector('.letter')
+    details.ontoggle=()=>{
+      if(!details.isConnected)return
+      if(!details.open)return tops.delete(mid)
+      if(!tops.has(mid))tops.set(mid,0)
+      openLetter(details)
+    }
+    letter.onscroll=()=>{if(tops.has(mid)&&letter.isConnected)tops.set(mid,letter.scrollTop)}
+    if(!tops.has(mid))continue
+    details.open=true
     openLetter(details)
+    letter.scrollTop=tops.get(mid)
   }
-  letter.onscroll=()=>{if(now.top!==undefined&&letter.isConnected)now.top=letter.scrollTop}
-  if(now.top===undefined)return
-  details.open=true
-  openLetter(details)
-  letter.scrollTop=now.top
 }
 
 const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
@@ -189,5 +192,5 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   }
 }
 
-return {letterEntry,keepLetter,mailPanel,bindMails}
+return {letterEntry,keepLetters,mailPanel,bindMails}
 }

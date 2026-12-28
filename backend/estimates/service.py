@@ -188,6 +188,13 @@ def order_rows(models):
                                 "quantity": model["quantity"], "order_model": model["id"]} for model in models])
 
 
+def check_analyzed(models):
+    """견적서는 그 순간의 사양을 복사하므로 분석 중인 모델은 넣지 않는다."""
+    waiting = [model["spec"]["name"] for model in models if model["analysis"] == "분석"]
+    if waiting:
+        raise Conflict("제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: " + ", ".join(waiting))
+
+
 def order_model_row(db, eid, mid):
     """견적서와 같은 고객사의 수주 모델을 견적서의 한 줄로 바꾼다."""
     with db.cursor(row_factory=dict_row) as cursor:
@@ -198,6 +205,7 @@ def order_model_row(db, eid, mid):
         """, (eid, mid)).fetchone()
     if not model:
         raise LookupError
+    check_analyzed([model])
     return order_rows([model])[0]
 
 
@@ -221,6 +229,7 @@ def from_orders(db, ids, *, record=None):
     canceled = [model["spec"]["name"] for model in models if model["status"] == "취소"]
     if canceled:
         raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
+    check_analyzed(models)
     orders = list({model["order_id"] for model in models})
     # 담당자는 가장 먼저 이은 받은 메일의 보낸 사람이다.
     person = db.execute("""

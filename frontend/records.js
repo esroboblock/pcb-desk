@@ -5,6 +5,8 @@ import {searched} from './common/search.js'
 // 삭제의 답을 기다리는 한도(밀리초). 답이 없으면 창을 닫고 결과를 확인하라고 알린다.
 const deleteLimit=30000
 export const recordNames={mail:'메일',sent:'보낸 메일',customers:'고객사',products:'제품',kits:'키트',quotes:'견적요청',estimates:'견적서',orders:'수주',specs:'사양서'}
+// 목록의 이름. 제품 분석 목록에는 견적요청과 발주가 함께 있다.
+export const listNames={...recordNames,quotes:'제품 분석'}
 
 // sources는 지금 자료와 업무 화면을 돌려준다.
 export function createRecords({host,dialog:modal,safe,can,reason,redrawHere,sources}){

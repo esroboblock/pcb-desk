@@ -76,7 +76,7 @@ erDiagram
 | 견적서 아이템 | `estimate_item` | 이전에 만든 키트 견적서의 키트 ID와 당시의 키트 번호, 이름, 배열과 구성, 수량, 키트당 단가를 키트별 한 행에 보관한다. 제품 견적서는 쓰지 않는다. |
 | 수주 순번 | `order_counter` | 날짜별로 마지막에 사용한 수주 순번을 보관한다. |
 | 수주 | `sales_order` | 발주 한 건의 고객사, 번호, 받은 일시(`created`), 업무 메모를 기록한다. 모델을 저장하거나 상태를 바꿀 때마다 `version`을 올린다. 납기, 등록 일시, 취소 여부와 사유, 견적서, `sheet`는 `0014`까지 쓰던 열로 이전 값만 남아 있다. |
-| 발주 모델 | `order_model` | 발주 안의 모델 한 줄이다. 제품, 구분, 사양 사본(`spec`), 수량, 납기, 상태와 취소 사유, 불러온 견적서와 리비전, 든 사양서(`sheet_id`), 올린 일시를 기록한다. `id` 순서로 보여 준다. 수주를 삭제하면 함께 지워진다. |
+| 발주 모델 | `order_model` | 발주 안의 모델 한 줄이다. 제품, 구분, 사양 사본(`spec`), 수량, 납기, 상태와 취소 사유, 제품 분석(`analysis`), 불러온 견적서와 리비전, 든 사양서(`sheet_id`), 올린 일시를 기록한다. `id` 순서로 보여 준다. 수주를 삭제하면 함께 지워진다. |
 | 사양서 순번 | `spec_counter` | 날짜별로 마지막에 사용한 사양서 순번을 보관한다. |
 | 사양서 | `spec_sheet` | 사양서의 번호, 만든 날, 머리 칸(`head`), 모델 줄(`rows`)을 기록한다. 저장할 때마다 `version`을 올린다. |
 | 찍은 기록 | `process_scan` | 사양서를 새로 들이거나 옮긴 기록이다. 사양서, 공정, 옮겨 오기 전 공정(처음이거나 뺀 뒤면 NULL), 찍은 시각을 쌓기만 하고 고치거나 지우지 않는다. |
@@ -97,7 +97,7 @@ erDiagram
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
-| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
 | specifications | spec_sheet | create, edit, delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
@@ -140,6 +140,8 @@ erDiagram
 `0013`은 견적요청이 있는 견적서마다 그 메일을 `estimate_mail`에 넣는다. `0012`는 이 메일을 `quote.mid`에서 읽어 늘 보여 주므로, 되돌리면 이 연결과 거기에 적은 메모를 지운다.
 
 `0021`은 견적요청에 취소 사유를 더하고 제품과 발주 모델의 사양에서 `silk_method`(SILK 방식)를 값까지 지운다. `0020`으로 되돌리면 빈 `silk_method`가 다시 생기고 적어 둔 취소 사유는 지워진다.
+
+`0022`는 발주 모델에 `analysis`를 더한다. 이미 있는 모델은 모두 빈 값이라 분석을 받지 않는다. `0021`로 되돌리면 이 열이 없어져 분석 중이던 모델이 대기가 되고 분석을 마친 표시도 사라진다.
 
 ## 제품 사양과 ARRAY
 
@@ -215,6 +217,10 @@ ARRAY는 같은 제품도 요청마다 다를 수 있어 `quote_item`에 저장�
 반대로 수주 모델로 만든 견적서는 `estimate.sheet`의 줄마다 그 모델의 `id`를 `order_model`로 갖는다. 테이블에는 따로 저장하지 않고 화면이 이 값으로 이어진 견적서를 찾으므로, 줄을 지우고 저장하면 연결도 없어진다. 모델명을 바꾸면 제품 번호(`product`)와 함께 지운다. 취소한 견적서는 세지 않는다. 이 연결은 모델이나 수주의 삭제를 막지 않는다. 저장할 때 없는 모델이나 다른 고객사의 모델 번호는 버리고 적은 내용은 그대로 둔다. `id`를 다시 쓰지 않으므로 남은 번호가 다른 모델을 가리키지 않는다.
 
 상태는 `status`에 저장한다. 대기에서 투입이나 취소로, 또는 대기로만 바꿀 수 있다. 취소에는 사유가, 투입에는 수량이 있어야 한다. 저장은 대기 모델만 화면에서 받은 목록으로 바꾸며 투입하거나 취소한 모델은 그대로 둔다.
+
+신규 모델의 사양을 확인했는지는 `analysis`에 저장한다. 빈 값은 분석을 받지 않는 모델, ‘분석’은 확인을 기다리는 모델, ‘완료’는 확인을 마친 모델이다. 화면의 상태 ‘분석’은 `status`가 대기이고 `analysis`가 분석인 것으로 정하며 따로 저장하지 않는다. 그래서 취소했다가 재개하면 앞의 상태로 돌아간다. ‘분석’인 모델은 투입할 수 없고(`order_model_analyzed`) 사양서와 견적서에 넣는 것은 서비스가 막는다.
+
+분석이 필요한지는 새 줄이거나 구분이 신규로 바뀔 때만 정한다. 그 제품이 취소하지 않은 견적서가 있는 견적요청에 있거나 같은 제품의 다른 모델이 분석을 마쳤으면 필요 없다. 구분이 신규가 아니게 되면 ‘분석’은 풀리고 ‘완료’는 남는다. 분석의 저장은 수주의 `version` 대신 화면이 읽은 그 모델의 사양과 구분을 지금 값과 견준다. 한 발주의 다른 모델을 두 사람이 함께 분석해도 서로 막지 않게 하려는 것이다. 저장하면 수주의 `version`을 올려 먼저 열어 둔 수주 화면이 덮어쓰지 못하게 한다.
 
 발주를 올릴 때와 견적요청을 등록할 때는 같은 메일 행을 잠그고 이어진 수주가 있는지 본다. 그래서 두 번 누르거나 두 화면에서 동시에 등록해도 한 건만 생긴다. 모델 저장과 상태 변경은 수주 행을 잠그고 화면에서 확인한 `version`을 다시 본다. 받은 메일은 견적요청이 있거나 수주에 이어졌으면 등록 완료다.
 
