@@ -376,6 +376,33 @@ def test_refused_save_keeps_values(sheet, web, db):
     expect(field(sheet, "panels")).to_have_text("12")
 
 
+def test_type_the_number(sheet, db):
+    """저장하기 전에 작지번호를 적을 수 있다. 이미 있으면 그 사양서의 링크를 보이고 적은 값을 남긴다. 저장한 번호가 양식과 인쇄, 복사에 나온다."""
+    number, save, status = field(sheet, "number"), sheet.locator(".save"), sheet.locator(".specTools [role=status]")
+    db.execute("""INSERT INTO spec_sheet(number,made,head,rows) VALUES ('TEST-1','2026-12-01','{"cells":{},"manual":[]}','[]')""")
+    pick(sheet, "제어 보드")
+    number.fill("test-1")
+    # 모델을 더 불러와도 적은 번호는 그대로다.
+    sheet.locator(".bring").click()
+    pick(sheet, "센서 보드")
+    expect(number).to_have_text("test-1")
+    field(sheet, "panels").fill("12")
+    save.click()
+    expect(status).to_contain_text("‘TEST-1’ 번호의 사양서가 이미 있습니다.")
+    expect(status.locator("a")).to_have_attribute("href", "#specs/1")
+    expect(number).to_have_text("test-1")
+    expect(field(sheet, "panels")).to_have_text("12")
+    number.fill("test-2")
+    save.click()
+    expect(sheet.locator("h1")).to_have_text("사양서 TEST-2")
+    expect(sheet.locator(".specHead .number")).to_have_text("TEST-2")
+    expect(number).to_have_count(0)
+    assert "TEST-2" in pasted(sheet)[1]
+    with sheet.expect_popup() as shown:
+        sheet.locator(".view").click()
+    expect(shown.value.locator(".specHead .number")).to_have_text("TEST-2")
+
+
 @pytest.mark.parametrize("saving", ["새 사양서", "있던 사양서"])
 @pytest.mark.parametrize("answer", ["저장", "거절"])
 def test_late_save(sheet, web, db, saving, answer):

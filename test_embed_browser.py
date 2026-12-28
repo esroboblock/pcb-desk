@@ -10,7 +10,7 @@ import mail_sync
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_mail_sync import LETTER  # noqa: E402
+from test_mail_sync import LETTER, external  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -26,7 +26,7 @@ export function extend({bar,list,refresh}){
 
 
 @pytest.fixture
-def embedded(db, quote, request):
+def embedded(external, db, quote, request):  # noqa: F811
     """이 앱을 /next/에 넣고 메일 화면에 모듈을 붙여 실행한 주소. TOOL이 아니면 그 내용의 모듈이다."""
     host = app.create_app("/next/", mail_extension="./tool.js")
     host.add_url_rule("/next/tool.js", "tool", lambda: Response(getattr(request, "param", TOOL), mimetype="text/javascript"))
@@ -40,7 +40,7 @@ def embedded(db, quote, request):
 
 
 def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
-    """붙인 단추가 목록을 새로 읽어도 찾는 말, 고른 메일, 고르던 고객사가 그대로다. 화면을 옮기면 새 도구 줄에 다시 붙는다."""
+    """붙인 단추가 목록을 새로 읽어도 찾는 말, 고른 메일, 고르던 고객사, 적던 답장이 그대로다. 화면을 옮기면 새 도구 줄에 다시 붙는다."""
     page.goto(f"{embedded}#mail/2?q=문의")
     items, bar = page.locator(".mailbox .item"), page.locator(".mailExtension")
     expect(items).to_have_count(1)
@@ -60,6 +60,13 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     page.locator(".mailbar a", has_text="보낸 메일").click()
     bar.get_by_role("button", name="새로 읽기").click()
     expect(bar.locator("span")).to_have_text("sent true")
+    page.evaluate("location.hash='#reply/2'")
+    reply = page.locator(".draft textarea")
+    reply.fill("적던 답장")
+    db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당','또 다른 문의','센서')")
+    bar.get_by_role("button", name="새로 읽기").click()
+    expect(page.locator(".mailbox .item", has_text="또 다른 문의")).to_have_count(1)
+    expect(reply).to_have_value("적던 답장")
 
 
 @pytest.mark.parametrize("embedded", ["export const extend=()=>{throw Error('고장')}\nexport const account=extend", "문법 오류("], indirect=True)

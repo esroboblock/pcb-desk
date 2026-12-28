@@ -207,7 +207,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
   }
 
   /* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */
-  function specPaper({number,made,cells,lines,fixed,recalled},edit){
+  function specPaper({number,typed,made,cells,lines,fixed,recalled},edit){
     const field=(key,name,text='')=>edit?`<div role="textbox" contenteditable="plaintext-only" data-key="${key}" aria-label="${safe(name)}" ${key==='special'?'aria-multiline="true"':''}>${safe(text)}</div>`:safe(text)
     const cell=(span,key,look='',rows=1)=>`<td colspan="${span}" rowspan="${rows}" class="${look}">${field(key,headNames[key],cells[key])}</td>`
     const label=(span,text,look='',rows=1)=>`<th colspan="${span}" rowspan="${rows}" class="${look}">${text}</th>`
@@ -217,7 +217,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     // 회수한 종이인 줄 알도록 양식 위에 크게 겹쳐 찍는다.
     return `${recalled?`<div class="recallMark">회수<small>${safe(recalled)}</small></div>`:''}<table class="specHead"><colgroup>${'<col>'.repeat(32)}</colgroup>
       <tr><td colspan="4" rowspan="3" class="qr">${number?`<img src="./spec-qr/${encodeURIComponent(number)}" alt="작지번호 QR">`:''}</td><td colspan="10" rowspan="3" class="print ${cells.print&&cells.print===prints[0]?'usual':''}">${print}</td>
-        <td colspan="18" class="number">${number?safe(number):edit?'<small>저장하면 작지번호가 붙습니다.</small>':''}</td></tr>
+        <td colspan="18" class="number">${number?safe(number):edit?`<div role="textbox" contenteditable="plaintext-only" data-key="number" aria-label="작지번호" data-empty="작지번호 (비워 두면 저절로 붙습니다)">${safe(typed)}</div>`:''}</td></tr>
       <tr>${label(4,'생산 번호')}<td colspan="6"></td>${label(4,'생산 구분')}${cell(4,'kind')}</tr>
       <tr><td colspan="18">${safe(made)}</td></tr>
       <tr>${label(3,'원판당<br>재단 수')}${label(3,'판넬당<br>PCS')}${label(3,'KIT당<br>PCS')}${label(3,'원판당<br>PCS')}${label(2,'납품<br>수량','',2)}${cell(2,'deliver','',2)}${label(2,'PCS','',2)}
@@ -309,7 +309,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     const recalled=s?.recalled,editable=can('specifications')&&!recalled
     // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
     const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,recalled,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
-      {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
+      {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[],typed:''}
     const barred=recalled?'disabled title="회수한 사양서입니다."':!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
     const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet copyRows">내역 복사${sheetSetup.ledger?`(${safe(sheetSetup.ledger)})`:''}</button><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
       <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
@@ -326,14 +326,14 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     const models=()=>recalled?[]:sheet.lines.map(line=>line.m)
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
-    const content=()=>JSON.stringify([filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
+    const content=()=>JSON.stringify([sheet.typed,filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
     let saved,sent
     const dirty=()=>content()!==saved
     function update(){
       save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
       copy.disabled=!sheet.lines.length||!!recalled
       bring.classList.toggle('quiet',sheet.lines.length>0)
-      status.textContent=recalled?'회수한 사양서라 고칠 수 없습니다. 모델은 수주 대기로 돌아갔고, 다시 만들 때는 새 사양서로 만듭니다.':!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
+      status.textContent=recalled?'회수한 사양서라 고칠 수 없습니다. 모델은 수주 대기로 돌아갔고, 다시 만들 때는 새 사양서로 만듭니다.':!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 작지번호가 정해지고 모델이 투입으로 바뀝니다. 그 뒤에는 번호를 바꿀 수 없습니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
     }
     function draw(){
       const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[]]
@@ -360,7 +360,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
-        rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s&&{sheet:s.id,version:s.version}}
+        rows:sheet.lines.map(({m,cells})=>({model:m.id,cells,seen:{spec:m.spec,quantity:m.quantity,due_date:m.due_date}})),...s?{sheet:s.id,version:s.version}:{number:sheet.typed}}
       const unknown='저장 결과를 확인하지 못했습니다. 사양서 목록을 새 탭에서 확인해 주세요.'
       // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
       const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
@@ -374,12 +374,14 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       sent=content()
       try{
         result=await fetch('./specs',{method:'POST',body:JSON.stringify(data)})
-        const why=result.ok?'':await reason(result,'')
+        const answer=result.ok?{}:await result.json().catch(()=>({})),why=answer.message
         // 까닭이 없는 5xx는 중간에서 온 답일 수 있어 저장됐는지 모른다.
         if(!result.ok&&(why||result.status<500)){
           message=why||'저장하지 못했습니다. 적은 값을 확인해 주세요.'
           // 다시 불러올 때 최신 모델이 보이게 한다. 적은 값은 그대로 둔다.
           if(!left())await refresh().catch(()=>false)
+          // 적은 번호가 이미 있으면 적은 값을 둔 채 그 사양서를 새 탭에서 볼 수 있게 한다.
+          if(answer.sheet)message=[why+' ',Object.assign(document.createElement('a'),{href:`#specs/${answer.sheet}`,target:'_blank',textContent:'그 사양서 보기 ↗'})]
         }
       }catch{}
       if(!result?.ok){
@@ -399,14 +401,14 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     }
     save.onclick=async()=>{
       const message=await submit()
-      if(message)status.textContent=message
+      if(message)status.replaceChildren(...[message].flat())
     }
     // 견적서처럼 누른 즉시 새 탭을 열고, 고친 것이 있으면 저장한 뒤 보여 준다.
     view.onclick=async()=>{
       const tab=open('about:blank')
       if(!tab)return alert('새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요.')
       const message=dirty()&&await submit()
-      if(message)status.textContent=message
+      if(message)status.replaceChildren(...[message].flat())
       // 저장했으면 이 화면을 다시 읽지 못했어도 새 탭에는 보인다.
       if(dirty())tab.close()
       else tab.location=new URL(`#specs/${s.id}/print`,location.href)
@@ -420,7 +422,8 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     paper.oninput=event=>{
       const box=event.target.closest('[data-key]'),{key}=box.dataset,line=sheet.lines[box.closest('[data-line]')?.dataset.line]
       const text=box.matches('select')?box.value:(key==='special'?box.innerText:box.innerText.replace(/\s+/g,' ')).trim()
-      if(!line){
+      if(key==='number')sheet.typed=text
+      else if(!line){
         sheet.cells[key]=text
         sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
         if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
@@ -451,7 +454,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
       const box=event.target.closest('[contenteditable]')
       if(!box)return
       const line=sheet.lines[box.closest('[data-line]')?.dataset.line]
-      box.textContent=(line||sheet).cells[box.dataset.key]||''
+      box.textContent=box.dataset.key==='number'?sheet.typed:(line||sheet).cells[box.dataset.key]||''
     })
     if(!s)sheet.cells=autoCells([])
     saved=content()
