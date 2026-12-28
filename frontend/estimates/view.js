@@ -218,11 +218,21 @@ function renderSheet(e){
   let version=e.version
   const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
   const content=()=>JSON.stringify([head(),grid.rows()])
-  let saved=content(),sent,held=false
+  let saved=content(),sent,held=false,completing=false
   const dirty=()=>content()!==saved
   const hold=on=>{held=on;checkComplete()}
   bindActions(e,()=>version,hold)
-  const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert:row=>grid.insert(row)})
+  const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert})
+  // 완료를 보낸 뒤에 넣은 줄은 리비전에 들어가지 않으므로, 열어 둔 창이나 늦게 온 답이 넣으려 하면 넣지 않고 알린다.
+  function insert(row){
+    if(!completing)return grid.insert(row)
+    alert(`완료를 시작한 뒤라 ‘${cellOf(row,'model')}’ 사양을 넣지 않았습니다. 완료되지 않았으면 다시 넣어 주세요.`)
+    return null
+  }
+  function lock(on){
+    completing=form.inert=on
+    host.querySelectorAll('#sheetProducts header button').forEach(button=>{button.disabled=on})
+  }
   // 완료할 수 없는 까닭을 적고 단추를 막는다. 완료할 수 있으면 참이다.
   function checkComplete(){
     const missing=missingOf(grid.all())
@@ -283,10 +293,12 @@ function renderSheet(e){
       if(stored&&!await store())return
       if(!form.isConnected||location.hash!==shownHash())return alert(`${estimateNo(e)} 견적서를 저장했지만 완료하지 않았습니다.`)
       if(dirty())return
-      form.inert=true
+      lock(true)
       await changeEstimate(e,'complete',version,stored)
     }finally{
-      form.inert=copy.disabled=false
+      copy.disabled=false
+      // 완료되어 다시 그렸으면 이 표에는 끝까지 넣지 않는다.
+      if(form.isConnected)lock(false)
       hold(false)
     }
   }
@@ -508,7 +520,7 @@ function renderEstimates(id,revision){
 const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
     <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<div><button type="button" class="quiet findRow">제품 찾기</button><button type="button" class="quiet findOrder">수주 모델 불러오기</button></div>':''}</header>
       <div class="chips"></div></div></div><div id="specBubble" class="specs" popover></div>`
-// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
+// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다. 자리가 없으면 false, 넣지 않고 알렸으면 null이다.
 function bindRelated(e,{editable=false,lines,show,insert}){
   bindMails(e,editable)
   const panel=host.querySelector('#sheetProducts')
@@ -595,6 +607,7 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
       const row=await result.json()
       if(!form.isConnected)return
       const line=insert(row)
+      if(line===null)return
       status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
       if(line!==false){
         last=line
