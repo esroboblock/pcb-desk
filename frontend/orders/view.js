@@ -73,13 +73,14 @@ function confirmQuoted(models,current){
 // 넘긴 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델과 취소한 모델은 빼고, 먼저 알린다.
 async function makeEstimate(models,button){
   const ready=models.filter(quotable)
-  const left=[['분석 중','분석'],['취소','취소']].map(([name,state])=>[name,models.filter(m=>m.status===state).length]).filter(([,count])=>count)
-  if(ready.length&&left.length&&!confirm(`모델 ${ready.length}개로 견적서를 만듭니다.\n빠지는 모델: ${left.map(([name,count])=>`${name} ${count}개`).join(', ')}\n\n만들까요?`))return
+  const left=[['분석 중','분석'],['취소','취소']].map(([name,state])=>[name,models.filter(m=>m.status===state).length]).filter(([,count])=>count).map(([name,count])=>`${name} ${count}개`).join(', ')
+  if(!ready.length)return alert(`견적서에 넣을 모델이 없습니다.${left&&` (${left})`}`)
+  if(left&&!confirm(`모델 ${ready.length}개로 견적서를 만듭니다.\n빠지는 모델: ${left}\n\n만들까요?`))return
   if(!confirmQuoted(ready))return
   const redraw=redrawHere()
   button.disabled=true
   try{
-    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:(ready.length?ready:models).map(m=>m.id)})})
+    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:ready.map(m=>m.id)})})
     if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
     await openSaved(result,redraw)
   }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}

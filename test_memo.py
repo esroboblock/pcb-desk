@@ -59,7 +59,7 @@ def test_existing_requests_and_estimates(empty_database, migrate):
         # 견적서에는 견적요청에서 분석한 제품만 더해진다.
         estimates = db.execute("SELECT * FROM estimate ORDER BY id").fetchall()
         assert (db.execute(kept).fetchall(), [row[:-1] for row in estimates]) == before
-        assert [row[-1] for row in estimates] == [[1], [], [1]]
+        assert [row[-1] for row in estimates] == [[1], [], []]
         columns = "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quote_item'"
         assert not {"quantity", "verdict", "reason"} & {name for name, in db.execute(columns)}
         assert db.execute("SELECT memo FROM quote ORDER BY id").fetchall() == [("확인 중",), ("",)]

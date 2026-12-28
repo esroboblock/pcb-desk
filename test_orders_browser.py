@@ -240,14 +240,19 @@ def test_no_estimate_from_an_order(desk, db, monkeypatch):
         expect(button).to_be_disabled()
     desk.visit("orders/new?customer=1")
     expect(panel).to_have_count(0)
-    # 목록에서 분석 중인 모델만 고르면 서버가 막는다.
+    # 목록에서 그런 모델만 고르면 요청하지 않고 알린다. 고른 것은 그대로 남는다.
     change(db, 5, "대기")
     desk.visit("orders")
-    desk.get_by_label("새 보드 고르기").check()
-    with desk.expect_event("dialog"):
+    sent = []
+    desk.on("request", lambda request: sent.append(request.method))
+    for picked, left in ((["새 보드"], "분석 중 1개"), (["뺄 보드"], "취소 1개"), (["새 보드", "뺄 보드"], "분석 중 1개, 취소 1개")):
+        for name in ("새 보드", "뺄 보드"):
+            desk.get_by_label(f"{name} 고르기").set_checked(name in picked)
         desk.locator("#quoteModels").click()
-    expect(desk.locator("#quoteModels")).to_be_enabled()
-    assert desk.asked == ["제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드"]
+        assert desk.asked.pop() == f"견적서에 넣을 모델이 없습니다. ({left})" and not desk.asked
+        expect(desk.locator("#quoteModels")).to_have_text(f"견적서 작성 ({len(picked)})")
+        expect(desk.locator("tbody .pick input:checked")).to_have_count(len(picked))
+    assert "POST" not in sent
     permit(monkeypatch, "orders", "products", "quotes")
     for route in ("orders/1", "orders/4"):
         desk.visit(route)
