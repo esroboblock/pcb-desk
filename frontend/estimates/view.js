@@ -73,6 +73,9 @@ async function issueEstimate(qid,button){
 }
 // 제품 견적서는 표(sheet)를, 이전에 만든 키트 견적서는 품목(lines)을 갖는다.
 const revisionName=n=>n?` 리비전 ${n}`:''
+// 발주로 불러올 때 먼저 고르는 리비전. 마지막으로 보낸 것이고, 보낸 것이 없으면 마지막으로 완료한 것이다. 서버와 같다.
+const revisionToOrder=e=>e.revisions.find(r=>r.sent)||e.revisions[0]
+const revisionLabel=r=>`리비전 ${r.revision}${r.sent?'':' (보내지 않음)'}`
 // 건명은 첫 모델명에 나머지 줄 수를 붙인 값이다.
 const modelsOf=r=>(r.sheet?r.sheet.rows.filter(row=>!row.fee).map(row=>row.cells.model):r.lines.map(i=>i.name)).filter(Boolean)
 function subject(r){
@@ -85,12 +88,12 @@ host.addEventListener('click',event=>{
   const link=event.target.closest('[data-ordered]')
   if(link&&!confirm(`이 견적서는 이미 ${link.dataset.ordered}에 이어져 있습니다. 발주를 새로 올릴까요?`))event.preventDefault()
 })
-// 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다.
-function orderPanel(e){
-  const linked=ordersOf(e),ready=can('orders')&&orderable(e)
+// 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다. shown은 보고 있는 앞 리비전이다.
+function orderPanel(e,shown){
+  const linked=ordersOf(e),ready=can('orders')&&orderable(e),r=shown||revisionToOrder(e)
   if(!linked.length&&!ready)return ''
   return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')).join('')}
-    ${ready?`<a href="#orders/new?estimate=${e.id}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>`:''}</div></footer>`
+    ${ready?`<a href="#orders/new?estimate=${e.id}${shown?'&revision='+shown.revision:''}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>${r&&(e.revisions.length>1||e.status==='작성중'||!r.sent)?`<small>${revisionLabel(r)}의 내용이 들어갑니다.</small>`:''}`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')
@@ -143,7 +146,7 @@ function renderRevision(e,n){
   if(!r){location.hash='estimates/'+e.id;return}
   host.innerHTML=`<h1>견적서 리비전 ${n}</h1><section class="detail">
     <a href="#estimates/${e.id}">← 견적서 ${estimateNo(e)}</a><h2>${estimateNo(e)}　리비전 ${n}　${stateBadge({status:r.sent?'발신':'완료'})}　${safe(e.customer)}</h2>
-    ${fixedSheet()}${memoNotes(r.sheet.rows)}<footer>${printLink(e.id,n)}</footer>${revisionTable(e,n)}</section>`
+    ${fixedSheet()}${memoNotes(r.sheet.rows)}<footer>${printLink(e.id,n)}</footer>${orderPanel(e,r)}${revisionTable(e,n)}</section>`
   showSheet(host,r.sheet)
 }
 // 완료, 발신, 취소한 견적서는 읽기만 한다.
@@ -555,6 +558,6 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
   }
   finder.onclose=()=>{if(last!==undefined)show(last)}
 }
-return {replace,all:()=>data,number:estimateNo,revisionName,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,
+return {replace,all:()=>data,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,
   render:renderEstimates,print:renderPrint,bindRows}
 }

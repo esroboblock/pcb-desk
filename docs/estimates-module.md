@@ -32,7 +32,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404, 분석 중인 모델이면 409 |
-| GET /estimate-models/번호 | `models` | 200. 완료하지 않은 견적서면 409 |
+| GET /estimate-models/번호?revision=n | `models` | 200. `revision`이 없으면 마지막으로 보낸 것, 없으면 마지막으로 완료한 것. 완료한 리비전이 없거나 취소한 견적서면 409, 번호가 잘못되면 400 |
 | GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 공통 삭제 경로(desk.py)가 부른다 |
 
 POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그인한 사람이면 읽는다.

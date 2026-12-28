@@ -11,6 +11,8 @@ BASIC_SPECS = ("material", "layers", "thickness", "cu_inner", "cu_outer",
 DETAIL_SPECS = ("drill_holes", "min_drill", "min_line", "min_gap", "vcut", "via")
 PRODUCT_SPECS = BASIC_SPECS + DETAIL_SPECS
 MODEL_FIELDS = ("name", "note", *PRODUCT_SPECS)
+FIELD_NAMES = dict(zip(MODEL_FIELDS, ("제품명", "특이사항", "재질", "층수", "두께", "내층 동박", "외층 동박", "PSR TOP", "PSR BOT", "SILK TOP", "SILK BOT",
+                                       "표면처리", "가로", "세로", "드릴 타수", "최소드릴", "최소회로", "최소간격", "Vcut", "비아공법"), strict=True))
 ITEM_TYPES = ("신규", "반복", "수정")
 ITEM_GONE = "다른 화면에서 삭제한 제품입니다. 새로고침해 확인해 주세요."
 

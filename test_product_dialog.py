@@ -717,6 +717,7 @@ def test_repeat_after_editing_import(page, db, quote):
     db.execute("UPDATE product SET thickness=1.6,finish='HASL' WHERE id=1")
     eid = app.create_estimate(db, {"quote": quote})
     db.execute("UPDATE estimate SET drafting=false")
+    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
     db.execute("UPDATE product SET thickness=2 WHERE id=1")
     visit(page, f"orders/new?estimate={eid}")
     first = page.locator('#orderForm [data-act=open]').first
