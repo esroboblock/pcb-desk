@@ -10,7 +10,8 @@ import mail_sync
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_mail_sync import LETTER  # noqa: E402
+from test_late_reply import settle  # noqa: E402
+from test_mail_sync import LETTER, external  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -26,7 +27,7 @@ export function extend({bar,list,refresh}){
 
 
 @pytest.fixture
-def embedded(db, quote, request):
+def embedded(external, db, quote, request):  # noqa: F811
     """이 앱을 /next/에 넣고 메일 화면에 모듈을 붙여 실행한 주소. TOOL이 아니면 그 내용의 모듈이다."""
     host = app.create_app("/next/", mail_extension="./tool.js")
     host.add_url_rule("/next/tool.js", "tool", lambda: Response(getattr(request, "param", TOOL), mimetype="text/javascript"))
@@ -58,8 +59,59 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(page.locator("#customer")).to_have_value("2")
     assert [url for url in read if not url.endswith("/bodies")] == ["messages/staff/overview"]
     page.locator(".mailbar a", has_text="보낸 메일").click()
+    expect(page.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
     bar.get_by_role("button", name="새로 읽기").click()
     expect(bar.locator("span")).to_have_text("sent true")
+
+
+def test_the_latest_list_stays(embedded, page, db):  # noqa: F811
+    """메일만 읽은 답이 뒤바뀌어 와도 나중에 읽은 목록이 남는다. 전체를 읽는 사이 메일만 먼저 읽었어도 그렇다."""
+    def add(title):
+        db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당',%s,'센서')", (title,))
+
+    def held(count):
+        page.wait_for_function("count=>window.held.length===count", arg=count)
+
+    page.goto(f"{embedded}#reply/2")
+    items, bar, reply = page.locator(".mailbox .item"), page.locator(".mailExtension"), page.locator(".draft textarea")
+    reply.fill("적던 답장")
+    # 메일 목록의 답을 읽어 둔 채 붙잡아 차례를 바꾼다.
+    page.evaluate("""()=>{
+      const real=window.fetch
+      window.held=[]
+      window.fetch=async(...args)=>{
+        const answer=await real(...args)
+        if(!/overview$/.test(args[0]))return answer
+        const data=await answer.json()
+        await new Promise(go=>window.held.push(go))
+        return {ok:true,json:()=>Promise.resolve(data)}
+      }
+    }""")
+    read = bar.get_by_role("button", name="새로 읽기")
+    read.click()
+    held(1)
+    add("둘째 문의")
+    read.click()
+    held(2)
+    page.evaluate("held[1]()")
+    expect(bar.locator("span")).to_have_text("mail true")
+    page.evaluate("held[0]()")
+    expect(bar.locator("span")).to_have_text("mail false")
+    expect(items.filter(has_text="둘째 문의")).to_have_count(1)
+    expect(page.locator(".mailbox .item.active")).to_contain_text("바깥 문의")
+    expect(reply).to_have_value("적던 답장")
+    # 화면을 옮기며 시작한 전체 읽기보다 나중에 읽은 메일이 먼저 온다.
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.evaluate("location.hash='#mail?q=문의'")
+    held(3)
+    add("셋째 문의")
+    read.click()
+    held(4)
+    page.evaluate("held[3]()")
+    settle(page)
+    page.evaluate("held[2]()")
+    expect(items.filter(has_text="셋째 문의")).to_have_count(1)
+    expect(page.locator(".search input")).to_have_value("문의")
 
 
 @pytest.mark.parametrize("embedded", ["export const extend=()=>{throw Error('고장')}\nexport const account=extend", "문법 오류("], indirect=True)

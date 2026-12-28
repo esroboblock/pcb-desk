@@ -129,7 +129,7 @@ async function openSaved(result,redraw,made=true){
 }
 // 다시 그린 뒤 누른 자리로 초점을 돌려준다. 그사이 다른 칸에 적고 있으면 그대로 둔다.
 const refocus=selector=>{if(document.activeElement===document.body)app.querySelector(selector)?.focus()}
-let messages=[],dispatches=[],loadVersion=0,lastRead,lastDraw=0
+let messages=[],dispatches=[],loadVersion=0,lastRead,lastDraw=0,messageReads=0,messagesKept=0
 // 그리지 않는 갱신(refresh)에 밀리면 그 갱신이 끝난 뒤에 그린다. 다른 load에 밀리면 그쪽이 그린다.
 async function load(){
   const draw=++lastDraw,at=location.hash,shown=shownHash
@@ -147,10 +147,11 @@ async function reread(){
   let read=refresh()
   while(!await read)read=lastRead
 }
-// 메일만 새로 읽는다. 그사이 전체를 읽기 시작했으면 버리고 false를 돌려준다.
+// 메일만 새로 읽는다. 그사이 전체나 메일을 다시 읽기 시작했으면 버리고 false를 돌려준다.
 async function readMessages(){
-  const version=loadVersion,overview=await requestJSON('./messages/staff/overview')
-  if(version!==loadVersion)return false
+  const version=loadVersion,turn=++messageReads,overview=await requestJSON('./messages/staff/overview')
+  if(version!==loadVersion||turn!==messageReads)return false
+  messagesKept++
   keepMessages(overview)
   return true
 }
@@ -160,11 +161,12 @@ function keepMessages(overview){
   rows=messages.filter(m=>!m.sent)
 }
 async function readData(){
-  const version=++loadVersion
+  const version=++loadVersion,kept=messagesKept
   const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products']
     .map(url=>requestJSON(url,undefined,'자료를 불러오지 못했습니다.')))
   if(version!==loadVersion)return false
-  keepMessages(overview)
+  // 읽는 사이 메일만 따로 읽어 넣었으면 그 목록이 더 새것이다.
+  if(kept===messagesKept)keepMessages(overview)
   products.replace(catalog.products)
   kits.replace(catalog.kits,catalog.combos)
   quoteRequests.replace(catalog.items)
