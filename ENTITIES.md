@@ -15,6 +15,7 @@ erDiagram
     mail ||--o{ mailbox_entry : "메일함별 배달"
     mail ||--o{ mail_file : "첨부"
     mail |o--o{ mail : "답장 대상"
+    customer ||--o{ customer_contact : "담당자"
     customer ||--o{ product : "소유"
     customer ||--o{ kit : "소유"
     product ||--o{ kit_product : "구성 제품"
@@ -56,6 +57,7 @@ erDiagram
 | 엔터티 | 테이블 | 저장하는 정보와 규칙 |
 |---|---|---|
 | 고객사 | `customer` | 회사명은 전체에서 고유하다. |
+| 고객사 담당자 | `customer_contact` | 고객사마다 담당자의 이름과 메일 주소를 보관한다. 주소는 앞뒤 빈칸을 없앤 소문자이고 같은 고객사 안에서 고유하다. 여러 고객사에 같은 주소가 있을 수 있다. 고치면 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사를 삭제하면 함께 지운다. |
 | 메일 | `mail` | 발신자 이름과 주소, 선택적 소속, 수신자·참조, 제목·본문, 송수신 시각, 출처와 메시지 ID, 답장 대상 원문 ID, 선택적 구분을 보관한다. |
 | 외부 원문 | `external_mail` | 기본 키는 `(source, account, folder, uidvalidity, uid)`다. `mid`는 유일한 내부 메일 ID이며 원본 Message-ID, In-Reply-To, References와 방향을 따로 보존한다. |
 | 외부 발송 요청 | `mail_dispatch` | UUID `request_id`가 기본 키다. 요청자, 출처·계정, 작성 내용과 Base64 첨부, 답장 대상, 관련 업무(견적요청·견적서·수주 중 하나), 시도 번호, 상태, 변경 시각, 결과와 선택적인 발신 원본 ID·연결 방식을 보관한다. |
@@ -94,7 +96,7 @@ erDiagram
 
 | 영역 | 대상 | 행위 | 관련 번호 |
 |---|---|---|---|
-| customers | customer | delete | |
+| customers | customer | contact_add(담당자 저장), contact_edit, contact_remove, delete | 담당자 ID |
 | products | product | create, copy, edit(제품명·사양·특이사항), resize, delete | |
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
@@ -154,6 +156,8 @@ erDiagram
 `0026`은 `order_model_hold`를 만든다. `0025`로 되돌리면 이 표가 지워지고, 몇 분 동안만 쓰는 기록이라 되돌리기를 막지 않는다.
 
 `0027`은 `estimate`에 `analyzed`를 더한다. 견적요청이 있는 이전 견적서에는 `sheet`와 모든 리비전의 줄에 이어진 제품 번호와 이전 키트 견적 품목의 `parts`에 있는 제품 번호를 모아 넣는다. 견적요청의 제품은 그 뒤에 바뀌었을 수 있어 쓰지 않으며, 하나도 없으면 빈 배열이다. `0026`으로 되돌리면 이 열이 지워진다.
+
+`0028`은 `customer_contact`를 만든다. 전에 올린 메일에서 채우지 않는다. `0027`로 되돌리면 이 표가 지워지고 저장한 담당자는 돌아오지 않는다.
 
 ## 제품 사양과 ARRAY
 
