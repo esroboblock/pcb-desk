@@ -245,13 +245,30 @@ def test_quoted_specs(db, migrate):
 
 
 def test_used_numbers(db, migrate):
-    """0025는 있던 사양서의 번호를 쓴 번호로 적는다."""
-    new = shape(db)
+    """0025는 있는 사양서의 번호와, 저절로 붙인 번호를 1번부터 마지막 순번까지 쓴 번호로 적는다. 전에 지운 번호도 다시 쓰지 않는다."""
+    from test_permissions import client, new_sheet  # 그 파일이 부르는 파일이 이 파일을 부른다.
+
+    new, used = shape(db), lambda: [number for number, in db.execute("SELECT number FROM spec_number ORDER BY 1")]
     add_order(db)
-    add_sheet(db)
+    command.downgrade(CONFIG, "0024")
+    day, = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul','YYMMDD')").fetchone()
+    # 오늘 셋을 붙이고 첫째를 지웠다. 직접 적은 번호가 하나 있고, 순번이 네 자리를 넘은 날도 있다.
+    db.execute("INSERT INTO spec_counter VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date,3), ('2026-01-02',10001)")
+    for number in (f"W-{day}0002", f"W-{day}0003", "TEST-1"):
+        db.execute("INSERT INTO spec_sheet(number,made,head,rows) VALUES (%s,'2026-01-02','{}','[]')", (number,))
+    migrate()
+    assert shape(db) == new
+    assert used() == sorted(["TEST-1", *(f"W-{day}000{turn}" for turn in (1, 2, 3)), *(f"W-260102{turn:04}" for turn in range(1, 10002))])
+    user, first = client("specifications", "processes"), f"W-{day}0001"
+    assert user.post("/specs", json={**new_sheet(db, 1), "number": first}).status_code == 409
+    assert user.post("/process-scan", json={"text": first, "process": "P1"}).status_code == 400
+    assert user.post("/specs", json=new_sheet(db, 1)).status_code == 201
+    assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (f"W-{day}0004",)
+    assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
+    before = used()
     command.downgrade(CONFIG, "0024")
     migrate()
-    assert shape(db) == new and db.execute("SELECT number FROM spec_number").fetchall() == [("W-1",)]
+    assert used() == before and f"W-{day}0004" in before
 
 
 @pytest.mark.parametrize("target,scanned,error,reason", [
