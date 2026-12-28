@@ -26,8 +26,8 @@ def test_lookup_sort_and_sample_creation(db):
     customers = service()
     name = '한글 <전자> & "회사"'
     cid = customers.create_customer(db, name)
-    assert customers.list_customers(db) == [{'id': cid, 'name': name}]
-    assert customers.get_customer(db, cid) == {'id': cid, 'name': name}
+    assert customers.list_customers(db) == [{'id': cid, 'name': name, 'version': 1}]
+    assert customers.get_customer(db, cid) == {'id': cid, 'name': name, 'version': 1}
     assert customers.find_customer(db, name) == cid
     assert customers.find_customer(db, name + ' ') is None
     assert customers.find_or_create_customer(db, name) == cid
@@ -36,12 +36,12 @@ def test_lookup_sort_and_sample_creation(db):
     customers.create_customer(db, 'Zed')
     customers.create_customer(db, 'Able')
     # 기존 DB 정렬 계약과 비교한다. 비ASCII 정렬은 DB 로케일에 따라 다르다.
-    expected = [{'id': cid, 'name': name} for cid, name in db.execute('SELECT * FROM customer ORDER BY name')]
+    expected = [{'id': cid, 'name': name, 'version': 1} for cid, name in db.execute('SELECT id,name FROM customer ORDER BY name')]
     assert len(expected) == 4
     assert customers.list_customers(db) == expected
     # 서비스 결과는 호출자의 row_factory에 의존하지 않는다.
     db.row_factory = dict_row
-    assert customers.get_customer(db, cid, lock=True) == {'id': cid, 'name': name}
+    assert customers.get_customer(db, cid, lock=True) == {'id': cid, 'name': name, 'version': 1}
     assert customers.find_customer(db, name) == cid
 
 
@@ -81,7 +81,7 @@ def test_catalog_and_deletion_contract(db, monkeypatch, path):
     client = app.create_app(path, user_provider=lambda: reader).test_client()
     response = client.get(path + 'products')
     assert response.status_code == 200
-    assert response.json['customers'] == [{'id': 1, 'name': '한글 & <고객사>'}]
+    assert response.json['customers'] == [{'id': 1, 'name': '한글 & <고객사>', 'version': 1}]
     assert response.cache_control.no_store
     assert client.delete(path + 'records/customers/1', headers={'X-Item-Count': '0'}).status_code == 403
     assert db.execute('SELECT count(*) FROM customer').fetchone() == (1,)

@@ -1,0 +1,144 @@
+"""담당자를 화면에서 추가하고, 견적요청과 발주에 잇고, 견적서의 담당자와 연락처에 쓰는 규칙."""
+import threading
+
+import psycopg
+import pytest
+
+import app
+import identity
+from backend.customers import service as customers
+from test_contacts import letter
+from test_order import model, new_order
+
+pytestmark = pytest.mark.module
+
+
+@pytest.fixture
+def send(db, quote):
+    """고객사, 견적요청, 견적서, 발주 권한으로 보내고 (상태, 안내나 새 담당자의 번호)를 돌려준다. 고객사 1은 테스트 전자, 2는 다른 고객이다."""
+    client = app.create_app(user_provider=lambda: identity.Actor("editor", "작성자", {"customers", "quotes", "estimates", "orders", "products"})).test_client()
+
+    def send(path, **data):
+        answer = client.post(path, json=data)
+        return answer.status_code, answer.json or int(answer.headers.get("Contact-Id", 0))
+    return send
+
+
+def person(db, cid, name, address="", phone=""):
+    return db.execute("INSERT INTO customer_contact(customer_id,name,address,phone) VALUES (%s,%s,%s,%s) RETURNING id", (cid, name, address, phone)).fetchone()[0]
+
+
+def history(db, *kinds):
+    return db.execute("SELECT target_kind,target_id,action,related_id FROM business_history WHERE target_kind=ANY(%s) ORDER BY id", (list(kinds),)).fetchall()
+
+
+def test_add(db, send, caplog):
+    """주소나 전화가 없어도 추가한다. 이미 저장한 주소면 그 담당자를 알린다. 이력과 안내와 서버 기록에 주소와 전화를 남기지 않는다."""
+    add = lambda **data: send("/customer-contacts", **{"action": "add", "customer": 1, "name": " 김 <b> ", "address": "", "phone": "", **data})  # noqa: E731
+    first = add(address=" Kim@Example.test ", phone=" 02-000-1234 ")[1]
+    # 주소가 없는 담당자는 이름이 같아도 여럿 둘 수 있다.
+    others = [add(phone="02-000-5678")[1], add()[1]]
+    assert add(address="KIM@example.test") == (409, {"message": "이미 이 고객사의 담당자로 저장된 주소입니다.", "contact": first})
+    assert add(customer=2, address="kim@example.test")[0] == 204
+    assert [add(**wrong) for wrong in (dict(name=" "), dict(address="주소 아님"), dict(phone="0" * 51), dict(customer=99))] == [
+        (400, {"message": "담당자 이름을 적어 주세요."}), (400, {"message": "메일 주소를 확인해 주세요."}),
+        (400, {"message": "전화번호는 50자까지 적을 수 있습니다."}), (409, {"message": "다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요."})]
+    assert add(customer="1")[0] == 400
+    assert db.execute("SELECT name,address,phone FROM customer_contact WHERE customer_id=1 ORDER BY id").fetchall() == [
+        ("김 <b>", "kim@example.test", "02-000-1234"), ("김 <b>", "", "02-000-5678"), ("김 <b>", "", "")]
+    # 전화를 보내지 않으면 그대로 두고, 주소를 비울 수 있다.
+    edit = dict(action="edit", contact=first, name="김담당")
+    assert send("/customer-contacts", **edit, version=1, address="kim@example.test")[0] == 204
+    assert db.execute("SELECT name,phone FROM customer_contact WHERE id=%s", (first,)).fetchone() == ("김담당", "02-000-1234")
+    assert send("/customer-contacts", **edit, version=2, address="", phone="02-000-9999")[0] == 204
+    assert db.execute("SELECT name,address,phone,version FROM customer_contact WHERE id=%s", (first,)).fetchone() == ("김담당", "", "02-000-9999", 3)
+    assert [row[2:] for row in history(db, "customer")][:3] == [("contact_add", cid) for cid in (first, *others)]
+    assert not any(secret in caplog.text + str(db.execute("SELECT to_jsonb(h) FROM business_history h").fetchall()) for secret in ("@", "02-000", "김"))
+
+
+def test_link(db, send):
+    """고른 담당자나 함께 저장한 담당자를 견적요청과 발주에 잇는다. 그 고객사의 담당자가 아니거나 그사이 지웠으면 아무것도 만들지 않는다."""
+    mine, other = person(db, 1, "김담당"), person(db, 2, "박담당")
+    first, second, third, fourth = (letter(db, address) for address in ("a@example.test", " B@example.test", None, "c@example.test"))
+    register = lambda mid, **data: send("/quotes", id=mid, customer=1, **data)  # noqa: E731
+    order = lambda *mails, **data: send("/orders", **{**new_order(model("제어"), customer=1, mails=list(mails)), **data})  # noqa: E731
+    gone = (409, {"message": "고른 담당자가 이 고객사에 없습니다. 다른 화면에서 지웠을 수 있습니다. 담당자를 다시 골라 주세요."})
+    for refused in (lambda **data: register(first, **data), lambda **data: order(first, **data)):
+        assert [refused(contact_id=wrong) for wrong in (other, 99)] == [gone] * 2
+        assert refused(contact_id=str(mine))[0] == refused(contact_id=True)[0] == 400
+    # 고른 담당자가 있으면 보낸 사람을 저장하지 않으므로 함께 보내지 못한다.
+    assert register(first, contact=True, contact_id=mine)[0] == order(first, contact=first, contact_id=mine)[0] == 400
+    assert db.execute("SELECT (SELECT count(*) FROM quote),(SELECT count(*) FROM sales_order),(SELECT count(*) FROM business_history)").fetchone() == (1, 0, 0)
+
+    assert [register(first, contact_id=mine)[0], register(second, contact=True)[0], register(third, contact=True)[0]] == [204] * 3
+    assert [order(fourth, contact=fourth)[0], order(contact_id=mine)[0], order()[0]] == [201] * 3
+    saved = dict(db.execute("SELECT address,id FROM customer_contact WHERE address<>''").fetchall())
+    assert db.execute("SELECT contact_id FROM quote ORDER BY id").fetchall() == [(None,), (mine,), (saved["b@example.test"],), (None,)]
+    assert db.execute("SELECT contact_id FROM sales_order ORDER BY id").fetchall() == [(saved["c@example.test"],), (mine,), (None,)]
+
+
+def test_change_in_an_order(db, send):
+    """발주의 담당자를 바꾸고 뺀다. 화면이 읽은 뒤에 바뀐 발주면 바꾸지 않는다."""
+    mine, other = person(db, 1, "김담당"), person(db, 2, "박담당")
+    oid = app.create_order(db, new_order(model("제어")))
+    version = db.execute("SELECT version FROM sales_order").fetchone()[0]
+    change = lambda contact, version: send("/order-contacts", order=oid, version=version, contact_id=contact)[0]  # noqa: E731
+    assert [change(mine, version), change(None, version), change(other, version + 1), change("1", version + 1)] == [204, 409, 409, 400]
+    assert db.execute("SELECT contact_id,version FROM sales_order").fetchone() == (mine, version + 1)
+    assert [change(mine, version + 1), change(None, version + 1)] == [204, 204]  # 같은 담당자면 이력이 없다.
+    assert db.execute("SELECT contact_id,version FROM sales_order").fetchone() == (None, version + 2)
+    assert history(db, "sales_order") == [("sales_order", str(oid), "contact", related) for related in (mine, None)]
+
+
+def test_estimate(db, quote):
+    """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다."""
+    def head(**data):
+        with db.transaction():
+            eid = app.create_estimate(db, data)
+        return db.execute("SELECT sheet->'head'->>'person',sheet->'head'->>'contact' FROM estimate WHERE id=%s", (eid,)).fetchone()
+
+    app.create_order(db, new_order(model("제어", 1), mails=[letter(db, "lee@example.test", "보낸 이름"), letter(db, "", "주소 없는 메일")]))
+    person(db, 1, "주소 없는 담당자", phone="02-000-0000")
+    db.execute("UPDATE mail SET sender_address='' WHERE id=1")
+    # 주소가 없는 메일과 주소가 없는 담당자는 같은 사람이 아니다.
+    assert [head(quote=1), head(order_models=[1])] == [("담당자", ""), ("보낸 이름", "")]
+    db.execute("UPDATE mail SET sender_address='Kim@example.test' WHERE id=1")
+    person(db, 1, "김 과장", "kim@example.test", "02-000-1111")
+    person(db, 1, "이 대리", "lee@example.test", "02-000-2222")
+    assert [head(quote=1), head(order_models=[1])] == [("김 과장", "02-000-1111"), ("이 대리", "02-000-2222")]
+    chosen = person(db, 1, "최 부장", "choi@example.test")
+    for kind in ("quote", "sales_order"):
+        db.execute(f"UPDATE {kind} SET contact_id=%s", (chosen,))
+    # 이은 담당자에게 전화가 없으면 다른 사람의 전화를 적지 않는다.
+    assert [head(quote=1), head(order_models=[1])] == [("최 부장", "")] * 2
+    assert [head(customer=1), head(customer=1, contact_id=chosen), head(customer=1, contact_id=chosen - 1)] == [("", ""), ("최 부장", ""), ("이 대리", "02-000-2222")]
+    with pytest.raises(app.Conflict):
+        head(customer=2, contact_id=chosen)
+
+
+def test_remove_while_an_order_is_saved(db, quote, empty_database):
+    """담당자를 지우면 이은 문서는 남고 연결만 비워진다. 발주를 저장하는 중이면 고객사를 잡지 않은 채 기다려 서로 막지 않는다."""
+    mine = person(db, 1, "김담당")
+    app.create_order(db, new_order(model("제어")))
+    for kind in ("quote", "sales_order"):
+        db.execute(f"UPDATE {kind} SET contact_id=%s", (mine,))
+
+    def remove():
+        with psycopg.connect(empty_database) as other:
+            customers.change_contact(other, {"contact": mine, "version": 1, "action": "remove"})
+
+    removing = threading.Thread(target=remove)
+    with psycopg.connect(empty_database) as saving:
+        saving.execute("SET lock_timeout='3s'")
+        saving.execute("SELECT 1 FROM sales_order FOR UPDATE")
+        removing.start()
+        for _ in range(100):
+            if db.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").fetchone()[0]:
+                break
+            threading.Event().wait(.02)
+        else:
+            pytest.fail("지우는 요청이 발주를 기다리지 않는다.")
+        assert customers.get_customer(saving, 1, lock=True)["id"] == 1
+    removing.join(10)
+    assert db.execute("SELECT count(*) FROM customer_contact").fetchone() == (0,)
+    assert db.execute("SELECT contact_id FROM quote UNION ALL SELECT contact_id FROM sales_order").fetchall() == [(None,), (None,)]

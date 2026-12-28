@@ -16,6 +16,8 @@ erDiagram
     mail ||--o{ mail_file : "첨부"
     mail |o--o{ mail : "답장 대상"
     customer ||--o{ customer_contact : "담당자"
+    customer_contact |o--o{ quote : "고른 담당자"
+    customer_contact |o--o{ sales_order : "고른 담당자"
     customer ||--o{ product : "소유"
     customer ||--o{ kit : "소유"
     product ||--o{ kit_product : "구성 제품"
@@ -56,8 +58,8 @@ erDiagram
 
 | 엔터티 | 테이블 | 저장하는 정보와 규칙 |
 |---|---|---|
-| 고객사 | `customer` | 회사명은 전체에서 고유하다. |
-| 고객사 담당자 | `customer_contact` | 고객사마다 담당자의 이름과 메일 주소를 보관한다. 주소는 앞뒤 빈칸을 없앤 소문자이고 같은 고객사 안에서 고유하다. 여러 고객사에 같은 주소가 있을 수 있다. 고치면 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사를 삭제하면 함께 지운다. |
+| 고객사 | `customer` | 회사명은 전체에서 고유하다. 대소문자와 띄어쓰기 개수만 다른 이름도 같은 이름으로 본다(`customer_same_name`). 이름을 고치면 `version`을 올린다. 견적서와 사양서에 적힌 이름은 그대로 둔다. |
+| 고객사 담당자 | `customer_contact` | 고객사마다 담당자의 이름, 메일 주소, 전화번호(`phone`)를 보관한다. 주소는 앞뒤 빈칸을 없앤 소문자이고 같은 고객사 안에서 고유하다. 주소와 전화번호는 비울 수 있고 주소가 빈 담당자는 여럿이어도 된다. 여러 고객사에 같은 주소가 있을 수 있다. 고치면 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사를 삭제하면 함께 지운다. |
 | 메일 | `mail` | 발신자 이름과 주소, 선택적 소속, 수신자·참조, 제목·본문, 송수신 시각, 출처와 메시지 ID, 답장 대상 원문 ID, 선택적 구분을 보관한다. |
 | 외부 원문 | `external_mail` | 기본 키는 `(source, account, folder, uidvalidity, uid)`다. `mid`는 유일한 내부 메일 ID이며 원본 Message-ID, In-Reply-To, References와 방향을 따로 보존한다. |
 | 외부 발송 요청 | `mail_dispatch` | UUID `request_id`가 기본 키다. 요청자, 출처·계정, 작성 내용과 Base64 첨부, 답장 대상, 관련 업무(견적요청·견적서·수주 중 하나), 시도 번호, 상태, 변경 시각, 결과와 선택적인 발신 원본 ID·연결 방식을 보관한다. |
@@ -67,7 +69,7 @@ erDiagram
 | 제품 | `product` | 고객사 한 곳에 속한다. 제품 코드는 등록할 때 `P-0012`처럼 제품 ID로 만들고 같은 고객사 안에서 영문 대소문자를 구분하지 않고 고유하다. 기본 사양, 세부 사양, 가로·세로 크기(mm), 특이사항은 선택 입력이다. |
 | 키트 | `kit` | 처음 선택한 제품의 고객사에 속한다. 같은 고객사 제품만 구성할 수 있으며 복합 외래 키로 검증한다. 가로·세로 개수와 자동 계산하거나 직접 입력한 크기(mm)를 보관한다. |
 | 키트 구성 | `kit_product` | 키트별 제품과 수량을 보관하고 `position` 순서로 표시한다. 수량 합은 가로 개수와 세로 개수의 곱과 같고 최소 1개다. |
-| 견적요청 | `quote` | 요청 번호, 원본 메일, 등록 시 선택한 고객사, 등록 일시, 취소 여부와 사유(`cancel_reason`), 업무 메모를 기록한다. 메일당 최대 한 건이다. |
+| 견적요청 | `quote` | 요청 번호, 원본 메일, 등록 시 선택한 고객사, 등록 일시, 취소 여부와 사유(`cancel_reason`), 업무 메모, 고른 담당자(`contact_id`)를 기록한다. 담당자는 그 고객사의 담당자만 되고, 담당자를 지우면 비운다. 메일당 최대 한 건이다. |
 | 견적요청 순번 | `quote_counter` | 날짜별로 마지막에 사용한 견적요청 순번을 보관한다. |
 | 견적요청 아이템 | `quote_item` | 요청과 같은 고객사의 제품을 연결하고 구분, ARRAY, KIT 크기를 기록한다. 수량은 견적서에만 있다. 같은 요청에서 제품별 한 행만 허용한다. |
 | 제품 조합 | `quote_combo` | 한 KIT에 함께 배열할 요청 품목을 묶고 KIT 크기를 한 번만 저장한다. 품목은 조합 하나에만 들 수 있고 복합 외래 키로 같은 견적요청의 품목만 묶는다. |
@@ -77,7 +79,7 @@ erDiagram
 | 견적서의 메일 | `estimate_mail` | 견적서에 이은 메일과 메모를 기록한다. `(estimate_id, mid)`가 기본 키다. 견적요청에서 만들거나 복사할 때 그 메일(`quote.mid`)을 넣고, 그 뒤로는 다른 메일과 똑같이 다룬다. 견적서를 삭제하면 함께 지워지고, 연결된 메일은 삭제할 수 없다. |
 | 견적서 아이템 | `estimate_item` | 이전에 만든 키트 견적서의 키트 ID와 당시의 키트 번호, 이름, 배열과 구성, 수량, 키트당 단가를 키트별 한 행에 보관한다. 제품 견적서는 쓰지 않는다. |
 | 수주 순번 | `order_counter` | 날짜별로 마지막에 사용한 수주 순번을 보관한다. |
-| 수주 | `sales_order` | 발주 한 건의 고객사, 번호, 받은 일시(`created`), 업무 메모를 기록한다. 모델을 저장하거나 상태를 바꿀 때마다 `version`을 올린다. 납기, 등록 일시, 취소 여부와 사유, 견적서, `sheet`는 `0014`까지 쓰던 열로 이전 값만 남아 있다. |
+| 수주 | `sales_order` | 발주 한 건의 고객사, 번호, 받은 일시(`created`), 업무 메모, 고른 담당자(`contact_id`)를 기록한다. 담당자는 그 고객사의 담당자만 되고, 담당자를 지우면 비운다. 모델을 저장하거나 상태나 담당자를 바꿀 때마다 `version`을 올린다. 납기, 등록 일시, 취소 여부와 사유, 견적서, `sheet`는 `0014`까지 쓰던 열로 이전 값만 남아 있다. |
 | 발주 모델 | `order_model` | 발주 안의 모델 한 줄이다. 제품, 구분, 사양 사본(`spec`), 수량, 납기, 상태와 취소 사유, 제품 분석(`analysis`), 불러온 견적서와 리비전, 든 사양서(`sheet_id`), 올린 일시를 기록한다. `id` 순서로 보여 준다. 수주를 삭제하면 함께 지워진다. |
 | 사양서 순번 | `spec_counter` | 날짜별로 마지막에 사용한 사양서 순번을 보관한다. |
 | 쓴 작지번호 | `spec_number` | 한 번이라도 저장한 사양서의 번호다. 사양서를 지워도 남겨 다시 쓰지 않는다. |
@@ -96,12 +98,12 @@ erDiagram
 
 | 영역 | 대상 | 행위 | 관련 번호 |
 |---|---|---|---|
-| customers | customer | contact_add(담당자 저장), contact_edit, contact_remove, delete | 담당자 ID |
+| customers | customer | add, rename, contact_add(담당자 저장), contact_edit, contact_remove, delete | 담당자 ID |
 | products | product | create, copy, edit(제품명·사양·특이사항), resize, delete | |
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
-| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, mail_link, mail_note, mail_remove, delete | 모델 또는 연결 메일 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
 | specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
@@ -158,6 +160,10 @@ erDiagram
 `0027`은 `estimate`에 `analyzed`를 더한다. 견적요청이 있는 이전 견적서에는 `sheet`와 모든 리비전의 줄에 이어진 제품 번호와 이전 키트 견적 품목의 `parts`에 있는 제품 번호를 모아 넣는다. 견적요청의 제품은 그 뒤에 바뀌었을 수 있어 쓰지 않으며, 하나도 없으면 빈 배열이다. `0026`으로 되돌리면 이 열이 지워진다.
 
 `0028`은 `customer_contact`를 만든다. 전에 올린 메일에서 채우지 않는다. `0027`로 되돌리면 이 표가 지워지고 저장한 담당자는 돌아오지 않는다.
+
+`0029`는 `customer`에 `version`과 이름의 유일 색인 `customer_same_name`을 더한다. 겹치는 이름이 있으면 멈춘다. `0028`로 되돌리면 둘 다 없어지고 이름은 그대로다.
+
+`0030`은 `customer_contact`에 `phone`을 더하고 빈 주소를 받으며, `quote`와 `sales_order`에 `contact_id`를 더한다. 이전 행의 `phone`은 비어 있고 `contact_id`는 NULL이다. `0029`로 되돌리면 더한 열이 지워지고, 주소가 빈 담당자가 있으면 멈춘다.
 
 ## 제품 사양과 ARRAY
 

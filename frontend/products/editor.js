@@ -202,9 +202,9 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
   dialog.innerHTML=`<form class="measure">
     <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
     ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
-    ${model?'':`<label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
+    ${model?'':`<div class="pickCustomer"><label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
       <option value="">고객사 선택</option>${customers.options(customer)}
-    </select></label>`}
+    </select></label>${customer?'':customers.addButton()}</div>`}
     <label>제품명 (필수)<input name="name" maxlength="100" required></label>
     ${model&&!editing?'<div class="sameName" aria-live="polite"></div>':''}
     ${model?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
@@ -246,6 +246,10 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
       :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
   }
   if(!model){
+    customers.bindAdd(form,()=>'',id=>{
+      form.elements.customer_id.innerHTML='<option value="">고객사 선택</option>'+customers.options(id)
+      form.elements.customer_id.focus()
+    })
     form.addEventListener('input',previewKit)
     previewKit()
   }

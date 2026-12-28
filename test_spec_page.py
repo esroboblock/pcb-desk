@@ -896,6 +896,11 @@ def test_copy_rows(sheet, db):
     rows, _, said = pasted(sheet)
     assert [(row[7][0], row[9][0], row[14][0]) for row in rows] == [("김 과장", db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
     assert said == "2줄을 복사했습니다."
+    # 발주에 이은 담당자가 있으면 그 이름이 먼저다.
+    db.execute("INSERT INTO customer_contact(id,customer_id,name,address) OVERRIDING SYSTEM VALUE VALUES (50,1,'최 부장','')")
+    db.execute("UPDATE sales_order SET contact_id=50 WHERE id=1")
+    sheet.reload()
+    assert [row[7][0] for row in pasted(sheet)[0]] == ["최 부장"] * 2
     # 고객사를 비우거나 한 줄이라도 제품명을 비우면 알린다. 복사는 된다.
     field(sheet, "company").fill("")
     field(sheet, "name", 1).fill("")

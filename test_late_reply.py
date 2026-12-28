@@ -746,6 +746,9 @@ def test_other_cancel_dialog(desk, db, answer):
     held, dialog = hold(desk, "**/order-status"), desk.locator("#cancelDialog")
 
     def cancel(model, why):
+        # 화면이 움직이면 메뉴가 닫히므로 다 움직인 뒤에 누른다.
+        desk.locator(f'[data-model="{model}"]').scroll_into_view_if_needed()
+        settle(desk)
         desk.locator(f'[data-model="{model}"]').click()
         desk.get_by_role("menuitem", name="취소").click()
         dialog.locator("textarea").fill(why)

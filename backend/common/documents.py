@@ -5,7 +5,13 @@ MAX_MEMO = 5000
 
 
 class Conflict(Exception):
-    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다."""
+    """다른 요청이 먼저 저장한 상태를 덮어쓰지 않는다. 메시지는 화면에 그대로 보여 준다.
+
+    more는 메시지와 함께 돌려줄 값이다."""
+
+    def __init__(self, *message, **more):
+        super().__init__(*message)
+        self.more = more
 
 
 class Invalid(ValueError):

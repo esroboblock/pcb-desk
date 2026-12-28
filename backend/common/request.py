@@ -61,7 +61,7 @@ def save(action, resource, area, *, created=False, duplicate="이미 저장된 �
         with connect() as db:
             result = action(db, data)
     except Conflict as error:
-        return fail(409, str(error))
+        return fail(409, str(error), **error.more)
     except psycopg.errors.UniqueViolation:
         return fail(409, duplicate)
     except Invalid as error:

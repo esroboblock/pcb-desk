@@ -370,19 +370,38 @@ function renderPrint(id,revision){
 }
 // 메일과 견적요청 없이 고객사만 골라 빈 견적서를 만든다.
 function startEstimate(){
+  // 줄마다 고른 담당자. 찾는 말을 바꿔 다시 그려도 남긴다.
+  const people=new Map()
   const form=openFinder('신규 견적','고객사명',words=>{
     const list=customers.search(words)
-    return list.slice(0,foundLimit).map(c=>`<div class="hit"><div><b>${safe(c.name)}</b></div><button type="button" data-customer="${c.id}">선택</button></div>`).join('')+moreFound(list.length)
+    return list.slice(0,foundLimit).map(c=>`<div class="hit" data-hit="${c.id}"><div><b>${safe(c.name)}</b><div class="contactPick">${customers.contactSelect(c.id,people.get(c.id))}${customers.addContactButton()}</div></div>
+      <button type="button" data-customer="${c.id}">선택</button></div>`).join('')+moreFound(list.length)
       ||`<small>${words.trim()?`${safe(having(words.trim()))}고객사가 없습니다.`:'등록된 고객사가 없습니다.'}</small>`
-  },'<div role="status"></div><div class="productActions"><small>고객사를 고르면 빈 견적서가 만들어집니다.</small><button type="button">닫기</button></div>')
-  const found=form.querySelector('.found'),status=form.querySelector('[role=status]')
+  },customers.addButton()+'<div role="status"></div><div class="productActions"><small>고객사를 고르면 빈 견적서가 만들어집니다.</small><button type="button">닫기</button></div>')
+  const found=form.querySelector('.found'),status=form.querySelector('[role=status]'),{words}=form.elements
+  // 추가만으로 견적서를 만들지 않는다. 추가한 고객사를 찾아 두고 [선택]으로 초점을 옮긴다.
+  customers.bindAdd(form,()=>words.value,id=>{
+    words.value=customers.get(id).name
+    words.oninput()
+    found.querySelector(`[data-customer="${id}"]`)?.focus()
+  })
+  const hitOf=el=>Number(el.closest('[data-hit]').dataset.hit)
+  found.onchange=event=>{people.set(hitOf(event.target),Number(event.target.value)||null)}
   found.onclick=async event=>{
+    if(event.target.matches('.addContact')&&!found.inert){
+      const customer=hitOf(event.target)
+      return customers.openContact({customer,done:id=>{
+        people.set(customer,id)
+        finder.redraw()
+        found.querySelector(`[data-customer="${customer}"]`)?.focus()
+      }})
+    }
     const button=event.target.closest('[data-customer]')
     if(!button||found.inert)return
     found.inert=true
     const redraw=redrawHere()
     try{
-      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({customer:Number(button.dataset.customer)})})
+      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({customer:hitOf(button),contact_id:people.get(hitOf(button))??null})})
       if(!result.ok){
         tell(status,await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
         return

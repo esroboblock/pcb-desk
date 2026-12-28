@@ -19,8 +19,8 @@ import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
 const byId=id=>document.getElementById(id)
-const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,deleteDialog]=
-  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','deleteDialog'].map(byId)
+const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,deleteDialog]=
+  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','deleteDialog'].map(byId)
 const [mailNav,quotesNav,estimateNav,orderNav,specNav,processNav,customerNav,catalogNav,count,waiting]=
   ['mail','quotes','estimateNav','orderNav','specNav','processNav','customerNav','catalogNav','count','waiting'].map(byId)
 if(location.pathname!=='/'){
@@ -194,7 +194,7 @@ async function render(){
   setShown(location.hash)
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,cancelDialog])dialog.close()
+  for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
   if(deleteDialog.open)deleteDialog.close()
   const version=loadVersion,drawn=renderPage()
@@ -247,30 +247,38 @@ function mailActions(panel,id){
   panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?`<small>발주 메일이면 발주 모델을 추가할 수 있습니다.</small>`:
     `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
     <option value="">거래 고객사 선택</option>${customers.options(known.id)}
-    </select><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`)
+    </select>${can('quotes')||can('orders')?customers.addButton():''}<div class="contactPick" hidden></div><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`)
   const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
   receive.disabled=!can('orders')
-  let contact
+  let contact,person
   if(select){
     select.disabled=!can('quotes')&&!can('orders')
     panel.querySelector('#register').disabled=!can('quotes')
     const note=panel.querySelector('.contactNote small')
     contact=customers.contactChoice(panel.querySelector('.contactSave'),m)
+    const chosenOwner=()=>select.disabled?undefined:Number(select.value)||undefined
+    const drawContact=()=>contact.show(chosenOwner(),!!person.value())
+    person=customers.contactPicker(panel.querySelector('.contactPick'),{mail:m,changed:drawContact})
     note.textContent=known.note
     select.onchange=()=>{
-      const chosen=Number(select.value)||undefined
       // 골라 둔 까닭이나 후보는 고객사를 바꾸면 맞지 않는다.
-      note.hidden=!known.note||chosen!==known.id
-      contact.show(select.disabled?undefined:chosen)
+      note.hidden=!known.note||(Number(select.value)||undefined)!==known.id
+      person.show(chosenOwner())
+      drawContact()
     }
     select.onchange()
+    customers.bindAdd(panel,()=>'',added=>{
+      select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
+      select.onchange()
+      select.focus()
+    })
     panel.querySelector('#register').onclick=()=>{
-      if(select.reportValidity())quoteRequests.register(id,Number(select.value),contact.value())
+      if(select.reportValidity())quoteRequests.register(id,Number(select.value),contact.value(),person.value())
     }
   }
   receive.onclick=()=>{
-    const picked=contact?.picked()??null
-    location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))
+    const picked=contact?.picked()??null,chosen=person?.picked()??null
+    location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))+(chosen===null?'':'&person='+chosen)
   }
 }
 
@@ -280,7 +288,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,
 connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
-const customers=createCustomersView({host:app,
+const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
   openProductDialog:options=>products.openEditor(options),reason,redrawHere,tell,setUnsaved:check=>{unsaved=check}})

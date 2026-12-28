@@ -159,7 +159,7 @@ def test_contacts_of_a_customer(letters, db, monkeypatch):
     expect(status).to_have_text("다른 화면에서 고치거나 지운 담당자입니다. 새로고침해 확인해 주세요.")
     first.get_by_role("button", name="삭제").click()
     expect(rows).to_contain_text(["먼저 고침"])
-    assert letters.asked[1:] == ["‘이 대리’ 담당자를 삭제할까요? 이미 만든 견적서와 메일은 그대로입니다.", "‘<b>김</b>’ 담당자를 삭제할까요? 이미 만든 견적서와 메일은 그대로입니다."]
+    assert letters.asked[1:] == ["‘이 대리’ 담당자를 삭제할까요? 이 담당자를 고른 견적요청과 발주에서는 빠지고, 이미 만든 견적서와 메일은 그대로입니다.", "‘<b>김</b>’ 담당자를 삭제할까요? 이 담당자를 고른 견적요청과 발주에서는 빠지고, 이미 만든 견적서와 메일은 그대로입니다."]
     assert saved(db) == [(1, "먼저 고침", "lee.new@example.test")]
     permit(monkeypatch, "quotes")
     letters.visit("customers/1")

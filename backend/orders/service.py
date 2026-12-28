@@ -177,11 +177,11 @@ def save(db, data, *, authorize=None, record=None):
 def create(db, data, *, authorize=None, record=None):
     """발주 모델 추가 화면의 고객사, 업무 메모, 메일, 모델을 한 번에 저장한다.
 
-    contact는 보낸 사람을 고객사의 담당자로 함께 저장할 메일이며 이은 메일 가운데 하나다."""
-    customer, mails, contact = data["customer"], data["mails"], data.get("contact")
+    contact는 보낸 사람을 고객사의 담당자로 함께 저장하고 이을 메일이며 이은 메일 가운데 하나다. contact_id는 화면에서 고른 담당자다."""
+    customer, mails, contact, person = data["customer"], data["mails"], data.get("contact"), data.get("contact_id")
     if type(customer) is not int or not isinstance(mails, list):
         raise ValueError
-    if contact is not None and (type(contact) is not int or contact not in [link["mail"] for link in mails]):
+    if contact is not None and (person is not None or type(contact) is not int or contact not in [link["mail"] for link in mails]):
         raise ValueError
     memo = read_memo(data["memo"])
     # 같은 메일을 견적요청으로 등록하거나 다른 발주에 올리는 요청과 차례를 지킨다.
@@ -193,16 +193,32 @@ def create(db, data, *, authorize=None, record=None):
                            "이 화면에서 메일을 뺀 뒤 올려 주세요.")
     if not customers.get_customer(db, customer, lock=True):
         raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    if person is not None:
+        customers.choose_contact(db, customer, person)
     prepared = prepare_models(db, customer, None, data["models"], authorize=authorize)
-    oid = db.execute("INSERT INTO sales_order(customer_id,memo) VALUES(%s,%s) RETURNING id", (customer, memo)).fetchone()[0]
+    oid = db.execute("INSERT INTO sales_order(customer_id,contact_id,memo) VALUES(%s,%s,%s) RETURNING id", (customer, person, memo)).fetchone()[0]
     if record is not None:
         record(db, "sales_order", oid, "create")
     for link in mails:
         link_mail(db, {"order": oid, "action": "link", "mail": link["mail"], "note": link["note"]}, record=record)
     if contact is not None:
-        customers.save_contact(db, customer, *incoming_sender(db, contact), record=record)
+        name, address = incoming_sender(db, contact)
+        customers.save_contact(db, customer, name, address, record=record)
+        db.execute("UPDATE sales_order SET contact_id=%s WHERE id=%s", (customers.contact_at(db, customer, address), oid))
     write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared, authorize=authorize, record=record)
     return oid
+
+
+def change_contact(db, data, *, record=None):
+    """발주에 이은 담당자를 바꾸거나 뺀다(null). 이미 만든 견적서는 그대로다."""
+    order, person = lock_current(db, data["order"], data["version"]), data["contact_id"]
+    if person is not None:
+        customers.choose_contact(db, order["customer_id"], person)
+    if person == order["contact_id"]:
+        return
+    db.execute("UPDATE sales_order SET contact_id=%s,version=version+1 WHERE id=%s", (person, order["id"]))
+    if record is not None:
+        record(db, "sales_order", order["id"], "contact", related=person)
 
 
 def change_model(db, data, *, record=None):
@@ -297,7 +313,7 @@ def link_mail(db, data, *, record=None):
 def catalog(db):
     """화면이 처음에 읽는 수주와 모델, 이어 둔 메일. 바깥에서 dict_row를 정한다."""
     return {
-        "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
+        "orders": db.execute("SELECT id,customer_id,contact_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
         # 올린 날은 DB 연결의 시간대와 상관없이 한국 날짜로 보낸다.
         "order_models": db.execute(f"SELECT m.*,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
         "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),

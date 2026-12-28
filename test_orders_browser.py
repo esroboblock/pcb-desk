@@ -677,9 +677,9 @@ def test_status(desk, db):
     # 목록에서도 바꾼다. 사양서에 든 모델은 사양서에서 빼야 한다.
     desk.visit("orders")
     desk.agree = True
-    choose(desk, 4, "대기로 되돌리기", pick="대기로 되돌리기")
+    with desk.expect_event("dialog"):
+        choose(desk, 4, "대기로 되돌리기", pick="대기로 되돌리기")
     sheet = number_of(db, "spec_sheet")
-    settle(desk)
     assert desk.asked[1:] == [f"사양서 {sheet}에 들어 있는 모델입니다. 사양서 {sheet}에서 빼 주세요."]
     choose(desk, 1, "투입", "취소", pick="투입")
     expect(desk.locator('#list [data-id="1"] em')).to_have_text("투입")
