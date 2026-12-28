@@ -214,10 +214,10 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     })
   }
 
-  // 고객사의 담당자. 발주에 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름)이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
+  // 고객사의 담당자. 발주에 이은 담당자, 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름) 차례이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
   function contactOf(m){
     const sender=m.order.mails.map(l=>customers.senderName(m.order.customer_id,getRows().find(row=>row.id===l.mid))).find(Boolean)
-    return sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
+    return customers.contact(m.order.contact_id)?.name||sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
   }
 
   /* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */

@@ -11,7 +11,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   const options=selected=>customers.map(c=>`<option value="${c.id}" ${c.id===selected?'selected':''}>${safe(c.name)}</option>`).join('')
   // 저장한 담당자는 메일 주소 전체가 같을 때만 같은 사람이다. 서버는 주소를 소문자로 저장한다.
   const addressOf=m=>(m?.sender_address||'').trim().toLowerCase()
-  const contactsOf=m=>contacts.filter(c=>c.address===addressOf(m))
+  const contactsOf=m=>addressOf(m)?contacts.filter(c=>c.address===addressOf(m)):[]
   // 메일을 보낸 고객사 담당자의 이름. 그 고객사에 저장한 이름이 먼저다.
   const senderName=(id,m)=>contactsOf(m).find(c=>c.customer_id===id)?.name||m?.sender||''
   function namesOf(list){
@@ -29,74 +29,139 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   /* 메일을 보낸 주소를 고객사의 담당자로 저장할지 고르는 칸. show에 고른 고객사를 알리고 value로 읽는다. 물을 것이 없으면 숨긴다.
      given은 앞 화면에서 고른 값이고, picked는 처음 값에서 바꿨을 때만 그 값을 돌려준다. */
   function contactChoice(el,m,given){
-    let shown=null
-    const box=()=>el.querySelector('input')
+    let shown=null,wanted
+    const box=()=>el.querySelector('input'),now=()=>box().disabled?wanted:box().checked
+    // chosen은 저장된 담당자를 골랐는지다. 그때는 보낸 사람을 저장하지 않으므로 끄고 막는다.
+    function show(id,chosen=false){
+      const c=get(id),known=contactsOf(m),others=known.filter(k=>k.customer_id!==id),none=!c||!addressOf(m)||others.length<known.length
+      // 이 고객사에 같은 주소의 담당자를 방금 추가했으면 물을 것이 없어진다.
+      if(id!==shown||none!==el.hidden){
+        shown=id
+        el.hidden=none
+        el.innerHTML=none?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>
+          ${others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''}`
+        if(c)given=undefined
+      }
+      const input=box()
+      if(!input||input.disabled===chosen)return
+      if(chosen)wanted=input.checked
+      input.checked=!chosen&&wanted
+      input.disabled=chosen
+    }
+    return {show,value:()=>!!box()?.checked,picked:()=>box()&&now()!==box().defaultChecked?now():null}
+  }
+  // 이름이 같은 담당자를 구분하도록 주소와 전화를 함께 보인다.
+  const contactText=k=>[k.name||'이름 없음',k.address,k.phone].filter(Boolean).join(' · ')
+  const contact=id=>contacts.find(k=>k.id===id)
+  // 고객사(id)의 담당자를 고르는 선택 칸. 저장된 담당자가 없으면 두지 않는다.
+  function contactSelect(id,selected){
+    const own=contacts.filter(k=>k.customer_id===id)
+    return own.length?`<select aria-label="${safe(get(id).name)} 담당자"><option value="">담당자 선택 안 함</option>${own
+      .map(k=>`<option value="${k.id}" ${k.id===selected?'selected':''}>${safe(contactText(k))}</option>`).join('')}</select>`:''
+  }
+  const addContactButton=()=>can('customers')?'<button type="button" class="quiet addContact">＋ 담당자 추가</button>':''
+  /* 고객사 옆에서 그 고객사의 담당자를 고르는 칸. show에 고른 고객사를 알리고 value로 번호를 읽는다. 고르지 않았으면 null이다.
+     mail을 보낸 주소가 저장돼 있으면 그 담당자를 골라 둔다. given은 앞 화면에서 고르거나 저장한 번호(0은 선택 안 함)이고, picked는 골라 둔 것을 바꿨을 때만 그 번호다.
+     touched는 이 화면에서 바꿨는지고, reset은 처음 값으로 되돌린다. changed는 고른 담당자가 바뀐 때 부르고, blocked는 추가하지 못하는 까닭을 돌려준다. */
+  function contactPicker(el,{mail,given,changed=()=>{},blocked=()=>''}={}){
+    let shown=null,known=null,first=null
+    const select=()=>el.querySelector('select'),value=()=>Number(select()?.value)||null
+    function draw(selected){
+      el.innerHTML=contactSelect(shown,selected)+addContactButton()
+      if(select())select().onchange=changed
+      const button=el.querySelector('.addContact')
+      if(button)button.onclick=()=>{
+        const message=blocked()
+        if(message)return alert(message)
+        openContact({customer:shown,done:id=>{
+          draw(id)
+          select().focus()
+          changed()
+        }})
+      }
+    }
     function show(id){
       if(id===shown)return
       shown=id
-      const c=get(id),known=contactsOf(m),others=known.filter(k=>k.customer_id!==id)
-      el.hidden=!c||!addressOf(m)||others.length<known.length
-      el.innerHTML=el.hidden?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>
-        ${others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''}`
-      if(c)given=undefined
+      el.hidden=!get(id)
+      known=first=null
+      if(el.hidden)return el.replaceChildren()
+      known=contactsOf(mail).find(k=>k.customer_id===id)?.id??null
+      draw(given??known)
+      first=value()
+      given=undefined
     }
-    return {show,value:()=>!!box()?.checked,picked:()=>box()&&box().checked!==box().defaultChecked?box().checked:null}
+    return {show,value,reset:()=>draw(first),touched:()=>value()!==first,picked:()=>value()===known?null:value()||0}
   }
-  /* 고객사를 추가하거나(done) 이름을 고치는(customer) 창. 고르는 화면 위에 열리고 그 화면은 다시 그리지 않으므로 적던 것이 남는다.
-     추가했거나 이미 있는 고객사를 고르면 done에 번호를 알린다. */
-  function openEditor({customer,name='',done}){
-    dialog.innerHTML=`<form><h2 id="customerHeading">고객사 ${customer?'이름 고치기':'추가'}</h2>
-      ${customer?'<small class="note">이미 만든 견적서와 사양서에 적힌 이름은 바뀌지 않습니다.</small>':''}
-      <label>고객사명 (필수)<input name="name" maxlength="100" required autocomplete="off"></label><div role="status"></div>
-      <div class="productActions"><button type="button">취소</button><button type="submit">${customer?'저장':'추가'}</button></div></form>`
-    const form=dialog.querySelector('form'),input=form.elements.name,status=form.querySelector('[role=status]'),submit=form.querySelector('[type=submit]')
-    input.value=customer?customer.name:name.trim()
+  /* 고객사나 담당자를 적는 창. 고르는 화면 위에 열리고 그 화면은 다시 그리지 않으므로 적던 것이 남는다. values는 칸에 채울 값이다.
+     추가했거나 이미 있는 것(same)을 고르면 done에 번호를 알린다. done이 없으면 저장한 뒤 화면을 다시 그린다. */
+  function openForm({heading,note='',fields,values,submit:label,url,data,idOf,same,has,keep,pick,unread,added,unsure,done}){
+    dialog.innerHTML=`<form><h2 id="customerHeading">${heading}</h2>${note&&`<small class="note">${note}</small>`}${fields}<div role="status"></div>
+      <div class="productActions"><button type="button">취소</button><button type="submit">${label}</button></div></form>`
+    const form=dialog.querySelector('form'),inputs=[...form.querySelectorAll('input')],status=form.querySelector('[role=status]'),submit=form.querySelector('[type=submit]')
+    for(const input of inputs)input.value=values[input.name]||''
     form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
     function choose(id){
       dialog.close()
       done(id)
     }
-    // 이미 있는 고객사를 다른 화면에서 방금 추가했으면 여기에는 아직 없다.
+    // 이미 있는 것을 다른 화면에서 방금 추가했으면 여기에는 아직 없다.
     function offer(message,id){
-      const pick=Object.assign(document.createElement('button'),{type:'button',className:'quiet',textContent:'이 고객사 선택'})
-      pick.onclick=async()=>{
-        if(!get(id))await reread().catch(()=>{})
-        if(!dialog.contains(pick))return
-        if(get(id))choose(id)
-        else tell(status,'고객사를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
+      const button=Object.assign(document.createElement('button'),{type:'button',className:'quiet',textContent:pick})
+      button.onclick=async()=>{
+        if(!has(id))await reread().catch(()=>{})
+        if(!dialog.contains(button))return
+        if(has(id))choose(id)
+        else tell(status,unread)
       }
-      status.replaceChildren(message,pick)
+      status.replaceChildren(message,button)
     }
+    const lock=on=>{for(const input of [submit,...inputs])input[input===submit?'disabled':'readOnly']=on}
     form.onsubmit=async event=>{
       event.preventDefault()
       if(submit.disabled)return
-      const redraw=redrawHere(),written=input.value.trim()
-      submit.disabled=input.readOnly=true
+      const redraw=redrawHere(),written=Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))
+      lock(true)
       status.textContent=''
       try{
-        const result=await fetch(customer?'./customer-names':'./customers',{method:'POST',
-          body:JSON.stringify(customer?{customer:customer.id,version:customer.version,name:written}:{name:written})})
+        const result=await fetch(url,{method:'POST',body:JSON.stringify({...data,...written})})
         if(!result.ok){
-          const {message,customer:same}=await result.json().catch(()=>({}))
-          if(same&&done&&dialog.contains(form)&&dialog.open)return offer(message,same)
-          return tell(status,message||'저장하지 못했습니다. 이름을 확인해 주세요.')
+          const answer=await result.json().catch(()=>({})),id=answer[same]
+          if(id&&done&&dialog.contains(form)&&dialog.open)return offer(answer.message,id)
+          return tell(status,answer.message||'저장하지 못했습니다. 적은 값을 확인해 주세요.')
         }
-        if(customer){
+        if(!done){
           await redraw()
           return
         }
-        const id=Number(result.headers.get('Location').split('/').pop())
+        const id=idOf(result)
         // 추가는 됐으므로 자료를 다시 읽지 못했어도 고를 수 있게 한다.
         await reread().catch(()=>{})
-        if(!get(id))customers=[...customers,{id,name:written,version:1}]
+        if(!has(id))keep(id,written)
         if(dialog.contains(form)&&dialog.open)choose(id)
-        else alert(`‘${written}’ 고객사를 추가했습니다.`)
-      }catch{tell(status,'저장 결과를 확인하지 못했습니다. 고객사 목록을 새로고침해 확인해 주세요.')}
-      finally{submit.disabled=input.readOnly=false}
+        else alert(added(written))
+      }catch{tell(status,unsure)}
+      finally{lock(false)}
     }
     dialog.showModal()
-    input.select()
+    inputs[0].select()
   }
+  // 고객사를 추가하거나(done) 이름을 고친다(customer). name은 채워 둘 이름이다.
+  const openEditor=({customer,name='',done})=>openForm({heading:`고객사 ${customer?'이름 고치기':'추가'}`,submit:customer?'저장':'추가',
+    note:customer?'이미 만든 견적서와 사양서에 적힌 이름은 바뀌지 않습니다.':'',
+    fields:'<label>고객사명 (필수)<input name="name" maxlength="100" required autocomplete="off"></label>',values:{name:customer?customer.name:name.trim()},
+    url:customer?'./customer-names':'./customers',data:customer&&{customer:customer.id,version:customer.version},
+    idOf:result=>Number(result.headers.get('Location').split('/').pop()),same:'customer',has:get,keep:(id,{name})=>{customers=[...customers,{id,name,version:1}]},
+    pick:'이 고객사 선택',unread:'고객사를 불러오지 못했습니다. 새로고침해 확인해 주세요.',added:({name})=>`‘${name}’ 고객사를 추가했습니다.`,
+    unsure:'저장 결과를 확인하지 못했습니다. 고객사 목록을 새로고침해 확인해 주세요.',done})
+  // 고객사(customer)의 담당자를 추가한다.
+  const openContact=({customer,done})=>openForm({heading:`${safe(get(customer).name)} 담당자 추가`,submit:'추가',
+    fields:`<label>담당자 이름 (필수)<input name="name" maxlength="300" required autocomplete="off"></label>
+      <label>메일 주소<input name="address" type="email" maxlength="300" autocomplete="off"></label><label>전화번호<input name="phone" type="tel" maxlength="50" autocomplete="off"></label>`,values:{},
+    url:'./customer-contacts',data:{action:'add',customer},
+    idOf:result=>Number(result.headers.get('Contact-Id')),same:'contact',has:contact,keep:(id,values)=>{contacts=[...contacts,{id,customer_id:customer,version:1,...values}]},
+    pick:'이 담당자 선택',unread:'담당자를 불러오지 못했습니다. 새로고침해 확인해 주세요.',added:({name})=>`‘${name}’ 담당자를 추가했습니다.`,
+    unsure:'저장 결과를 확인하지 못했습니다. 고객사 상세를 새로고침해 확인해 주세요.',done})
   // 고객사를 고르는 화면에 두는 단추. 고객사 권한이 없으면 두지 않는다. name은 찾던 말, done은 고른 고객사를 받는다.
   const addButton=()=>can('customers')?'<button type="button" class="quiet addCustomer">＋ 고객사 추가</button>':''
   function bindAdd(el,name,done){
@@ -108,16 +173,16 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     const body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),own=()=>contacts.filter(c=>c.customer_id===id)
     let editing,saving=false
     const barred=can('customers')?'':'disabled'
-    const field=name=>form.elements[name]
-    const changed=()=>!!editing&&(field('name').value!==editing.name||field('address').value!==editing.address)
+    const field=name=>form.elements[name],names=['name','address','phone']
+    const changed=()=>!!editing&&(names.some(name=>field(name).value!==editing[name]))
     function draw(){
       body.innerHTML=own().map(c=>`<tr data-contact="${c.id}">${c===editing?
-        `<td><input name="name" required maxlength="300" aria-label="담당자 이름"></td><td><input name="address" type="email" required maxlength="300" aria-label="메일 주소"></td>
-         <td><button>저장</button> <button type="button" class="quiet" data-act="cancel">취소</button></td>`:
-        `<td>${safe(c.name)||'<small>이름 없음</small>'}</td><td>${safe(c.address)}</td>
+        `<td><input name="name" required maxlength="300" aria-label="담당자 이름"></td><td><input name="address" type="email" maxlength="300" aria-label="메일 주소"></td>
+         <td><input name="phone" type="tel" maxlength="50" aria-label="전화번호"></td><td><button>저장</button> <button type="button" class="quiet" data-act="cancel">취소</button></td>`:
+        `<td>${safe(c.name)||'<small>이름 없음</small>'}</td><td>${safe(c.address)}</td><td>${safe(c.phone)}</td>
          <td><button type="button" class="quiet" data-act="edit" ${barred}>고치기</button> <button type="button" class="quiet" data-act="remove" ${barred}>삭제</button></td>`}</tr>`).join('')
       if(!editing)return
-      for(const name of ['name','address'])field(name).value=editing[name]
+      for(const name of names)field(name).value=editing[name]
       field('name').focus()
     }
     async function save(data){
@@ -132,13 +197,13 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     }
     form.onsubmit=event=>{
       event.preventDefault()
-      save({contact:editing.id,version:editing.version,action:'edit',name:field('name').value,address:field('address').value})
+      save({contact:editing.id,version:editing.version,action:'edit',...Object.fromEntries(names.map(name=>[name,field(name).value]))})
     }
     form.onclick=event=>{
       const {act}=event.target.dataset,c=act&&own().find(c=>c.id===Number(event.target.closest('tr').dataset.contact))
       if(!act)return
       if(act==='remove'){
-        if(confirm(`‘${c.name||c.address}’ 담당자를 삭제할까요? 이미 만든 견적서와 메일은 그대로입니다.`))save({contact:c.id,version:c.version,action:'remove'})
+        if(confirm(`‘${c.name||c.address}’ 담당자를 삭제할까요? 이 담당자를 고른 견적요청과 발주에서는 빠지고, 이미 만든 견적서와 메일은 그대로입니다.`))save({contact:c.id,version:c.version,action:'remove'})
         return
       }
       if(act==='edit'&&changed()&&!confirm('고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?'))return
@@ -184,20 +249,20 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
         <td><a href="#mail/${m.id}">${safe(m.title)}</a></td><td>${safe(m.time)}</td></tr>`).join('')}</table>`
     host.innerHTML=`<h1>고객사 상세</h1>
       <section class="detail">${backLink('customers')}<h2>${safe(c.name)}</h2><button type="button" class="quiet addCustomer" id="renameCustomer" ${can('customers')?'':'disabled'}>이름 고치기</button></section>
-      <h3>담당자 <span>${people.length}</span></h3>
-      <section>${people.length?`<form class="contacts"><table><thead><tr><th>이름</th><th>메일 주소</th><th>관리</th></tr></thead><tbody></tbody></table><small role="status"></small></form>`:
-        '<div class="empty">저장된 담당자가 없습니다. 받은 메일을 견적요청이나 발주로 올릴 때 저장합니다.</div>'}</section>
+      <div class="productTitle"><h3>담당자 <span>${people.length}</span></h3><button type="button" id="newContact" ${can('customers')?'':'disabled'}>＋ 담당자 추가</button></div>
+      <section>${people.length?`<form class="contacts"><table><thead><tr><th>이름</th><th>메일 주소</th><th>전화번호</th><th>관리</th></tr></thead><tbody></tbody></table><small role="status"></small></form>`:
+        '<div class="empty">저장된 담당자가 없습니다. 여기에서 추가하거나 받은 메일을 견적요청이나 발주로 올릴 때 저장합니다.</div>'}</section>
       ${group('연결된 메일',mails,mailTable)}
       ${group('연결된 견적요청',requests,quoteTable(requests))}
       <div class="productTitle"><h3>보유 제품 <span>${items.length}</span></h3><button class="newProduct" ${can('products')?'':'disabled'}>＋ 제품 등록</button></div>
       <section>${items.length?productTable(items,requests):'<div class="empty">등록된 제품이 없습니다.</div>'}</section>
       <h3>보유 키트</h3>${kits.some(k=>k.customer_id===c.id)?kitTable(kits.filter(k=>k.customer_id===c.id)):'<section class="empty">등록된 키트가 없습니다.</section>'}`
-    host.querySelector('#renameCustomer').onclick=()=>{
+    for(const [button,open] of [['#renameCustomer',()=>openEditor({customer:c})],['#newContact',()=>openContact({customer:c.id})]])host.querySelector(button).onclick=()=>{
       if(unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
-      openEditor({customer:c})
+      open()
     }
     if(people.length)bindContacts(host.querySelector('.contacts'),c.id)
     host.querySelector('.newProduct').onclick=()=>openProductDialog({customer:c.id})
   }
-  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,senderName,suggest,contactChoice,addButton,bindAdd,render}
+  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,senderName,suggest,contact,contactChoice,contactPicker,contactSelect,addContactButton,openContact,addButton,bindAdd,render}
 }

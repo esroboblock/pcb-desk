@@ -15,37 +15,43 @@ from mail_store import incoming_sender, lock_incoming
 ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
 
 
-def receive(db, mid, customer_id, *, contact=False, record=None):
+def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
     """받은 메일을 견적요청으로 접수하고 번호를 돌려준다. 이미 접수했으면 그 요청의 번호다.
 
-    contact면 보낸 사람을 고객사의 담당자로 함께 저장한다."""
+    person은 화면에서 고른 담당자다. contact면 보낸 사람을 고객사의 담당자로 함께 저장하고 그 담당자를 잇는다."""
     lock_incoming(db, mid)
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
+    if person is not None:
+        customers.choose_contact(db, customer_id, person)
     qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
                       (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
     if contact:
-        customers.save_contact(db, customer_id, *incoming_sender(db, mid), record=record)
+        name, address = incoming_sender(db, mid)
+        customers.save_contact(db, customer_id, name, address, record=record)
+        person = customers.contact_at(db, customer_id, address)
+    if person is not None:
+        db.execute("UPDATE quote SET contact_id=%s WHERE id=%s", (person, qid))
     return qid
 
 
 def register(db, data, *, record=None):
     """고객사의 번호나 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다."""
-    owner, contact = data["customer"], data.get("contact", False)
+    owner, contact, person = data["customer"], data.get("contact", False), data.get("contact_id")
     if type(owner) is int:
         # 화면은 번호를 보낸다. 이름은 그사이 고쳤거나 다른 고객사가 쓰고 있을 수 있다.
         if not customers.get_customer(db, owner, lock=True):
             raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
     else:
         owner = customers.find_customer(db, owner)
-    if not owner or type(contact) is not bool:
+    if not owner or type(contact) is not bool or contact and person is not None:
         raise ValueError
-    receive(db, data["id"], owner, contact=contact, record=record)
+    receive(db, data["id"], owner, contact=contact, person=person, record=record)
 
 
 def lock_quote(db, qid):

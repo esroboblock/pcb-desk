@@ -5,6 +5,8 @@ import pytest
 
 import app
 import identity
+from test_order import model, new_order
+from test_spec_sheet import body
 from test_transactions import post, simultaneous
 
 pytestmark = pytest.mark.module
@@ -62,8 +64,11 @@ def test_together(db, web):
 
 
 def test_rename(db, send):
-    """이름을 고쳐도 이미 만든 견적서에 적힌 이름은 그대로다. 화면이 읽은 뒤에 바뀌었거나 다른 고객사의 이름이면 고치지 않는다."""
+    """이름을 고쳐도 이미 만든 견적서와 사양서에 적힌 이름은 그대로다. 화면이 읽은 뒤에 바뀌었거나 다른 고객사의 이름이면 고치지 않는다."""
     app.create_estimate(db, {"quote": 1})
+    app.create_order(db, new_order(model("제어", 1)))
+    with db.transaction():
+        app.save_spec(db, body(db, 1, head={"cells": {"company": "테스트 전자"}, "manual": []}))
     assert send("/customer-names", customer=1, version=1, name="테스트  Electronics")[0] == 204
     assert send("/customer-names", customer=1, version=1, name="늦은 이름") == (409, {"message": "다른 화면에서 고치거나 삭제한 고객사입니다. 새로고침해 확인해 주세요."})
     assert send("/customer-names", customer=1, version=2, name=" 다른  고객") == (409, {"message": "이미 있는 고객사입니다: 다른 고객", "customer": 2})
@@ -73,6 +78,7 @@ def test_rename(db, send):
                                                                 dict(customer=99, version=1, name="가"), dict(customer=1, version=3, name=""))] == [400, 400, 409, 400]
     assert db.execute("SELECT name,version FROM customer ORDER BY id").fetchall() == [("테스트 ELECTRONICS", 3), ("다른 고객", 1)]
     assert db.execute("SELECT sheet->'head'->>'company' FROM estimate").fetchone() == ("테스트 전자",)
+    assert db.execute("SELECT head->'cells'->>'company' FROM spec_sheet").fetchone() == ("테스트 전자",)
     assert history(db) == [("customers", "customer", "1", "rename")] * 2
 
 

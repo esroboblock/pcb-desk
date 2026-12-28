@@ -152,11 +152,11 @@ const screen=request=>({place:'요청',quote:request.qid,customer_id:request.cus
     if(!result.ok)return reason(result,'제품을 추가하지 못했습니다. 새로고침해 확인해 주세요.')
     await redraw()
   }})
-// 받은 메일을 견적요청으로 접수한다. contact면 보낸 사람을 고객사의 담당자로 함께 저장한다. 떠난 뒤에 접수됐으면 알린다.
-async function register(mid,customerId,contact){
+// 받은 메일을 견적요청으로 접수한다. contact면 보낸 사람을 고객사의 담당자로 함께 저장하고, person은 고른 담당자다. 떠난 뒤에 접수됐으면 알린다.
+async function register(mid,customerId,contact,person){
   const redraw=redrawHere()
   try{
-    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact})})
+    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact,contact_id:person})})
     if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
     if(!await redraw())alert(madeNote('quotes',mid))
   }catch{alert('제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
@@ -174,7 +174,7 @@ function render(id){
   const m=requests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}</div></div></section>`
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
   keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)

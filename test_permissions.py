@@ -46,7 +46,7 @@ def new_sheet(db, mid):
 
 def test_registered_actions(db, kit_estimate):
     db.execute("INSERT INTO mail(sender,title) VALUES ('합성','요청'), ('합성','참고')")
-    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (2,'합성','contact@example.test')")
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (2,'합성','contact@example.test'), (1,'합성','')")
     actions = {
         "customers": {
             "customers": dict(name="새 고객사"),
@@ -79,7 +79,8 @@ def test_registered_actions(db, kit_estimate):
             "order-models": dict(order=2, version=2, models=[model("제어", 1, id=2, quantity=5)]),
             "order-memo": dict(order=2, before="", memo="발주"),
             "order-mails": dict(order=2, action="link", mail=3),
-            "order-status": dict(model=2, version=3, status="투입"),
+            "order-contacts": dict(order=2, version=3, contact_id=2),
+            "order-status": dict(model=2, version=4, status="투입"),
         },
         "specifications": {
             "specs": None,
@@ -121,7 +122,7 @@ def test_registered_actions(db, kit_estimate):
             ("quotes", "receive item_add combo_create memo cancel"),
             ("orders", "model_analyze"),
             ("estimates", "create sheet mail_link cancel prices"),
-            ("orders", "create model_add model_edit memo mail_link model_release"),
+            ("orders", "create model_add model_edit memo mail_link contact model_release"),
             ("specifications", "create"),
             ("orders", "model_release"),
             ("processes", "enter remove"),

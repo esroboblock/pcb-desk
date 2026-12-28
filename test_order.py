@@ -964,7 +964,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             before[3][0][0].update(uidvalidity="")
             before[4][0][0].update(requester="staff", quote_id=None, estimate_id=None, order_id=None, link_method=None)
         else:
-            assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis")) == (None, "")
+            assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis"), after[3][0][0].pop("contact_id")) == (None, "", None)
         assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)

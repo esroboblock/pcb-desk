@@ -10,7 +10,7 @@ from . import service
 
 def create_blueprint():
     web = Blueprint("customers", __name__)
-    change = partial(save, partial(service.change_contact, record=record), "customer-contacts", "customers")
+    change = partial(save, partial(service.change_contact, record=record), "customer-contacts", "customers", header="Contact-Id")
     web.add_url_rule("/customer-contacts", "customer-contacts", change, methods=["POST"])
     add = partial(save, partial(service.add_customer, record=record), "customers", "customers", created=True)
     web.add_url_rule("/customers", "customers", add, methods=["POST"])

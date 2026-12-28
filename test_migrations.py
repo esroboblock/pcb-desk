@@ -44,10 +44,12 @@ def read(db, tables):
 
 
 def without_0021(tables):
-    """0021까지 내린 모양. 제품과 발주 모델에 SILK 방식의 빈 칸이 생기고 취소 사유와 고객사의 버전이 없어지는 것 말고는 그대로다."""
+    """0021까지 내린 모양. 제품과 발주 모델에 SILK 방식의 빈 칸이 생기고 취소 사유와 고객사의 버전, 이은 담당자가 없어지는 것 말고는 그대로다."""
     tables = json.loads(json.dumps(tables))
     for row in tables.get("customer", []):
         del row["version"]
+    for row in [*tables.get("quote", []), *tables.get("sales_order", [])]:
+        row.pop("contact_id", None)
     for row in tables.get("product", []):
         row["silk_method"] = None
     for row in tables.get("order_model", []):
@@ -118,7 +120,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0029"] and shape(db) == new
+        assert version(db) == ["0030"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -141,7 +143,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0029"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0030"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -149,7 +151,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0029"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0030"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -202,7 +204,8 @@ def test_order_analysis(empty_database, migrate):
         before = read(db, tables)
         migrate()
         new, now = shape(db), read(db, tables)
-        assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""] and now == before
+        assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""]
+        assert now["sales_order"][0].pop("contact_id") is None and now == before
         # 분석 중인 모델은 취소할 수 있지만 투입할 수 없다.
         db.execute("UPDATE order_model SET analysis='분석' WHERE status<>'투입'")
         for wrong in ("status='투입',cancel_reason='' WHERE id=1", "analysis='분석' WHERE id=2", "analysis='대기' WHERE id=1"):
@@ -231,7 +234,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0029"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0030"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -287,6 +290,27 @@ def test_same_customer_names(db, migrate):
     assert shape(db) == new and db.execute("SELECT name,version FROM customer ORDER BY id").fetchall() == [("Abc 전자", 1), ("Abc전자", 1), ("다른 곳", 1)]
 
 
+def test_contact_links(db, migrate):
+    """0030은 전에 저장한 담당자를 그대로 두고 문서에는 잇지 않는다. 주소 없는 담당자가 있으면 내리지 않고 멈춘다."""
+    new = shape(db)
+    command.downgrade(CONFIG, "0029")
+    old = shape(db)
+    add_order(db)
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','kim@example.test')")
+    before = read(db, ["customer_contact", "sales_order"])
+    migrate()
+    now = read(db, ["customer_contact", "sales_order"])
+    assert shape(db) == new and (now["customer_contact"][0].pop("phone"), now["sales_order"][0].pop("contact_id")) == ("", None)
+    assert now == before
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
+    with pytest.raises(RuntimeError, match="담당자가 2명"):
+        command.downgrade(CONFIG, "0029")
+    assert version(db) == ["0030"] and shape(db) == new
+    db.execute("DELETE FROM customer_contact WHERE address=''")
+    command.downgrade(CONFIG, "0029")
+    assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
+
+
 def test_used_numbers(db, migrate):
     """0025는 있는 사양서의 번호와, 저절로 붙인 번호를 1번부터 마지막 순번까지 쓴 번호로 적는다. 전에 지운 번호도 다시 쓰지 않는다."""
     from test_permissions import client, new_sheet  # 그 파일이 부르는 파일이 이 파일을 부른다.
@@ -332,7 +356,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0029"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0030"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 

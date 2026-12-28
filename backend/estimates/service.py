@@ -228,6 +228,12 @@ def order_model_row(db, eid, mid):
     return order_rows([model])[0]
 
 
+def linked_person(db, kind, ids):
+    """견적요청(quote)이나 발주(sales_order)에 이은 담당자의 이름과 전화. 여럿이면 먼저 만든 것이고, 이름을 적지 않은 담당자는 쓰지 않는다."""
+    return db.execute(f"""SELECT k.name,k.phone FROM {kind} d JOIN customer_contact k ON k.id=d.contact_id
+                          WHERE d.id=ANY(%s) AND k.name<>'' ORDER BY d.id LIMIT 1""", (ids,)).fetchone()
+
+
 def from_orders(db, ids, *, record=None):
     """수주 목록에서 고른 모델로 견적서를 만들고 그 발주의 메일을 함께 잇는다."""
     if not isinstance(ids, list) or not ids or any(type(n) is not int for n in ids) or len(set(ids)) != len(ids):
@@ -250,14 +256,14 @@ def from_orders(db, ids, *, record=None):
         raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
     check_analyzed(models)
     orders = list({model["order_id"] for model in models})
-    # 담당자는 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름을 쓴다.
-    person = db.execute("""
-        SELECT coalesce(nullif(k.name,''),m.sender) FROM order_mail l JOIN mail m ON m.id=l.mid
-        LEFT JOIN customer_contact k ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address))
+    # 담당자는 발주에 이은 담당자고, 없으면 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름과 전화를 쓴다.
+    person = linked_person(db, "sales_order", orders) or db.execute("""
+        SELECT coalesce(nullif(k.name,''),m.sender),coalesce(k.phone,'') FROM order_mail l JOIN mail m ON m.id=l.mid
+        LEFT JOIN customer_contact k ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address)) AND k.address<>''
         WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
     """, (models[0]["customer_id"], orders)).fetchone()
-    eid = insert(db, None, new_document(db, companies[0], person[0] if person else "", order_rows(models)),
+    eid = insert(db, None, new_document(db, companies[0], *(person or ("", "")), order_rows(models)),
                  models[0]["customer_id"], record=record)
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT DISTINCT %s::bigint,mid FROM order_mail WHERE order_id=ANY(%s)",
                (eid, orders))
@@ -353,8 +359,8 @@ def today(db):
     return db.execute("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD')").fetchone()[0]
 
 
-def new_document(db, company, person, rows):
-    return {"head": {"date": today(db), "company": company, "person": person, "contact": "",
+def new_document(db, company, person, phone, rows):
+    return {"head": {"date": today(db), "company": company, "person": person, "contact": phone,
                      "valid_days": "3", "valid_off": False, "notice": ""}, "rows": rows}
 
 
@@ -371,11 +377,14 @@ def create(db, data, *, record=None):
         company = customers.get_customer(db, customer, lock=True)
         if not company:
             raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
-        return insert(db, None, new_document(db, company["name"], "", []), customer, record=record)
+        # 고른 담당자는 견적서에 글자로만 남긴다.
+        person = data.get("contact_id")
+        named = ("", "") if person is None else customers.choose_contact(db, customer, person)
+        return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
     qid = data["quote"]
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
-    # 업체명과 담당자는 요청의 고객사와 보낸 사람(담당자로 저장했으면 그 이름)으로 채워 두고 견적서에서 고친다.
+    # 업체명과 담당자는 요청의 고객사와 이은 담당자로 채워 두고 견적서에서 고친다. 이은 담당자가 없으면 보낸 사람(담당자로 저장했으면 그 이름과 전화)이다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT p.id,p.name,p.note,i.type,{",".join("p." + key for key in BASIC_SPECS)},
@@ -387,11 +396,11 @@ def create(db, data, *, record=None):
         """, (qid,)).fetchall()
     if not items:
         raise Invalid("견적요청에 제품을 추가해 주세요.")
-    company, person = db.execute("""
-        SELECT c.name,coalesce(nullif(k.name,''),m.sender,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid
-        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) WHERE q.id=%s
+    company, *sender = db.execute("""
+        SELECT c.name,coalesce(nullif(k.name,''),m.sender,''),coalesce(k.phone,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid
+        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) AND k.address<>'' WHERE q.id=%s
     """, (qid,)).fetchone()
-    return insert(db, qid, new_document(db, company, person, sheet.product_rows(items)), record=record)
+    return insert(db, qid, new_document(db, company, *(linked_person(db, "quote", [qid]) or sender), sheet.product_rows(items)), record=record)
 
 
 def save_sheet(db, data, *, record=None):
