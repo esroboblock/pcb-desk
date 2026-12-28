@@ -115,7 +115,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0024"] and shape(db) == new
+        assert version(db) == ["0025"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -138,7 +138,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0024"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0025"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -146,7 +146,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0024"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0025"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -228,7 +228,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0024"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0025"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -242,6 +242,33 @@ def test_quoted_specs(db, migrate):
     command.downgrade(CONFIG, "0023")
     migrate()
     assert shape(db) == new and read(db, ["estimate", "estimate_revision"]) == kept
+
+
+def test_used_numbers(db, migrate):
+    """0025는 있는 사양서의 번호와, 저절로 붙인 번호를 1번부터 마지막 순번까지 쓴 번호로 적는다. 전에 지운 번호도 다시 쓰지 않는다."""
+    from test_permissions import client, new_sheet  # 그 파일이 부르는 파일이 이 파일을 부른다.
+
+    new, used = shape(db), lambda: [number for number, in db.execute("SELECT number FROM spec_number ORDER BY 1")]
+    add_order(db)
+    command.downgrade(CONFIG, "0024")
+    day, = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul','YYMMDD')").fetchone()
+    # 오늘 셋을 붙이고 첫째를 지웠다. 직접 적은 번호가 하나 있고, 순번이 네 자리를 넘은 날도 있다.
+    db.execute("INSERT INTO spec_counter VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date,3), ('2026-01-02',10001)")
+    for number in (f"W-{day}0002", f"W-{day}0003", "TEST-1"):
+        db.execute("INSERT INTO spec_sheet(number,made,head,rows) VALUES (%s,'2026-01-02','{}','[]')", (number,))
+    migrate()
+    assert shape(db) == new
+    assert used() == sorted(["TEST-1", *(f"W-{day}000{turn}" for turn in (1, 2, 3)), *(f"W-260102{turn:04}" for turn in range(1, 10002))])
+    user, first = client("specifications", "processes"), f"W-{day}0001"
+    assert user.post("/specs", json={**new_sheet(db, 1), "number": first}).status_code == 409
+    assert user.post("/process-scan", json={"text": first, "process": "P1"}).status_code == 400
+    assert user.post("/specs", json=new_sheet(db, 1)).status_code == 201
+    assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (f"W-{day}0004",)
+    assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
+    before = used()
+    command.downgrade(CONFIG, "0024")
+    migrate()
+    assert used() == before and f"W-{day}0004" in before
 
 
 @pytest.mark.parametrize("target,scanned,error,reason", [
@@ -262,7 +289,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0024"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0025"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 

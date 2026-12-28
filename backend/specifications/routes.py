@@ -22,6 +22,8 @@ def create_blueprint(save, recall):
                 raise TypeError
             with connect() as db:
                 return action(db, data)
+        except service.NumberTaken as error:
+            abort(fail(409, str(error), sheet=error.sheet))
         except Conflict as error:
             abort(fail(409, str(error)))
         except psycopg.errors.UniqueViolation:

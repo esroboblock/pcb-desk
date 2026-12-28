@@ -1,12 +1,14 @@
 """사양서 저장과 회수, 삭제, 작지번호의 QR. 칸의 이름은 화면(frontend/specifications/view.js)의 headNames, rowNames와 같다."""
 
 import io
+import logging
+import re
 
 import segno
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_reason, read_text
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_turn, read_reason, read_text
 from backend.processes import service as processes
 
 HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
@@ -55,6 +57,69 @@ def read_rows(raws):
     return [{"model": raw["model"], "cells": read_cells(raw["cells"], ROW)} for raw in raws]
 
 
+# 스캐너와 QR, 주소에서 모두 읽히는 글자만 쓴다. 찍은 글자도 대문자로 바꾸어 찾는다.
+NUMBER = re.compile(r"[A-Z0-9][A-Z0-9-]{0,39}")
+
+
+class NumberTaken(Conflict):
+    """직접 적은 작지번호를 이미 썼다. sheet는 그 번호의 사양서 id이고, 지운 사양서면 None이다."""
+    sheet = None
+
+
+def spec_number(day, turn):
+    """앱을 띄우는 쪽이 형식을 넘기지 않았을 때의 작지번호. turn은 그날의 순번이다."""
+    return f"W-{day:%y%m%d}{turn:04}"
+
+
+def read_new_number(text):
+    """새 사양서에 직접 적은 작지번호. 비워 두었으면 빈 글자다."""
+    number = processes.read_number(text)
+    if number and not NUMBER.fullmatch(number):
+        raise Invalid("작지번호는 영문, 숫자, -로 40자까지 적을 수 있고 첫 글자는 영문이나 숫자여야 합니다.")
+    return number
+
+
+def insert_sheet(db, number, head, rows):
+    """새 사양서의 id. 한 번이라도 쓴 번호면 저장하지 않고 None이다. 같은 번호를 저장하는 중인 요청이 있으면 끝나기를 기다린다."""
+    # 지운 사양서의 번호도 남겨 둔다. 인쇄한 종이가 남아 있으면 옛 종이가 새 사양서로 찍힌다.
+    if not db.execute("INSERT INTO spec_number(number) VALUES(%s) ON CONFLICT DO NOTHING RETURNING number", (number,)).fetchone():
+        return None
+    return db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
+                         VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s)
+                         RETURNING id""", (number, Jsonb(head), Jsonb(rows))).fetchone()[0]
+
+
+def create_sheet(db, number, head, rows, make_number):
+    """직접 적은 번호나 make_number(날짜, 그날의 순번)가 만든 번호로 새 사양서를 저장한다."""
+    if number:
+        created = insert_sheet(db, number, head, rows)
+        if created is None:
+            sheet = db.execute("SELECT id FROM spec_sheet WHERE number=%s", (number,)).fetchone()
+            why = (f"‘{number}’ 번호의 사양서가 이미 있습니다." if sheet else
+                   f"‘{number}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다.")
+            taken = NumberTaken(why + " 다른 번호를 적거나 비워 두고 저장해 주세요.")
+            taken.sheet = sheet and sheet[0]
+            raise taken
+        return created
+    tried = set()
+    while True:
+        made = None
+        try:
+            made = make_number(*next_turn(db, "spec_counter"))
+            usable = NUMBER.fullmatch(made) and made not in tried
+        except Exception:
+            logging.getLogger(__name__).exception("작지번호를 만드는 함수가 실패했습니다.")
+            usable = False
+        if not usable:
+            logging.getLogger(__name__).error("작지번호를 만드는 함수의 결과를 쓸 수 없습니다: %r", made)
+            raise Conflict("작지번호를 붙이지 못해 저장하지 않았습니다. 번호를 직접 적어 저장하거나 관리자에게 알려 주세요.")
+        # 이미 쓴 번호면 다음 순번으로 넘어간다.
+        created = insert_sheet(db, made, head, rows)
+        if created is not None:
+            return created
+        tried.add(made)
+
+
 GONE = "다른 화면에서 삭제한 사양서입니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요."
 CHANGED = "다른 화면에서 이 사양서를 먼저 저장했습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요."
 
@@ -91,12 +156,16 @@ def refused_model(raw, found):
         return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
 
 
-def save(db, data, *, lock_models, move_models, record):
+def save(db, data, *, lock_models, move_models, record, make_number=spec_number):
     """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다.
 
     lock_models와 move_models는 수주 업무가 모델의 수주를 잠그고 상태를 바꾸는 함수, record는 업무 이력을 남기는 함수다.
     """
     head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
+    # 인쇄한 종이와 찍은 기록이 번호로 이어지므로 저장한 뒤에는 바꾸지 않는다.
+    if sid is not None and "number" in data:
+        raise ValueError
+    number = read_new_number(data.get("number", ""))
     wanted, before = {row["model"] for row in rows}, set()
     if sid is not None:
         stored = lock_sheet(db, sid, data["version"])
@@ -116,9 +185,7 @@ def save(db, data, *, lock_models, move_models, record):
     if refused:
         raise Conflict("\n".join([*refused, "줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."]))
     if sid is None:
-        created = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
-                                VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s) RETURNING id""",
-                             (next_number(db, "spec_counter", "W-"), Jsonb(head), Jsonb(rows))).fetchone()[0]
+        created = create_sheet(db, number, head, rows, make_number)
         record(db, "spec_sheet", created, "create")
     else:
         created = None

@@ -116,6 +116,80 @@ def test_at_the_same_time(db, models, web):
     assert states(db)[0] == ("대기", None)
 
 
+def made_up(day, turn):
+    """검사에만 쓰는 지어낸 형식."""
+    return f"SAMPLE-{turn}-{day:%j}"
+
+
+def test_given_format(db, models, monkeypatch):
+    """앱을 띄우는 쪽이 넘긴 형식으로 번호가 붙고 그 번호로 찍고 QR을 만든다. 전에 저장한 사양서도 원래 번호로 찍힌다."""
+    old = app.create_app().test_client()
+    assert old.post("/specs", json=body(db, models[0])).status_code == 201
+    desk = app.create_app(spec_number=made_up).test_client()
+    assert desk.post("/specs", json=body(db, models[1], number="  ")).status_code == 201
+    before, now = [row[0] for row in db.execute("SELECT number FROM spec_sheet ORDER BY id")]
+    assert re.fullmatch(r"W-\d{6}0001", before) and re.fullmatch(r"SAMPLE-2-\d{3}", now)
+    for number, sid in ((before, 1), (now, 2)):
+        assert desk.post("/process-scan", json={"text": number.lower(), "process": "P1"}).json["sheet"] == sid
+        assert desk.get(f"/spec-qr/{number}").status_code == 200
+    assert {spec["number"] for spec in desk.get("/products").json["specs"]} == {before, now}
+
+
+def test_typed_number(db, models, web):
+    """직접 적은 번호는 찍은 글자처럼 읽어 저장한다. 이미 있으면 그 사양서를 알리고, 저절로 붙일 때는 건너뛴다."""
+    desk = app.create_app(spec_number=made_up).test_client()
+    day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
+    # 한글 입력 상태와 전각으로 적은 SAMPLE-1-…
+    assert desk.post("/specs", json=body(db, models[0], number=f" ㄴㅁㅡㅔㅣㄷ－１-{day:%j}")).status_code == 201
+    assert db.execute("SELECT number FROM spec_sheet").fetchone() == (made_up(day, 1),)
+    answer = desk.post("/specs", json=body(db, models[1], number=f"sample-1-{day:%j}"))
+    assert (answer.status_code, answer.json["sheet"]) == (409, 1) and "이미 있습니다" in answer.json["message"]
+    for wrong in ("-1", "A 1", "A/1", "A_1", "가.1", "A" * 41, "\0"):
+        answer = desk.post("/specs", json=body(db, models[1], number=wrong))
+        assert answer.status_code == 400 and "작지번호" in answer.json["message"], wrong
+    assert states(db)[1] == ("대기", None)
+    assert desk.post("/specs", json=body(db, models[1])).status_code == 201
+    # 저장한 뒤에는 바꾸지 않는다.
+    assert desk.post("/specs", json=body(db, models[1], sheet=2, version=1, number="A-1")).status_code == 400
+    assert db.execute("SELECT number FROM spec_sheet ORDER BY id").fetchall() == [(made_up(day, 1),), (made_up(day, 2),)]
+    # 함께 저장하면 적은 번호는 하나만 되고, 저절로 붙는 번호는 그 번호를 피한다.
+    url, typed = web + "/specs", app.specifications.spec_number(day, 3)
+    assert simultaneous(url, body(db, models[2], number=typed), body(db, models[3], number=typed)) == [201, 409]
+    left = next(model for model, state in zip(models, states(db)) if state[0] == "대기")
+    assert post(url, body(db, left)) == 201
+    assert db.execute("SELECT count(*),count(DISTINCT number) FROM spec_sheet").fetchone() == (4, 4)
+    assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (app.specifications.spec_number(day, 4),)
+
+
+def test_deleted_number(db, models, web):
+    """사양서를 지워도 쓴 번호는 남는다. 저절로 붙일 때는 건너뛰고, 직접 적으면 저장하지 않고 알리며, 옛 종이를 찍어도 기록하지 않는다."""
+    desk = app.create_app().test_client()
+    day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
+    used = app.specifications.spec_number(day, 1)
+    assert desk.post("/specs", json=body(db, models[0], number=used)).status_code == 201
+    assert app.delete_record(db, "specs", 1, 0) == (200, {})
+    answer = desk.post("/specs", json=body(db, models[0], number=used.lower()))
+    assert (answer.status_code, answer.json) == (409, {"sheet": None, "message":
+        f"‘{used}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다. 다른 번호를 적거나 비워 두고 저장해 주세요."})
+    assert simultaneous(web + "/specs", body(db, models[0], number=used), body(db, models[1])) == [201, 409]
+    assert db.execute("SELECT number FROM spec_sheet").fetchall() == [(app.specifications.spec_number(day, 2),)]
+    answer = desk.post("/process-scan", json={"text": used, "process": "P1"})
+    assert answer.status_code == 400 and "저장한 사양서가 없습니다" in answer.json["message"]
+    assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("broken", [lambda day, turn: "한글 1", lambda day, turn: None, lambda day, turn: 1 / 0, lambda day, turn: "SAME"])
+def test_broken_format(db, models, broken):
+    """함수가 쓸 수 없는 번호를 주거나 늘 같은 번호를 주면 저장하지 않고 알린다. 번호를 직접 적으면 저장된다."""
+    desk = app.create_app(spec_number=broken).test_client()
+    assert desk.post("/specs", json=body(db, models[1], number="SAME")).status_code == 201
+    answer = desk.post("/specs", json=body(db, models[0]))
+    assert answer.status_code == 409 and "작지번호를 붙이지 못해" in answer.json["message"]
+    assert states(db)[0] == ("대기", None) and db.execute("SELECT count(*) FROM spec_counter").fetchone() == (0,)
+    with pytest.raises(app.StartupError, match="작지번호"):
+        app.create_app(spec_number="{day}")
+
+
 def test_order_side_and_delete(db, models):
     with db.transaction():
         assert app.save_spec(db, body(db, models[0], models[3])) == 1

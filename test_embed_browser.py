@@ -41,7 +41,7 @@ def embedded(external, db, quote, request):  # noqa: F811
 
 
 def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
-    """붙인 단추가 목록을 새로 읽어도 찾는 말, 고른 메일, 고르던 고객사가 그대로다. 화면을 옮기면 새 도구 줄에 다시 붙는다."""
+    """붙인 단추가 목록을 새로 읽어도 찾는 말, 고른 메일, 고르던 고객사, 적던 답장이 그대로다. 화면을 옮기면 새 도구 줄에 다시 붙는다."""
     page.goto(f"{embedded}#mail/2?q=문의")
     items, bar = page.locator(".mailbox .item"), page.locator(".mailExtension")
     expect(items).to_have_count(1)
@@ -62,6 +62,13 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(page.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
     bar.get_by_role("button", name="새로 읽기").click()
     expect(bar.locator("span")).to_have_text("sent true")
+    page.evaluate("location.hash='#reply/2'")
+    reply = page.locator(".draft textarea")
+    reply.fill("적던 답장")
+    db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당','또 다른 문의','센서')")
+    bar.get_by_role("button", name="새로 읽기").click()
+    expect(page.locator(".mailbox .item", has_text="또 다른 문의")).to_have_count(1)
+    expect(reply).to_have_value("적던 답장")
 
 
 def test_the_latest_list_stays(embedded, page, db):  # noqa: F811
