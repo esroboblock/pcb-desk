@@ -5,23 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>가상 고객 메일함</title>
 <link rel="stylesheet" href="./frontend/common/tokens.css"><link rel="stylesheet" href="./frontend/common/search.css"><link rel="stylesheet" href="./frontend/mail/style.css">
+<link rel="stylesheet" href="./frontend/common/common.css">
 <style>
-*{box-sizing:border-box}
-body{width:min(1160px,94%);margin:32px auto;background:var(--bg);color:var(--text);font:var(--font-body)/1.5 Pretendard,"Malgun Gothic",sans-serif}
-:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.item:focus-visible{outline-offset:-2px}
-h1{font-size:var(--font-title);color:var(--heading)}h2{margin:0;font-size:var(--font-section);font-weight:600;color:var(--heading)}
-main{display:grid;grid-template-columns:34% 1fr;gap:20px;align-items:start}
-section{border:1px solid var(--border-soft);background:var(--surface);border-radius:var(--radius-panel);overflow:auto}
-section:first-child{max-height:65vh}
-.detail{padding:var(--space-panel);display:grid;gap:var(--space-section)}
-a{color:var(--link);text-underline-offset:3px;font-weight:600}
-.item{display:block;padding:12px 20px;text-decoration:none;color:inherit;border-bottom:1px solid var(--border-soft);font-weight:400}
-.item div{margin:4px 0}
-.active{background:var(--primary-subtle-2)}
-time,small{color:var(--text-muted);font-size:var(--font-small)}time{float:right}
-button,select{min-height:36px;font:inherit;border:1px solid var(--border);border-radius:var(--radius-control);padding:6px 14px;background:var(--surface)}
-button{background:var(--primary);color:var(--on-primary);font-weight:600;cursor:pointer}
-@media(max-width:780px){main{display:block}section:first-child{max-height:200px;margin-bottom:14px}}
+/* 직원 화면과 함께 쓰는 규칙은 common.css에 있다. 여기에는 메뉴가 없는 이 화면의 둘레와 고객을 고르는 줄만 둔다. */
+body{width:min(1160px,94%);margin:32px auto}#app{width:auto}
+.identity :is(select,button){flex:none;width:auto}
+@media(min-width:781px){main section:first-child{max-height:65vh}}
 </style>
 <a href="./">← 직원 화면</a>
 <h1>가상 고객 메일함</h1>

@@ -22,6 +22,8 @@ footer{background:var(--surface-2);padding:var(--space-panel);border-radius:var(
 select,button,textarea,input:where(:not([type=checkbox],[type=radio])){min-height:36px;padding:6px 10px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-control);font:inherit}
 select,button{cursor:pointer}select{flex:1}
 button{background:var(--primary);color:var(--on-primary);font-weight:600;border:1px solid transparent;padding:6px 14px}:is(td,th) button{min-height:28px;padding:2px 10px}button:hover{background:var(--primary-hover)}
+/* 채운 단추든 테두리만 있는 단추든 막히면 같은 모양이다. */
+button:disabled{background:var(--surface-2)!important;color:var(--text-muted)!important;border-color:var(--border-soft)!important;cursor:default}
 em{background:var(--surface-2);color:var(--text-muted)}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
 td,th{height:44px;padding:10px 12px;border-bottom:1px solid var(--border-soft)}th{color:var(--text-muted);font-size:var(--font-small);font-weight:600}center{padding:75px}
 @media(max-width:780px){main{display:block}.item{padding:12px}main section:first-child{max-height:210px;margin-bottom:14px}nav small{display:none}nav{gap:12px;font-size:13px}strong{font-size:17px;margin:0}.detail{padding:18px}button{width:100%}}
