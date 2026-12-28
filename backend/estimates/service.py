@@ -29,12 +29,14 @@ def insert_line(db, eid, kid, qty, price=None):
 
 def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
+    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
+                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
     # 견적요청에서 분석해 견적까지 낸 제품. 나중에 요청의 제품을 더하거나 빼도 바뀌지 않는다. 복사하면 원본과 같다.
-    analyzed = db.execute("SELECT analyzed FROM estimate WHERE id=%s" if copied_from is not None else
-                          "SELECT array_agg(product_id ORDER BY product_id) FROM quote_item WHERE quote_id=%s",
-                          (qid if copied_from is None else copied_from,)).fetchone()[0]
-    eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet,analyzed) VALUES(%s,%s,%s,%s,%s) RETURNING id",
-                     (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document), analyzed or [])).fetchone()[0]
+    # 이전 키트 견적서에는 적지 않는다. 이제 새로 만들 수 없고, 있던 것은 0026이 채운다.
+    if document:
+        analyzed, source = (("SELECT array_agg(product_id ORDER BY product_id) FROM quote_item WHERE quote_id=%s", qid) if copied_from is None else
+                            ("SELECT analyzed FROM estimate WHERE id=%s", copied_from))
+        db.execute(f"UPDATE estimate SET analyzed=coalesce(({analyzed}),'{{}}') WHERE id=%s", (source, eid))
     # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
     if record is not None:
