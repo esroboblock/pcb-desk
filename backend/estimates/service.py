@@ -92,11 +92,17 @@ def change_status(db, data, *, record=None):
             raise ValueError
         check_complete(draft["sheet"]["rows"])
         products = customer_products(db, draft["customer"])
-        linked = {link_product(row, products) for row in draft["sheet"]["rows"] if not row.get("fee")} - {None}
+        linked = set()
+        for row in draft["sheet"]["rows"]:
+            pid = None if row.get("fee") else link_product(row, products)
+            if pid is not None:
+                linked.add(pid)
+                # 이름으로 이은 제품은 번호를 적어 둔다. 나중에 제품의 이름을 바꾸거나 같은 이름의 제품을 더해도 같은 제품이다.
+                row.setdefault("product", pid)
         # 견적서에 없는 세부 사양도 나중에 제품을 고치기 전의 값으로 발주를 받도록 함께 남긴다.
         db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
                    (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb({pid: products[pid] for pid in linked})))
-        db.execute("UPDATE estimate SET drafting=false,version=version+1 WHERE id=%s", (eid,))
+        db.execute("UPDATE estimate SET drafting=false,version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
         if record is not None:
             record(db, "estimate", eid, action)
         return
@@ -307,7 +313,8 @@ def models(db, eid, revision=None):
             continue
         pid = link_product(row, products)
         # 견적할 때의 제품 사양에 견적서의 값을 덮어쓴다. 그때의 사양이 없으면 지금 제품의 값이다.
-        quoted = (specs or {}).get(str(pid or row.get("product")))
+        # 줄에 적힌 제품으로 먼저 찾는다. 그 제품을 지우고 같은 이름으로 다시 만들었으면 지금 이은 제품과 다르다.
+        quoted = (specs or {}).get(str(row.get("product"))) or (specs or {}).get(str(pid))
         if quoted:
             quoted = {key: quoted.get(key) for key in MODEL_FIELDS}
         kind, spec, quantity, unread = sheet.order_model(rows, i, quoted or products.get(pid) or dict.fromkeys(MODEL_FIELDS))

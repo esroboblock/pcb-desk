@@ -64,7 +64,7 @@ NUMBER = re.compile(r"[A-Z0-9][A-Z0-9-]{0,39}")
 
 
 class NumberTaken(Conflict):
-    """직접 적은 작지번호가 이미 있다. sheet는 그 번호의 사양서 id다."""
+    """직접 적은 작지번호를 이미 썼다. sheet는 그 번호의 사양서 id이고, 지운 사양서면 None이다."""
     sheet = None
 
 
@@ -82,11 +82,13 @@ def read_new_number(text):
 
 
 def insert_sheet(db, number, head, rows):
-    """새 사양서의 id. 같은 번호가 있으면 저장하지 않고 None이다. 같은 번호를 저장하는 중인 요청이 있으면 끝나기를 기다린다."""
-    found = db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
-                          VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s)
-                          ON CONFLICT(number) DO NOTHING RETURNING id""", (number, Jsonb(head), Jsonb(rows))).fetchone()
-    return found and found[0]
+    """새 사양서의 id. 한 번이라도 쓴 번호면 저장하지 않고 None이다. 같은 번호를 저장하는 중인 요청이 있으면 끝나기를 기다린다."""
+    # 지운 사양서의 번호도 남겨 둔다. 인쇄한 종이가 남아 있으면 옛 종이가 새 사양서로 찍힌다.
+    if not db.execute("INSERT INTO spec_number(number) VALUES(%s) ON CONFLICT DO NOTHING RETURNING number", (number,)).fetchone():
+        return None
+    return db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
+                         VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s)
+                         RETURNING id""", (number, Jsonb(head), Jsonb(rows))).fetchone()[0]
 
 
 def create_sheet(db, number, head, rows, make_number):
@@ -94,8 +96,11 @@ def create_sheet(db, number, head, rows, make_number):
     if number:
         created = insert_sheet(db, number, head, rows)
         if created is None:
-            taken = NumberTaken(f"‘{number}’ 번호의 사양서가 이미 있습니다. 다른 번호를 적거나 비워 두고 저장해 주세요.")
-            taken.sheet = (db.execute("SELECT id FROM spec_sheet WHERE number=%s", (number,)).fetchone() or [None])[0]
+            sheet = db.execute("SELECT id FROM spec_sheet WHERE number=%s", (number,)).fetchone()
+            why = (f"‘{number}’ 번호의 사양서가 이미 있습니다." if sheet else
+                   f"‘{number}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다.")
+            taken = NumberTaken(why + " 다른 번호를 적거나 비워 두고 저장해 주세요.")
+            taken.sheet = sheet and sheet[0]
             raise taken
         return created
     tried = set()
@@ -110,7 +115,7 @@ def create_sheet(db, number, head, rows, make_number):
         if not usable:
             logging.getLogger(__name__).error("작지번호를 만드는 함수의 결과를 쓸 수 없습니다: %r", made)
             raise Conflict("작지번호를 붙이지 못해 저장하지 않았습니다. 번호를 직접 적어 저장하거나 관리자에게 알려 주세요.")
-        # 누가 그 번호를 먼저 적어 두었으면 다음 순번으로 넘어간다.
+        # 이미 쓴 번호면 다음 순번으로 넘어간다.
         created = insert_sheet(db, made, head, rows)
         if created is not None:
             return created
@@ -209,10 +214,14 @@ def models_in(db, sid):
 
 def recall(db, data, *, lock_models, move_models, record):
     """중간에 멈춘 사양서를 회수한다. 넣은 모델은 모두 대기로 돌아가고 양식과 사유, 있던 공정은 남는다. 되돌릴 수 없다."""
-    sid, reason = data["sheet"], read_reason(data["reason"], "회수 사유")
+    sid, moves, reason = data["sheet"], data["moves"], read_reason(data["reason"], "회수 사유")
+    if type(moves) is not int:
+        raise ValueError
     # 찍기와 같은 차례(현황, 사양서)로 잠근다. 수주는 저장과 같이 맨 뒤다.
     processes.lock_board(db)
     lock_sheet(db, sid, data["version"])
+    # 찍기는 사양서의 version을 올리지 않으므로 옛 화면의 회수가 방금 찍은 공정을 지우지 않게 따로 본다.
+    processes.check_moves(db, sid, moves)
     place = processes.take_out(db, "sheet_id", sid)
     db.execute("""UPDATE spec_sheet SET recalled=clock_timestamp(),recall_reason=%s,recalled_from=%s,version=version+1 WHERE id=%s""",
                (reason, place and place[1], sid))

@@ -161,6 +161,23 @@ def test_typed_number(db, models, web):
     assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (app.specifications.spec_number(day, 4),)
 
 
+def test_deleted_number(db, models, web):
+    """사양서를 지워도 쓴 번호는 남는다. 저절로 붙일 때는 건너뛰고, 직접 적으면 저장하지 않고 알리며, 옛 종이를 찍어도 기록하지 않는다."""
+    desk = app.create_app().test_client()
+    day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
+    used = app.specifications.spec_number(day, 1)
+    assert desk.post("/specs", json=body(db, models[0], number=used)).status_code == 201
+    assert app.delete_record(db, "specs", 1, 0) == (200, {})
+    answer = desk.post("/specs", json=body(db, models[0], number=used.lower()))
+    assert (answer.status_code, answer.json) == (409, {"sheet": None, "message":
+        f"‘{used}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다. 다른 번호를 적거나 비워 두고 저장해 주세요."})
+    assert simultaneous(web + "/specs", body(db, models[0], number=used), body(db, models[1])) == [201, 409]
+    assert db.execute("SELECT number FROM spec_sheet").fetchall() == [(app.specifications.spec_number(day, 2),)]
+    answer = desk.post("/process-scan", json={"text": used, "process": "P1"})
+    assert answer.status_code == 400 and "저장한 사양서가 없습니다" in answer.json["message"]
+    assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
+
+
 @pytest.mark.parametrize("broken", [lambda day, turn: "한글 1", lambda day, turn: None, lambda day, turn: 1 / 0, lambda day, turn: "SAME"])
 def test_broken_format(db, models, broken):
     """함수가 쓸 수 없는 번호를 주거나 늘 같은 번호를 주면 저장하지 않고 알린다. 번호를 직접 적으면 저장된다."""
@@ -192,7 +209,7 @@ def test_order_side_and_delete(db, models):
 
 
 def recall(sheet, version, reason="고객이 취소"):
-    return client("specifications").post("/spec-recall", json={"sheet": sheet, "version": version, "reason": reason})
+    return client("specifications").post("/spec-recall", json={"sheet": sheet, "version": version, "moves": 0, "reason": reason})
 
 
 def test_recall(db, models, web):
@@ -201,8 +218,8 @@ def test_recall(db, models, web):
     read = lambda: json.load(urlopen(web + "/products"))["specs"][-1]  # noqa: E731
     before, sheet = versions(db), read()
     assert (sheet["status"], sheet["recalled"]) == ("등록", None)
-    for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}):
-        assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "reason": "중단", **wrong}).status_code == 400, wrong
+    for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}, {"moves": "0"}, {"moves": None}):
+        assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단", **wrong}).status_code == 400, wrong
     assert [recall(1, 9).status_code, recall(9, 1).status_code] == [409, 409] and states(db)[0] == ("투입", 1)
     late = body(db, models[0], models[1], sheet=1, version=1)
     assert recall(1, 1).status_code == 204
@@ -229,10 +246,10 @@ def test_recall_and_save_together(db, models, web):
         assert post(web + "/specs", body(db, models[0])) == 201
         with ThreadPoolExecutor(2) as pool:
             saved = pool.submit(post, web + "/specs", body(db, models[0], models[1], sheet=sheet, version=1))
-            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "reason": "중단"})
+            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "moves": 0, "reason": "중단"})
         assert sorted((saved.result(), recalled.result())) == [204, 409]
         if recalled.result() == 409:
-            assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "reason": "중단"}) == 204
+            assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "moves": 0, "reason": "중단"}) == 204
         assert states(db) == [("대기", None)] * 4
 
 
@@ -266,7 +283,7 @@ def test_rejected_history(db, models, action):
     reject(db, action)
     before = stored()
     answer = (user.delete("/records/specs/1", headers={"X-Item-Count": "0"}) if action == "delete" else
-              user.post("/spec-recall", json={"sheet": 1, "version": 1, "reason": "중단"}) if action == "recall" else
+              user.post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단"}) if action == "recall" else
               user.post("/specs", json=body(db, models[3], **{} if new else {"sheet": 1, "version": 1})))
     assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
     assert stored() == before

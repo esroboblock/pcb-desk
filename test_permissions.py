@@ -77,7 +77,7 @@ def test_registered_actions(db, kit_estimate):
         },
         "specifications": {
             "specs": None,
-            "spec-recall": dict(sheet=1, version=1, reason="중단"),
+            "spec-recall": dict(sheet=1, version=1, moves=2, reason="중단"),
             "spec-holds": dict(screen="screen-1", models=[]),
         },
         "processes": {
