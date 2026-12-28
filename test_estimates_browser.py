@@ -104,7 +104,7 @@ def test_saving_keeps_the_sheet(desk, db):
     assert not desk_value(desk, "desk=>desk.unsaved()")
     desk.locator(".gridTools [data-act=undo]").click()
     expect(grid_cell(desk)).to_have_text("제어")
-    expect(desk.locator("#completeNote")).to_have_text("변경된 견적서를 먼저 저장해 주세요.")
+    assert desk_value(desk, "desk=>desk.unsaved()") is True
     desk.locator("#sheetForm [type=submit]").click()
     expect(said(desk)).to_have_text("저장했습니다.")
     assert sheet_of(db)["rows"][0]["cells"]["model"] == "제어"
@@ -131,8 +131,6 @@ def test_line_added_while_saving(desk, db, button, find, hit):
     expect(state(desk)).to_have_text("작성중")
     models = desk.locator(".grid [data-key=model]")
     expect(models.nth(2)).to_have_text("전원")
-    expect(desk.locator("#completeNote")).to_have_text("변경된 견적서를 먼저 저장해 주세요.")
-    expect(desk.locator("[data-act=complete]")).to_be_disabled()
     assert desk_value(desk, "desk=>desk.unsaved()") is True and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원"]
     desk.agree = False
     desk.evaluate("location.hash='estimates'")
@@ -163,6 +161,7 @@ def test_print_tab_opens_before_saving(desk, db):
         else:
             held[0].continue_()
             expect(tab.locator('#papers [data-line="0"] [data-key=model]')).to_have_text("인쇄할 보드")
+            expect(said(desk)).to_have_text("저장했습니다. 아직 완료하지 않았습니다.")
         desk.unroute_all()
     # 바뀐 것이 없으면 저장하지 않고, 새 탭을 열지 못하면 알리기만 한다.
     sent = []
@@ -235,6 +234,81 @@ def test_orders_follow_the_saved_sheet(desk, db):
     expect(linked).to_be_empty()
 
 
+def posts(page):  # noqa: F811
+    """이제부터 서버로 보낸 요청의 이름을 모은다."""
+    sent = []
+    page.on("request", lambda request: sent.append(request.url.split("/")[-1]) if request.method == "POST" else None)
+    return sent
+
+
+FULL = dict(layers="4", pcs=100, kit=10, price=1000)
+
+
+@both
+def test_save_and_complete(desk, db):
+    """고친 것을 한 번에 저장하고 완료하면 마지막으로 고친 값이 리비전에 남는다. 빠진 값이 있으면 까닭을 보이고 누를 수 없다."""
+    save(db, [row(model="보드", **{**FULL, "price": ""})])
+    desk.visit("estimates/1")
+    complete = desk.locator("[data-act=complete]")
+    expect(complete).to_have_text("저장하고 완료")
+    expect(complete).to_be_disabled()
+    expect(desk.locator("#completeNote")).to_contain_text("빠진 값을 입력해 주세요")
+    save(db, [row(model="보드", **FULL)])
+    desk.visit("estimates/1")
+    type_cell(desk, "마지막 이름")
+    sent, held = posts(desk), hold(desk, "**/estimate-sheet")
+    complete.click()
+    wait_for(desk, held)
+    # 저장하는 동안 다시 눌러도 요청은 하나씩이다.
+    complete.evaluate("button=>button.click()")
+    held[0].continue_()
+    expect(state(desk)).to_have_text("완료")
+    assert desk.asked == ["완료하면 이 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?"]
+    assert sent == ["estimate-sheet", "estimate-status"]
+    assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'model' FROM estimate_revision").fetchall() == [(1, "마지막 이름")]
+
+
+@pytest.mark.parametrize("why", ["먼저 저장함", "줄이 더해짐", "떠남", "완료 실패"])
+def test_saved_but_not_completed(desk, db, why):
+    """저장하지 못했거나 그사이 더 바뀌었거나 떠났으면 완료를 보내지 않는다. 저장만 되었으면 그렇게 알린다."""
+    save(db, [row(model="보드", **FULL)])
+    desk.visit("estimates/1")
+    number = db.execute("SELECT number FROM estimate").fetchone()[0]
+    if why == "먼저 저장함":
+        save(db, [row(model="먼저 저장한 보드", **FULL)])
+    type_cell(desk, "적은 보드")
+    sent, held = posts(desk), hold(desk, "**/estimate-sheet")
+    if why == "완료 실패":
+        desk.route("**/estimate-status", lambda route: route.fulfill(status=409, json={"message": "완료할 수 없습니다."}))
+    desk.locator("[data-act=complete]").click()
+    wait_for(desk, held)
+    if why == "줄이 더해짐":
+        desk.locator(".findRow").click()
+        desk.locator('#finder [data-product="3"]').click()
+        desk.locator("#finder .productActions button").click()
+    if why == "떠남":
+        desk.evaluate("location.hash='estimates'")
+        expect(desk.locator("#app h1")).to_contain_text("견적서 목록")
+    if why in ("떠남", "완료 실패"):
+        with desk.expect_event("dialog"):
+            held[0].continue_()
+    else:
+        held[0].continue_()
+    if why == "먼저 저장함":
+        expect(said(desk)).to_contain_text("입력한 값은 이 화면에 남아 있습니다.")
+        expect(grid_cell(desk)).to_have_text("적은 보드")
+    elif why == "줄이 더해짐":
+        expect(said(desk)).to_have_text("저장했습니다. 저장하는 동안 바뀐 내용은 아직 저장하지 않았습니다. 다시 저장해 주세요.")
+    else:
+        assert desk.asked[-1] == (f"{number} 견적서를 저장했지만 완료하지 않았습니다." if why == "떠남" else "저장했지만 완료하지 못했습니다. 완료할 수 없습니다.")
+    settle(desk)
+    assert sent == ["estimate-sheet"] + ["estimate-status"] * (why == "완료 실패") and status(db) == "작성중"
+    assert sheet_of(db)["rows"][0]["cells"]["model"] == ("먼저 저장한 보드" if why == "먼저 저장함" else "적은 보드")
+    if why != "떠남":
+        expect(state(desk)).to_have_text("작성중")
+        expect(desk.locator("[data-act=copy]")).to_be_enabled()
+
+
 @both
 def test_from_complete_to_next_revision(desk, db):
     """완료하고 발신한 뒤 새 리비전을 쓴다. 쓰던 리비전은 물어보고 버리며, 앞 리비전은 그대로 볼 수 있다."""
@@ -243,7 +317,7 @@ def test_from_complete_to_next_revision(desk, db):
     act = desk.locator("#estimateActions [data-act]")
     desk.agree = False
     desk.locator("[data-act=complete]").click()
-    assert desk.asked.pop() == "완료하면 지금 저장된 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?" and status(db) == "작성중"
+    assert desk.asked.pop() == "완료하면 이 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?" and status(db) == "작성중"
     desk.agree = True
     desk.locator("[data-act=complete]").click()
     expect(state(desk)).to_have_text("완료")

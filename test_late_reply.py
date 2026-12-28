@@ -13,6 +13,7 @@ from conftest import desk_value
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from test_estimate import row, save as save_rows  # noqa: E402
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
 from test_product_dialog import give_reason, page  # noqa: E402,F401
@@ -681,7 +682,7 @@ def test_searching_while_status_changes(desk, db):
 
 
 def test_copy_while_typing(desk, db):
-    """복사의 답을 기다리는 동안 견적서에 더 적었으면 넘어가지 않고 알린다. 적은 값을 저장하기 전에는 완료할 수 없다."""
+    """복사의 답을 기다리는 동안 견적서에 더 적었으면 넘어가지 않고 알린다."""
     visit(desk, "estimates/1")
     type_cell(desk, "적은 모델")
     desk.locator("#sheetForm [type=submit]").click()
@@ -693,7 +694,6 @@ def test_copy_while_typing(desk, db):
     with desk.expect_event("dialog"):
         held[0].continue_()
     expect(desk.locator("[data-act=copy]")).to_be_enabled()
-    expect(desk.locator("[data-act=complete]")).to_be_disabled()
     expect(desk.locator("#sheetForm [name=notice]")).to_have_value("이어서 적은 문구")
     assert desk.evaluate("location.hash") == "#estimates/1"
     assert desk.asked == [SAVES["견적서 복사"].made(db)]
@@ -767,6 +767,66 @@ def test_other_cancel_dialog(desk, db, answer):
     assert desk.asked == ([] if answer == "취소" else [REFUSED])
     dialog.locator("button").first.click()
     expect(desk.locator(".state", has=desk.locator('[data-model="2"]')).locator("em")).to_have_text("취소" if answer == "취소" else "대기")
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["완료", "완료 실패"])
+@pytest.mark.parametrize("way", ["단추", "열린 창", "늦은 답"])
+def test_nothing_is_added_while_completing(desk, db, way, done):
+    """견적서를 완료하는 동안에는 제품과 수주 모델을 넣을 수 없다. 열어 둔 창이나 늦게 온 답이 넣으려 하면 알린다. 완료하지 못했으면 다시 넣을 수 있다."""
+    save_rows(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000)])
+    visit(desk, "estimates/1")
+    expect(desk.locator("#sheetForm")).to_be_visible()
+    refused = "완료를 시작한 뒤라 ‘센서’ 사양을 넣지 않았습니다. 완료되지 않았으면 다시 넣어 주세요."
+
+    def add():
+        desk.locator("#finder .hit", has_text="센서").get_by_role("button", name="넣기").click()
+
+    def close():
+        desk.locator("#finder .productActions button").click()
+
+    if way == "늦은 답":
+        late = hold(desk, "**/estimate-rows/**", "GET")
+        desk.locator(".findRow").click()
+        add()
+        wait_for(desk, late)
+        close()
+    if way == "열린 창":
+        type_cell(desk, "고친 보드")
+        stored = hold(desk, "**/estimate-sheet")
+    held = hold(desk, "**/estimate-status")
+    desk.locator("[data-act=complete]").click()
+    if way == "열린 창":
+        # 저장하는 동안 창만 열어 두면 이어서 완료한다.
+        wait_for(desk, stored)
+        desk.locator(".findRow").click()
+        stored[0].continue_()
+    wait_for(desk, held)
+    desk.asked.clear()
+    if way == "단추":
+        for button in (".findRow", ".findOrder"):
+            desk.locator(button).scroll_into_view_if_needed()
+            desk.locator(button).click(force=True)
+            settle(desk)
+            expect(desk.locator("#finder")).to_be_hidden()
+    else:
+        with desk.expect_event("dialog"):
+            add() if way == "열린 창" else late[0].continue_()
+        assert desk.asked == [refused]
+    if done:
+        with reads(desk):
+            held[0].continue_()
+        expect(desk.locator("#estimateState em")).to_have_text("완료")
+        assert db.execute("SELECT jsonb_array_length(sheet->'rows') FROM estimate_revision").fetchall() == [(1,)]
+        return
+    with desk.expect_event("dialog"):
+        # 화면을 다시 그리지 않는 거절이라 열어 둔 창이 남는다.
+        held[0].fulfill(status=403, json={"message": REFUSED})
+    if way != "열린 창":
+        desk.locator(".findRow").click()
+    add()
+    expect(desk.locator("#finder [role=status]")).to_contain_text("‘센서’ 사양을 2번 줄에 넣었습니다.")
+    close()
+    expect(desk.locator("#sheetForm footer [role=status]")).to_have_text("저장되지 않은 변경사항이 있습니다.")
 
 
 def test_other_sheet_is_untouched(desk, db):

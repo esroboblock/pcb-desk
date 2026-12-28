@@ -26,17 +26,18 @@ const estimateMenu=e=>['완료','발신'].includes(e.status)?null:
   e.revisions.length?['새 리비전 취소','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
 const estimateControl=e=>`<span class="state">${stateBadge(e)}${can('estimates')&&estimateMenu(e)?
   `<button type="button" class="more" data-estimate="${e.id}" aria-haspopup="menu" aria-label="${estimateNo(e)} 상태 변경">…</button>`:''}</span>`
-async function changeEstimate(e,action,version){
+// stored는 바로 앞에서 견적서를 저장했는지다. 이어서 바꾸지 못했으면 저장은 된 것을 함께 알린다.
+async function changeEstimate(e,action,version,stored){
   const redraw=redrawHere()
   try{
     const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     // 거부되면 입력하던 값을 화면에 남긴다.
     const drawn=(result.ok||result.status!==403&&!unsaved())&&await redraw()
-    if(message)alert(message)
+    if(message)alert((stored?'저장했지만 완료하지 못했습니다. ':'')+message)
     else if(drawn)refocus(`[data-estimate="${e.id}"]`)
     return result.ok
-  }catch{alert('새로고침해 견적서 상태를 확인해 주세요.')}
+  }catch{alert((stored?'저장했습니다. ':'')+'새로고침해 견적서 상태를 확인해 주세요.')}
 }
 // 상태 메뉴에 넣을 이름과 할 일이다.
 function menu(id){
@@ -165,11 +166,10 @@ function renderFixedSheet(e){
   else host.querySelectorAll('#estimateActions button').forEach(button=>button.remove())
   bindRelated(e,{lines:()=>e.sheet.rows,show:showLine})
 }
-// check는 답을 기다리는 동안 적은 값에 맞춰 버튼을 다시 막는다.
-function bindActions(e,version=()=>e.version,check=()=>{}){
+// hold는 답을 기다리는 동안 이 칸 밖의 버튼을 막고 푼다.
+function bindActions(e,version=()=>e.version,hold=()=>{}){
   const panel=host.querySelector('#estimateActions')
   const questions={
-    complete:()=>`완료하면 지금 저장된 내용이 리비전 ${(e.revisions[0]?.revision||0)+1}로 남고 고칠 수 없습니다. 완료할까요?`,
     send:()=>'고객에게 보낸 견적서로 기록할까요? 실제 메일은 보내지 않으며 되돌릴 수 없습니다.',
   }
   panel.onclick=async event=>{
@@ -179,6 +179,7 @@ function bindActions(e,version=()=>e.version,check=()=>{}){
     if(questions[action]&&!confirm(questions[action]()))return
     const buttons=[...panel.querySelectorAll('button:enabled')],redraw=redrawHere()
     buttons.forEach(b=>b.disabled=true)
+    hold(true)
     try{
       if(action!=='copy')return await changeEstimate(e,action,version())
       const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({copy:e.id})})
@@ -187,7 +188,7 @@ function bindActions(e,version=()=>e.version,check=()=>{}){
     }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
     finally{
       buttons.forEach(b=>b.disabled=false)
-      if(panel.isConnected)check()
+      hold(false)
     }
   }
 }
@@ -203,10 +204,10 @@ function renderSheet(e){
           <label for="validDays">유효기간</label><div class="validDays">작성일로부터 <input id="validDays" name="valid_days" inputmode="numeric" pattern="[0-9]*" maxlength="4"> 일
             <label><input type="checkbox" name="valid_off"> 작성하지 않음</label></div></div>
       </div>
-      <footer><small role="status"></small><button type="button" class="quiet" id="openPrint">견적서 보기 · PDF</button><button type="submit">저장</button></footer>
+      <footer><small role="status"></small><button type="button" class="quiet" id="openPrint">견적서 보기 · PDF</button><button type="submit" class="quiet">저장</button>
+        <button type="button" data-act="complete">저장하고 완료</button><small id="completeNote"></small></footer>
     </form>
-    <footer id="estimateActions"><small id="completeNote"></small><span><button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>
-      <button type="button" data-act="complete">완료</button></span></footer>${relatedPanel(true)}<div id="orderLinks">${orderPanel(e)}</div>${revisionTable(e)}</section>`
+    <footer id="estimateActions"><span><button type="button" class="quiet" data-act="copy">새 견적으로 복사</button></span></footer>${relatedPanel(true)}<div id="orderLinks">${orderPanel(e)}</div>${revisionTable(e)}</section>`
   const form=host.querySelector('#sheetForm'),status=form.querySelector('footer [role=status]')
   const fields=Object.keys(e.sheet.head).map(key=>form.elements[key])
   const head=()=>Object.fromEntries(fields.map(el=>[el.name,el.type==='checkbox'?el.checked:el.value.trim()]))
@@ -217,16 +218,29 @@ function renderSheet(e){
   let version=e.version
   const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
   const content=()=>JSON.stringify([head(),grid.rows()])
-  let saved=content(),sent
+  let saved=content(),sent,held=false,completing=false
   const dirty=()=>content()!==saved
-  bindActions(e,()=>version,checkComplete)
-  const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert:row=>grid.insert(row)})
+  const hold=on=>{held=on;checkComplete()}
+  bindActions(e,()=>version,hold)
+  const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert})
+  // 완료를 보낸 뒤에 넣은 줄은 리비전에 들어가지 않으므로, 열어 둔 창이나 늦게 온 답이 넣으려 하면 넣지 않고 알린다.
+  function insert(row){
+    if(!completing)return grid.insert(row)
+    alert(`완료를 시작한 뒤라 ‘${cellOf(row,'model')}’ 사양을 넣지 않았습니다. 완료되지 않았으면 다시 넣어 주세요.`)
+    return null
+  }
+  function lock(on){
+    completing=form.inert=on
+    host.querySelectorAll('#sheetProducts header button').forEach(button=>{button.disabled=on})
+  }
+  // 완료할 수 없는 까닭을 적고 단추를 막는다. 완료할 수 있으면 참이다.
   function checkComplete(){
     const missing=missingOf(grid.all())
-    const message=dirty()?'변경된 견적서를 먼저 저장해 주세요.':!grid.rows().length?'견적서에 품목을 입력해 주세요.':
+    const message=!grid.rows().length?'견적서에 품목을 입력해 주세요.':
       missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:''
-    host.querySelector('#completeNote').textContent=message||'완료하면 발주 모델로 불러올 수 있습니다.'
-    host.querySelector('[data-act=complete]').disabled=!!message
+    form.querySelector('#completeNote').textContent=message||'완료하면 발주 모델로 불러올 수 있습니다.'
+    form.querySelector('[data-act=complete]').disabled=held||!!message
+    return !message
   }
   function update(){
     const rows=grid.all(),sums=sheetSums(rows)
@@ -260,8 +274,33 @@ function renderSheet(e){
     if(!form.reportValidity())return
     const tab=open('about:blank')
     if(!tab)return alert('새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요.')
-    if(!dirty()||await store())tab.location=new URL('#print/'+e.id,location.href)
-    else tab.close()
+    const before=dirty()
+    if(before&&!await store())return tab.close()
+    tab.location=new URL('#print/'+e.id,location.href)
+    // 저장하는 동안 더 바뀐 것이 있으면 그 안내를 남긴다.
+    if(form.isConnected&&!dirty())status.textContent=(before?'저장했습니다. ':'')+'아직 완료하지 않았습니다.'
+  }
+  // 적은 것을 저장한 뒤 이어서 완료한다. 저장하지 못했거나 그사이 더 바뀌었거나 떠났으면 완료하지 않는다.
+  form.querySelector('[data-act=complete]').onclick=async()=>{
+    grid.commit()
+    if(held||!form.reportValidity()||!checkComplete())return
+    if(!confirm(`완료하면 이 내용이 리비전 ${(e.revisions[0]?.revision||0)+1}로 남고 고칠 수 없습니다. 완료할까요?`))return
+    const copy=host.querySelector('#estimateActions [data-act=copy]'),first=e.status==='접수'&&version===e.version
+    const stored=dirty()||first
+    copy.disabled=true
+    hold(true)
+    try{
+      if(stored&&!await store())return
+      if(!form.isConnected||location.hash!==shownHash())return alert(`${estimateNo(e)} 견적서를 저장했지만 완료하지 않았습니다.`)
+      if(dirty())return
+      lock(true)
+      await changeEstimate(e,'complete',version,stored)
+    }finally{
+      copy.disabled=false
+      // 완료되어 다시 그렸으면 이 표에는 끝까지 넣지 않는다.
+      if(form.isConnected)lock(false)
+      hold(false)
+    }
   }
   async function store(){
     grid.commit()
@@ -324,6 +363,7 @@ function renderPrint(id,revision){
   document.title=['견적서',head.company,head.date].filter(Boolean).join('_')
   host.innerHTML=`<style>@page{size:A4 landscape;margin:0}</style>
     <div class="printBar"><b>${estimateNo(e)}${revisionName(shown.revision)}</b>${revision?'':stateBadge(e)}<small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
+      ${!revision&&['접수','작성중'].includes(e.status)?'<span class="note">아직 완료하지 않은 견적서입니다. 고객에게 보내기 전에 완료해 주세요.</span>':''}
       <button type="button">인쇄 / PDF 저장</button></div><div id="papers"></div>`
   host.querySelector('.printBar button').onclick=()=>window.print()
   sheetPages(host.querySelector('#papers'),{head,rows})
@@ -461,7 +501,7 @@ function renderEstimates(id,revision){
 const relatedPanel=editable=>`<div id="related">${mailPanel(editable)}
     <div id="sheetProducts"><header><h3>견적 제품 <span></span></h3>${editable?'<div><button type="button" class="quiet findRow">제품 찾기</button><button type="button" class="quiet findOrder">수주 모델 불러오기</button></div>':''}</header>
       <div class="chips"></div></div></div><div id="specBubble" class="specs" popover></div>`
-// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다.
+// lines는 지금 표의 줄, show는 그 줄로 가기, insert는 빈 줄에 넣고 줄 위치를 돌려주는 함수다. 자리가 없으면 false, 넣지 않고 알렸으면 null이다.
 function bindRelated(e,{editable=false,lines,show,insert}){
   bindMails(e,editable)
   const panel=host.querySelector('#sheetProducts')
@@ -548,6 +588,7 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
       const row=await result.json()
       if(!form.isConnected)return
       const line=insert(row)
+      if(line===null)return
       status.textContent=line===false?`견적서는 ${sheetLimit.rows}줄까지 쓸 수 있습니다.`:`‘${cellOf(row,'model')}’ 사양을 ${line+1}번 줄에 넣었습니다.`
       if(line!==false){
         last=line
