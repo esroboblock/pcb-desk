@@ -78,6 +78,7 @@ def test_registered_actions(db, kit_estimate):
         "specifications": {
             "specs": None,
             "spec-recall": dict(sheet=1, version=1, reason="중단"),
+            "spec-holds": dict(screen="screen-1", models=[]),
         },
         "processes": {
             "process-scan": None,
@@ -105,7 +106,7 @@ def test_registered_actions(db, kit_estimate):
                 data = new_sheet(db, 3)
             if key == "process-scan":
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
-            status = 201 if key in ("products", "kits", "estimates", "orders", "specs") else 200 if key == "process-scan" else 204
+            status = 201 if key in ("products", "kits", "estimates", "orders", "specs") else 200 if key in ("process-scan", "spec-holds") else 204
             checked(db, area.split()[0], "/" + key, data, status)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
@@ -129,7 +130,8 @@ def test_registered_actions(db, kit_estimate):
 def test_delete(db, quote):
     app.create_estimate(db, {"quote": 1})
     app.create_order(db, new_order(model("제어", 1)))
-    app.save_spec(db, new_sheet(db, 1))
+    with db.transaction():
+        app.save_spec(db, new_sheet(db, 1))
     kinds = ["specs", "orders", "estimates", "quotes", "mail", "kits", "products", "customers"]
     areas = {"kits": "products", "specs": "specifications"}
     assert {*kinds} == app.RECORDS.keys()

@@ -75,6 +75,8 @@ def pick(page, *models):  # noqa: F811
     for name in models:
         page.locator(".waitingModels tbody tr", has_text=name).locator("input").check()
     page.locator("#finder .add").click()
+    # 다른 사람이 쓰고 있는지 서버가 답한 뒤에 창이 닫힌다.
+    expect(page.locator("#finder")).to_be_hidden()
 
 
 def test_menu(page, web):  # noqa: F811
@@ -288,7 +290,7 @@ def test_finder_rereads(sheet, db):
     held[0].continue_()
     expect(sheet.locator(".waitingModels tbody b")).to_have_text(["뒤에 올린 보드", "전원 보드"])
     expect(sheet.locator("[name=thickness] option:checked")).to_have_text("1.6 mm (2)")
-    expect(status).to_have_text("고른 모델 가운데 1개는 그사이 대기 모델이 아니게 되어 뺐습니다.")
+    expect(status).to_have_text("고른 모델 가운데 1개는 그사이 대기 모델이 아니게 되었거나 다른 사람이 쓰고 있어 뺐습니다.")
     expect(sheet.locator(".waitingModels tr:has(:checked) b")).to_have_text(["전원 보드"])
     expect(sheet.locator(".waitingModels tbody tr:has(:checked) input")).to_be_focused()
     sheet.locator("#finder .add").click()
@@ -349,8 +351,9 @@ def test_save_edit_and_delete(sheet, db):
 
 
 def test_refused_save_keeps_values(sheet, web, db):
-    """불러온 사이 다른 화면이 먼저 넣거나 수량을 바꾼 모델은 거부하고, 적던 값은 남아 다시 불러올 수 있다."""
+    """오래 적어 '사용 중'이 풀린 사이 다른 화면이 먼저 넣거나 수량을 바꾼 모델은 거부하고, 적던 값은 남아 다시 불러올 수 있다."""
     pick(sheet, "제어 보드", "센서 보드", "전원 보드")
+    db.execute("UPDATE order_model_hold SET until=now()")
     field(sheet, "panels").fill("12")
     other = sheet.context.browser.new_page()
     other.goto(f"{web}/#specs/new")
@@ -374,6 +377,80 @@ def test_refused_save_keeps_values(sheet, web, db):
     save.click()
     expect(sheet.locator("h1")).to_contain_text("0002")
     expect(field(sheet, "panels")).to_have_text("12")
+
+
+def test_models_in_use(sheet, web, db):
+    """한 화면에서 넣은 모델은 다른 화면에 '사용 중'으로 나온다. 함께 고르면 먼저 넣은 쪽만 되고, 빼거나 떠나거나 닫으면 바로 풀린다."""
+    pick(sheet, "제어 보드", "센서 보드")
+    other = sheet.context.browser.new_page()
+    other.goto(f"{web}/#specs/new")
+    other.locator(".bring").click()
+    row = lambda name: other.locator(".waitingModels tbody tr", has_text=name)  # noqa: E731
+    expect(row("제어 보드")).to_contain_text("사용 중 · 기본 사용자")
+    expect(row("제어 보드").locator("input")).to_have_count(0)
+    # 고른 뒤 [사양서에 넣기]를 누르기 전에 먼저 넣은 사람이 있으면 되는 것만 넣는다.
+    for name in ("전원 보드", "긴"):
+        row(name).locator("input").check()
+    sheet.locator(".bring").click()
+    pick(sheet, "전원 보드")
+    expect(field(sheet, "name", 2)).to_have_text("전원 보드")
+    other.locator("#finder .add").click()
+    expect(other.locator(".specTools [role=status]")).to_have_text("‘전원 보드’ 모델은 다른 사양서에 넣는 중이라 넣지 않았습니다. (사용 중 · 기본 사용자)")
+    expect(other.locator(".specModels tbody tr")).to_have_count(1)
+    expect(field(other, "name", 0)).to_contain_text("14층")
+    # 빼면 풀리고, 뺀 화면에서도 다시 고를 수 있다.
+    sheet.locator('[data-line="1"] .drop').click()
+    sheet.locator(".bring").click()
+    expect(sheet.locator(".waitingModels tbody tr", has_text="센서 보드").locator("input")).to_have_count(1)
+    sheet.keyboard.press("Escape")
+    other.locator(".bring").click()
+    pick(other, "센서 보드")
+    expect(field(other, "name", 1)).to_have_text("센서 보드")
+    # 적은 것을 버리고 떠나면 풀린다.
+    sheet.once("dialog", lambda dialog: dialog.accept())
+    sheet.locator("nav a", has_text="공정").click()
+    expect(sheet.locator("h1")).to_have_text("공정")
+    other.locator(".bring").click()
+    pick(other, "제어 보드")
+    expect(field(other, "name", 2)).to_have_text("제어 보드")
+    other.on("dialog", lambda dialog: dialog.accept())
+    other.goto("about:blank")
+    for _ in range(100):
+        if db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,):
+            break
+        sheet.wait_for_timeout(20)
+    assert db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,)
+
+
+def test_taken_while_writing(sheet, db):
+    """1분마다 다시 알리다 그사이 넘어간 모델을 알면 그 줄에 알린다. 적은 값은 남고, 통신이 끊긴 것은 넘어간 것으로 보지 않는다."""
+    sheet.clock.install()
+    sheet.reload()
+    sheet.locator(".bring").click()
+    pick(sheet, "제어 보드")
+    field(sheet, "panels").fill("12")
+    notes, until = sheet.locator(".specNotes"), "SELECT until FROM order_model_hold"
+    before = db.execute(until).fetchone()
+    with sheet.expect_response("**/spec-holds"):
+        sheet.clock.run_for(60000)
+    assert db.execute(until).fetchone() > before
+    sheet.route("**/spec-holds", lambda route: route.abort(), times=1)
+    with sheet.expect_event("requestfailed"):
+        sheet.clock.run_for(60000)
+    expect(notes).to_be_empty()
+    db.execute("UPDATE order_model_hold SET screen='screen-other',actor_id='lee',holder='이담당'")
+    with sheet.expect_response("**/spec-holds"):
+        sheet.clock.run_for(60000)
+    expect(notes).to_have_text("‘제어 보드’ 모델은 그사이 다른 사양서에 넣는 중입니다. (사용 중 · 이담당) 적은 값은 남아 있고 저장할 때 다시 확인합니다.")
+    expect(sheet.locator(".specModels tr.taken")).to_have_count(1)
+    sheet.locator(".save").click()
+    expect(sheet.locator(".specTools [role=status]")).to_contain_text("‘제어 보드’ 모델은 다른 사양서에 넣는 중입니다. (사용 중 · 이담당)")
+    expect(field(sheet, "panels")).to_have_text("12")
+    db.execute("UPDATE order_model_hold SET until=now()")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(field(sheet, "panels")).to_have_text("12")
+    assert db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,)
 
 
 def test_type_the_number(sheet, db):
@@ -790,8 +867,9 @@ def test_copied_contact(sheet, db, monkeypatch):
         db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,%s,%s)", (revision, Jsonb(head)))
     db.execute("UPDATE order_model SET estimate_id=1,revision=1 WHERE id=1")
     spec, quantity, due = db.execute("SELECT spec,quantity,due_date::text FROM order_model WHERE id=1").fetchone()
-    app.save_spec(db, {"head": {"cells": {"layers": "4"}, "manual": []}, "rows": [
-        {"model": 1, "cells": {"name": "제어 보드"}, "seen": {"spec": spec, "quantity": quantity, "due_date": due}}]})
+    with db.transaction():
+        app.save_spec(db, {"head": {"cells": {"layers": "4"}, "manual": []}, "rows": [
+            {"model": 1, "cells": {"name": "제어 보드"}, "seen": {"spec": spec, "quantity": quantity, "due_date": due}}]})
     monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
     sheet.goto("about:blank")
     sheet.goto(f"{sheet.base}/#specs/1")

@@ -169,7 +169,7 @@ async function readData(){
   kits.replace(catalog.kits,catalog.combos)
   quoteRequests.replace(catalog.items)
   customers.replace(catalog.customers)
-  specs.replace(catalog.specs)
+  specs.replace(catalog.specs,catalog.holds)
   processes.replace(catalog.processes)
   estimates.replace(catalog)
   orders.replace(catalog)
@@ -203,6 +203,7 @@ async function render(){
   records.addDeletion()
 }
 function renderPage(){
+  specs.leave()
   const [page,id,mode]=route()
   const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=quoteRequests.list()

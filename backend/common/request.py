@@ -34,6 +34,11 @@ def require_change(area):
         abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
 
 
+def current_actor():
+    """바꾸는 사람. 요청 밖 샘플 생성에는 없다."""
+    return identity.current_user() if has_request_context() else None
+
+
 def record(db, kind, target, action, *, related=None):
     # 같은 내부 함수를 사용하는 요청 밖의 샘플 입력은 사용자 업무가 아니다.
     if has_request_context():

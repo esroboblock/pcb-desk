@@ -19,7 +19,7 @@ from backend.orders import service as orders
 from backend.processes import service as processes
 from backend.products import service as products
 from backend.quote_requests import service as quote_requests
-from backend.specifications import service as specifications
+from backend.specifications import holds, service as specifications
 
 ROOT = Path(__file__).resolve().parent.parent
 web = Blueprint("desk", __name__)
@@ -91,6 +91,7 @@ def catalog():
             **estimates.catalog(db),
             **orders.catalog(db),
             "specs": processes.with_places(db),
+            "holds": holds.current(db),
             "processes": [{"code": code, "name": name} for code, name in processes.PROCESSES.items()],
         }
         catalog["kits"] = kits.list_kits(db)
@@ -103,7 +104,7 @@ FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", 
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
-                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/ledger.js", "specifications/style.css")
+                   "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/holds.js", "specifications/ledger.js", "specifications/style.css")
 
 
 @web.get('/frontend/<path:filename>')
