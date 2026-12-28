@@ -11,7 +11,7 @@
 | 코드/책임 | 분류와 결과 | 판단 근거 |
 |---|---|---|
 | app.catalog 고객사 SELECT/정렬 | customers 서비스로 이전 | 고객사 목록 데이터 접근 |
-| register_quote의 고객사명 조회 | customers.find_customer 호출 | 이름 식별은 고객사 책임, 접수는 견적요청 책임 |
+| register_quote의 고객사 조회 | 화면이 보낸 번호는 customers.get_customer, 이름은 customers.find_customer 호출 | 이름 식별은 고객사 책임, 접수는 견적요청 책임 |
 | create_estimate/create_order의 단건 고객사 조회·잠금 | customers.get_customer 호출 | 고객사 조회는 공개 함수, 기존 KEY SHARE 잠금/오류/권한은 호출 업무가 유지 |
 | RECORDS 고객사 관계 확인·실제 삭제 | customers.deletion_info/delete_customer로 위임 | 공통 URL은 여러 업무를 처리하므로 그대로 유지 |
 | samples.find_customer와 insert의 고객사 생성 | 서비스 공개 함수 사용, find_customer import 경로 재수출 | 기존 샘플 생성만 이전, 신규 고객사 관리 API를 만들지 않음 |
@@ -28,15 +28,16 @@
 | productTable/kitTable/quoteTable/제품 등록 동작 | 조립 callback으로 임시 연결 | 표의 실제 소유 업무는 후속 이전 대상 |
 | 고객사 전용 CSS | 없음 | detail/empty/productTitle/표/버튼 모두 타 업무와 공유 |
 
-기존 customer 테이블은 id/name이며 고객사 등록·수정 화면/HTTP API, 연락처·납품처
-관리 구현은 없다. 샘플 생성 및 공통 삭제만 실제 변경 기능이다. 새 관리 기능이나
-DB 스키마 변경을 추가하지 않았다. 기존 고객사 전용 테스트 파일도 없었으므로
+분리할 때(#65) customer 테이블은 id/name이고 샘플 생성 및 공통 삭제만 실제 변경
+기능이었으며, 새 관리 기능이나 DB 스키마 변경을 추가하지 않았다. 고객사 등록·이름
+수정(`0029`)과 담당자 관리(`0028`, `0030`)는 그 뒤에 더했다. 납품처 관리는 없다. 기존 고객사 전용 테스트 파일도 없었으므로
 공통/통합 검사는 유지하고 업무별 서비스 및 화면 검사를 추가한다.
 
 ## 실제 구조와 HTTP 조립
 
 ```text
 backend/customers/__init__.py
+backend/customers/routes.py
 backend/customers/service.py
 frontend/customers/view.js
 test_customers.py
@@ -47,8 +48,9 @@ index.html         # 미이전 업무와 최소 호환 연결
 order.js           # 공개 get/search/link 소비
 ```
 
-고객사 전용 HTTP 경로가 없어 routes.py/Blueprint를 형식적으로 만들지 않는다.
-/products GET의 customers 필드와 /records/customers/<id> GET/DELETE는 원래 desk
+고객사 전용 HTTP 경로는 routes.py의 Blueprint에 있고 모두 POST와 customers 권한이다.
+/customers는 등록, /customer-names는 이름 수정, /customer-contacts는 담당자 추가·수정·삭제다.
+/products GET의 customers·contacts 필드와 /records/customers/<id> GET/DELETE는 원래 desk
 Blueprint에 남긴다. 기존 backend.create_application의 사용자 식별·오류 응답·캐시
 정책을 그대로 적용한다. 전용 경로가 실제 있는 후속 업무는 module-development의
 blueprints 목록에 등록한다. 복잡하거나 반복되는 조회 책임이 없어 queries.py도 없다.
@@ -57,11 +59,17 @@ blueprints 목록에 등록한다. 복잡하거나 반복되는 조회 책임이
 
 `backend.customers.service`의 공개 함수:
 
-- `list_customers(db)` → id/name dict 목록, 기존 `ORDER BY name` 유지.
+- `list_customers(db)` → id/name/version dict 목록, 기존 `ORDER BY name` 유지.
 - `get_customer(db, cid, *, lock=False)` → dict 또는 None. lock=True는 기존 FOR KEY SHARE.
 - `find_customer(db, name)` → ID 또는 None. 이름은 정확히 비교하며 정규화하지 않는다.
+- `add_customer(db, data, *, record=None)` → 새 ID. 이름은 NFC로 바꾸고 앞뒤 빈칸을 없애고 가운데 빈칸을 하나로 줄인다.
+  대소문자와 빈칸 개수만 다르면 같은 이름이며(유일 색인 `customer_same_name`), 이미 있으면 그 ID를 담은 Conflict다.
+- `rename_customer(db, data, *, record=None)` → 같은 ID의 이름을 고친다. 화면이 읽은 version이 아니면 Conflict이고, 고치면 version이 오른다.
+- `list_contacts(db)` / `change_contact(db, data, *, record=None)` → 담당자 목록 / 추가(새 ID)·수정·삭제. 수정과 삭제는 담당자의 version을 본다.
+- `save_contact(db, cid, name, address, *, record=None)` / `contact_at(db, cid, address)` → 메일의 보낸 사람을 담당자로 저장 / 그 주소의 담당자 ID 또는 None.
+- `choose_contact(db, cid, contact)` → 고른 담당자의 이름과 전화. 그 고객사의 담당자가 아니면 Conflict이고 고객사를 FOR KEY SHARE로 잠근다.
 - `create_customer(db, name)` / `find_or_create_customer(db, name)` → ID. 기존 합성 샘플 호출용.
-- `deletion_info(db, cid, *, lock=False)` → 기존 links/count 또는 None. 삭제 시 FOR UPDATE.
+- `deletion_info(db, cid, *, lock=False)` → 기존 links와 함께 지울 담당자 수(count) 또는 None. 삭제 시 FOR UPDATE.
 - `delete_customer(db, cid, count, *, record=None)` → 기존 (status, info).
 
 Flask/request/current_app/app.py import가 없다. 새 연결/commit을 만들지 않는다.
@@ -80,18 +88,21 @@ Flask/request/current_app/app.py import가 없다. 새 연결/commit을 만들�
 
 frontend/app.js가 `createCustomersView`를 import하고 기존 classic script 평가 후
 명시적 callback으로 생성한다. 기존 navigation.startNavigation 전에 연결하므로 첫
-load부터 준비된다. 데이터 저장소는 view 인스턴스의 고객사 배열 한 곳뿐이다.
+load부터 준비된다. 데이터 저장소는 view 인스턴스의 고객사와 담당자 배열뿐이다.
 
-- `replace(data)`: 통합 데이터 조립에서만 호출. 기존 readData의 version 검사 뒤에 갱신.
+- `replace(data, people)`: 고객사와 담당자. 통합 데이터 조립에서만 호출. 기존 readData의 version 검사 뒤에 갱신.
 - `get(id)`: 숫자 ID 표시 정보 또는 undefined.
 - `search(words)`: 주입된 기존 hasWords 규칙으로 찾은 고객사 목록.
 - `options(selected)`: 기존 option 표시/이스케이프/선택 규칙. 빈 안내 option은 호출 화면의 문구.
 - `link(id, name)`: 기존 #customers/<id> 링크와 safe 처리.
+- `addButton()`/`bindAdd(el, name, done)`: 고객사를 고르는 화면의 [＋ 고객사 추가]. 추가했거나 이미 있는 고객사의 ID를 done에 넘긴다.
+- `contact(id)`/`contactPicker(el, options)`/`contactSelect(id, selected)`/`addContactButton()`/`openContact(options)`: 담당자 한 명과 담당자 고르기·추가.
+- `suggest(mail)`/`senderName(id, mail)`/`contactChoice(el, mail, given)`: 메일 주소로 고객사 골라 두기, 보낸 사람의 이름, 담당자로 저장할지 묻는 칸.
 - `render(id, requests)`: 목록/상세. 관련 rows/products/kits는 호출 시 getRelatedData로 읽는다.
 
 화면에 필요한 app DOM, safe/searchList/backLink, 권한 확인, quote/product/kit 렌더러,
 제품 등록 callback만 전달한다. 미이전 업무 전역을 view에서 직접 읽지 않는다.
-모듈은 HTTP를 별도로 조회하지 않고 기존 readData의 overview/products 두 요청을
+모듈은 저장할 때만 HTTP를 쓰고 조회는 별도로 하지 않고 기존 readData의 overview/products 두 요청을
 재사용한다. get/search/options는 매 호출 최신 배열을 읽어 재조회 후 참조를 보존하지
 않는다. 이벤트는 렌더링한 버튼에 onclick을 대입하여 누적하지 않는다.
 
@@ -133,5 +144,5 @@ python -m pytest -q browser_sync.py browser_permissions.py check_gunicorn.py
 
 다른 업무에 일반화할 원칙은 실제 책임만 파일로 만들기, 조회 JOIN 보존, HTTP 조립과
 서비스 분리, 호출자 트랜잭션, 명시적 화면 의존 주입, 이전 코드 제거, 계약/업무/화면
-검사를 함께 옮기기다. 고객사의 전용 routes/스타일 부재와 단순 id/name 구조는
+검사를 함께 옮기기다. 분리할 때 고객사의 전용 routes/스타일 부재와 단순 id/name 구조는
 고객사에 해당하며 복잡한 후속 업무의 구조를 제한하지 않는다.
