@@ -853,7 +853,7 @@ def pasted(page):  # noqa: F811
 def test_copy_rows(sheet, db):
     """화면에 보이는 값을 정해진 36칸으로 복사한다. 수로 읽힐 이름은 글자로 두고, 빈칸은 이름으로 알린다."""
     day = db.execute("SELECT to_char(created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') FROM order_model WHERE id=1").fetchone()[0]
-    db.execute("INSERT INTO mail(id,sender,title,body) OVERRIDING SYSTEM VALUE VALUES (50,'<b>김</b> 담당','발주','보드')")
+    db.execute("INSERT INTO mail(id,sender,sender_address,title,body) OVERRIDING SYSTEM VALUE VALUES (50,'<b>김</b> 담당','Kim@example.test','발주','보드')")
     db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,50)")
     db.execute("""UPDATE order_model SET spec=spec||'{"width":50,"height":40,"kit_width":160,"kit_height":90.5,"note":"첫 줄\\n둘째","silk_bottom":null}' WHERE id=1""")
     db.execute("""UPDATE order_model SET spec=spec||'{"width":30,"height":20}' WHERE id=2""")
@@ -889,10 +889,12 @@ def test_copy_rows(sheet, db):
     field(sheet, "thickness").fill("1.55")
     rows, text, _ = pasted(sheet)
     assert [row[6][0] for row in rows] == [line.split("\t")[6] for line in text.splitlines()] == ["고친 상호"] * 2
+    # 다른 고객사에 저장한 이름은 쓰지 않고, 이 고객사에 저장한 담당자의 이름이 보낸 사람보다 먼저다.
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김 과장','kim@example.test'), (2,'다른 담당','kim@example.test')")
     sheet.locator(".save").click()
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     rows, _, said = pasted(sheet)
-    assert [(row[9][0], row[14][0]) for row in rows] == [(db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
+    assert [(row[7][0], row[9][0], row[14][0]) for row in rows] == [("김 과장", db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
     assert said == "2줄을 복사했습니다."
     # 고객사를 비우거나 한 줄이라도 제품명을 비우면 알린다. 복사는 된다.
     field(sheet, "company").fill("")

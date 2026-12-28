@@ -61,7 +61,7 @@ def test_customers_relations_refresh_and_consumers(web, db, quote):
             search.fill('테스트')
             page.get_by_role('link', name='테스트 전자', exact=True).click()
             expect(page.locator('#app h2')).to_have_text('테스트 전자')
-            expect(page.locator('#app h3')).to_have_text(['연결된 메일 2', '연결된 견적요청 2', '보유 제품 2', '보유 키트'])
+            expect(page.locator('#app h3')).to_have_text(['담당자 0', '연결된 메일 2', '연결된 견적요청 2', '보유 제품 2', '보유 키트'])
             page.get_by_role('link', name='← 고객사 목록', exact=True).click()
             expect(page.get_by_role('searchbox', name='고객사 찾기')).to_have_value('테스트')
             page.goto(web + '/#customers/3')

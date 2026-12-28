@@ -152,11 +152,11 @@ const screen=request=>({place:'요청',quote:request.qid,customer_id:request.cus
     if(!result.ok)return reason(result,'제품을 추가하지 못했습니다. 새로고침해 확인해 주세요.')
     await redraw()
   }})
-// 받은 메일을 견적요청으로 접수한다. 떠난 뒤에 접수됐으면 알린다.
-async function register(mid,customerId){
+// 받은 메일을 견적요청으로 접수한다. contact면 보낸 사람을 고객사의 담당자로 함께 저장한다. 떠난 뒤에 접수됐으면 알린다.
+async function register(mid,customerId,contact){
   const redraw=redrawHere()
   try{
-    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customers.get(customerId).name})})
+    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customers.get(customerId).name,contact})})
     if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
     if(!await redraw())alert(madeNote('quotes',mid))
   }catch{alert('제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}

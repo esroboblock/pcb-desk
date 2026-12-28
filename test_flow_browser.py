@@ -93,7 +93,7 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     assert db.execute("SELECT quote_id FROM estimate").fetchone() == (2,)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
-            ("mail", "collect"), ("quotes", "receive"), ("products", "create"), ("quotes", "item_add"), ("estimates", "create sheet complete"),
+            ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add"), ("estimates", "create sheet complete"),
             ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("processes", "enter"),
         ] for action in names.split()]
     assert not errors and asked == ['완료하면 지금 저장된 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?']

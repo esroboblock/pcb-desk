@@ -170,7 +170,7 @@ async function readData(){
   products.replace(catalog.products)
   kits.replace(catalog.kits,catalog.combos)
   quoteRequests.replace(catalog.items)
-  customers.replace(catalog.customers)
+  customers.replace(catalog.customers,catalog.contacts)
   specs.replace(catalog.specs,catalog.holds)
   processes.replace(catalog.processes)
   estimates.replace(catalog)
@@ -242,20 +242,36 @@ function mailActions(panel,id){
     <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimates.number(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
     ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orders.line(o)).join('')}</div></footer>`:''}`)
   if(received.length)return
+  // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.
+  const known=m.qid?{}:customers.suggest(m)
   panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?`<small>발주 메일이면 발주 모델을 추가할 수 있습니다.</small>`:
-    `<select id="customer" required aria-label="거래 고객사">
-    <option value="">거래 고객사 선택</option>${customers.options()}
+    `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
+    <option value="">거래 고객사 선택</option>${customers.options(known.id)}
     </select><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`)
   const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
   receive.disabled=!can('orders')
+  let contact
   if(select){
     select.disabled=!can('quotes')&&!can('orders')
     panel.querySelector('#register').disabled=!can('quotes')
+    const note=panel.querySelector('.contactNote small')
+    contact=customers.contactChoice(panel.querySelector('.contactSave'),m)
+    note.textContent=known.note
+    select.onchange=()=>{
+      const chosen=Number(select.value)||undefined
+      // 골라 둔 까닭이나 후보는 고객사를 바꾸면 맞지 않는다.
+      note.hidden=!known.note||chosen!==known.id
+      contact.show(select.disabled?undefined:chosen)
+    }
+    select.onchange()
+    panel.querySelector('#register').onclick=()=>{
+      if(select.reportValidity())quoteRequests.register(id,Number(select.value),contact.value())
+    }
   }
-  if(select)panel.querySelector('#register').onclick=()=>{
-    if(select.reportValidity())quoteRequests.register(id,Number(select.value))
+  receive.onclick=()=>{
+    const picked=contact?.picked()??null
+    location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))
   }
-  receive.onclick=()=>{location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')}
 }
 
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
@@ -267,7 +283,7 @@ const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
-  openProductDialog:options=>products.openEditor(options)})
+  openProductDialog:options=>products.openEditor(options),reason,redrawHere,tell,setUnsaved:check=>{unsaved=check}})
 const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders.all(),getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
@@ -288,7 +304,7 @@ const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,ca
   reason,refocus,redrawHere,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
-const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,
+const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,customers,
   nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,
   cancelDialog:cancelReason,searchList,backLink,stateBadge,redrawHere,refocus,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
