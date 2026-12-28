@@ -93,7 +93,7 @@ function orderPanel(e,shown){
   const linked=ordersOf(e),ready=can('orders')&&orderable(e),r=shown||revisionToOrder(e)
   if(!linked.length&&!ready)return ''
   return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')).join('')}
-    ${ready?`<a href="#orders/new?estimate=${e.id}${shown?'&revision='+shown.revision:''}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>${r&&(e.revisions.length>1||e.status==='작성중')?`<small>${revisionLabel(r)}의 내용이 들어갑니다.</small>`:''}`:''}</div></footer>`
+    ${ready?`<a href="#orders/new?estimate=${e.id}${shown?'&revision='+shown.revision:''}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>${r&&(e.revisions.length>1||e.status==='작성중'||!r.sent)?`<small>${revisionLabel(r)}의 내용이 들어갑니다.</small>`:''}`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
   const status=form.querySelector('[role=status]')

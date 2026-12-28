@@ -620,6 +620,38 @@ def test_quoted_specs(db, quote):
     assert product() == (0.15, None, 8, 2, "OSP")
 
 
+@pytest.mark.parametrize("change", ["이름 변경", "같은 이름", "다시 만듦"])
+def test_product_linked_by_name(db, quote, change):
+    """이름으로 이은 제품은 완료할 때 줄에 적어 둔다. 뒤에 제품이 어떻게 바뀌어도 견적할 때의 사양이 들어가고 다음 리비전도 이어받는다."""
+    def act(action):
+        with db.transaction():
+            app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action})
+
+    db.execute("UPDATE product SET min_drill=0.3 WHERE id=1")
+    line = {"cells": {"model": "제어", "pcs": "5", "price": "1", "amount": "1"}}
+    app.create_estimate(db, {"customer": 1})
+    db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps([line, {"cells": {"model": "없는 것", "pcs": "1", "price": "1", "amount": "1"}}]),))
+    act("complete")
+    rows = lambda table: [row.get("product") for row in db.execute(f"SELECT sheet->'rows' FROM {table}").fetchone()[0]]  # noqa: E731
+    assert rows("estimate_revision") == rows("estimate") == [1, None]
+    act("revise")
+    # 견적서에 이어진 제품은 지울 수 없다. 전에 지운 제품은 줄의 번호로만 남아 있다.
+    assert app.delete_record(db, "products", 1, 0)[0] == 409
+    if change == "이름 변경":
+        db.execute("UPDATE product SET name='새 이름',min_drill=0.15 WHERE id=1")
+    else:
+        db.execute("INSERT INTO product(customer_id,code,name,min_drill) VALUES (1,'P-9','제어',0.15)")
+    if change == "다시 만듦":
+        db.execute("DELETE FROM quote_item WHERE product_id=1")
+        db.execute("DELETE FROM product WHERE id=1")
+    found = db.execute("SELECT id FROM product WHERE code=%s", ("P-9" if change == "다시 만듦" else "CTRL",)).fetchone()[0]
+    first = app.estimate_models(db, 1)["models"][0]
+    assert (first["product_id"], first["spec"]["name"], first["spec"]["min_drill"]) == (found, "제어", 0.3)
+    if change != "다시 만듦":
+        act("complete")
+        assert app.estimate_models(db, 1, 2)["models"][0]["product_id"] == 1
+
+
 def test_chosen_revision(db, quote, web):
     """정하지 않으면 마지막으로 보낸 리비전, 보낸 것이 없으면 마지막으로 완료한 리비전이다. 작성 중이어도 불러온다."""
     def change(action, pcs=None):

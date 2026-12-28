@@ -424,6 +424,8 @@ def test_models_in_use(sheet, web, db):
 
 def test_taken_while_writing(sheet, db):
     """1분마다 다시 알리다 그사이 넘어간 모델을 알면 그 줄에 알린다. 적은 값은 남고, 통신이 끊긴 것은 넘어간 것으로 보지 않는다."""
+    from test_late_reply import settle  # 그 파일이 이 파일을 부른다.
+
     sheet.clock.install()
     sheet.reload()
     sheet.locator(".bring").click()
@@ -446,16 +448,49 @@ def test_taken_while_writing(sheet, db):
     sheet.locator(".save").click()
     expect(sheet.locator(".specTools [role=status]")).to_contain_text("‘제어 보드’ 모델은 다른 사양서에 넣는 중입니다. (사용 중 · 이담당)")
     expect(field(sheet, "panels")).to_have_text("12")
+    # 넘어간 것을 안 뒤에 확인하지 못하면 알린 것을 지우지 않고, 다음에 확인되면 지운다.
+    sheet.route("**/spec-holds", lambda route: route.fulfill(status=503), times=1)
+    with sheet.expect_response("**/spec-holds"):
+        sheet.clock.run_for(60000)
+    settle(sheet)
+    expect(notes).to_contain_text("사용 중 · 이담당")
+    expect(sheet.locator(".specModels tr.taken")).to_have_count(1)
     db.execute("UPDATE order_model_hold SET until=now()")
+    with sheet.expect_response("**/spec-holds"):
+        sheet.clock.run_for(60000)
+    expect(notes).to_be_empty()
+    expect(sheet.locator(".specModels tr.taken")).to_have_count(0)
     sheet.locator(".save").click()
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     expect(field(sheet, "panels")).to_have_text("12")
     assert db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,)
 
 
+@pytest.mark.parametrize("broken", [lambda route: route.fulfill(status=503), lambda route: route.abort()], ids=["503", "끊김"])
+def test_unsure_if_in_use(sheet, db, broken):
+    """쓰고 있는 사람이 있는지 확인하지 못하면 넣지 않는다. 고른 것과 필터가 남아 다시 누르면 들어간다."""
+    layers = sheet.locator(".waitingModels [name=layers]")
+    layers.select_option(index=1)
+    rows, chosen = names(sheet), layers.input_value()
+    sheet.locator(".waitingModels tbody input").first.check()
+    sheet.route("**/spec-holds", broken, times=1)
+    add, status = sheet.locator("#finder .add"), sheet.locator("#finder [role=status]")
+    add.click()
+    expect(status).to_have_text("사용 중인 모델인지 확인하지 못했습니다. 다시 눌러 주세요.")
+    expect(add).to_be_focused()
+    expect(add).to_have_text("사양서에 넣기 (1)")
+    expect(layers).to_have_value(chosen)
+    assert names(sheet) == rows and db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,)
+    expect(sheet.locator(".specModels [data-line]")).to_have_count(0)
+    add.click()
+    expect(sheet.locator("#finder")).to_be_hidden()
+    expect(field(sheet, "name", 0)).to_have_text(rows[0])
+
+
 def test_type_the_number(sheet, db):
     """저장하기 전에 작지번호를 적을 수 있다. 이미 있으면 그 사양서의 링크를 보이고 적은 값을 남긴다. 저장한 번호가 양식과 인쇄, 복사에 나온다."""
     number, save, status = field(sheet, "number"), sheet.locator(".save"), sheet.locator(".specTools [role=status]")
+    db.execute("INSERT INTO spec_number VALUES ('TEST-1')")
     db.execute("""INSERT INTO spec_sheet(number,made,head,rows) VALUES ('TEST-1','2026-12-01','{"cells":{},"manual":[]}','[]')""")
     pick(sheet, "제어 보드")
     number.fill("test-1")

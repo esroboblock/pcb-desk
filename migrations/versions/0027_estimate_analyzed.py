@@ -1,8 +1,8 @@
 """견적요청으로 견적서를 만들 때 그 요청에 있던 제품을 견적서에 기록한다."""
 from alembic import op
 
-revision = "0026"
-down_revision = "0025"
+revision = "0027"
+down_revision = "0026"
 
 
 def upgrade():

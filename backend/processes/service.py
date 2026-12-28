@@ -133,15 +133,29 @@ LOCKED = """EXISTS(SELECT 1 FROM process_scan WHERE sheet_id={} AND NOT EXISTS(S
 STATUS = f"CASE WHEN s.recalled IS NOT NULL THEN '회수' WHEN {LOCKED.format('s.id')} THEN '진행' ELSE '등록' END AS status"
 
 
+# 공정이 바뀐 횟수. 찍은 기록과 뺀 기록을 센다. 화면이 본 뒤에 옮기거나 뺐는지를 이 수로 안다.
+MOVES = "SELECT p.sheet_id AS moved,count(*)+count(r.scan_id) AS moves FROM process_scan p LEFT JOIN process_removal r ON r.scan_id=p.id"
+
+
+def check_moves(db, sheet, seen):
+    """화면에서 본 뒤에 공정이 바뀌었으면 지금 있는 공정을 알리고 멈춘다. 현황을 잠근 뒤에 부른다."""
+    found = db.execute(f"{MOVES} WHERE p.sheet_id=%s GROUP BY 1", (sheet,)).fetchone()
+    if (found[1] if found else 0) == seen:
+        return
+    _, now, _ = place_of(db, sheet)
+    place = f"지금 {PROCESSES.get(now, now)}에 있습니다." if now else "지금 어느 공정에도 없습니다."
+    raise Conflict(f"그사이 공정이 바뀌었습니다. {place} 새로고침해 확인한 뒤 다시 회수해 주세요.")
+
+
 def locked(db, sheet):
     return db.execute(f"SELECT {LOCKED.format('%s')}", (sheet,)).fetchone()[0]
 
 
 def with_places(db):
-    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지, 모델과 수량이 잠겼는지, 상태를 붙인다."""
-    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded,
+    """사양서에 지금 있는 공정과 들어온 시각, 찍은 적이 있는지, 공정이 바뀐 횟수, 모델과 수량이 잠겼는지, 상태를 붙인다."""
+    return db.execute(f"""SELECT s.*,process,{korean('entered')} AS entered,EXISTS(SELECT 1 FROM process_scan WHERE sheet_id=s.id) AS recorded,coalesce(m.moves,0) AS moves,
                                  {LOCKED.format('s.id')} AS locked,{STATUS},{korean('s.recalled')} AS recalled
-                          FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id ORDER BY id DESC""").fetchall()
+                          FROM spec_sheet s LEFT JOIN process_place ON sheet_id=id LEFT JOIN ({MOVES} GROUP BY 1) m ON moved=id ORDER BY id DESC""").fetchall()
 
 
 def board(db, seen=None):

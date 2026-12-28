@@ -403,7 +403,13 @@ def test_order_from_an_estimate(desk, db):
 @both
 def test_choose_a_revision(desk, db):
     """보낸 리비전을 먼저 골라 두고 다른 리비전도 고를 수 있다. 작성하는 중이어도 되고, 앞 리비전을 보다가 누르면 그 리비전이 들어간다."""
+    note = desk.locator(".linkedOrders small")
+    desk.visit("estimates/1")
+    expect(note).to_have_text("리비전 1 (보내지 않음)의 내용이 들어갑니다.")
     change_estimate(db, "send")
+    desk.visit("estimates/1")
+    expect(desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]')).to_be_visible()
+    expect(note).to_have_count(0)
     for pieces in (777, 9):
         change_estimate(db, "revise")
         save_sheet(db, [row(model="제어", product=1, pcs=pieces, price=5)])
@@ -451,6 +457,8 @@ def test_bring_another_estimate(desk, db):
     desk.locator("#findEstimate").click()
     hits = desk.locator("#finder .hit")
     expect(hits).to_have_count(2)
+    # 리비전이 하나여도 보내지 않은 것임을 알린다.
+    expect(hits.filter(has_text="리비전 1 (보내지 않음)")).to_have_count(2)
     expect(hits.filter(has_text=number_of(db, "estimate"))).to_contain_text(f"이어진 발주　{number_of(db)}")
     desk.locator("#finder [type=search]").fill("없는 말")
     expect(desk.locator("#finder .found")).to_have_text("'없는 말'이 든 견적서가 없습니다.")
