@@ -1,11 +1,14 @@
 // 사양 탭. 수주 대기 모델을 골라 사양서 양식을 채운다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
+import {copyRows,ledgerRows} from './ledger.js'
+
 export const sheetSetup={
   prints:[],      // 인쇄 종류로 고를 값. 첫 값이 기본이고 비우면 글자로 적는다.
   method:'',      // 도금 종류
   special:'',     // 특이사항
   gap:specs=>'',  // 모델들의 사양으로 정하는 제품 간격
   loss:layers=>'',// 층수로 정하는 판넬 여백
+  ledger:'',      // [내역 복사]의 이름 뒤에 괄호로 붙일 말
   steps:['작업자','받은 수량','받은 날','받은 시각','넘긴 수량','넘긴 날','넘긴 시각']
 }
 const ozText=value=>value&&value+'oz'
@@ -31,7 +34,7 @@ const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_out
   silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
 
 // 사양서 목록은 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
-export function createSpecificationsView({host,finder,processes,getOrders,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
+export function createSpecificationsView({host,finder,processes,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
   openFinder,bothSides,arrayText,quantityText,reason,load,refresh,setUnsaved}){
   let specs=[]
   const get=id=>specs.find(s=>s.id===id)
@@ -187,13 +190,20 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
       gap:models.length?String(sheetSetup.gap(models.map(m=>m.spec))):'',loss_width:loss,loss_height:loss}
   }
   // 한 장에 섞인 다른 사양을 알린다. 저장을 막지는 않는다.
+  const groupsOf=(models,key)=>Map.groupBy(models,m=>specKey(m.spec,key))
   function mixedSpecs(models){
     return ['material',...sameSpecs].flatMap(key=>{
-      const groups=Map.groupBy(models,m=>specKey(m.spec,key))
+      const groups=groupsOf(models,key)
       if(groups.size<2)return []
       return [`${josa(specFilters[key][0],'이','가')} 다릅니다: ${[...groups.values()].map(([m,...rest])=>
         `${specValue(m.spec,key)} ${m.spec.name}${rest.length?` 외 ${rest.length}개`:''}`).join(' / ')}`]
     })
+  }
+
+  // 고객사의 담당자. 발주에 처음 이은 받은 메일의 보낸 사람이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
+  function contactOf(m){
+    const sender=m.order.mails.map(l=>getRows().find(row=>row.id===l.mid)?.sender).find(Boolean)
+    return sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
   }
 
   /* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */
@@ -259,13 +269,13 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
       {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[]}
     const barred=!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
-    const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
+    const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet copyRows">내역 복사${sheetSetup.ledger?`(${safe(sheetSetup.ledger)})`:''}</button><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
       <button type="button" class="quiet view" ${s?'':'disabled title="처음 저장한 뒤에 볼 수 있습니다."'}>사양서 보기 · PDF ↗</button><button type="button" class="save">사양서 저장</button></div>`
     host.innerHTML=`<div class="productTitle"><h1>사양서${s?` ${safe(s.number)}`:''}</h1></div>
       ${s?`<section class="detail">${editable?'<a href="#specs">＋ 새 사양서</a>':''}<div class="specPlace"><b>지금 공정</b> ${s.process?processes.place(s):s.recorded?'없음 (공정에서 뺐습니다)':'없음 (아직 찍지 않았습니다)'}</div><div class="specOrders">${[...new Set(sheet.lines.map(line=>line.m.order))].map(o=>
         orderLine(o,o.models.filter(m=>m.sheet_id===s.id))).join('')}</div></section>`:''}
       ${tools}<div class="specNotes" role="status"></div><div class="specArea"><section class="specPaper"></section></div>`
-    const paper=host.querySelector('.specPaper'),notes=host.querySelector('.specNotes'),bring=host.querySelector('.bring'),save=host.querySelector('.save'),view=host.querySelector('.view')
+    const paper=host.querySelector('.specPaper'),notes=host.querySelector('.specNotes'),copy=host.querySelector('.copyRows'),bring=host.querySelector('.bring'),save=host.querySelector('.save'),view=host.querySelector('.view')
     const status=host.querySelector('.specTools [role=status]')
     // 위로 옮겨 가도 적는 칸이 도구 줄에 가리지 않게 한다. 도구 줄은 좁은 화면에서 두 줄이 된다.
     new ResizeObserver(([{target}])=>paper.style.setProperty('--tools',target.offsetHeight+'px')).observe(host.querySelector('.specTools'))
@@ -277,6 +287,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     const dirty=()=>content()!==saved
     function update(){
       save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
+      copy.disabled=!sheet.lines.length
       bring.classList.toggle('quiet',sheet.lines.length>0)
       status.textContent=!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 번호가 붙고 모델이 투입으로 바뀝니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 넣은 모델은 투입, 뺀 모델은 대기로 바뀝니다.':''
     }
@@ -296,6 +307,12 @@ export function createSpecificationsView({host,finder,processes,getOrders,findMo
     }
     bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),
       added=>change([...sheet.lines,...added.map(m=>({m,cells:modelCells(m)}))]),s?.id)
+    // 저장하지 않아도 화면에 보이는 값으로 복사한다.
+    copy.onclick=()=>{
+      const mixed=new Set(sameSpecs.filter(key=>groupsOf(models(),key).size>1))
+      const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:contactOf})
+      status.textContent=copyRows(rows)?`${sheet.lines.length}줄을 복사했습니다.${rows.missing.length?` 비어 있는 칸: ${rows.missing.join(', ')}`:''}`:'복사하지 못했습니다.'
+    }
     // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},

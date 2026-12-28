@@ -290,7 +290,8 @@ def catalog(db):
     """화면이 처음에 읽는 수주와 모델, 이어 둔 메일. 바깥에서 dict_row를 정한다."""
     return {
         "orders": db.execute("SELECT id,customer_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
-        "order_models": db.execute(f"SELECT m.*,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
+        # 올린 날은 DB 연결의 시간대와 상관없이 한국 날짜로 보낸다.
+        "order_models": db.execute(f"SELECT m.*,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
         "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
     }
 

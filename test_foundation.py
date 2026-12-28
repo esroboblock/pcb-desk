@@ -38,6 +38,7 @@ ASSETS = {
     'frontend/processes/view.js': 'text/javascript',
     'frontend/processes/style.css': 'text/css',
     'frontend/specifications/view.js': 'text/javascript',
+    'frontend/specifications/ledger.js': 'text/javascript',
     'frontend/specifications/style.css': 'text/css',
 }
 
