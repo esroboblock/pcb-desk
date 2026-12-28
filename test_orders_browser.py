@@ -389,6 +389,41 @@ def test_order_from_an_estimate(desk, db):
 
 
 @both
+def test_choose_a_revision(desk, db):
+    """보낸 리비전을 먼저 골라 두고 다른 리비전도 고를 수 있다. 작성하는 중이어도 되고, 앞 리비전을 보다가 누르면 그 리비전이 들어간다."""
+    change_estimate(db, "send")
+    for pieces in (777, 9):
+        change_estimate(db, "revise")
+        save_sheet(db, [row(model="제어", product=1, pcs=pieces, price=5)])
+        if pieces == 777:
+            change_estimate(db, "complete")
+    db.execute("UPDATE product SET min_drill=0.15 WHERE id=1")
+    quantity, source = desk.locator("#orderForm [name=quantity]"), desk.locator("#orderForm .name a")
+    desk.visit("estimates/1")
+    expect(desk.locator(".linkedOrders small")).to_have_text("리비전 1의 내용이 들어갑니다.")
+    desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]').click()
+    expect(quantity.first).to_have_value("10")
+    expect(source.first).to_contain_text("리비전 1")
+    expect(desk.locator("#orderNotes")).to_contain_text("제품이 바뀌어 견적할 때의 값을 넣었습니다. 최소드릴 없음 (지금 0.15)")
+    desk.visit("estimates/1/2")
+    expect(desk.locator(".linkedOrders small")).to_have_text("리비전 2 (보내지 않음)의 내용이 들어갑니다.")
+    desk.locator('.linkedOrders a[href="#orders/new?estimate=1&revision=2"]').click()
+    expect(quantity).to_have_count(1)
+    expect(quantity).to_have_value("777")
+    desk.visit("orders/new?customer=1")
+    desk.locator("#findEstimate").click()
+    choice = desk.locator("#finder .hit select")
+    expect(choice.locator("option")).to_have_text(["리비전 2 (보내지 않음)", "리비전 1"])
+    expect(choice).to_have_value("1")
+    choice.select_option("2")
+    desk.locator('#finder [data-estimate-id="1"]').click()
+    expect(quantity).to_have_value("777")
+    submit(desk).click()
+    expect(desk.locator("h1")).to_have_text("발주 상세")
+    assert db.execute("SELECT revision,quantity FROM order_model WHERE order_id=4").fetchall() == [(2, 777)]
+
+
+@both
 def test_bring_another_estimate(desk, db):
     """새 발주에서 견적서를 찾아 불러온다. 이미 올린 발주를 알리고, 읽지 못한 값도 알린다. 이름 없는 모델은 올리지 못한다."""
     app.create_estimate(db, {"customer": 1})

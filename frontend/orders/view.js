@@ -112,8 +112,8 @@ const sourceLink=m=>estimatesOf(m).map(e=>{
 }).join('　')
 const modelTexts=({spec,order,...m})=>[spec.name,order.number,getSpecs().get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
   spec.finish,spec.width&&products.sizeText(spec),spec.note,order.memo]
-// 완료하거나 보낸 견적서만 발주로 불러온다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
-const orderable=e=>e.sheet?['완료','발신'].includes(e.status):e.status!=='취소'
+// 완료한 리비전이 있는 견적서만 발주로 불러온다. 새 리비전을 작성하는 중이어도 된다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
+const orderable=e=>e.status!=='취소'&&(!e.sheet||e.revisions.length>0)
 // 사양을 누르면 그 줄 아래를 펼치거나 접고, 펼쳤는지 돌려준다.
 function toggleSpec(button,detail){
   const row=button.closest('tr'),open=button.getAttribute('aria-expanded')!=='true'
@@ -234,9 +234,9 @@ function renderOrder(o){
     lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,...line,initial:line.product_id?line.spec:undefined})))
     draw()
   }
-  // 견적서의 모델을 그대로 넣는다. 넣지 못하면 그 까닭을 돌려준다.
-  async function bring(e){
-    const result=await fetch('./estimate-models/'+e.id)
+  // 견적서의 모델을 그대로 넣는다. 리비전이 없으면 서버가 고른다. 넣지 못하면 그 까닭을 돌려준다.
+  async function bring(e,revision){
+    const result=await fetch(`./estimate-models/${e.id}${revision?'?revision='+revision:''}`)
     if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
     const read=await result.json()
     if(!form.isConnected||owner!==e.customer_id)return
@@ -250,7 +250,9 @@ function renderOrder(o){
       return hits.slice(0,foundLimit).map(e=>{
         const used=ordersOf(e).map(([o])=>orderNo(o))
         return `<div class="hit"><div><b>${safe(estimates.number(e))}　${safe(estimates.subject(e))}</b><small>${[e.status,e.created.slice(0,10),estimates.itemCount(e),
-          e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}</div>
+          e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}
+          ${e.revisions.length>1?`<select aria-label="${safe(estimates.number(e))} 리비전">${e.revisions.map(r=>
+            `<option value="${r.revision}" ${r===estimates.revisionToOrder(e)?'selected':''}>${estimates.revisionLabel(r)}</option>`).join('')}</select>`:''}</div>
           <button type="button" data-estimate-id="${e.id}">불러오기</button></div>`
       }).join('')+moreFound(hits.length)||`<small>${words.trim()?`${safe(having(words.trim()))}견적서가 없습니다.`:'이 고객사에 완료하거나 발신한 견적서가 없습니다.'}</small>`
     },'<div role="status"></div><div class="productActions"><small>별도 비용을 뺀 모델을 모두 넣습니다. 필요 없는 줄은 지워 주세요.</small><button type="button">닫기</button></div>')
@@ -259,7 +261,7 @@ function renderOrder(o){
       const id=Number(event.target.dataset.estimateId)
       if(!id||found.inert)return
       found.inert=true
-      const message=await bring(list.find(e=>e.id===id)).catch(()=>'서버 연결을 확인해 주세요.')
+      const message=await bring(list.find(e=>e.id===id),event.target.closest('.hit').querySelector('select')?.value).catch(()=>'서버 연결을 확인해 주세요.')
       found.inert=false
       if(message)finding.querySelector('[role=status]').textContent=message
       else if(finding.isConnected)finder.close()
@@ -383,7 +385,7 @@ function renderOrder(o){
   }})
   // 메일에서 왔으면 발주 내용을 보면서 적을 수 있게 펼쳐 둔다.
   if(from)app.querySelector('#linkedMails details').open=true
-  if(first)return bring(first).then(message=>{
+  if(first)return bring(first,query.get('revision')).then(message=>{
     if(message)status.textContent=message
     saved=content()
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
