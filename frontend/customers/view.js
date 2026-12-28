@@ -202,11 +202,12 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     form.onclick=event=>{
       const {act}=event.target.dataset,c=act&&own().find(c=>c.id===Number(event.target.closest('tr').dataset.contact))
       if(!act)return
+      // 삭제해도 화면을 다시 그리므로 고치던 값이 사라진다.
+      if(act!=='cancel'&&changed()&&!confirm('고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?'))return
       if(act==='remove'){
         if(confirm(`‘${c.name||c.address}’ 담당자를 삭제할까요? 이 담당자를 고른 견적요청과 발주에서는 빠지고, 이미 만든 견적서와 메일은 그대로입니다.`))save({contact:c.id,version:c.version,action:'remove'})
         return
       }
-      if(act==='edit'&&changed()&&!confirm('고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?'))return
       editing=act==='edit'?c:undefined
       status.textContent=''
       draw()

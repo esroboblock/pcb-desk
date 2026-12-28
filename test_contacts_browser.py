@@ -107,6 +107,24 @@ def test_do_not_save(letters, db):
     assert saved(db) == []
 
 
+def test_remove_while_editing_another(letters, db):
+    """담당자를 고치던 중 다른 담당자를 지우려 하면 먼저 묻는다. 아니라고 하면 지우지 않고 고치던 값이 남는다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','kim@example.test'), (1,'이담당','lee@example.test')")
+    letters.visit("customers/1")
+    first, second = (letters.locator(f'.contacts [data-contact="{cid}"]') for cid in (1, 2))
+    first.get_by_role("button", name="고치기").click()
+    first.get_by_label("담당자 이름").fill("김 과장")
+    letters.agree = False
+    second.get_by_role("button", name="삭제").click()
+    assert letters.asked == ["고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?"]
+    expect(first.get_by_label("담당자 이름")).to_have_value("김 과장")
+    assert len(saved(db)) == 2
+    letters.agree = True
+    second.get_by_role("button", name="삭제").click()
+    expect(second).to_have_count(0)
+    assert letters.asked[1] == letters.asked[0] and "‘이담당’" in letters.asked[2] and saved(db) == [(1, "김담당", "kim@example.test")]
+
+
 @both
 def test_contacts_of_a_customer(letters, db, monkeypatch):
     """고객사 상세에서 담당자를 고치고 지운다. 다른 화면에서 먼저 바꿨으면 알리고 적은 값은 남긴다. 권한이 없으면 보기만 한다."""
