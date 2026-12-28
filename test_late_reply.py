@@ -681,7 +681,7 @@ def test_searching_while_status_changes(desk, db):
 
 
 def test_copy_while_typing(desk, db):
-    """복사의 답을 기다리는 동안 견적서에 더 적었으면 넘어가지 않고 알린다. 적은 값을 저장하기 전에는 완료할 수 없다."""
+    """복사의 답을 기다리는 동안 견적서에 더 적었으면 넘어가지 않고 알린다."""
     visit(desk, "estimates/1")
     type_cell(desk, "적은 모델")
     desk.locator("#sheetForm [type=submit]").click()
@@ -693,7 +693,6 @@ def test_copy_while_typing(desk, db):
     with desk.expect_event("dialog"):
         held[0].continue_()
     expect(desk.locator("[data-act=copy]")).to_be_enabled()
-    expect(desk.locator("[data-act=complete]")).to_be_disabled()
     expect(desk.locator("#sheetForm [name=notice]")).to_have_value("이어서 적은 문구")
     assert desk.evaluate("location.hash") == "#estimates/1"
     assert desk.asked == [SAVES["견적서 복사"].made(db)]

@@ -174,6 +174,14 @@ def test_revisions(paper, db):
         expect(paper.locator(".sheetItems [data-key=model]").first).to_have_text(model)
         expect(paper.locator(".sheetTotal td").nth(1)).to_have_text(total)
         assert paper.title().startswith(f"견적서_{model.split()[0]} 회사_")
+        # 완료하지 않은 견적서라는 안내는 화면에만 있고 종이에는 없다.
+        note = paper.locator(".printBar .note")
+        expect(note).to_have_text(["아직 완료하지 않은 견적서입니다. 고객에게 보내기 전에 완료해 주세요."] if state else [])
+        expect(paper.locator("#papers")).not_to_contain_text("완료하지 않은")
+        if state:
+            paper.emulate_media(media="print")
+            expect(note).to_be_hidden()
+            paper.emulate_media(media="screen")
 
 
 def test_not_found(paper, db, kit_estimate):
