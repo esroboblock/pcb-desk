@@ -329,9 +329,10 @@ function renderOrder(o){
       }
       return
     }
-    host.innerHTML='<label>고객사 (필수)<input type="search" autocomplete="off" placeholder="고객사 이름을 적고 골라 주세요."></label><div class="found" hidden></div>'
+    host.innerHTML='<label>고객사 (필수)<input type="search" autocomplete="off" placeholder="고객사 이름을 적고 골라 주세요."></label><div class="found" hidden></div>'+customers.addButton()
     const input=host.querySelector('input'),found=host.querySelector('.found')
     const hits=()=>input.value.trim()?customers.search(input.value):[]
+    customers.bindAdd(host,()=>input.value,pickOwner)
     input.oninput=()=>{
       const list=hits()
       found.hidden=!input.value.trim()

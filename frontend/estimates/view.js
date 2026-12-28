@@ -362,8 +362,14 @@ function startEstimate(){
     const list=customers.search(words)
     return list.slice(0,foundLimit).map(c=>`<div class="hit"><div><b>${safe(c.name)}</b></div><button type="button" data-customer="${c.id}">선택</button></div>`).join('')+moreFound(list.length)
       ||`<small>${words.trim()?`${safe(having(words.trim()))}고객사가 없습니다.`:'등록된 고객사가 없습니다.'}</small>`
-  },'<div role="status"></div><div class="productActions"><small>고객사를 고르면 빈 견적서가 만들어집니다.</small><button type="button">닫기</button></div>')
-  const found=form.querySelector('.found'),status=form.querySelector('[role=status]')
+  },customers.addButton()+'<div role="status"></div><div class="productActions"><small>고객사를 고르면 빈 견적서가 만들어집니다.</small><button type="button">닫기</button></div>')
+  const found=form.querySelector('.found'),status=form.querySelector('[role=status]'),{words}=form.elements
+  // 추가만으로 견적서를 만들지 않는다. 추가한 고객사를 찾아 두고 [선택]으로 초점을 옮긴다.
+  customers.bindAdd(form,()=>words.value,id=>{
+    words.value=customers.get(id).name
+    words.oninput()
+    found.querySelector(`[data-customer="${id}"]`)?.focus()
+  })
   found.onclick=async event=>{
     const button=event.target.closest('[data-customer]')
     if(!button||found.inert)return

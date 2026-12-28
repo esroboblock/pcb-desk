@@ -156,7 +156,7 @@ const screen=request=>({place:'요청',quote:request.qid,customer_id:request.cus
 async function register(mid,customerId,contact){
   const redraw=redrawHere()
   try{
-    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customers.get(customerId).name,contact})})
+    const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact})})
     if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
     if(!await redraw())alert(madeNote('quotes',mid))
   }catch{alert('제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}

@@ -19,8 +19,8 @@ import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
 const byId=id=>document.getElementById(id)
-const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,deleteDialog]=
-  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','deleteDialog'].map(byId)
+const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,deleteDialog]=
+  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','deleteDialog'].map(byId)
 const [mailNav,quotesNav,estimateNav,orderNav,specNav,processNav,customerNav,catalogNav,count,waiting]=
   ['mail','quotes','estimateNav','orderNav','specNav','processNav','customerNav','catalogNav','count','waiting'].map(byId)
 if(location.pathname!=='/'){
@@ -194,7 +194,7 @@ async function render(){
   setShown(location.hash)
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,cancelDialog])dialog.close()
+  for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
   if(deleteDialog.open)deleteDialog.close()
   const version=loadVersion,drawn=renderPage()
@@ -247,7 +247,7 @@ function mailActions(panel,id){
   panel.insertAdjacentHTML('beforeend',`<footer>${m.qid?`<small>발주 메일이면 발주 모델을 추가할 수 있습니다.</small>`:
     `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
     <option value="">거래 고객사 선택</option>${customers.options(known.id)}
-    </select><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`)
+    </select>${can('quotes')||can('orders')?customers.addButton():''}<button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`)
   const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
   receive.disabled=!can('orders')
   let contact
@@ -264,6 +264,11 @@ function mailActions(panel,id){
       contact.show(select.disabled?undefined:chosen)
     }
     select.onchange()
+    customers.bindAdd(panel,()=>'',added=>{
+      select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
+      select.onchange()
+      select.focus()
+    })
     panel.querySelector('#register').onclick=()=>{
       if(select.reportValidity())quoteRequests.register(id,Number(select.value),contact.value())
     }
@@ -280,7 +285,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,
 connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
-const customers=createCustomersView({host:app,
+const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
   openProductDialog:options=>products.openEditor(options),reason,redrawHere,tell,setUnsaved:check=>{unsaved=check}})
