@@ -11,6 +11,7 @@
 .draft,.draft label{display:grid;gap:10px;min-width:0}
 .draft input,.draft textarea,.identity input{width:100%;min-width:0;border:1px solid var(--border);min-height:36px;padding:6px 10px;font:inherit;border-radius:var(--radius-control)}
 .draft [role=alert]{color:var(--danger)}
+@media(min-width:1024px){.draft{max-width:var(--width-form)}}
 .mailbox .search{position:sticky;top:0;z-index:1;margin:0;padding:12px;background:var(--surface);border-bottom:1px solid var(--border-soft)}
 .mailbox .search input{flex-basis:100%;max-width:none}
 .mailbox .search button{min-height:28px;padding:3px 9px;font-size:var(--font-small)}

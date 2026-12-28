@@ -8,6 +8,9 @@
 .sheetItems .words{min-width:110px;text-align:left}.sheetItems [data-key=note]{min-width:80px}
 .sheetItems .count{text-align:right;font-variant-numeric:tabular-nums}
 #app:has(#sheetForm){width:min(1440px,96%)}.detail:has(#sheetForm){overflow:visible}
+@media(min-width:1024px){#app:has(#sheetForm,.sheet:not(.paper)){width:calc(100% - 2*var(--space-page))}.sheetOptions>*{max-width:var(--width-form)}}
+/* 노트북 폭에서 표가 옆으로 밀리지 않게 양식의 둘레를 줄인다. */
+@media(min-width:1024px) and (max-width:1365px){.sheet:not(.paper){margin-inline:-12px;padding-inline:8px}}
 .gridTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 0;background:var(--surface)}
 .gridTools>div{display:flex;flex-wrap:wrap;gap:4px}
 .gridTools :is(button,select){flex:none;width:auto;min-height:28px;padding:3px 10px;background:var(--surface);color:var(--text);border-color:var(--border);font-size:var(--font-small);font-weight:400}
