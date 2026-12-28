@@ -12,6 +12,7 @@ from backend.mail import service as mail
 from backend.products import service as products
 from backend.products.service import (ITEM_GONE, MAX_INTEGER, MODEL_FIELDS, item_type, model_edits, product_name, product_note,
                                       product_specs)
+from mail_store import incoming_sender
 
 MODEL_ACTIONS = {"투입": "model_release", "취소": "model_cancel", "대기": "model_resume"}
 # '분석' 상태는 저장하지 않고 계산한다. analysis는 분석 대상이 아니면 빈 값, 분석 중이면 '분석', 마쳤으면 '완료'다.
@@ -174,9 +175,13 @@ def save(db, data, *, authorize=None, record=None):
 
 
 def create(db, data, *, authorize=None, record=None):
-    """발주 모델 추가 화면의 고객사, 업무 메모, 메일, 모델을 한 번에 저장한다."""
-    customer, mails = data["customer"], data["mails"]
+    """발주 모델 추가 화면의 고객사, 업무 메모, 메일, 모델을 한 번에 저장한다.
+
+    contact는 보낸 사람을 고객사의 담당자로 함께 저장할 메일이며 이은 메일 가운데 하나다."""
+    customer, mails, contact = data["customer"], data["mails"], data.get("contact")
     if type(customer) is not int or not isinstance(mails, list):
+        raise ValueError
+    if contact is not None and (type(contact) is not int or contact not in [link["mail"] for link in mails]):
         raise ValueError
     memo = read_memo(data["memo"])
     # 같은 메일을 견적요청으로 등록하거나 다른 발주에 올리는 요청과 차례를 지킨다.
@@ -194,6 +199,8 @@ def create(db, data, *, authorize=None, record=None):
         record(db, "sales_order", oid, "create")
     for link in mails:
         link_mail(db, {"order": oid, "action": "link", "mail": link["mail"], "note": link["note"]}, record=record)
+    if contact is not None:
+        customers.save_contact(db, customer, *incoming_sender(db, contact), record=record)
     write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared, authorize=authorize, record=record)
     return oid
 

@@ -9,14 +9,16 @@ from backend.kits.service import check_single_size, item_array, kit_size
 from backend.products import service as products
 from backend.products.service import (ITEM_GONE, MODEL_FIELDS, item_type, product_name, product_note,
                                       product_specs)
-from mail_store import lock_incoming
+from mail_store import incoming_sender, lock_incoming
 
 # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
 ITEM_ORDER = "min(i.id) OVER (PARTITION BY i.quote_id,coalesce(i.combo_id,-i.id)),i.id"
 
 
-def receive(db, mid, customer_id, *, record=None):
-    """받은 메일을 견적요청으로 접수하고 번호를 돌려준다. 이미 접수했으면 그 요청의 번호다."""
+def receive(db, mid, customer_id, *, contact=False, record=None):
+    """받은 메일을 견적요청으로 접수하고 번호를 돌려준다. 이미 접수했으면 그 요청의 번호다.
+
+    contact면 보낸 사람을 고객사의 담당자로 함께 저장한다."""
     lock_incoming(db, mid)
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
@@ -27,15 +29,18 @@ def receive(db, mid, customer_id, *, record=None):
                       (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
+    if contact:
+        customers.save_contact(db, customer_id, *incoming_sender(db, mid), record=record)
     return qid
 
 
 def register(db, data, *, record=None):
     """고객사 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다."""
     owner = customers.find_customer(db, data["customer"])
-    if not owner:
+    contact = data.get("contact", False)
+    if not owner or type(contact) is not bool:
         raise ValueError
-    receive(db, data["id"], owner, record=record)
+    receive(db, data["id"], owner, contact=contact, record=record)
 
 
 def lock_quote(db, qid):

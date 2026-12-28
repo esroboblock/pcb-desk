@@ -88,6 +88,7 @@ def catalog():
             "items": quote_requests.list_items(db),
             "combos": kits.list_combos(db),
             "customers": customers.list_customers(db),
+            "contacts": customers.list_contacts(db),
             **estimates.catalog(db),
             **orders.catalog(db),
             "specs": processes.with_places(db),
