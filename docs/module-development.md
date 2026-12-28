@@ -40,7 +40,7 @@ frontend/quote_requests/      # 제품 분석 화면: view.js(목록과 견적�
 frontend/estimates/           # 견적서 화면: view.js, sheet.js(표와 계산), style.css
 frontend/orders/              # 수주 화면: view.js, style.css
 frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), guest.js(가상 고객), style.css
-frontend/specifications/      # 사양서 화면: view.js, style.css
+frontend/specifications/      # 사양서 화면: view.js, ledger.js(엑셀 표에 붙여 넣을 내역), style.css
 frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 여러 화면이 함께 쓰는 스타일
 ```
