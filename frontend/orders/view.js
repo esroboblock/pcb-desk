@@ -253,7 +253,7 @@ function renderOrder(o){
         return `<div class="hit"><div><b>${safe(estimates.number(e))}　${safe(estimates.subject(e))}</b><small>${[e.status,e.created.slice(0,10),estimates.itemCount(e),
           e.request&&'견적요청 '+safe(number(e.request))].filter(Boolean).join(' · ')}</small>${used.length?`<small>이어진 발주　${used.join(', ')}</small>`:''}
           ${e.revisions.length>1?`<select aria-label="${safe(estimates.number(e))} 리비전">${e.revisions.map(r=>
-            `<option value="${r.revision}" ${r===estimates.revisionToOrder(e)?'selected':''}>${estimates.revisionLabel(r)}</option>`).join('')}</select>`:''}</div>
+            `<option value="${r.revision}" ${r===estimates.revisionToOrder(e)?'selected':''}>${estimates.revisionLabel(r)}</option>`).join('')}</select>`:e.revisions[0]&&!e.revisions[0].sent?`<small>${estimates.revisionLabel(e.revisions[0])}</small>`:''}</div>
           <button type="button" data-estimate-id="${e.id}">불러오기</button></div>`
       }).join('')+moreFound(hits.length)||`<small>${words.trim()?`${safe(having(words.trim()))}견적서가 없습니다.`:'이 고객사에 완료하거나 발신한 견적서가 없습니다.'}</small>`
     },'<div role="status"></div><div class="productActions"><small>별도 비용을 뺀 모델을 모두 넣습니다. 필요 없는 줄은 지워 주세요.</small><button type="button">닫기</button></div>')

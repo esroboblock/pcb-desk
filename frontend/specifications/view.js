@@ -40,7 +40,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
   let specs=[]
   // 다른 화면이 사양서에 넣고 있는 모델과 그 사람의 이름
   let holders=new Map()
-  const holds=createHolds()
+  const holds=createHolds(reason)
   const get=id=>specs.find(s=>s.id===id)
   // 수주 화면에서 모델이 든 사양서와 지금 있는 공정을 보인다.
   function link(id){
@@ -61,7 +61,7 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     return text?(nameKey(text)||plainText(text)).replace(/\d+(\.\d+)?/g,n=>String(Number(n))):''
   }
 
-  /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델과 창이 아직 열려 있는지 알려 주는 함수를 받아 넣는 함수다.
+  /* 수주 대기 모델 불러오기. first는 사양서의 첫 모델, used는 이미 넣은 모델 번호, add는 고른 모델과 창이 아직 열려 있는지 알려 주는 함수를 받아 넣고, 넣지 못했으면 그 까닭을 돌려주는 함수다.
      own은 고치고 있는 사양서다. 뺐지만 아직 저장하지 않은 모델은 투입이어도 다시 넣을 수 있다.
      칸의 필터에는 찾는 말과 다른 칸의 필터에 맞는 모델이 가진 값만 보인다. */
   function findWaiting(first,used,add,own){
@@ -155,12 +155,17 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     found.onclick=event=>{
       if(!event.target.closest('input,label'))event.target.closest('tbody tr')?.querySelector('input')?.click()
     }
-    form.onsubmit=event=>{
+    form.onsubmit=async event=>{
       event.preventDefault()
       if(!chosen.size||form.inert)return
-      // 먼저 쓰고 있는 사람이 없는지 서버가 답할 때까지 기다린다.
+      // 먼저 쓰고 있는 사람이 없는지 서버가 답할 때까지 기다린다. 확인하지 못했으면 고른 것을 둔 채 다시 누르게 한다.
       form.inert=true
-      add([...chosen].map(findModel).filter(Boolean),()=>finder.open&&form.isConnected)
+      const failed=await add([...chosen].map(findModel).filter(Boolean),()=>finder.open&&form.isConnected)
+      if(!failed)return
+      form.inert=false
+      update()
+      status.textContent=[failed,status.textContent].filter(Boolean).join(' ')
+      submit.focus()
     }
     // 화면을 연 뒤에 올라온 모델도 보이게 다시 읽고, 달라졌으면 고른 것과 필터를 남긴 채 목록만 바꾼다. 읽지 못하면 있던 목록을 쓴다.
     async function reread(){
@@ -378,11 +383,12 @@ export function createSpecificationsView({host,finder,processes,getOrders,getRow
     }
     bring.onclick=()=>findWaiting(models()[0],new Set(models().map(m=>m.id)),
       async(picked,open)=>{
-        const answer=await hold.tell([...adding(),...picked.flatMap(m=>m.status==='대기'?m.id:[])])
+        const {lost:refused,failed}=await hold.tell([...adding(),...picked.flatMap(m=>m.status==='대기'?m.id:[])])
         // 답을 기다리는 사이 창을 닫았으면 넣지 않는다. 화면을 떠났으면 이미 모두 풀었다.
         if(!paper.isConnected)return
-        if(!open())return hold.tell()
-        lost=new Map(answer.map(({model,holder})=>[model,holder]))
+        if(!open())return void hold.tell()
+        if(failed)return failed
+        lost=new Map(refused.map(({model,holder})=>[model,holder]))
         finder.close()
         change([...sheet.lines,...picked.filter(m=>!lost.has(m.id)).map(m=>({m,cells:modelCells(m)}))])
         const missed=picked.filter(m=>lost.has(m.id))
