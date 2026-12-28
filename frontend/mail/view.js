@@ -7,6 +7,30 @@ import {searched,searchList} from '../common/search.js'
 // 직원 화면에서만 쓰는 다른 업무의 자료와 함수. 가상 고객 화면에는 없다.
 let links
 export const connect=given=>{links=given}
+// 이 앱을 넣어 실행하는 쪽이 메일 화면에 붙이는 모듈. 없거나 불러오지 못해도 메일 화면은 그대로 쓴다.
+const extensionAddress=document.querySelector('meta[name=mail-extension]')?.content
+const extension=extensionAddress&&import(new URL(extensionAddress,location.href)).catch(error=>console.error(error))
+// 도구 줄이 새로 생길 때마다 한 번 부른다. 화면을 떠나면 bar는 문서에서 빠진다(bar.isConnected).
+async function extendBar(bar,list,refresh){
+  const module=await extension
+  if(!bar.isConnected)return
+  try{await module.extend({bar,list,refresh})}
+  catch(error){
+    console.error(error)
+    bar.replaceChildren(element('b','추가 기능을 불러오지 못했습니다. 메일은 그대로 쓸 수 있습니다.',{role:'alert'}))
+  }
+}
+// 메일을 가져온 곳과 계정. 붙인 모듈이 계정을 가리기로 했는데 부르지 못했으면 계정을 보이지 않는다.
+async function accountText(m){
+  if(!extension)return `${m.provider} · ${m.account}`
+  try{
+    const module=await extension
+    return module.account?module.account({provider:m.provider,account:m.account}):`${m.provider} · ${m.account}`
+  }catch(error){
+    console.error(error)
+    return '외부 메일'
+  }
+}
 // 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 적던 답장이나 고른 업무가 있는 화면은 그대로 둔다.
 const delivery=new BroadcastChannel('mail:'+new URL('./',location.href).pathname)
 delivery.onmessage=()=>{
@@ -222,26 +246,9 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-export async function showMailbox(messages,url,identity,actions,dispatch){
-  const [page,key,file]=route()
-  if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
-  const sent=page==='sent', list=messages.filter(m=>m.sent===sent)
-  const link=id=>{
-    const m=messages.find(m=>m.id===id)
-    return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
-  }
-  const target=document.getElementById('app')
-  const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
-  // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
-  if(target.querySelector('.mailbox')?.dataset.box!==box)target.innerHTML=`<div class="mailbar">
-    <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
-    <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
-    ${canSend?'<a href="#write">＋ 새 메일</a>':''}
-    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>
-    </div><div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
-  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
-    history=>showMailbox(messages,url,identity,actions,history))
-  const kind=sent?'sent':'mail'
+// 찾기와 고른 메일을 두고 목록만 그린다.
+function drawMessages(target,messages,url,identity){
+  const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail'
   searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,
     states:sent||identity?[]:['미등록','등록 완료'],stateOf:m=>m.qid||m.ordered?'등록 완료':'미등록',none:'<p>메일이 없습니다.</p>',
@@ -249,6 +256,36 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
       <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')} ${m.ordered?'수주':''}</small>
       </a>`).join('')})
+}
+export async function showMailbox(messages,url,identity,actions,dispatch){
+  const [page,key,file]=route()
+  if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
+  const sent=page==='sent'
+  const link=id=>{
+    const m=messages.find(m=>m.id===id)
+    return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
+  }
+  const target=document.getElementById('app')
+  const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
+  // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
+  const fresh=target.querySelector('.mailbox')?.dataset.box!==box
+  if(fresh)target.innerHTML=`<div class="mailbar">
+    <a href="#mail" class="${sent?'':'chosen'}">받은 메일</a>
+    <a href="#sent" class="${sent?'chosen':''}">보낸 메일</a>
+    ${canSend?'<a href="#write">＋ 새 메일</a>':''}
+    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>${extension&&!identity?'<span class="mailExtension"></span>':''}
+    </div><div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
+    history=>showMailbox(links.messages(),url,identity,actions,history))
+  drawMessages(target,messages,url,identity)
+  const bar=target.querySelector('.mailExtension')
+  if(fresh&&bar)extendBar(bar,sent?'sent':'mail',async()=>{
+    if(!await links.readMessages()||!bar.isConnected||location.hash!==shownHash)return false
+    const at=document.activeElement.closest('.mailbox .item')?.getAttribute('href')
+    drawMessages(target,links.messages(),url,identity)
+    if(at)[...target.querySelectorAll('.item')].find(item=>item.getAttribute('href')===at)?.focus({preventScroll:true})
+    return true
+  })
   const panel=document.createElement('section')
   panel.className='detail'
   panel.textContent='메일을 선택하세요.'
@@ -260,13 +297,15 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
     if(!messages.some(m=>m.id===id&&(page==='reply'||m.sent===sent)))throw Error('메일이 없습니다.')
     const m=await mailRequest(url+'/'+id,{})
     if(!panel.isConnected)return
+    const from=m.provider?await accountText(m):''
+    if(!panel.isConnected)return
     const replyNotice=canSend?'현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.':sendLabel
     if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<h2>${safe(m.title)}</h2>
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
-      ${m.provider?`<small>${safe(m.provider)} · ${safe(m.account)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
+      ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
         ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
       ${m.can_reply?`<a href="#reply/${id}">답장</a>`:`<small>${replyNotice}</small>`}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`

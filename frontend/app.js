@@ -147,14 +147,24 @@ async function reread(){
   let read=refresh()
   while(!await read)read=lastRead
 }
+// 메일만 새로 읽는다. 그사이 전체를 읽기 시작했으면 버리고 false를 돌려준다.
+async function readMessages(){
+  const version=loadVersion,overview=await requestJSON('./messages/staff/overview')
+  if(version!==loadVersion)return false
+  keepMessages(overview)
+  return true
+}
+function keepMessages(overview){
+  messages=overview.messages
+  dispatches={requests:overview.requests,more_requests:overview.more_requests}
+  rows=messages.filter(m=>!m.sent)
+}
 async function readData(){
   const version=++loadVersion
   const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products']
     .map(url=>requestJSON(url,undefined,'자료를 불러오지 못했습니다.')))
   if(version!==loadVersion)return false
-  messages=overview.messages
-  dispatches={requests:overview.requests,more_requests:overview.more_requests}
-  rows=messages.filter(m=>!m.sent)
+  keepMessages(overview)
   products.replace(catalog.products)
   kits.replace(catalog.kits,catalog.combos)
   quoteRequests.replace(catalog.items)
@@ -248,7 +258,7 @@ function mailActions(panel,id){
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
 const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
-connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load})
+connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,
