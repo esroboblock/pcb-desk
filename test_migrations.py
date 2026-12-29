@@ -417,6 +417,7 @@ def test_quote_item_specs(db, migrate):
     db.execute("""INSERT INTO product(customer_id,code,name,thickness)
                   SELECT 1,'P-'||n,'제품'||n,2 FROM generate_series(1,4) n""")
     db.execute("INSERT INTO quote_item(quote_id,product_id) SELECT 1,id FROM product ORDER BY id")
+    db.execute("UPDATE quote_item SET array_none=true,array_cols=NULL,array_rows=NULL WHERE id=1")
     db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting)
                   VALUES (1,'E-1','{"rows":[]}',false)""")
     sheet = {"rows": [{"product": n} for n in (1, 2, 3)]}
@@ -436,7 +437,7 @@ def test_quote_item_specs(db, migrate):
     assert db.execute("SELECT item_id FROM quote_item_spec_review ORDER BY 1").fetchall() == [(2,), (3,), (4,)]
     assert db.execute("SELECT spec->'width',spec->'height' FROM quote_item WHERE id=1").fetchone() == (50, 60)
     with pytest.raises(psycopg.errors.UniqueViolation):
-        db.execute("INSERT INTO quote_item(quote_id,product_id,spec) SELECT 1,1,spec FROM quote_item WHERE id=1")
+        db.execute("INSERT INTO quote_item(quote_id,product_id,spec,array_none) SELECT 1,1,spec,true FROM quote_item WHERE id=1")
     command.downgrade(CONFIG, "0033")
     assert read(db, kept) == kept
 
@@ -454,3 +455,83 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
     assert version(db) == ["0034"] and read(db, kept) == kept
+
+
+def issued_items(db, *revisions):
+    """0033의 요청에 제품별 발행본을 넣는다. 요청의 기존 배열과 개별 KIT는 1×1, 10×10이다."""
+    from backend.estimates.service import check_complete
+
+    command.downgrade(CONFIG, "0033")
+    db.execute("UPDATE quote_item SET array_cols=1,array_rows=1,kit_width=10,kit_height=10")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting)
+                  VALUES (1,'E-1','{"rows":[]}',false)""")
+    specs = {"1": {"name": "제어"}, "3": {"name": "전원"}}
+    for revision, rows in enumerate(revisions, 1):
+        check_complete(rows)
+        db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet,specs,sent)
+                      VALUES (1,%s,%s,%s,now())""", (revision, json.dumps({"rows": rows}), json.dumps(specs)))
+
+
+@pytest.mark.parametrize("other", [None, (3, 30), (2, 30), (3, 20)])
+def test_issued_item_array_and_kit(db, quote, migrate, other):
+    from test_estimate import row
+
+    def revision(cols, width):
+        return [row(product=1, model="제어", array=f"{cols}*1", kit_size=f"{width}*10", pcs=6, price=100, amount=600)]
+
+    issued_items(db, revision(2, 20), revision(*(other or (2, 20))))
+    migrate()
+    review = db.execute("SELECT item_id FROM quote_item_spec_review WHERE item_id=1").fetchall()
+    if other is None:
+        assert not review
+        eid = app.create_estimate(db, {"quote": quote})
+        sheet, = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()
+        cells = next(line["cells"] for line in sheet["rows"] if line["product"] == 1)
+        assert (cells["array"], cells["kit_size"]) == ("2*1", "20*10")
+        assert db.execute("SELECT array_cols,array_rows,kit_width,kit_height FROM quote_item WHERE id=1").fetchone() == (2, 1, 20, 10)
+    else:
+        assert review == [(1,)]
+
+
+def test_issued_combo_own_array(db, quote, migrate):
+    from test_estimate import combo_rows
+
+    rows = combo_rows(kit=100, kit_size="180*40", manual=["kit"])
+    for line, pid in zip(rows, (1, 3)):
+        line["product"] = pid
+        line["cells"].update(price="100", amount=str(int(line["cells"]["pcs"]) * 100))
+    issued_items(db, rows)
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,180,40)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    migrate()
+    assert not db.execute("SELECT * FROM quote_item_spec_review").fetchall()
+    assert db.execute("SELECT array_cols,array_rows,kit_width,kit_height FROM quote_item ORDER BY id").fetchall() == [
+        (2, 1, 10, 10), (1, 1, 10, 10)]
+
+
+@pytest.mark.parametrize("length", [100, 101])
+def test_issued_material_limit(db, quote, migrate, length):
+    from conftest import seen
+    from test_estimate import row
+
+    material = "가" * length
+    issued_items(db, [row(product=1, model="제어", material=material, array="1*1", kit_size="10*10",
+                          pcs=1, price=100, amount=100)])
+    original = read(db, ["estimate_revision"])
+    migrate()
+    app.update_item(db, dict(action="update", quote=1, item=1, array_cols=1, array_rows=1,
+                             thickness=2, seen=seen(db, item=1)))
+    assert seen(db, item=1)["thickness"] == 2
+    assert seen(db, item=1)["material"] == (material if length == 100 else None)
+    assert db.execute("SELECT item_id FROM quote_item_spec_review WHERE item_id=1").fetchall() == (
+        [] if length == 100 else [(1,)])
+    assert read(db, original) == original
+
+
+def test_uneditable_product_without_revision(db, quote, migrate):
+    command.downgrade(CONFIG, "0033")
+    db.execute("UPDATE product SET material=repeat('가',101),width=50,height=40 WHERE id=1")
+    db.execute("UPDATE quote_item SET array_none=true,kit_width=80,kit_height=60 WHERE id=1")
+    migrate()
+    assert "PCS" in db.execute("SELECT reason FROM quote_item_spec_review WHERE item_id=1").fetchone()[0]
+    assert db.execute("SELECT length(material) FROM product WHERE id=1").fetchone() == (101,)
