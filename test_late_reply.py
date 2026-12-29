@@ -543,6 +543,36 @@ def test_own_save_is_not_someone_else(desk, db, route, form, first, second, done
     assert db.execute(done).fetchone() == (True,)
 
 
+def test_own_mixed_kit_continues(desk, db):
+    """혼합 키트의 구성을 이어서 고쳐도 제 저장과 부딪히지 않는다. 답을 기다리는 동안 고친 수량은 저장한 값으로 보지 않는다."""
+    def save(*parts, meanwhile=None):
+        desk.route("**/products", lambda route: route.abort(), times=1)
+        held = hold(desk, "**/kits")
+        with desk.expect_response(lambda r: r.request.method == "POST") as saved:
+            form.locator("[type=submit]").click()
+            wait_for(desk, held)
+            if meanwhile:
+                count.fill(meanwhile)
+            held[0].continue_()
+        assert saved.value.ok
+        settle(desk)
+        expect(form.locator("[type=submit]")).to_be_enabled()
+        assert db.execute("SELECT product_id,quantity FROM kit_product WHERE kit_id=2 ORDER BY quantity,product_id").fetchall() == sorted(parts, key=lambda part: part[::-1])
+
+    visit(desk, "kits/2/edit")
+    form = desk.locator("#kitForm")
+    count = form.get_by_label("추가 제품 1 수량")
+    form.locator("[name=cols]").fill("4")
+    form.locator("select").select_option("3")
+    form.get_by_role("button", name="제품 추가").click()
+    save((1, 3), (3, 1))
+    count.fill("2")
+    save((1, 2), (3, 2), meanwhile="3")
+    save((1, 1), (3, 3))
+    form.get_by_role("button", name="제외").click()
+    save((1, 4))
+
+
 def test_typed_kit_size(desk, db):
     """같은 견적요청에서 답을 기다리거나 자료를 다시 읽는 동안 적은 KIT 크기는 남는다. 저장한 칸은 저장한 값이 된다."""
     app.update_item(db, {"action": "create", "quote": 1, "name": "셋째"})

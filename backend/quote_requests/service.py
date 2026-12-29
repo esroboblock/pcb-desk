@@ -123,7 +123,8 @@ def edit_item(db, qid, data, *, authorize=None, record=None):
     pid, alone = item["product_id"], item["combo_id"] is None
     product = products.lock_product(db, pid)
     # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
-    values = products.read_values(data) if product.keys() & data.keys() else product
+    whole = bool(product.keys() & data.keys())
+    values = products.read_values(data) if whole else product
     if alone:
         check_single_size({**data, **values, "kit_width": data.get("kit_width", item["kit_width"])})
     # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
@@ -135,8 +136,9 @@ def edit_item(db, qid, data, *, authorize=None, record=None):
     current = {key: item[key] for key in wanted}
     if values != product and authorize is not None:
         authorize("products")
-    # 저장할 값이 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다.
-    changes = [*(products.changes_since(product, seen) if values != product else ()), *(item_changes(current, seen) if wanted != current else ())]
+    # 보낸 값이 모두 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다. 일부만 같으면 다른 사람이 먼저 바꾼 것일 수 있어 보낸 쪽을 모두 견준다.
+    resent = values == product and wanted == current
+    changes = [] if resent else [*(products.changes_since(product, seen) if whole else ()), *item_changes(current, seen)]
     # 화면을 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없다.
     if not alone and seen.get("combo_id") is None and any(value not in (item[key], seen.get(key)) for key, value in size.items()):
         changes.append("조합: 다른 제품과 묶음")

@@ -348,10 +348,13 @@ def screens(db, quote):
     ("quote-items", {"thickness": 2.5, "material": "High-TG", "type": "수정"}, {"note": "무전해"}, later("제품을", "재질: High-TG", "두께: 2.5", "구분: 수정")),
     ("quote-items", {"name": "바꿈", "layers": 2, "array_none": True, "array_cols": None, "array_rows": None, "width": 9, "height": 8, "kit_width": 20, "kit_height": 10.5},
      {"thickness": 3}, later("제품을", "제품명: 바꿈", "층수: 2", "가로: 9 외 3개")),
+    # 둘째 화면이 보낸 값의 일부가 이미 들어 있어도 다시 보낸 저장으로 보지 않는다.
+    ("quote-items", {"type": "수정"}, {"thickness": 2, "type": "수정"}, later("제품을", "구분: 수정")),
+    ("quote-items", {"thickness": 2}, {"thickness": 2, "type": "수정"}, later("제품을", "두께: 2")),
     ("quote-items", {"array_cols": 2, "array_rows": 3, "kit_width": 20, "kit_height": 10.5}, {"type": "수정"}, later("제품을", "ARRAY: 2×3", "KIT 크기: 20×10.5")),
     ("kits", {"width": 120, "name": "둘째", "items": [{"product": 3, "quantity": 1}, {"product": 1, "quantity": 1}]}, {"rows": 2, "items": [{"product": 1, "quantity": 4}]},
      later("키트를", "키트명: 둘째", "크기: 120×30", "구성: PWR × 1, CTRL × 1")),
-], ids=["specs", "item-and-product", "many", "item", "kit"])
+], ids=["specs", "item-and-product", "many", "same-type", "same-thickness", "item", "kit"])
 def test_first_save_stays(db, web, screens, url, first, second, why):
     """같은 것을 열어 둔 둘째 화면은 다른 칸을 고쳤어도 저장하지 못하고, 먼저 바뀐 칸과 지금 값을 안다. 같은 저장을 다시 보내면 성공이다."""
     def stored():
@@ -401,7 +404,7 @@ def test_what_is_compared(db, web, screens):
     assert post(web + "/quote-items", {**item, "type": "신규", "seen": {**item["seen"], "type": "수정"}}) == 204
     assert db.execute("SELECT type,kit_width,thickness FROM quote_item i JOIN product p ON p.id=product_id WHERE i.id=1").fetchone() == ("신규", 10, 2)
     # 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없으므로 알린다. 크기를 고치지 않았거나 조합인 것을 보고 연 화면은 그대로 저장한다.
-    opened = {**screens["quote-items"], "thickness": 2, "seen": seen(db, item=1)}
+    opened = {**screens["quote-items"], "thickness": 2, "type": "신규", "seen": seen(db, item=1)}
     combined, unseen = {**opened, "kit_width": 777, "kit_height": 666}, {**opened, "seen": {**opened["seen"], "combo_id": None, "kit_width": None, "kit_height": None}}
     before = db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(), db.execute("SELECT count(*) FROM business_history").fetchone()
     assert refused(web + "/quote-items", {**combined, "seen": unseen["seen"]}) == later("제품을", "조합: 다른 제품과 묶음")
