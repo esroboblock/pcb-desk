@@ -315,6 +315,20 @@ def test_unreadable(tagged, db):  # noqa: F811
     assert stored(db) == [("없는 태그", {"direction": "received", "tags": {"all": [1]}}, 2)]
 
 
+def test_only_box(tagged, db):  # noqa: F811
+    """메일함뿐인 조건이 저장된 필터를 열면 전체 메일이 아니라 까닭과 [조건 고르기]가 보인다."""
+    keep(db, "메일함뿐")
+    db.execute("""UPDATE saved_filter SET conditions='{"direction":"received"}'""")
+    tagged.visit("mail?state=미등록")
+    name(tagged).click()
+    window(tagged).get_by_role("link", name="메일함뿐").click()
+    expect(tagged.locator(".results [role=alert]")).to_contain_text("조건을 하나 이상 골라 주세요.")
+    expect(tagged.locator(".results button")).to_have_text(["조건 고르기", "모두 보기"])
+    expect(items(tagged)).to_have_count(0)
+    expect(tagged.locator(".total [role=status]")).to_be_empty()
+    assert conditions(tagged) == {"filter": "1-1"}
+
+
 def test_failure(tagged, db):  # noqa: F811
     """저장하지 못하면 까닭을 알리고 조건과 적던 이름이 남는다. 필터 목록을 읽지 못해도 조건으로는 조회한다."""
     keep(db, "있는 이름")
