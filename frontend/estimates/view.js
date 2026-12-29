@@ -14,7 +14,7 @@ function replace(catalog){
   data=catalog.estimates.map(e=>{
     const request=e.mid?getRows().find(r=>r.qid===e.id):undefined
     const customer=customers.get((request||e).customer_id)
-    return {...e,request,customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
+    return {...e,request,reviews:(catalog.price_reviews||[]).filter(r=>r.quote_id===e.id),customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
       revisions:catalog.revisions.filter(r=>r.estimate_id===e.id).map(r=>{
         const corrections=catalog.unsends.filter(u=>u.estimate_id===e.id&&u.revision===r.revision)
         const sends=catalog.sends.filter(s=>s.estimate_id===e.id&&s.revision===r.revision)
@@ -247,6 +247,7 @@ function renderFixedSheet(e){
   const notes={'발행 완료':'발행한 견적서는 고칠 수 없습니다. 고치려면 개정을 시작해 주세요.','발송 완료':'고객에게 보낸 견적서입니다. 고치려면 개정을 시작해 주세요.',
     '견적 대기':'검토가 끝난 견적입니다. 작성을 시작하면 가격과 거래 조건을 입력할 수 있습니다.',취소:open?'취소한 견적서입니다. 재개하면 이어서 고칠 수 있습니다.':'취소한 견적입니다. 재개하면 취소 전 단계로 돌아갑니다.'}
   host.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
+    ${e.reviews.map(review=>`<small class="note">${review.position}번 줄 가격 확인 필요 · ${safe(review.reason)}</small>`).join('')}
     ${fixedSheet()}${memoNotes(e.sheet.rows)}
     <footer id="estimateActions"><small>${can('estimates')?notes[e.status]:'조회 전용입니다.'}</small><span>${printLink(e.id)}${e.status==='견적 대기'?'<button type="button" data-act="start">작성 시작</button>':''}
       ${['발행 완료','발송 완료'].includes(e.status)?'<button type="button" class="quiet" data-act="revise">개정 시작</button>':''}
@@ -343,6 +344,7 @@ function renderSheet(e){
     const revised=rows.flatMap((row,r)=>row.revised?r+1+'번 줄':[])
     // 작성 중인 상태는 견적서 양식 밖에 알린다.
     form.querySelector('#sheetNotes').innerHTML=[
+      ...e.reviews.map(review=>review.position+'번 줄 가격 확인 필요 · '+safe(review.reason)),
       sums.missing===sums.count?'단가 입력 전':sums.missing?`입력분 소계 (단가 미입력 ${sums.missing}줄)`:'',
       wrong.length?'숫자가 아니어서 계산하지 않았습니다.　'+wrong.join(', '):'',
       mixed.length?`단가를 병합했는데 KIT 수량이 줄마다 달라 공급가액을 계산하지 않았습니다. 공급가액을 직접 적어 주세요.　${mixed.join(', ')}`:'',
@@ -397,8 +399,9 @@ function renderSheet(e){
     grid.commit()
     form.inert=true
     sent=content()
+    const submitted=grid.rows()
     try{
-      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:grid.rows()})})
+      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:submitted,return_rows:true})})
       if(result.status===409){
         const message=await reason(result,'다른 화면에서 이 견적서를 먼저 저장했습니다.')
         if(!form.isConnected||location.hash!==shownHash())return alert(message)
@@ -414,6 +417,7 @@ function renderSheet(e){
         tell(status,await reason(result,'저장하지 못했습니다. 입력한 값을 확인해 주세요.'))
         return
       }
+      const {rows}=await result.json()
       version++
       e.version=version
       saved=sent
@@ -424,6 +428,7 @@ function renderSheet(e){
       }
       // 답을 기다리는 동안 찾기 창으로 넣은 줄은 보내지 않았으므로 저장한 것으로 보지 않는다.
       const added=content()!==sent
+      grid.savedRows(submitted,rows)
       if(!added){
         grid.tidy()
         saved=content()
@@ -651,7 +656,7 @@ function openBubble(chip,group,rows,show){
     const p=products.get(rows[r].product)
     const spec=rows[r].spec
     return `<section><header><b>${safe(cellOf(rows[r],'model')||'모델명 없음')}</b><button type="button" class="quiet" data-line="${r}">${r+1}번 줄로</button></header>
-      ${p?`<small>${safe(p.code)} · ${spec?"견적서에 저장된 품목 사양":"제품에 저장된 값"}</small>${products.specTable(spec||p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
+      ${p||spec?`<small>${p?safe(p.code)+' · ':''}${spec?"견적서에 저장된 품목 사양":"제품에 저장된 값"}</small>${products.specTable(spec||p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
   }).join('')
   bubble.onclick=event=>{
     const line=event.target.dataset.line

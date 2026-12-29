@@ -155,14 +155,16 @@ def read_row(raw):
         raise ValueError
     row = {"cells": {key: value for key in COLUMNS
                      if (value := read_text(raw["cells"].get(key, ""), MAX_TEXT, "한 칸에는"))}}
-    for key in ("combo", "product", "order_model", "quote_item"):
+    if raw.keys() & {"item_id", "price_item_id", "price_combo_id"}:
+        raise Invalid("가격 대상은 같은 견적의 품목 또는 조합에서 정합니다.")
+    for key in ("combo", "product", "order_model", "quote_item", "price_id", "combo_id", "item_key"):
         if raw.get(key) is not None:
             if type(raw[key]) is not int or raw[key] < 1:
                 raise ValueError
             row[key] = raw[key]
     if raw.get("fee"):
         row["fee"] = True
-        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or row.keys() & {"combo", "product", "order_model", "quote_item"}:
+        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or row.keys() & {"combo", "product", "order_model", "quote_item", "price_id", "combo_id", "item_key"}:
             raise ValueError
     row["merged"] = read_keys(raw.get("merged", []), COLUMNS[1:])
     row["manual"] = read_keys(raw.get("manual", []), ("array", "kit", "amount"))

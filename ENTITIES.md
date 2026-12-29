@@ -28,6 +28,8 @@ erDiagram
     mail ||--o| quote : "등록"
     quote ||--o{ quote_item : "요청 품목"
     product ||--o{ quote_item : "요청 대상"
+    quote_item |o--o{ quote_price : "개별 단가"
+    quote_combo |o--o{ quote_price : "공통 단가"
     quote ||--o{ quote_combo : "제품 조합"
     quote_combo |o--o{ quote_item : "조합한 품목"
     quote |o--o{ estimate : "견적서 생성"
@@ -77,7 +79,7 @@ erDiagram
 | 키트 구성 | `kit_product` | 키트별 제품과 수량을 보관하고 `position` 순서로 표시한다. 수량 합은 가로 개수와 세로 개수의 곱과 같고 최소 1개다. |
 | 견적 | `quote` | 원본 메일, 고객사, 번호, 담당자, 메모, 작성 양식, 단계, 취소 상태와 사유, 복사한 원본을 보관한다. |
 | 구 견적요청 순번 | `quote_counter` | 과거 자료용으로만 보관한다. |
-| 견적요청 아이템 | `quote_item` | 요청과 같은 고객사의 제품을 연결하고 구분, ARRAY, KIT 크기를 기록한다. 수량은 견적서에만 있다. 같은 요청에서 제품과 적용 사양이 같은 행은 하나만 허용한다. |
+| 견적요청 아이템 | `quote_item` | 요청과 같은 고객사의 제품을 연결하고 구분, ARRAY, KIT 크기를 기록한다. 직접 작성한 미등록 품목의 제품 ID는 비울 수 있다. 수량별 가격은 별도 행에 있다. 같은 요청에서 제품과 적용 사양이 같은 행은 하나만 허용한다. |
 | 제품 조합 | `quote_combo` | 한 KIT에 함께 배열할 요청 품목을 묶고 KIT 크기를 한 번만 저장한다. 품목은 조합 하나에만 들 수 있고 복합 외래 키로 같은 견적요청의 품목만 묶는다. |
 | 견적서 순번 | `estimate_counter` | 날짜별로 마지막에 사용한 견적서 순번을 보관한다. |
 | 옛 견적서 대응표 | `legacy_estimate_map` | `estimate_id`를 통합 `quote_id`로 연결한다. |
@@ -85,6 +87,9 @@ erDiagram
 | 발신 | `quote_send` | 발행본별로 여러 차례의 발신을 구분한다. |
 | 정정 | `quote_unsend` | 발신 한 건에 한 번만 이유, 원래 발신 시각, 정정자, 정정 시각을 남긴다. |
 | 견적의 메일 | `quote_mail` | `quote_id`와 `mid`가 기본 키다. 원본 메일은 `quote.mid`로 고정하고 관련 메일만 해제할 수 있다. |
+| 수량별 가격 | `quote_price` | 한 견적의 품목 또는 조합 하나에 속하는 수량·단위·단가·금액과 표시 위치 |
+| 전환 확인 목록 | `quote_price_review` | 이관할 때 확정할 수 없던 가격 줄의 원문과 사유 |
+| 초안 복구 자료 | `quote_price_conversion` | 0038 전후 양식, 품목, 조합과 가격의 대조 및 복원 자료 |
 | 견적서 아이템 | `estimate_item` | 이전에 만든 키트 견적서의 키트 ID와 당시의 키트 번호, 이름, 배열과 구성, 수량, 키트당 단가를 키트별 한 행에 보관한다. 제품 견적서는 쓰지 않는다. |
 | 수주 순번 | `order_counter` | 날짜별로 마지막에 사용한 수주 순번을 보관한다. |
 | 수주 | `sales_order` | 발주 한 건의 고객사, 번호, 받은 일시(`created`), 업무 메모, 고른 담당자(`contact_id`)를 기록한다. 담당자는 그 고객사의 담당자만 되고, 담당자를 지우면 비운다. 모델을 저장하거나 상태나 담당자를 바꿀 때마다 `version`을 올린다. 납기, 등록 일시, 취소 여부와 사유, 견적서, `sheet`는 `0014`까지 쓰던 열로 이전 값만 남아 있다. |
@@ -291,6 +296,24 @@ ARRAY는 같은 제품도 요청마다 다를 수 있어 `quote_item`에 저장�
 빼기는 화면에서 본 들어온 기록의 번호를 받아 그 자리가 그대로일 때만 지운다. 그사이 옮겼거나 뺐다가 다시 들어왔으면 번호가 다르므로 빠지지 않는다. 자리와 뺀 기록은 들어온 기록의 사양서, 공정과 늘 같도록 복합 외래 키로 잇는다. 찍은 기록이 있는 사양서는 외래 키 때문에 삭제할 수 없다.
 
 찍은 기록 가운데 빼지 않은 것(`process_removal`에 없는 것)이 하나라도 있으면 사양서의 모델과 줄의 수량, KIT도 바꾸지 않는다. 저장이 사양서 행을 잠근 뒤 기록을 보고, 찍기는 그 행을 기다리므로 처음 찍기와 저장이 겹쳐도 하나씩 처리한다. 빼기는 잠금을 풀기만 하므로 저장과 겹치면 빼기 전이나 뒤의 기준 가운데 하나로 처리된다. 현황 화면은 본 `process_board.version`을 보내고 서버는 달라졌을 때만 내용을 준다. 찍기와 찾기의 답에도 그 자리를 읽은 때의 번호(`board`)가 있어, 화면은 늦게 온 답과 현황 가운데 새것의 자리를 보인다.
+
+## 수량별 가격
+
+`quote_price.id`는 가격 행의 ID다. `position`은 현재 양식에서 첫 줄을 1로 센 위치다. `item_id`와 `combo_id`는 정확히 하나만 채우며 복합 외래 키로 견적 ID를 함께 확인한다. 개별 단가는 PCS가 있으면 PCS, 없으면 KIT 기준이다. 조합 공통 단가는 한 가격 행만 만들고 구성 줄마다 같은 `price_id`를 기록한다. 공급가액만 합쳤을 때는 각각의 가격 행 금액을 더한다. 별도 비용과 거래조건은 양식에 둔다.
+
+같은 품목의 가격 줄은 `quote_item`을 공유한다. 마지막 줄을 제거하면 품목의 `sales_removed`를 켜서 실행 취소와 개정 폐기에 쓸 ID를 남긴다. 새 발행본의 `sheet.rows`에는 품목·가격 행·조합 ID와 사양, `sheet.prices`에는 당시 가격 행, `sheet.combos`에는 당시 구성 품목과 크기를 저장한다. 발행본을 볼 때는 저장된 양식으로 인쇄한다.
+
+0038은 발행본과 옛 키트 표를 유지한다. 다음 조회로 전환한 초안의 줄 수와 가격을 대조한다. 원래 양식의 같은 위치에서 PCS·KIT·단가·공급가액을 확인한다. 공급가액만 합친 범위는 해당 가격 행 합계와 비교한다. 확인 목록은 임의로 조합하거나 단가를 나누지 않고 원문과 대조한다.
+
+```sql
+SELECT quote_id, jsonb_array_length(original->'sheet'->'rows') AS before_rows,
+       jsonb_array_length(converted->'sheet'->'rows') AS after_rows
+FROM quote_price_conversion ORDER BY quote_id;
+SELECT c.quote_id, p.position, c.original->'sheet'->'rows'->(p.position-1)->'cells' AS original_cells,
+       p.unit, p.quantity, p.price, p.amount
+FROM quote_price_conversion c JOIN quote_price p USING (quote_id) ORDER BY c.quote_id,p.position;
+SELECT quote_id,position,reason,original FROM quote_price_review ORDER BY quote_id,position;
+```
 
 ## 관계와 변경 범위
 

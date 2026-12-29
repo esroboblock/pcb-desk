@@ -54,7 +54,7 @@ def save(db, rows, eid=1, **head):
 
 
 def row(merged=(), manual=(), **cells):
-    extra = {key: cells.pop(key) for key in ("combo", "own", "product", "fee", "memo", "format") if key in cells}
+    extra = {key: cells.pop(key) for key in ("combo", "combo_id", "own", "product", "quote_item", "price_id", "fee", "memo", "format") if key in cells}
     return {"cells": {key: str(value) for key, value in cells.items()}, "merged": [*merged], "manual": [*manual], **extra}
 
 
@@ -203,6 +203,10 @@ def test_combo_shares_kit(db, request_items):
     with pytest.raises(ValueError):
         save(db, rows)
     rows[2]["merged"] = ["array", "kit_size", "kit"]
+    # 조합에 셋째 품목을 추가했다. 공통 단가를 두 품목에만 적용할 수 없다.
+    with pytest.raises(app.Invalid):
+        save(db, rows)
+    rows[2]["merged"] += ["price", "amount"]
     assert values(save(db, rows), "array", "kit")[0] == ("3종조합", "")
 
 
@@ -346,7 +350,12 @@ def test_revisions(db, request_items):
     assert "삭제할 수 없습니다" in info["blocked"]
     assert app.delete_record(db, "estimates", eid, 3)[0] == 409
     assert app.create_estimate(db, {"copy": eid}) == 2
-    assert (status(db, 2), sheet_of(db, 2)["rows"]) == ("작성 중", sheet_of(db)["rows"])
+    assert status(db, 2) == "작성 중"
+    source, = sheet_of(db)["rows"]
+    copied, = sheet_of(db, 2)["rows"]
+    for key in ("quote_item", "price_id"):
+        assert source.pop(key) != copied.pop(key)
+    assert source == copied
     # 저장하지 않은 복사본도 값이 모두 있으면 바로 발행할 수 있다.
     change(db, "complete", 2)
     assert app.delete_record(db, "estimates", 2, 1)[0] == 409
@@ -619,10 +628,10 @@ def test_service_without_request(db, request_items):
         db.row_factory = factory
         found, info = service.catalog(db), service.deletion_info(db, eid)
         db.row_factory = tuple_row
-        assert list(found) == ["estimates", "estimate_map", "revisions", "sends", "unsends", "mails", "lines"]
+        assert list(found) == ["estimates", "price_reviews", "estimate_map", "revisions", "sends", "unsends", "mails", "lines"]
         assert [(item["id"], item["status"]) for item in found["estimates"]] == [(eid + 1, "작성 중"), (eid, "발행 완료")]
         assert [(item["mid"], item["note"], item["version"]) for item in found["mails"] if item["mid"] == mid] == [(mid, "참고", version)]
-        assert info["links"] == [] and info["count"] == 3 and "blocked" in info
+        assert info["links"] == [] and info["count"] == 1 and "blocked" in info
     assert service.delete_estimate(db, eid, 1) == (409, info)
     assert service.delete_estimate(db, eid, info["count"]) == (409, info)
     assert service.delete_estimate(db, 99, 2) == (404, {}) and service.deletion_info(db, 99) is None

@@ -674,7 +674,7 @@ def test_product_linked_by_name(db, registered_products, change):
     else:
         db.execute("INSERT INTO product(customer_id,code,name,min_drill) VALUES (1,'P-9','제어',0.15)")
     if change == "다시 만듦":
-        db.execute("DELETE FROM quote_item WHERE product_id=1")
+        db.execute("UPDATE quote_item SET product_id=NULL WHERE product_id=1")
         db.execute("DELETE FROM product WHERE id=1")
     found = db.execute("SELECT id FROM product WHERE code=%s", ("P-9" if change == "다시 만듦" else "CTRL",)).fetchone()[0]
     first = app.estimate_models(db, 1)["models"][0]
@@ -769,7 +769,9 @@ def sheet_of(db, eid):
 def test_estimate_from_orders(db, ordered, web):
     eid = quote_models(db, 3, 1, 2)
     document = sheet_of(db, eid)
-    assert document["rows"] == [
+    assert len({r["quote_item"] for r in document["rows"]}) == 3
+    assert [r["price_id"] for r in document["rows"]] == [p["id"] for p in document["prices"]]
+    assert [{k: v for k, v in row.items() if k not in ("quote_item", "price_id", "spec")} for row in document["rows"]] == [
         {"cells": {"model": "가", "type": "반복", "layers": "4", "thickness": "1.6", "cu_outer": "1oz", "psr": "GREEN", "array": "2*3",
                    "pcs_size": "100*80", "kit_size": "210*250", "pcs": "1200", "kit": "200"}, "product": 1, "order_model": 1},
         {"cells": {"model": "나", "type": "신규", "array": "무", "kit_size": "50*40", "kit": "15", "note": "급함"},
@@ -785,7 +787,7 @@ def test_estimate_from_orders(db, ordered, web):
     read = app.estimate_models(db, eid)
     assert [(m["product_id"], m["quantity"], m["spec"]["width"], m["spec"]["array_none"], m["spec"]["kit_width"]) for m in read["models"]] == [
         (1, 1200, 100, False, 210), (4, 15, 50, True, None), (5, 7, None, False, None)]
-    assert read["notices"] == [NO_SPECS]
+    assert "1번 줄 가" in read["notices"][0] and read["notices"][1:] == [NO_SPECS]
     # 새 견적으로 복사하면 수주와 잇지 않는다. 메일이 없는 발주도 견적서를 만들 수 있다.
     with db.transaction():
         copied = app.create_estimate(db, {"copy": eid})
@@ -944,6 +946,12 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         assert read() == before
         migrate()
         after = read()
+        converted = after[2][0][0]["sheet"]
+        converted.pop("prices")
+        converted.pop("combos")
+        for row in converted["rows"]:
+            for key in ("quote_item", "price_id", "spec"):
+                row.pop(key, None)
         assert after[2][0][0].pop("stage") == "작성 중"
         assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
         if start == "0014_mail":

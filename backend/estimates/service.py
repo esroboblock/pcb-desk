@@ -9,6 +9,8 @@ from backend.mail import service as mail
 from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_quote
 
+from migrations.quote_prices_0038 import sync
+
 from . import sheet
 
 # 취소한 동안에도 직전 단계는 유지한다. 개정 초안과 발행본의 발송 여부는 독립적이다.
@@ -38,6 +40,9 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
         eid, = db.execute("""INSERT INTO quote(customer_id,number,sheet,stage,estimate_created,copied_from)
                              VALUES(%s,%s,%s,'작성 중',now(),%s) RETURNING id""",
                           (customer, next_number(db, "estimate_counter", "E-"), value, copied_from)).fetchone()
+    if document and document.get("rows"):
+        sync(db, eid, document, copying=copied_from is not None)
+        db.execute("UPDATE quote SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
     if record is not None:
         record(db, "estimate", eid, "copy" if copied_from is not None else "create", related=copied_from)
     return eid
@@ -154,6 +159,7 @@ def transition(db, data, *, record, actor):
             raise ValueError
         check_complete(draft["sheet"]["rows"])
         draft["sheet"].pop("removed_items", None)
+        draft["sheet"].pop("removed_prices", None)
         products = customer_products(db, draft["customer"])
         linked = set()
         for row in draft["sheet"]["rows"]:
@@ -161,6 +167,14 @@ def transition(db, data, *, record, actor):
             if pid is not None:
                 linked.add(pid)
                 # 이름으로 이은 제품은 번호를 적어 둔다. 나중에 제품의 이름을 바꾸거나 같은 이름의 제품을 더해도 같은 제품이다.
+                if "product" not in row and row.get("quote_item"):
+                    # 이름으로 처음 연결하는 경우 양식과 품목의 제품·세부 사양을 함께 확정한다.
+                    spec = {k: row["spec"].get(k) if row["spec"].get(k) is not None else products[pid][k]
+                            for k in MODEL_FIELDS}
+                    db.execute("""UPDATE quote_item SET product_id=%s,spec=%s
+                                  WHERE quote_id=%s AND id=%s AND product_id IS NULL""",
+                               (pid, Jsonb(spec), eid, row["quote_item"]))
+                    row["spec"] = spec
                 row.setdefault("product", pid)
         # 잠근 뒤에 읽은 사양을 남긴다. 그사이 삭제가 먼저 끝났으면 없는 제품의 번호를 남기지 않는다.
         specs = lock_products(db, draft["customer"], linked)
@@ -200,6 +214,11 @@ def transition(db, data, *, record, actor):
                       FROM quote_revision r WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     else:
         db.execute("UPDATE quote SET stage='작성 중',drafting=true,version=version+1 WHERE id=%s", (eid,))
+    if action in ("revise", "discard"):
+        document, = db.execute("SELECT sheet FROM quote WHERE id=%s", (eid,)).fetchone()
+        if document and ("prices" not in document or action == "discard"):
+            sync(db, eid, document, legacy="prices" not in document, restore=True)
+            db.execute("UPDATE quote SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
     if record is not None:
         record(db, "estimate", eid, action)
 
@@ -245,7 +264,7 @@ def product_row(db, eid, pid):
             FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
             JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id)
             LEFT JOIN LATERAL (
-                SELECT l.* FROM quote_item l JOIN quote o ON o.id=l.quote_id WHERE l.product_id=p.id AND NOT o.canceled
+                SELECT l.* FROM quote_item l JOIN quote o ON o.id=l.quote_id WHERE l.product_id=p.id AND NOT l.sales_removed AND NOT o.canceled
                 ORDER BY (o.id=e.quote_id) DESC NULLS LAST,o.id DESC,l.id DESC LIMIT 1
             ) i ON true WHERE e.id=%s AND p.id=%s
         """, (eid, pid)).fetchone()
@@ -477,22 +496,6 @@ def save_sheet(db, data, *, record=None):
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
-        # 사양은 최초 복사한 값을 유지한다. 클라이언트가 보낸 사양이나 이후 변경된 요청을 쓰지 않는다.
-        # 이름을 고쳐 연결이 끊긴 줄도 저장 후 실행 취소로 돌아올 수 있다.
-        originals = draft["sheet"].get("removed_items", {})
-        originals.update({str(row["quote_item"]): {"product": row["product"], "spec": row["spec"]}
-                          for row in draft["sheet"]["rows"] if "quote_item" in row})
-        used = set()
-        for row in document["rows"]:
-            if "quote_item" in row:
-                key = str(row["quote_item"])
-                original = originals.get(key)
-                if not original or original["product"] != row.get("product"):
-                    raise ValueError
-                row["spec"] = original["spec"]
-                used.add(key)
-        if removed := {key: value for key, value in originals.items() if key not in used}:
-            document["removed_items"] = removed
         # 그 사이 삭제한 수주 모델과의 연결은 버린다. 견적서의 내용은 그대로다.
         linked = [row["order_model"] for row in document["rows"] if "order_model" in row]
         kept = {row[0] for row in db.execute("""SELECT m.id FROM order_model m JOIN sales_order o ON o.id=m.order_id
@@ -500,13 +503,16 @@ def save_sheet(db, data, *, record=None):
         for row in document["rows"]:
             if row.get("order_model") not in kept:
                 row.pop("order_model", None)
-        db.execute("UPDATE quote SET stage='작성 중',version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
         products = {row["product"] for row in document["rows"] if "product" in row}
         if len(lock_products(db, draft["customer"], products)) != len(products):
             raise ValueError
+        sync(db, eid, document, previous=draft["sheet"])
+        db.execute("UPDATE quote SET stage='작성 중',version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         if (draft["sheet"] != document or draft["status"] == "견적 대기") and record is not None:
             record(db, "estimate", eid, "sheet")
+        if data.get("return_rows") is True:
+            return {"rows": document["rows"]}
 
 
 def save_prices(db, data, *, record=None):
@@ -570,6 +576,7 @@ def catalog(db):
             "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,e.sheet,e.canceled,
                                                 e.drafting,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
+            "price_reviews": cursor.execute("SELECT quote_id,position,reason FROM quote_price_review ORDER BY quote_id,position").fetchall(),
             "estimate_map": cursor.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall(),
             "revisions": cursor.execute("""SELECT quote_id AS estimate_id,revision,sheet,completed,sent FROM quote_revision
                                            ORDER BY quote_id,revision DESC""").fetchall(),

@@ -13,5 +13,5 @@ EVIDENCE = f"""
     UNION ALL
     SELECT i.product_id,'quote_item',i.id,{ITEM_SPECS}
     FROM quote_item i LEFT JOIN quote_combo c ON c.id=i.combo_id
-    WHERE i.confirmed_at IS NOT NULL AND i.analysis_result='완료'
+    WHERE NOT i.sales_removed AND i.confirmed_at IS NOT NULL AND i.analysis_result='완료'
 """

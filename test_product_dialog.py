@@ -224,6 +224,15 @@ def test_repeat_turns_into_change(page, db, quote):
     edit("신규", ("thickness", "2"), pick="신규")
 
 
+def returned_rows(response, db, eid):
+    """화면이 저장 직후 사용하는 품목·가격 번호가 실제로 저장한 양식과 같아야 한다."""
+    assert response.request.post_data_json["return_rows"] is True
+    assert response.status == 200
+    rows = response.json()["rows"]
+    assert rows == db.execute("SELECT sheet->'rows' FROM quote WHERE id=%s", (eid,)).fetchone()[0]
+    return rows
+
+
 def open_sheet(page, db, quote):
     from test_estimate import change
 
@@ -491,8 +500,7 @@ def test_sheet_dimension_actions(page, db, quote):
     page.keyboard.press("Control+z")
     with page.expect_response("**/estimate-sheet") as saved:
         page.locator("#sheetForm [type=submit]").click()
-    assert saved.value.ok
-    cells = db.execute("SELECT sheet FROM estimate").fetchone()[0]["rows"][0]["cells"]
+    cells = returned_rows(saved.value, db, quote)[0]["cells"]
     assert (cells["type"], cells["pcs_size"]) == ("반복", "100.00×80.00")
     paste("type", "반복\t새 재질")
     expect(cell("material")).to_have_text("새 재질")
@@ -789,8 +797,12 @@ def test_quantity_format_in_grid(page, db, quote):
         expect(page.locator('.grid [data-r="0"][data-key=kit]')).to_have_text(kits)
         with page.expect_response("**/estimate-sheet") as saved:
             page.locator("#sheetForm [type=submit]").click()
-        assert saved.value.ok
-        cells = db.execute("SELECT sheet FROM estimate").fetchone()[0]["rows"][0]["cells"]
+        saved_row = returned_rows(saved.value, db, quote)[0]
+        cells = saved_row["cells"]
+        if kits:
+            assert db.execute("""SELECT id,item_id,quantity FROM quote_price
+                                 WHERE quote_id=%s AND position=1""", (quote,)).fetchone() == (
+                saved_row["price_id"], saved_row["quote_item"], 1200)
         assert cells["pcs"] == ("1200" if kits else raw)
         assert cells.get("kit", "") == kits
 
@@ -853,7 +865,9 @@ def test_confirm_order_model_once(page, db, web):
         expect(page.locator(f'.grid [data-r="1"][data-key={key}]')).to_have_text(text)
     with page.expect_response("**/estimate-sheet") as saved:
         page.locator("#sheetForm [type=submit]").click()
-    assert saved.value.ok
+    saved_rows = returned_rows(saved.value, db, current)
+    assert [(line["price_id"], line["quote_item"]) for line in saved_rows[:3]] == db.execute(
+        "SELECT id,item_id FROM quote_price WHERE quote_id=%s ORDER BY position", (current,)).fetchall()
     document = sheet_of(db, current)
     assert document["head"]["notice"] == "저장 전 입력"
     assert [row.get("order_model") for row in document["rows"]] == [3, 1, 2, None]
