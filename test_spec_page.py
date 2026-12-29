@@ -294,6 +294,91 @@ def test_similar_notes(sheet, db):
         assert [re.match("‘(.+) 보드’", text)[1] for text in told.all_text_contents()] == missing, typed
 
 
+def test_same_names(sheet, db):
+    """이름이 같은 모델의 특이사항이 다르면 모델 표의 줄 번호로 가른다. 화면과 저장한 뒤의 인쇄에서 번호와 글이 맞고, 바꿔 적으면 알린다."""
+    for customer, note in ((1, "150옴 관리"), (2, "50옴 관리")):
+        order(db, customer, ("CTRL", 100, "2027-02-10", {"note": note}))
+    special, told, numbers = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항"), """page => [...document.querySelectorAll('.specModels tbody td:first-child')].map(cell => {
+      const {content,counterIncrement}=getComputedStyle(cell,'::before')
+      return content==='none'?'':content+cell.innerText.trim()
+    })"""
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    with_notes(sheet, db)
+    both, swapped = "1번 CTRL: 150옴 관리\n2번 CTRL: 50옴 관리", "1번 CTRL: 50옴 관리\n2번 CTRL: 150옴 관리"
+    sheet.locator(".bring").click()
+    rows = sheet.locator(".waitingModels tbody tr", has_text="CTRL")
+    rows.first.locator("input").check()
+    sheet.locator("#finder .add").click()
+    # 모델이 하나면 번호가 없다.
+    expect(special).to_have_text("150옴 관리")
+    assert sheet.evaluate(numbers) == [""]
+    bring(sheet, "CTRL")
+    assert special.inner_text() == both and field(sheet, "name", 1).inner_text() == "CTRL"
+    assert sheet.evaluate(numbers) == ["counter(line)CTRL"] * 2
+    expect(told).to_have_count(0)
+
+    def missing(typed):
+        special.fill(typed)
+        return [text.split(" 모델의")[0] for text in told.all_text_contents()]
+
+    # 번호가 없거나 다른 번호면 그 줄의 것이 아니다. 번호 없는 이름표 아래의 줄도 모두의 것이 되지 않는다.
+    for typed, expected in ((swapped, ["‘1번 CTRL’", "‘2번 CTRL’"]), ("CTRL: 150옴 관리\nCTRL: 50옴 관리", ["‘1번 CTRL’", "‘2번 CTRL’"]), ("CTRL: 급함\n150옴 관리\n50옴 관리", ["‘1번 CTRL’", "‘2번 CTRL’"]),
+                            ("3번 CTRL: 급함\n50옴 관리\n1번 CTRL: 150옴 관리", ["‘2번 CTRL’"]), ("2번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리\n급함", [])):
+        assert missing(typed) == expected, typed
+    # 고친 글은 줄을 빼도 그대로이고 번호가 밀린 것을 알린다. 고치지 않았으면 다시 채운다.
+    typed = special.inner_text()
+    sheet.locator('[data-line="0"] .drop').click()
+    assert special.inner_text() == typed
+    expect(told).to_have_text(["‘CTRL’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 50옴 관리"])
+    assert missing("50옴 관리") == []
+    bring(sheet, "CTRL")
+    bring(sheet, "전원 보드")
+    assert special.inner_text() == "1번 CTRL: 50옴 관리\n2번 CTRL: 150옴 관리"
+    # 저장하고 다시 열어도, 인쇄한 종이에서도 같은 번호다. 열기만 해서는 고친 것이 되지 않는다.
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    head, kept = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
+    assert head["cells"]["special"] == swapped and [row["cells"]["name"] for row in kept] == ["CTRL", "CTRL", "전원 보드"]
+    sheet.reload()
+    expect(field(sheet, "special")).to_have_text(swapped)
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specTools [role=status]")).to_be_empty()
+    expect(told).to_have_count(0)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    paper = opened.value
+    expect(paper.locator(".specHead")).to_contain_text("1번 CTRL: 50옴 관리")
+    # 번호는 칸의 글보다 나중에 찍히므로 이름 뒤에 읽힌다.
+    printed = pdf_text(paper.pdf(prefer_css_page_size=True))
+    assert re.search(r"CTRL1CTRL2.*3$", printed), printed
+
+
+def test_same_names_with_others(sheet, db):
+    """이름이 같은 모델이 모두 같은 특이사항이면 번호를 붙이지 않고, 하나만 없어도 붙인다."""
+    order(db, 1, *(("CTRL", 100, due, {"note": "50옴 관리"}) for due in ("2027-02-10", "2027-02-11", "2027-02-12")))
+    with_notes(sheet, db, 전원_보드="50옴 관리")
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    bring(sheet, "제어 보드")
+    sheet.locator(".bring").click()
+    for line in sheet.locator(".waitingModels tbody tr", has_text="CTRL").all():
+        line.locator("input").check()
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(4)
+    assert special.inner_text() == "CTRL: 50옴 관리"
+    # 특이사항을 지운 줄이 섞이면 그 이름만 번호로 가르고 다른 이름과는 함께 묶는다.
+    db.execute("UPDATE order_model SET spec=spec-'note' WHERE spec->>'name'='CTRL' AND due_date='2027-02-11'")
+    with_notes(sheet, db)
+    bring(sheet, "전원 보드")
+    sheet.locator(".bring").click()
+    for line in sheet.locator(".waitingModels tbody tr", has_text="CTRL").all():
+        line.locator("input").check()
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(4)
+    assert special.inner_text() == "전원 보드, 2번 CTRL, 4번 CTRL: 50옴 관리"
+    special.press_sequentially(" ")
+    expect(told).to_have_count(0)
+
+
 def test_cleared_sizes(sheet, db):
     """직접 지운 크기와 ARRAY는 고친 값이라 줄을 빼기 전에 묻는다. 크기 칸이 생기기 전에 저장한 줄만 묻지 않는다."""
     asked, accept = [], []
