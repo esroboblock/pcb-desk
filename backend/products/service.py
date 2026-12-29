@@ -191,7 +191,7 @@ def list_products(db):
 
 _DELETION_CHECKS = [
         ("kits", "SELECT kit_id FROM kit_product WHERE product_id=%s"),
-        ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=%s"),
+        ("quotes", "SELECT DISTINCT quote_id FROM quote_item WHERE product_id=%s"),
         ("estimates", """SELECT DISTINCT estimate_id FROM estimate_item
                          WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
         ("estimates", """SELECT DISTINCT estimate_id FROM (SELECT id AS estimate_id,sheet FROM estimate

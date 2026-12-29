@@ -10,10 +10,6 @@ const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,g
   memoPanel,bindMemo,memoOf,letterEntry,keepLetters,reason,redrawHere,setUnsaved})
 const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
 const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
-function connected(qid){
-  const used=itemsOf(qid)
-  return used.length?products.all().filter(p=>used.some(i=>i.product_id===p.id)):[]
-}
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 그리기 직전에 불러야 자료를 읽는 동안 적은 값까지 남는다.
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
 function keepDrafts(){
@@ -84,7 +80,7 @@ function menu(qid){
   }]]
 }
 // 제품 분석 목록의 줄. 등록한 때의 내림차순이고 때가 같으면 견적요청이 먼저다. key는 상세의 주소다.
-const line=r=>({...r,key:r.qid,source:'견적',names:connected(r.qid).map(p=>p.name)})
+const line=r=>({...r,key:r.qid,source:'견적',names:itemsOf(r.qid).map(p=>p.name)})
 const lines=()=>[...requests().map(line),...analysis.lines()].sort((a,b)=>b.created.localeCompare(a.created))
 const table=list=>drawTable(list.map(line))
 // 요청 칸은 견적요청과 발주가 함께 있는 목록에서만 보인다.
@@ -99,9 +95,8 @@ function itemPanel(request){
     ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
     <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
     <tbody>${items.map(i=>{
-      const p=products.get(i.product_id)
-      return `<tr>${pickCell(i,p)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(p.name)}</button></td>
-        <td>${i.type}</td><td>${products.sizeText(p)}</td><td>${kits.arrayText(i)}</td>${kitCell(i)}
+      return `<tr>${pickCell(i)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(i.name)}</button></td>
+        <td>${i.type}</td><td>${products.sizeText(i)}${i.thickness?` · 두께 ${safe(i.thickness)} mm`:''}</td><td>${kits.arrayText(i)}</td>${kitCell(i)}
         <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
           <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
     }).join('')||'<tr><td colspan="6">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
@@ -144,6 +139,7 @@ function bindItems(request){
 // 제품 찾기가 제품을 넣을 견적요청이다. 발주 화면도 같은 이름의 함수를 넘긴다. add는 넣지 못한 까닭을 돌려준다.
 const screen=request=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
   used:()=>new Set(itemsOf(request.qid).map(i=>i.product_id)),
+  variant:variant=>products.openEditor({request,variant}),
   create:name=>products.openEditor({request,name}),
   onClose:()=>host.querySelector('#products .findItem')?.focus({preventScroll:true}),
   async add(p,array){

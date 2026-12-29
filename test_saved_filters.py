@@ -189,7 +189,11 @@ def test_nothing_else_changes(db, quote, monkeypatch, migrate):
     # 독립 실행은 모두 같은 기본 사용자다.
     assert db.execute("SELECT owner_id,name FROM saved_filter").fetchall() == [(identity.DEFAULT_USER.actor_id, "남김")]
     command.downgrade(CONFIG, "0031")
-    assert "saved_filter" not in snapshot(db) and rest() == before
+    legacy = {**before, "quote_item": [(dict(item),) for item, in before["quote_item"]]}
+    assert not legacy.pop("quote_item_spec_review")
+    for item, in legacy["quote_item"]:
+        assert item.pop("spec")["name"]
+    assert "saved_filter" not in snapshot(db) and rest() == legacy
     migrate()
     app.check_database()
     assert (shape(db), rest(), user.get("/saved-filters/mail").json) == (new, before, [])

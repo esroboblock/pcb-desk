@@ -188,9 +188,9 @@ function comboCells(items){
     const rows=items.filter(other=>other.combo_id===i.combo_id)
     return rows[0]===i?`<td class="comboCell" rowspan="${rows.length}">${content(rows)}</td>`:''
   }
-  const pickCell=(i,p)=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
+  const pickCell=i=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
       <button type="button" class="release" data-release="${i.combo_id}">조합 해제</button>`):
-    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(p.name)} 조합 선택"></td>`
+    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(i.name)} 조합 선택"></td>`
   const kitCell=i=>{
     if(!combined)return ''
     if(!i.combo_id)return `<td>${kitSizeText(i)}</td>`

@@ -607,8 +607,9 @@ function openBubble(chip,group,rows,show){
   const bubble=host.querySelector('#specBubble')
   bubble.innerHTML=group.map(r=>{
     const p=products.get(rows[r].product)
+    const spec=rows[r].spec
     return `<section><header><b>${safe(cellOf(rows[r],'model')||'모델명 없음')}</b><button type="button" class="quiet" data-line="${r}">${r+1}번 줄로</button></header>
-      ${p?`<small>${safe(p.code)} · 제품에 저장된 값</small>${products.specTable(p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
+      ${p?`<small>${safe(p.code)} · ${spec?"견적서에 저장된 품목 사양":"제품에 저장된 값"}</small>${products.specTable(spec||p)}`:'<small>등록된 제품과 연결되지 않은 줄이라 저장된 사양이 없습니다.</small>'}</section>`
   }).join('')
   bubble.onclick=event=>{
     const line=event.target.dataset.line

@@ -554,7 +554,7 @@ def test_reading_only(desk, db, monkeypatch, why):
     chips, bubble = desk.locator("#sheetProducts .chips button"), desk.locator("#specBubble")
     expect(chips).to_have_count(2)
     chips.nth(0).click()
-    expect(bubble).to_contain_text("CTRL · 제품에 저장된 값")
+    expect(bubble).to_contain_text("CTRL · 제품에 저장된 값" if why == "완료" else "CTRL · 견적서에 저장된 품목 사양")
     expect(bubble).to_contain_text("FR-4")
     desk.keyboard.press("Escape")
     expect(bubble).to_be_hidden()
