@@ -35,9 +35,9 @@ quote_item의 요청 소속/추가/삭제/ARRAY/구분은 요청 업무이며 �
 |---|---|---|
 | GET products | 없음 | 기존 통합 JSON(products/items/combos/customers/estimates/revisions/mails/lines/orders/order_models/order_mails/kits). 빈 배열/정렬 그대로 |
 | POST products | customer_id/name/제품 사양/cols/rows | 201 Location #products/id, 제품+기본 KIT |
-| POST product-specs | product/사양/note | 204 |
+| POST product-specs | product/사양/note/seen(화면이 읽은 값) | 204. 읽은 뒤에 바뀌었거나 삭제했으면 409와 까닭 |
 | POST product-size | product/width/height | 204 |
-| POST kits | id?(없으면 생성)/name/cols/rows/width/height/items[{product,quantity}] | 201 Location #kits/id |
+| POST kits | id?(없으면 생성)/name/cols/rows/width/height/items[{product,quantity}]/seen(고칠 때 화면이 읽은 값) | 201 Location #kits/id. 고칠 때 읽은 뒤에 바뀌었거나 삭제했으면 409와 까닭 |
 | POST quote-combos | quote/action(create,size,release)/items 또는 combo/kit_width/kit_height | 204 |
 | GET/DELETE records/{products,kits}/id | DELETE X-Item-Count | 영향 JSON / 200, 없는 항목 404, 참조/개수 충돌 409 |
 
