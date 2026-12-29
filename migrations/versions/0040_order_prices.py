@@ -48,16 +48,12 @@ def convert(db):
             FROM order_model m JOIN quote_revision_price p ON p.quote_id=m.estimate_id AND p.revision=m.revision
             JOIN quote q ON q.id=p.quote_id JOIN sales_order o ON o.id=m.order_id AND o.customer_id=q.customer_id
             WHERE p.product_id=m.product_id AND m.quantity IS NOT NULL
-              AND jsonb_strip_nulls(m.spec-'name'-'note'-'kit_width'-'kit_height') =
-                  jsonb_strip_nulls(p.spec-'name'-'note'-'kit_width'-'kit_height')
-              AND CASE WHEN p.combo_id IS NULL THEN
-                    m.quantity=p.quantity AND
-                    jsonb_strip_nulls(m.spec-'name'-'note') = jsonb_strip_nulls(p.spec-'name'-'note')
-                  ELSE p.unit='KIT' AND p.kit_width IS NOT NULL AND p.kit_height IS NOT NULL
-                    AND m.spec->'kit_width'=to_jsonb(p.kit_width) AND m.spec->'kit_height'=to_jsonb(p.kit_height)
-                    AND m.quantity=p.quantity*CASE WHEN (p.spec->>'array_none')::boolean THEN 1
-                        ELSE (p.spec->>'array_cols')::numeric * (p.spec->>'array_rows')::numeric END
-                  END
+              AND jsonb_strip_nulls(m.spec-'name'-'note') = jsonb_strip_nulls(p.spec-'name'-'note')
+              AND (p.combo_id IS NULL OR (p.unit='KIT' AND p.kit_width IS NOT NULL AND p.kit_height IS NOT NULL))
+              -- 수주 수량은 PCS다. KIT 수량은 발행 당시 ARRAY가 분명할 때만 환산한다.
+              AND m.quantity=p.quantity*CASE WHEN p.unit='PCS' THEN 1
+                    WHEN p.spec->'array_none'='true'::jsonb THEN 1
+                    ELSE (p.spec->>'array_cols')::numeric * (p.spec->>'array_rows')::numeric END
         ), unique_match AS (
             SELECT c.* FROM candidates c JOIN (SELECT model FROM candidates GROUP BY model HAVING count(*)=1)
                         singles USING(model)

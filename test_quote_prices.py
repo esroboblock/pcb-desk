@@ -259,7 +259,8 @@ def test_combo_preserves_individual_kit_and_order_analysis(db, quote, common):
              quote_item_id=line["quote_item_id"], price_id=line["price_id"])
         for line in app.estimate_models(db, eid)["models"]
     ]))
-    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("",), ("",)]
+    assert db.execute("""SELECT analysis,analysis_source->>'kind' FROM order_model ORDER BY id""").fetchall() == [
+        ("", "quote_revision"), ("", "quote_revision")]
 
 
 @pytest.mark.parametrize("width,height", [(None, None), (110, 70)])

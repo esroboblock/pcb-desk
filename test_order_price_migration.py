@@ -142,3 +142,62 @@ def test_missing_legacy_component_does_not_shrink_a_kit(db, migrate):
     migrate()
     assert db.execute("SELECT price_id,quote_item_id FROM order_model").fetchone() == (None, None)
     assert db.execute("SELECT model_id FROM order_price_review").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("mode", ["세로 병합", "조합별 개별", "조합 공통"])
+def test_effective_array_and_dimensions_on_issue_and_conversion(db, migrate, mode):
+    """이전 발행본과 새 발행본이 병합 표시·가격 단위에 관계없이 같은 제작 크기를 쓴다."""
+    from migrations.order_prices_0040 import index_revision
+
+    prepare_legacy(db)
+    rows = []
+    common = mode == "조합 공통"
+    joined = mode != "세로 병합"
+    for n in (1, 2):
+        line = dict(quote_item=n, price_id=1 if common else n, product=n, spec={"name": f"P{n}"},
+                    cells={"model": f"P{n}", "pcs": "100"})
+        if joined:
+            line.update(combo=7, combo_id=8, own="2*1")
+        if n == 1:
+            line["cells"].update(array="2종조합" if joined else "2*1", kit_size="120*80")
+        else:
+            line["merged"] = ["array", "kit_size"] + (["kit"] if joined else [])
+            if common:
+                line["merged"] += ["price", "amount"]
+        rows.append(line)
+    document = {"rows": rows,
+                "combos": [dict(id=8, items=[1, 2], kit_width=120, kit_height=80)] if joined else [],
+                "prices": [dict(id=1, item_id=None, combo_id=8, quantity=50, unit="KIT", price=2000, amount=100000, position=1)]
+                          if common else [dict(id=n, item_id=n, combo_id=None, quantity=100, unit="PCS",
+                                               price=1000, amount=100000, position=n) for n in (1, 2)]}
+    db.execute("INSERT INTO quote_revision(quote_id,revision,sheet) VALUES(1,1,%s)", (Jsonb(document),))
+    for n in (1, 2):
+        old_line(db, n, dict(name=f"P{n}", array_none=False, array_cols=2, array_rows=1,
+                             kit_width=120, kit_height=80))
+    migrate()
+    db.execute("INSERT INTO quote_revision(quote_id,revision,sheet) VALUES(1,2,%s)", (Jsonb(document),))
+    index_revision(db, 1, 2, document)
+    saved = db.execute("""SELECT item_id,combo_id,spec->'array_cols',spec->'array_rows',spec->'kit_width',spec->'kit_height',
+                          kit_width,kit_height FROM quote_revision_price ORDER BY revision,item_id""").fetchall()
+    expected = [(n, 8 if common else None, 2, 1, 120, 80, 120 if joined else None, 80 if joined else None) for n in (1, 2)]
+    assert saved == expected*2
+    assert db.execute("SELECT quote_item_id,price_id FROM order_model ORDER BY id").fetchall() == [(1, 1), (2, 1 if common else 2)]
+
+
+@pytest.mark.parametrize("array,count", [("2*1", 200), ("무", 100), ("", None)])
+def test_legacy_standalone_kit_requires_array_evidence(db, migrate, array, count):
+    prepare_legacy(db)
+    original = {"name": "회로", "array_none": array == "무"}
+    if array == "2*1":
+        original.update(array_cols=2, array_rows=1)
+    row = dict(quote_item=1, product=1, price_id=2, spec=original, cells={"model": "회로", "array": array, "kit": "100"})
+    doc = {"rows": [row], "prices": [dict(id=2, item_id=1, combo_id=None, quantity=100, unit="KIT",
+                                          price=50, amount=5000, position=1)]}
+    db.execute("INSERT INTO quote_revision(quote_id,revision,sheet) VALUES (1,1,%s)", (Jsonb(doc),))
+    for quantity in (100, 200):
+        old_line(db, 1, original, quantity)
+    migrate()
+    assert db.execute("SELECT quantity,price_id FROM order_model ORDER BY id").fetchall() == [
+        (quantity, 2 if quantity == count else None) for quantity in (100, 200)]
+    assert db.execute("SELECT model_id FROM order_price_review ORDER BY 1").fetchall() == [
+        (mid,) for mid, quantity in enumerate((100, 200), 1) if quantity != count]

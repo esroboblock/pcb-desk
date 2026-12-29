@@ -259,3 +259,42 @@ def test_legacy_reverse_links_derived_without_mutating_document():
     rows = [{"price_id": 7, "order_model": 3}, {"price_id": 7, "order_model": 4}]
     assert display_prices(prices, rows) == [{"id": 7, "sources": [3, 4]}, {"id": 8}]
     assert prices == [{"id": 7}, {"id": 8}]
+
+
+@pytest.mark.parametrize("combo", [False, True], ids=["merged_dimensions", "combo_individual_prices"])
+def test_issued_dimensions_are_required_for_analysis_inheritance(db, quote, desk, combo):
+    db.execute("DELETE FROM quote_item")
+    for name in ("제어 신규", "전원 신규"):
+        app.update_item(db, dict(action="create", quote=quote, name=name, thickness=1.6,
+                                 array_cols=2, array_rows=1, kit_width=120, kit_height=80))
+    if combo:
+        app.save_combo(db, dict(action="create", quote=quote, items=[3, 4]))
+        app.save_combo(db, dict(action="size", quote=quote, combo=1, kit_width=240, kit_height=160))
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    rows = sheet_of(db, eid)["rows"]
+    for line, price in zip(rows, ("10", "20")):
+        line["cells"].update(pcs="200", price=price)
+    if not combo:
+        rows[1].setdefault("merged", []).extend(["array", "kit_size"])
+        for key in ("array", "kit_size"):
+            del rows[1]["cells"][key]
+    save(db, rows, eid)
+    estimate_action(db, "complete", eid)
+    first, second = read(desk, eid)
+    assert first["price_id"] != second["price_id"]
+    assert [m["price_line"]["price"] for m in (first, second)] == [10, 20]
+    width, height = (240, 160) if combo else (120, 80)
+    for line in (first, second):
+        spec = line["spec"]
+        assert (spec["array_cols"], spec["array_rows"], spec["kit_width"], spec["kit_height"]) == (2, 1, width, height)
+    spec = second["spec"]
+    changed = [{**spec, "array_cols": 3}, {**spec, "kit_width": width + 10},
+               {**spec, "kit_width": None, "kit_height": None},
+               {**spec, "array_cols": None, "array_rows": None, "kit_width": None, "kit_height": None}]
+    placed = place(desk, imported(first, type="신규"), imported(second, type="신규"),
+                   *(imported(second, type="신규", spec=value) for value in changed))
+    for actual, original in zip(placed[:2], (first, second)):
+        assert actual["status"] == "대기"
+        assert actual["analysis_source"] == dict(kind="quote_revision", id=eid, revision=1,
+                                                  item=original["quote_item_id"], price=original["price_id"])
+    assert [(m["status"], m["analysis_source"]) for m in placed[2:]] == [("분석", None)] * len(changed)

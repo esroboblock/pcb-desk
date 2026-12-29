@@ -31,8 +31,6 @@ def proof(db, model, pid):
     line = model["line"]
     specs = production(model["spec"])
     origin = production(line["spec"]) if line else None
-    if line and line["combo_id"]:
-        origin.update(kit_width=line["kit_width"], kit_height=line["kit_height"])
     if line and line["proof"] and line["product_id"] == pid and origin == specs:
         return dict(kind="quote_revision", id=line["quote_id"], revision=line["revision"],
                     item=line["item_id"], price=line["price_id"])

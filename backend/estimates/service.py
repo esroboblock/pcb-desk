@@ -10,7 +10,7 @@ from backend.common import quote_prices as basis
 from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_quote
 
-from migrations.quote_prices_0038 import signature, sync
+from migrations.quote_prices_0038 import DIMENSIONS, signature, sync
 
 from . import reanalysis, sheet
 
@@ -491,8 +491,8 @@ def models(db, eid, revision=None):
             key = (eid, chosen["revision"], row.get("quote_item"), row.get("price_id"))
             if key in prices:
                 price = prices[key]
-                if price["combo_id"]:
-                    spec.update(kit_width=price["kit_width"], kit_height=price["kit_height"])
+                # 품목별 단가를 쓴 조합도 발행 당시의 공통 KIT와 구성원 ARRAY를 사용한다.
+                spec.update({key: price["spec"][key] for key in DIMENSIONS})
                 models[-1].update(quote_item_id=key[2], price_id=key[3], price_line=basis.display(price))
         line = f"{i + 1}번 줄 {spec['name']}".strip()
         changed = changes_since(spec, quoted, products[pid]) if quoted and pid else []
