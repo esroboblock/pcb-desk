@@ -91,6 +91,10 @@ def test_registered_actions(db, kit_estimate):
             "process-scan": None,
             "process-removal": dict(scan=1),
         },
+        "mail": {
+            "tags": dict(action="add", name="긴급", description=""),
+            "mail-tags": dict(action="add", mail=2, tag=1),
+        },
     }
     # 회수한 사양서는 찍을 수 없으므로 공정 다음에 본다.
     actions["specifications recall"] = {"spec-recall": actions["specifications"].pop("spec-recall")}
@@ -126,6 +130,7 @@ def test_registered_actions(db, kit_estimate):
             ("specifications", "create"),
             ("orders", "model_release"),
             ("processes", "enter remove"),
+            ("mail", "create tag_add"),
             ("specifications", "recall"),
             ("orders", "model_resume"),
         ] for action in names.split()]

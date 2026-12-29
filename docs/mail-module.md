@@ -11,6 +11,7 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 |---|---|
 | 메일함, 본문, 첨부, 발송 요청의 HTTP 경로 | `backend/mail/routes.py` |
 | 메일 삭제, 견적서와 수주에 메일을 잇는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
+| 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
 | 가상 메일, 첨부 미리 보기 | `virtual_mail.py`, `preview.py` |
@@ -31,11 +32,13 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | GET /messages/주소/번호/첨부 | 내려받기. 뒤에 `/view`를 붙이면 미리 보기 |
 | POST /messages/주소 | 보내기, 답장, 다시 보내기(`retry`), 원본 견주기(`compare`)와 잇기(`link`) |
 | GET /messages/staff/overview, progress, requests, history | 직원 화면의 메일과 발송 요청 |
+| POST /tags | 태그의 추가(`add`), 고치기(`edit`), 사용 안 함(`deactivate`), 다시 사용(`activate`). 추가하면 번호를 `Tag-Id` 헤더로 알린다 |
+| POST /mail-tags | 메일에 태그 붙이기(`add`)와 떼기(`remove`) |
 | GET /data | 받은 메일의 목록 |
 | GET·DELETE /records/mail/번호 | 공통 삭제 경로(desk.py)가 `deletion_info`, `delete_mail`을 부른다 |
 
 주소는 직원(`staff`)이거나 가상 고객의 메일 주소다. 가상 고객은 `MAIL_DEMO`를 켰을 때만 열린다. 보내기,
-다시 보내기, 원본 잇기, 삭제는 메일(mail) 변경 권한을 본다. 견주기는 로그인한 사람이면 할 수 있다.
+다시 보내기, 원본 잇기, 삭제, 태그를 바꾸거나 붙이고 떼는 것은 메일(mail) 변경 권한을 본다. 견주기는 로그인한 사람이면 할 수 있다.
 
 지켜야 하는 것
 - 예외를 응답으로 바꾸는 차례. `LinkConflict`는 `RetryConflict`를 이어받으므로 먼저 잡아야 까닭을 알린다.
@@ -43,6 +46,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 실행 파일은 내려받기도 막는다. 미리 보기의 종류는 서버가 정하고 `nosniff`를 붙인다.
 - 삭제는 메일을 잠그고 직원이 받은 메일인지, 이어진 견적요청·견적서·수주와 답장이 있는지 본다. 바깥 메일과
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
+- 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
+  목록을 읽는 `mail_store.messages()`에는 넣지 않으므로 가상 고객의 응답과 `/data`에는 태그가 없다.
 
 삭제가 모두 각 업무의 서비스에 있으므로 `backend/desk.py`의 `RECORDS`에는 주소의 종류마다 이력에 적는 종류와
 영향 조회, 삭제 함수를 잇는 표만 남았다.

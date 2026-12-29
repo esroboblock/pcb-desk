@@ -14,6 +14,8 @@ erDiagram
     mail |o--o{ mail_dispatch : "답장 대상"
     mail ||--o{ mailbox_entry : "메일함별 배달"
     mail ||--o{ mail_file : "첨부"
+    mail ||--o{ mail_tag : "메일에 부여"
+    tag ||--o{ mail_tag : "태그 사용"
     mail |o--o{ mail : "답장 대상"
     customer ||--o{ customer_contact : "담당자"
     customer_contact |o--o{ quote : "고른 담당자"
@@ -66,6 +68,8 @@ erDiagram
 | 발신 대조 키 | `dispatch_key` | 기본 키는 `(request_id, attempt)`다. 선점할 때 발급한 고유 `message_id`만 보관한다. |
 | 메일함 항목 | `mailbox_entry` | `(mailbox, mid)`가 기본 키다. 발신 여부와 읽음은 항목마다 독립적이다. |
 | 첨부 | `mail_file` | 원문 ID, 파일명과 원본 바이트를 저장한다. 동명 파일도 별도 ID를 가지며 크기는 바이트 길이로 계산한다. 미리 보기의 종류는 저장하지 않고 파일명과 내용에서 그때마다 정한다. |
+| 태그 | `tag` | 여러 메일에 함께 쓰는 분류 항목이다. 이름, 설명과 적용 기준(`description`), 사용 여부(`active`)를 보관한다. 이름은 앞의 `#` 없이 저장하고 사용하지 않는 태그까지 통틀어 고유하다. 대소문자와 띄어쓰기 개수만 다른 이름도 같은 이름으로 본다(`tag_same_name`). 지우지 않고 사용하지 않게 바꾸며, 바꿀 때마다 `version`을 올린다. |
+| 메일의 태그 | `mail_tag` | 메일에 지금 붙어 있는 태그다. `(mail_id, tag_id)`가 기본 키라 같은 태그는 한 번만 붙는다. 누가 언제 붙이고 뗐는지는 업무 이력에 있다. 원문을 지우면 함께 지워진다. |
 | 제품 | `product` | 고객사 한 곳에 속한다. 제품 코드는 등록할 때 `P-0012`처럼 제품 ID로 만들고 같은 고객사 안에서 영문 대소문자를 구분하지 않고 고유하다. 기본 사양, 세부 사양, 가로·세로 크기(mm), 특이사항은 선택 입력이다. |
 | 키트 | `kit` | 처음 선택한 제품의 고객사에 속한다. 같은 고객사 제품만 구성할 수 있으며 복합 외래 키로 검증한다. 가로·세로 개수와 자동 계산하거나 직접 입력한 크기(mm)를 보관한다. |
 | 키트 구성 | `kit_product` | 키트별 제품과 수량을 보관하고 `position` 순서로 표시한다. 수량 합은 가로 개수와 세로 개수의 곱과 같고 최소 1개다. |
@@ -106,7 +110,8 @@ erDiagram
 | orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
 | specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
-| mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제) | 답장 대상 메일 ID |
+| mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제), tag_add(태그 붙이기), tag_remove(태그 떼기) | 답장 대상 메일 또는 태그 ID |
+| mail | tag | create, edit(이름·설명), deactivate(사용 안 함), activate(다시 사용) | |
 | mail | mail_dispatch | send, reply, retry, manual_link, claim, success, failed, unknown, recover, blocked, auto_link, auto_unlink | 답장 대상 또는 연결·해제한 원본 메일 ID |
 
 ### 기록 단위와 변경 판정
@@ -164,6 +169,16 @@ erDiagram
 `0029`는 `customer`에 `version`과 이름의 유일 색인 `customer_same_name`을 더한다. 겹치는 이름이 있으면 멈춘다. `0028`로 되돌리면 둘 다 없어지고 이름은 그대로다.
 
 `0030`은 `customer_contact`에 `phone`을 더하고 빈 주소를 받으며, `quote`와 `sales_order`에 `contact_id`를 더한다. 이전 행의 `phone`은 비어 있고 `contact_id`는 NULL이다. `0029`로 되돌리면 더한 열이 지워지고, 주소가 빈 담당자가 있으면 멈춘다.
+
+`0031`은 `tag`와 `mail_tag`를 만든다. 처음에는 비어 있고 기존 자료는 바꾸지 않는다. `0030`으로 되돌리면 두 표가 지워져 등록한 태그와 메일에 붙인 연결은 돌아오지 않는다. 태그의 업무 이력은 남는다.
+
+## 메일 태그
+
+태그를 붙이고 떼는 것은 메일을 분류할 뿐이며 견적요청, 견적서, 수주를 만들거나 상태를 바꾸지 않는다. 직원 메일함의 받은 메일과 보낸 메일에 붙인다. 붙이는 요청은 메일 행과 태그 행을 차례로 `FOR SHARE`로 잠근다. 태그의 사용 여부를 바꾸는 요청은 태그 행을 `FOR UPDATE`로 잠그므로, 겹치면 먼저 한 것이 끝난 뒤의 상태로 판정해 사용하지 않는 태그가 새로 붙지 않는다. 이미 붙은 태그를 붙이거나 없는 태그를 떼면 아무것도 바뀌지 않고 이력도 없다.
+
+이름을 고치면 이미 붙은 메일에도 새 이름이 보인다. 사용하지 않게 바꿔도 붙어 있던 연결은 남고 뗄 수만 있으며, 다시 사용해도 그 사이에 뗀 연결은 돌아오지 않는다.
+
+태그는 메일의 삭제를 막지 않는다. 원문까지 지우는 메일은 연결도 함께 지운다. 원문을 두고 직원 메일함에서만 빼는 메일은 연결이 남지만 태그의 메일 수에서 빠지고 붙이거나 뗄 수 없다. 이력은 메일의 delete 하나다. 가상 고객의 메일함에는 태그를 보내지 않는다.
 
 ## 제품 사양과 ARRAY
 

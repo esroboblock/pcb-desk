@@ -42,11 +42,14 @@ def test_seed_once_and_reset(demo_db):
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (count - 1,)
     assert db.execute("SELECT DISTINCT layers FROM product").fetchall() == [(8,)]
     assert db.execute("SELECT action FROM business_history").fetchall() == [("resize",)]
-    # 초기화하면 수집한 메일과 발송 요청, 대조 키도 비운다.
+    # 초기화하면 수집한 메일과 발송 요청, 대조 키, 태그도 비운다.
     db.execute("INSERT INTO external_mail(source,account,folder,uid,mid,collected,sent) VALUES ('sample','sales','Sent','1',2,true,true)")
     db.execute("""WITH request AS (INSERT INTO mail_dispatch(request_id,source,account,payload,order_id) VALUES (gen_random_uuid(),'sample','sales','{}',1) RETURNING request_id)
                   INSERT INTO dispatch_key SELECT request_id,1,'<key>' FROM request""")
+    db.execute("INSERT INTO tag(name) VALUES ('직접 추가')")
+    db.execute("INSERT INTO mail_tag SELECT 2,max(id) FROM tag")
     demo.populate(db, reset=True)
+    assert not db.execute("SELECT 1 FROM tag WHERE name='직접 추가'").fetchall()
     assert not db.execute("SELECT 1 FROM business_history").fetchall()
     assert db.execute("SELECT (SELECT count(*) FROM external_mail),(SELECT count(*) FROM mail_dispatch),(SELECT count(*) FROM dispatch_key)").fetchone() == (0, 0, 0)
     assert db.execute("SELECT count(*) FROM process_place").fetchone() == (3,)

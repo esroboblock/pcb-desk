@@ -1,5 +1,5 @@
 """메일함, 첨부, 발송 요청의 HTTP 경로. 보관은 mail_store, 수집과 발송 요청은 mail_sync가 맡는다."""
-from functools import wraps
+from functools import partial, wraps
 from urllib.parse import quote
 
 import psycopg
@@ -9,8 +9,9 @@ import identity
 import mail_sync
 import preview
 import virtual_mail
-from backend.common.request import connect, read_json, require_change
+from backend.common.request import connect, read_json, record, require_change, save
 from backend.common.responses import fail, json_response
+from backend.mail import tags
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
 
 RECENT_REQUESTS = 25
@@ -123,6 +124,7 @@ def mail_requests(db, box, service, section):
         item["can_link"] = can_send and item["can_compare"]
     if section == "overview":
         result["messages"] = service.messages()
+        result.update(tags.overview(db))
     return result
 
 
@@ -156,6 +158,17 @@ def mail_send(db, box, service):
     if "reply_to" in draft:
         return service.reply(draft["reply_to"], draft)
     return service.send(draft)
+
+
+@web.post("/tags")
+def change_tag():
+    return save(partial(tags.change_tag, record=record), "tags", "mail", header="Tag-Id",
+                duplicate="이미 있는 태그입니다. 새로고침해 확인해 주세요.")
+
+
+@web.post("/mail-tags")
+def change_mail_tag():
+    return save(partial(tags.change_mail_tag, record=record), "mail-tags", "mail")
 
 
 @web.get("/data")
