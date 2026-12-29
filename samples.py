@@ -4,6 +4,7 @@ import os
 
 import app
 from backend.customers.service import create_customer, find_or_create_customer as find_customer
+from backend.mail import tags
 from backend.processes import service as processes
 from database import connect
 
@@ -292,6 +293,23 @@ def insert_sheets(db):
             processes.scan(db, {"text": number, "process": code}, record=app.record)
 
 
+# 태그 이름과 설명, 그 태그를 붙일 메일의 제목
+TAGS = [
+    ("견적요청", "단가나 견적서를 물은 메일", ("제어 보드 PCB 조립 견적 요청", "로봇용 케이블 하네스 제작 문의", "로봇 관절용 엔코더 보드 시제품 견적", QUOTE_FIRST)),
+    ("발주요청", "제작을 맡긴 메일. 견적서를 함께 물어도 붙입니다.", ("[발주] 구동 보드와 스위치 보드 2종", "[발주] 조명 보드와 릴레이 보드 4종")),
+    ("납기문의", "제작 기간이나 출고일을 물은 메일", ("로봇용 케이블 하네스 제작 문의", "로봇 관절용 엔코더 보드 시제품 견적", "[발주] 구동 보드와 스위치 보드 2종")),
+    ("긴급", "오늘 안에 답해야 하는 메일", ("로봇 관절용 엔코더 보드 시제품 견적",)),
+]
+
+
+def insert_tags(db):
+    """메일을 분류하는 태그와, 태그가 하나에서 셋까지 붙은 메일을 만든다."""
+    for name, description, titles in TAGS:
+        tag = tags.add_tag(db, {"name": name, "description": description})
+        for mail, in db.execute("SELECT id FROM mail WHERE title=ANY(%s) ORDER BY id", (list(titles),)).fetchall():
+            tags.change_mail_tag(db, {"action": "add", "mail": mail, "tag": tag})
+
+
 def insert(db):
     owners = {}
     for sender, company, title, body, time in MAIL:
@@ -349,6 +367,7 @@ def insert(db):
     add_mail(db, owner, "정유진", *MIXED, "15:20")
     insert_orders(db)
     insert_sheets(db)
+    insert_tags(db)
 
 
 def add_mail(db, owner, sender, title, body, time):

@@ -8,6 +8,7 @@ import {can,safe} from './common/page.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
 import {connect,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
+import {createMailTags} from './mail/tags.js'
 import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
 import {createKitsView} from './kits/view.js'
@@ -19,8 +20,8 @@ import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
 const byId=id=>document.getElementById(id)
-const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,deleteDialog]=
-  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','deleteDialog'].map(byId)
+const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,tagDialog,deleteDialog]=
+  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','tagDialog','deleteDialog'].map(byId)
 const [mailNav,quotesNav,estimateNav,orderNav,specNav,processNav,customerNav,catalogNav,count,waiting]=
   ['mail','quotes','estimateNav','orderNav','specNav','processNav','customerNav','catalogNav','count','waiting'].map(byId)
 if(location.pathname!=='/'){
@@ -159,6 +160,7 @@ function keepMessages(overview){
   messages=overview.messages
   dispatches={requests:overview.requests,more_requests:overview.more_requests}
   rows=messages.filter(m=>!m.sent)
+  mailTags.replace(overview)
 }
 async function readData(){
   const version=++loadVersion,kept=messagesKept
@@ -194,7 +196,7 @@ async function render(){
   setShown(location.hash)
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog])dialog.close()
+  for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog,tagDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
   if(deleteDialog.open)deleteDialog.close()
   const version=loadVersion,drawn=renderPage()
@@ -229,6 +231,7 @@ function renderPage(){
   if(page==='estimates')return estimates.render(id,mode)
   if(page==='customers')return customers.render(id,list)
   if(page==='products')return products.render(id,list)
+  if(page==='tags')return mailTags.render()
   if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
   return quoteRequests.render(id)
 }
@@ -285,7 +288,8 @@ function mailActions(panel,id){
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
 const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
-connect({rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
+const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
+connect({showTags:mailTags.showLine,tagsOf:mailTags.tagsOf,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),

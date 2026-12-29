@@ -58,6 +58,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 |---|---|
 | `mail/view.js` | 메일함, 읽기, 쓰기, 첨부 창과 새 탭, 발송 요청, 원본 고르기. 직원과 가상 고객 화면이 함께 쓴다 |
 | `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
+| `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
 | `mail/guest.js` | 가상 고객 화면(guest.html)의 시작 |
 | `mail/style.css` | 메일과 첨부 창의 스타일 |
 | `common/search.js`, `common/search.css` | 목록의 찾기와 거르기, 낱말과 사양을 견주는 규칙, 조사 |
@@ -75,6 +76,9 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을
   `addEventListener`로 바꾸면 안 된다.
+- 태그를 저장한 뒤에는 overview만 읽고 상세의 태그 줄과 목록(`redrawList`)만 다시 그린다. 화면을 다시 그리면 고른 고객사와
+  담당자, 스크롤이 사라진다. overview를 읽은 곳이 어디든 app.js가 `replace`로 태그를 넘기므로 다른 읽기에
+  밀려도 옛 태그가 남지 않는다. 태그의 알림(`tags`)을 받은 탭도 태그만 새로 읽는다.
 - 최근 발송 요청은 기다리는 것이 있을 때만 2초마다 상태를 묻고, 바뀌었을 때만 다시 읽는다.
 - 첨부 창은 화면을 다시 그리지 않고 연다. 견적서와 수주에 적던 값과 펼친 메일이 남는다.
 - 첨부에서 온 글자는 글자로만 넣는다.

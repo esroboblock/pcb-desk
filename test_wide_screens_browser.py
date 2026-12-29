@@ -13,7 +13,7 @@ from test_virtual_mail import draft, enabled, read  # noqa: E402,F401
 pytestmark = pytest.mark.browser
 # 1263px은 1280px 창에서 세로 스크롤 막대를 뺀 폭이다.
 WIDTHS = (1023, 1024, 1025, 1263, 1366, 1439, 1440, 1441, 1919, 1920, 1921, 2560, 3840)
-LISTS = ("mail", "quotes", "estimates", "orders", "specs", "customers", "products")
+LISTS = ("mail", "tags", "quotes", "estimates", "orders", "specs", "customers", "products")
 MEASURE = """() => {
     const app = document.querySelector('#app'), seen = el => el.getClientRects().length > 0
     const across = (selector, skip) => Math.max(0, ...[...app.querySelectorAll(selector)].filter(el => seen(el) && !el.closest(skip)).map(el => el.getBoundingClientRect().width))
