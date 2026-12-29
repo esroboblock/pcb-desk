@@ -6,9 +6,9 @@ export async function reason(response, fallback){
 export async function requestJSON(url, options, fallback='메일을 확인할 수 없습니다.'){
   const response=await fetch(url, options)
   if(!response.ok){
-    const error=Error(await reason(response,fallback))
-    error.status=response.status
-    throw error
+    // 까닭 말고 함께 알려 준 것은 answer에서 읽는다.
+    const answer=await response.json().catch(()=>null)
+    throw Object.assign(Error(answer?.message||fallback),{status:response.status,answer})
   }
   return response.json()
 }

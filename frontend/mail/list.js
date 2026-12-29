@@ -6,16 +6,18 @@ import {hasWords,having,josa,searched} from '../common/search.js'
 
 const pageSize=50,typingDelay=150
 // 조건 창에서 고르는 것의 주소 이름. 받은 메일에만 쓰는 것은 보낸 메일로 옮길 때 뺀다.
-const chosenNames=['period','from','to','receipt','replied','tags','match','without','untagged'],receivedOnly=['receipt','replied']
+const chosenNames=['period','day','from','to','receipt','replied','tags','match','without','untagged'],receivedOnly=['receipt','replied']
 const ids=(next,name)=>next.get(name)?.split(',').map(Number)||[]
 const dayText=text=>{
   const [year,month,day]=text.slice(0,10).split('-').map(Number)
   return `${month}/${day}(${'일월화수목금토'[new Date(Date.UTC(year,month-1,day)).getUTCDay()]})`
 }
+// 고른 보고일은 나중에 다시 열어도 그날이므로 올해가 아니면 해도 적는다.
+const reportDay=day=>(day.slice(0,4)===new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}).slice(0,4)?'':day.slice(0,4)+'/')+dayText(day)
 const momentText=text=>`${dayText(text)} ${text.slice(11,16)}`
-function periodText({kind,from,to},range){
+function periodText({kind,day,from,to},range){
   if(kind==='today')return '오늘 '+dayText(range.from)
-  return kind?`보고 업무일 ${momentText(range.from)} ~ ${momentText(range.to)}`:from===to?from:`${from} ~ ${to}`
+  return kind?`${day?`보고일 ${reportDay(day)} ·`:'보고 업무일'} ${momentText(range.from)} ~ ${momentText(range.to)}`:from===to?from:`${from} ~ ${to}`
 }
 
 export function createMailList({dialog,getTags,getMessages,readMessages}){
@@ -69,8 +71,9 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
         change(next=>{for(const name of [...next.keys()])next.delete(name)})
         input.focus()
       }
-      // 답이 오면 [다시 시도]가 사라지므로 초점을 찾기 칸으로 옮긴다.
-      if(event.target.closest('.retry'))update().then(()=>{if(document.activeElement===document.body)input.focus({preventScroll:true})})
+      // 답이 오면 [다시 시도]와 [… 보고 보기]가 사라지므로 초점을 찾기 칸으로 옮긴다.
+      const again=event.target.closest('.retry')?update():event.target.closest('.nextDay')?change(next=>next.set('day',event.target.value)):undefined
+      again?.then(()=>{if(document.activeElement===document.body)input.focus({preventScroll:true})})
     }
     at('.pages').onclick=event=>{
       const button=event.target.closest('button')
@@ -83,7 +86,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
     }
   }
   function drop(next,name,tag){
-    if(name==='period')for(const part of ['period','from','to'])next.delete(part)
+    if(name==='period')for(const part of ['period','day','from','to'])next.delete(part)
     else if(name==='tags'||name==='without'){
       const rest=ids(next,name).filter(id=>id!==tag)
       if(rest.length)next.set(name,rest.join())
@@ -100,7 +103,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
     follow=false
     history.replaceState(null,'',location.hash.split('?')[0].replace(/^#?/,'#')+(next.size?'?'+next:''))
     setShown(location.hash)
-    update(delay)
+    return update(delay)
   }
 
   function update(delay=0){
@@ -145,7 +148,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
   function show(answered=!searched[kind]){
     const all=own(),known=new Map(all.map(m=>[m.id,m])),next=hashQuery(),state=next.get('state')
     if(!searched[kind])view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!m.qid&&!m.ordered).length,'등록 완료':all.filter(m=>m.qid||m.ordered).length}}
-    const refused=failure?.status===400,shown=failure?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]
+    const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]
     if(answered&&follow&&shown){
       const spot=found.findIndex(m=>m.id===opened)
       if(spot>=0)first=spot-spot%pageSize
@@ -158,7 +161,8 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
       button.setAttribute('aria-pressed',button.value===state)
     }
     const chosen=['period','from','receipt','replied','untagged'].filter(name=>next.has(name)).length+ids(next,'tags').length+ids(next,'without').length
-    at('.more').disabled=refused
+    // 기간을 셈하지 못한 것뿐이면 나머지 조건은 그대로 두고 기간만 고칠 수 있다.
+    at('.more').disabled=refused&&!period
     at('.more b').textContent=chosen||''
     at('form .all').hidden=!searched[kind]||refused
     at('.chips').innerHTML=shown?chips(shown):''
@@ -170,7 +174,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
     pages.querySelector('[value="1"]').disabled=first+pageSize>=found.length
     carry()
 
-    const results=at('.results'),html=failure?failed(refused):!shown?'<p class="empty">메일을 찾는 중입니다.</p>':
+    const results=at('.results'),html=failure?failed(refused,period?.next):!shown?'<p class="empty">메일을 찾는 중입니다.</p>':
       found.slice(first,first+pageSize).map(item).join('')||(all.length?`<p class="empty">${noneText(shown.conditions)}</p>`:'<p>메일이 없습니다.</p>')
     if(answered)results.removeAttribute('aria-busy')
     if(html===drawn)return
@@ -178,8 +182,9 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
     results.innerHTML=drawn=html
     if(kept)[...results.querySelectorAll('.item')].find(el=>target(el)===kept)?.focus({preventScroll:true})
   }
-  const failed=refused=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
-    ${refused?'<button type="button" class="all">모두 보기</button>':'<button type="button" class="retry">다시 시도</button>'}</div>`
+  const failed=(refused,next)=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
+    ${next?`<button type="button" class="nextDay" value="${safe(next)}">${reportDay(next)} 보고 보기</button>`:''}
+    ${refused?`<button type="button" class="all${next?' quiet':''}">모두 보기</button>`:'<button type="button" class="retry">다시 시도</button>'}</div>`
   function noneText({words,registered,direction,...rest}){
     const name=kind==='sent'?'보낸 메일':'메일',state=registered?'등록 완료':'미등록'
     if(Object.keys(rest).length)return `고른 조건에 맞는 ${josa(name,'이','가')} 없습니다.`
@@ -214,10 +219,11 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
     const radios=(name,value,options)=>options.map(([option,text])=>`<label><input type="radio" name="${name}" value="${option}" ${option===value?'checked':''}>${text}</label>`).join('')
     const tags=getTags().filter(t=>t.active||t.count||choice.has(t.id))
     dialog.innerHTML=`<form><h2 id="filterHeading">${sent?'보낸 메일':'받은 메일'} 조건</h2>
-      <fieldset><legend>기간</legend>${radios('period',now.has('from')?'range':now.get('period')||'',[['','전체'],['today','오늘'],['report','보고 업무일'],['range','직접 지정']])}
-        <div class="dates"><label>시작일<input type="date" name="from" min="1900-01-01" max="2999-12-31" value="${safe(now.get('from')||'')}" required></label>
+      <fieldset><legend>기간</legend>${radios('period',now.has('day')?'day':now.has('from')?'range':now.get('period')||'',[['','전체'],['today','오늘'],['report','보고 업무일'],['day','보고일 지정'],['range','직접 지정']])}
+        <div class="dates" data-period="day"><label>보고일<input type="date" name="day" min="1900-01-01" max="2999-12-31" value="${safe(now.get('day')||'')}" required></label></div>
+        <div class="dates" data-period="range"><label>시작일<input type="date" name="from" min="1900-01-01" max="2999-12-31" value="${safe(now.get('from')||'')}" required></label>
           <label>종료일<input type="date" name="to" max="2999-12-31" value="${safe(now.get('to')||'')}" required></label></div>
-        <small>보고 업무일은 직전 근무일 17시부터 보고일 17시 전까지입니다.</small></fieldset>
+        <small>보고 업무일과 보고일 지정은 직전 근무일 17시부터 보고일 17시 전까지입니다.</small></fieldset>
       ${sent?'':`<fieldset><legend>수신 구분</legend>${radios('receipt',now.get('receipt')||'',[['','전체'],['direct','직접 수신'],['cc','참조로만 수신']])}</fieldset>
       <fieldset><legend>회신 여부</legend>${radios('replied',now.get('replied')||'',[['','전체'],['yes','회신 확인'],['no','회신 미확인']])}</fieldset>`}
       <fieldset class="tagChoices"><legend>태그</legend><label><input type="checkbox" name="untagged" ${now.has('untagged')?'checked':''}>태그 없음</label>
@@ -226,10 +232,12 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
           <div><b>#${safe(t.name)}${t.active?'':' · 사용 안 함'}</b>${t.description&&`<small>${safe(t.description)}</small>`}</div>
           <button type="button" value="in" aria-label="${safe(t.name)} 포함">포함</button><button type="button" value="out" aria-label="${safe(t.name)} 제외">제외</button></div>`).join('')}<small class="noTag" hidden>찾는 태그가 없습니다.</small></div>`:'<small>등록한 태그가 없습니다.</small>'}</fieldset>
       <div class="productActions"><button type="button">취소</button><button type="submit">적용</button></div></form>`
-    const form=dialog.querySelector('form'),{from,to,untagged}=form.elements,find=form.querySelector('[type=search]'),rows=[...form.querySelectorAll('.hit')]
+    const form=dialog.querySelector('form'),{day,from,to,untagged}=form.elements,find=form.querySelector('[type=search]'),rows=[...form.querySelectorAll('.hit')]
     function mark(){
-      const range=form.elements.period.value==='range'
-      form.querySelector('.dates').hidden=from.disabled=to.disabled=!range
+      for(const box of form.querySelectorAll('.dates')){
+        box.hidden=box.dataset.period!==form.elements.period.value
+        for(const input of box.querySelectorAll('input'))input.disabled=box.hidden
+      }
       to.min=from.value||'1900-01-01'
       for(const row of rows)for(const button of row.querySelectorAll('button'))button.setAttribute('aria-pressed',choice.get(Number(row.dataset.tag))===button.value)
       form.querySelector('.match').hidden=[...choice.values()].filter(way=>way==='in').length<2
@@ -264,7 +272,10 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
       change(next=>{
         for(const name of chosenNames)next.delete(name)
         const set=(name,value)=>{if(value)next.set(name,value)}
-        if(pick('period')==='range'){
+        if(pick('period')==='day'){
+          set('period','report')
+          set('day',day.value)
+        }else if(pick('period')==='range'){
           set('from',from.value)
           set('to',to.value)
         }else set('period',pick('period'))

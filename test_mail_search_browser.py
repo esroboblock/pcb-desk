@@ -1,6 +1,6 @@
 """직원 메일함에서 조건을 골라 보는 화면: 조건 창과 칩, 주소, 쪽 넘기기, 거절과 연결 실패, 다시 묻기, 태그 창의 초점."""
 import unicodedata
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 
 import pytest
@@ -8,6 +8,7 @@ import pytest
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from backend.common import workdays  # noqa: E402
+from backend.common.workdays import KST  # noqa: E402
 from backend.mail.search import search  # noqa: E402
 from backend.mail.tags import add_tag, change_mail_tag  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
@@ -136,6 +137,73 @@ def test_choose(tagged, today, db):  # noqa: F811
     assert conditions(tagged) == {} and tagged.locator(".search input").evaluate("el => el === document.activeElement")
 
 
+def test_report_day(tagged, db, monkeypatch):  # noqa: F811
+    """지난 보고일을 골라 그 보고의 메일을 다시 본다. 쉬는 날이나 공휴일을 모르는 해를 고르면 다른 조건을 둔 채 보고일만 고친다."""
+    monkeypatch.setattr(workdays, "now", lambda: datetime(2026, 12, 29, 9, tzinfo=KST))
+    tagged.clock.set_fixed_time("2026-12-29T00:00:00Z")
+    second = timedelta(seconds=1)
+    for title, moment in (("앞", datetime(2026, 12, 24, 17, tzinfo=KST) - second), ("처음", datetime(2026, 12, 24, 17, tzinfo=KST)),
+                          ("끝", datetime(2026, 12, 28, 17, tzinfo=KST) - second), ("뒤", datetime(2026, 12, 28, 17, tzinfo=KST))):
+        for mid in (letter(db, title, received_at=moment), letter(db, "보낸 " + title, sent=True, sent_at=moment, received_at=None)):
+            change_mail_tag(db, {"action": "add", "mail": mid, "tag": 1})
+    more, window, alert = tagged.locator(".more"), tagged.locator("#filterDialog"), tagged.locator(".results [role=alert]")
+    day, apply = window.get_by_label("보고일", exact=True), window.get_by_role("button", name="적용")
+    tagged.visit("mail?tags=1")
+    more.click()
+    expect(day).to_be_hidden()
+    window.get_by_label("보고일 지정").check()
+    expect(window.get_by_label("시작일")).to_be_hidden()
+    apply.click()
+    expect(window).to_be_visible()
+    day.fill("2026-12-25")
+    apply.click()
+    expect(alert).to_have_text("쉬는 날은 보고일로 고를 수 없습니다: 2026-12-25(금). 다음 근무일은 2026-12-28(월)입니다.")
+    expect(items(tagged)).to_have_count(0)
+    expect(more).to_have_text("조건 2")
+    more.click()
+    expect(day).to_have_value("2026-12-25")
+    window.get_by_role("button", name="취소").click()
+    expect(tagged.locator(".results button")).to_have_text(["12/28(월) 보고 보기", "모두 보기"])
+    tagged.locator(".results button").first.click()
+
+    def kept(*found):
+        expect(titles(tagged)).to_have_text(found)
+        expect(chips(tagged)).to_have_text(["보고일 12/28(월) · 12/24(목) 17:00 ~ 12/28(월) 17:00×", "#발주요청×"])
+        assert conditions(tagged) == {"tags": "1", "period": "report", "day": "2026-12-28"}
+
+    kept("끝", "처음")
+    expect(tagged.locator(".search input")).to_be_focused()
+    items(tagged).last.click()
+    expect(tagged.locator(".detail h2")).to_have_text("처음")
+    # 다음 날 다시 열어도 그 보고일이다.
+    monkeypatch.setattr(workdays, "now", lambda: datetime(2026, 12, 30, 9, tzinfo=KST))
+    tagged.reload()
+    kept("끝", "처음")
+    tagged.go_back()
+    expect(tagged.locator(".detail")).to_have_text("메일을 선택하세요.")
+    kept("끝", "처음")
+    tagged.locator(".mailbar a", has_text="보낸 메일").click()
+    kept("보낸 끝", "보낸 처음")
+    tagged.locator(".mailbar a", has_text="받은 메일").click()
+    kept("끝", "처음")
+    more.click()
+    expect(day).to_have_value("2026-12-28")
+    day.fill("2027-01-04")
+    apply.click()
+    expect(chips(tagged).first).to_have_text("보고일 2027/1/4(월) · 12/31(목) 17:00 ~ 1/4(월) 17:00×")
+    tagged.get_by_role("button", name="보고일 2027/1/4").click()
+    expect(titles(tagged)).to_have_text(["뒤", "끝", "처음", "앞", "견적 요청"])
+    assert conditions(tagged) == {"tags": "1"}
+    tagged.visit("mail?period=report&day=2028-03-02&tags=1")
+    expect(alert).to_contain_text("2028년의 공휴일을 몰라")
+    expect(tagged.locator(".results button")).to_have_text(["모두 보기"])
+    more.click()
+    day.fill("2026-12-29")
+    apply.click()
+    expect(titles(tagged)).to_have_text(["뒤"])
+    assert conditions(tagged) == {"tags": "1", "period": "report", "day": "2026-12-29"}
+
+
 def test_sent(tagged, db):  # noqa: F811
     """보낸 메일로 옮기면 받은 메일에만 쓰는 조건은 빠지고 나머지는 남는다. 돌아와도 빠진 것은 살아나지 않는다."""
     letter(db, "보낸 문의", sent=True)
@@ -208,6 +276,7 @@ def test_not_answered(tagged, db):  # noqa: F811
         tagged.visit("mail?" + wrong)
         expect(alert).to_contain_text(reason)
         expect(results.locator("button")).to_have_text(["모두 보기"])
+        expect(tagged.locator(".more")).to_be_disabled()
         expect(items(tagged)).to_have_count(0)
         expect(tagged.locator(".total [role=status]")).to_be_empty()
     results.locator("button").click()
@@ -319,7 +388,7 @@ def test_width(tagged, today, db):  # noqa: F811
     db.execute("UPDATE mail SET received_at=%s WHERE id=2", (NOW,))
     for width in (1024, 1366, 1920):
         tagged.set_viewport_size({"width": width, "height": 700})
-        tagged.visit("mail/2?q=문의&period=report&receipt=direct&replied=no&tags=" + ",".join(map(str, many)))
+        tagged.visit("mail/2?q=문의&period=report&day=2026-12-22&receipt=direct&replied=no&tags=" + ",".join(map(str, many)))
         expect(chips(tagged)).to_have_count(12)
         over = """() => [document.documentElement, ...document.querySelectorAll('.mailbox section, .search, .chips, .chips .tag, .total, dialog[open], dialog[open] *')]
             .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)"""
