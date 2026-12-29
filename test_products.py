@@ -400,6 +400,15 @@ def test_what_is_compared(db, web, screens):
     db.execute("UPDATE quote_item SET kit_width=10,kit_height=10 WHERE id=1")
     assert post(web + "/quote-items", {**item, "type": "신규", "seen": {**item["seen"], "type": "수정"}}) == 204
     assert db.execute("SELECT type,kit_width,thickness FROM quote_item i JOIN product p ON p.id=product_id WHERE i.id=1").fetchone() == ("신규", 10, 2)
+    # 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없으므로 알린다. 크기를 고치지 않았거나 조합인 것을 보고 연 화면은 그대로 저장한다.
+    opened = {**screens["quote-items"], "thickness": 2, "seen": seen(db, item=1)}
+    combined, unseen = {**opened, "kit_width": 777, "kit_height": 666}, {**opened, "seen": {**opened["seen"], "combo_id": None, "kit_width": None, "kit_height": None}}
+    before = db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(), db.execute("SELECT count(*) FROM business_history").fetchone()
+    assert refused(web + "/quote-items", {**combined, "seen": unseen["seen"]}) == later("제품을", "조합: 다른 제품과 묶음")
+    assert (db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(), db.execute("SELECT count(*) FROM business_history").fetchone()) == before
+    for note, sent in enumerate((unseen, {**unseen, "kit_width": 10, "kit_height": 10}, combined)):
+        assert post(web + "/quote-items", {**sent, "note": str(note), "seen": {**sent["seen"], "note": str(note - 1) if note else sent["seen"]["note"]}}) == 204
+        assert db.execute("SELECT kit_width,kit_height,note FROM quote_item i JOIN product p ON p.id=product_id WHERE i.id=1").fetchone() == (10, 10, str(note))
     for url, sent in screens.items():
         assert post(f"{web}/{url}", {**sent, "seen": []}) == 400
         for given in (None, {}, {"id": 1, "name": "제어"}):

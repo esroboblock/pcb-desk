@@ -129,13 +129,17 @@ def edit_item(db, qid, data, *, authorize=None, record=None):
     # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
     wanted = {"array_none": none, "array_cols": cols, "array_rows": rows, **({"type": kind} if kind else {})}
     # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
-    if alone and "kit_width" in data:
-        wanted.update(kit_width=width, kit_height=height)
+    size = {"kit_width": width, "kit_height": height} if "kit_width" in data else {}
+    if alone:
+        wanted.update(size)
     current = {key: item[key] for key in wanted}
     if values != product and authorize is not None:
         authorize("products")
     # 저장할 값이 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다.
     changes = [*(products.changes_since(product, seen) if values != product else ()), *(item_changes(current, seen) if wanted != current else ())]
+    # 화면을 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없다.
+    if not alone and seen.get("combo_id") is None and any(value not in (item[key], seen.get(key)) for key, value in size.items()):
+        changes.append("조합: 다른 제품과 묶음")
     if changes:
         raise changed_first("제품을", changes)
     if values != product:

@@ -484,6 +484,16 @@ def test_someone_saved_first(desk, db):
     dialog.locator("[type=submit]").click()
     expect(desk.locator("#products [role=status]")).to_have_text("제품을 저장했습니다.")
     assert db.execute(saved).fetchone() == ("먼저 바꾼 이름", 2, "본 뒤에 적음")
+    # 창을 연 사이 조합했으면 적은 KIT 크기를 저장한 것처럼 닫지 않는다.
+    opened.click()
+    app.save_combo(db, {"quote": 1, "action": "create", "items": [1, 2]})
+    for side, size in (("width", "777"), ("height", "666")):
+        dialog.locator(f"[name=kit_{side}]").fill(size)
+    note.fill("늦은 특이사항")
+    send(dialog, "먼저 바꿨습니다. 조합: 다른 제품과 묶음.")
+    expect(dialog.locator("[name=kit_width]")).to_have_value("777")
+    dialog.get_by_text("취소", exact=True).click()
+    expect(desk.locator("#products [data-release]")).to_have_count(1)
 
     visit(desk, "products/1")
     form = desk.locator("#productSpecs")
