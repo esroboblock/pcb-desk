@@ -388,18 +388,60 @@ def test_undo_send(desk, db):
     expect(state(desk)).to_have_text("발신")
     # 창을 연 사이 다른 화면이 되돌리고 다시 보냈다.
     desk.locator("[data-unsend]").click()
+    app.change_status(db, {"estimate": 1, "action": "unsend", "revision": 1, "undone": 1, "orders": [], "reason": "다른 화면"})
+    change(db, "send")
     db.execute("UPDATE estimate_revision SET sent='2026-01-02 03:04:05'")
     dialog.locator("textarea").fill("옛 화면")
     submit.click()
     expect(dialog.locator("small")).to_contain_text("먼저 바꿨습니다")
-    assert db.execute("SELECT count(*) FROM estimate_unsend").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM estimate_unsend").fetchone() == (2,) and status(db) == "발신"
     desk.visit("estimates/1/1")
     undo_send(desk, 1, "두 번째")
     expect(desk.locator("#app h2")).to_contain_text("완료")
     undone.click()
     expect(dialog.locator("h2")).to_have_text("되돌린 사유")
     shown = dialog.locator("p").inner_text().split("\n\n")
-    assert [text.split("\n")[1] for text in shown] == ["<b>잘못</b> 누름", "두 번째"] and "(발신 기록 2026-01-02 03:04)" in shown[1]
+    assert [text.split("\n")[1] for text in shown] == ["<b>잘못</b> 누름", "다른 화면", "두 번째"] and "(발신 기록 2026-01-02 03:04)" in shown[2]
+
+
+def test_undo_send_with_new_order(desk, db):
+    """창을 연 뒤 다른 화면이 같은 리비전으로 발주를 올렸으면 되돌리지 않고 새 번호를 보여 준다. 사유는 남고, 확인하고 다시 누르면 되돌린다."""
+    save(db, [row(model="보드", pcs=100, price=1000)])
+    for action in ("complete", "send"):
+        change(db, action)
+    dialog, submit = desk.locator("#cancelDialog"), desk.locator("#cancelDialog button").last
+    desk.visit("estimates/1")
+    desk.locator("[data-unsend]").click()
+    expect(dialog.locator(".warning")).to_be_empty()
+    line, = app.estimate_models(db, 1)["models"]
+    for _ in range(2):
+        order_from(db, 1, {**line, "product": line["product_id"], "initial": line["spec"], "due_date": None})
+    numbers = ", ".join(number for number, in db.execute("SELECT number FROM sales_order ORDER BY id DESC"))
+    dialog.locator("textarea").fill("잘못 누름")
+    submit.click()
+    expect(dialog.locator("small")).to_have_text(f"이 리비전으로 올린 발주가 더 있어 되돌리지 않았습니다: {numbers}. 발주 번호를 확인하고 다시 눌러 주세요.")
+    expect(dialog.locator(".warning")).to_have_text(f"이 리비전으로 올린 발주가 있습니다: {numbers}. 발주는 바뀌지 않습니다.")
+    expect(dialog.locator("textarea")).to_have_value("잘못 누름")
+    assert status(db) == "발신" and not db.execute("SELECT 1 FROM estimate_unsend").fetchone()
+    # 답을 기다리는 사이 창을 닫고 다른 창을 열었으면 까닭만 알리고 그 창의 글은 바꾸지 않는다.
+    dialog.locator("button").first.click()
+    held = hold(desk, "**/estimate-status")
+    undo_send(desk, 1, "닫은 창")
+    wait_for(desk, held)
+    dialog.locator("button").first.click()
+    desk.locator("[data-unsend]").click()
+    held[0].continue_()
+    desk.wait_for_function("() => !document.querySelector('#cancelDialog button:last-child').disabled")
+    assert "발주가 더 있어" in desk.asked[-1]
+    expect(dialog.locator(".warning")).to_be_empty()
+    dialog.locator("textarea").fill("확인하고 되돌림")
+    submit.click()
+    expect(dialog.locator(".warning")).to_contain_text(numbers)
+    submit.click()
+    expect(dialog).to_be_hidden()
+    expect(state(desk)).to_have_text("완료")
+    expect(desk.locator(".linkedOrders a[href='#orders/1']")).to_be_visible()
+    assert db.execute("SELECT reason FROM estimate_unsend").fetchall() == [("확인하고 되돌림",)]
 
 
 def test_undo_send_while_writing(desk, db):

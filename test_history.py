@@ -159,8 +159,7 @@ def test_estimate_workflow(db, kit_estimate):
     for action in ("cancel", "resume", "complete", "send", "revise", "discard", "revise", "complete"):
         version, = db.execute("SELECT version FROM estimate WHERE id=2").fetchone()
         assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version)).status_code == 204
-    sent, = db.execute("SELECT to_char(sent,'YYYY-MM-DD HH24:MI:SS') FROM estimate_revision WHERE estimate_id=2 AND revision=1").fetchone()
-    undo = dict(estimate=2, action="unsend", revision=1, sent=sent, reason="잘못 누름")
+    undo = dict(estimate=2, action="unsend", revision=1, undone=0, orders=[], reason="잘못 누름")
     assert [client.post("/estimate-status", json=undo).status_code for _ in range(2)] == [204, 409]
     assert client.post("/estimates", json=dict(copy=2)).status_code == 201
     assert actions(db) == ["prices", "create", "mail_link", "mail_note", "mail_remove", "sheet", "cancel",
