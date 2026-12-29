@@ -31,7 +31,7 @@ def list_filters(db, owner, target):
     for saved in filters:
         # jsonb는 항목의 차례를 지키지 않는다. 다시 정리해야 화면이 지금 조건과 그대로 견줄 수 있다.
         try:
-            saved["conditions"] = TARGETS[target](db, saved["conditions"])
+            saved["conditions"] = _read(db, target, saved["conditions"])
         except Invalid as error:
             del saved["conditions"]
             saved["problem"] = str(error)
@@ -39,7 +39,7 @@ def list_filters(db, owner, target):
 
 
 def _read(db, target, data):
-    """저장할 조건. 쉬는 날을 고른 보고일은 달력이 바뀔 수 있으므로 여기서 막지 않고 조회할 때 알린다."""
+    """저장하거나 열 수 있는 조건. 메일함뿐인 조건은 전체 조회가 되므로 두 때 모두 거절한다. 쉬는 날을 고른 보고일은 달력이 바뀔 수 있으므로 여기서 막지 않고 조회할 때 알린다."""
     conditions = TARGETS[target](db, data)
     if not conditions.keys() - {"direction"}:
         raise Invalid("조건을 하나 이상 골라 주세요.")
