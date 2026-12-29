@@ -38,24 +38,28 @@ const rowNames={name:['제품명',19.8],pcs_size:['PCS 크기',8.6],array:['ARRA
 const noteOf=m=>(m.spec.note||'').trim()
 // 글을 줄마다 견준다. 이어진 빈칸은 하나로 보고 앞뒤 빈칸과 빈 줄은 뺀다.
 const linesOf=text=>(text||'').split('\n').map(line=>line.replace(/\s+/g,' ').trim()).filter(Boolean)
-// 넣은 모델마다 이름표에 적을 이름과 특이사항. 이름이 같은데 특이사항이 다르면(없는 것도) 모델 표의 줄 번호를 붙여 가른다.
-function notedLines(models){
-  const lines=models.map((m,i)=>({name:m.spec.name,plain:linesOf(m.spec.name).join(' '),numbered:`${i+1}번 `,text:noteOf(m),note:linesOf(noteOf(m))}))
-  const same=Map.groupBy(lines,line=>line.plain),differs=line=>other=>other.note.join('\n')!==line.note.join('\n')
-  return lines.map(line=>({...line,split:same.get(line.plain).some(differs(line)),alone:!lines.some(differs(line))}))
+// 줄마다 이름표에 적을 이름과 특이사항. 이름은 모델이 아니라 표에 지금 적힌 제품명이라야 종이에서 이어진다.
+// 이름이 비었거나, 이름이 같은데 특이사항이 다르면(없는 것도) 표의 줄 번호를 붙여 가른다.
+function notedLines(rows){
+  const lines=rows.map(({m,cells},i)=>{
+    const name=linesOf(cells.name).join(' ')
+    return {name,numbered:`${i+1}번 ${name}`.trim(),text:noteOf(m),note:linesOf(noteOf(m))}
+  })
+  const same=Map.groupBy(lines,line=>line.name),differs=line=>other=>other.note.join('\n')!==line.note.join('\n')
+  return lines.map(line=>({...line,split:!line.name||same.get(line.name).some(differs(line)),alone:!lines.some(differs(line))}))
 }
 // 양식에 적을 글. 특이사항이 같은 모델끼리 이름을 줄이지 않고 모아 적고, 넣은 모델이 모두 같으면 내용만 적는다.
 const noteTexts=lines=>[...Map.groupBy(lines.filter(line=>line.text),line=>line.note.join('\n')).values()]
-  .map(same=>(same[0].alone?'':[...new Set(same.map(line=>(line.split?line.numbered:'')+line.name))].join(', ')+': ')+same[0].text)
+  .map(same=>(same[0].alone?'':[...new Set(same.map(line=>line.split?line.numbered:line.name))].join(', ')+': ')+same[0].text)
 /* 특이사항이 양식에 줄 전체로 그대로 있지 않은 모델. 일부만 같으면 다른 수치(150옴과 50옴)나 다른 모델의 것일 수 있어 없는 것으로 본다.
    ‘A, 2번 B: 내용’의 앞부분이 넣은 모델의 이름뿐이면 이름표이고, 그 줄은 거기 적힌 모델의 것이다. 이름표가 나오기 전의 줄은 넣은 모델이 모두 같을 때만 있는 것으로 본다.
    줄 번호를 적었으면 그 줄의 모델만, 번호로 갈라야 하는 이름에 번호가 없으면 누구의 것도 아니다. */
-function missingNotes(models,text){
-  const all=notedLines(models),names=[...new Set(all.map(line=>line.plain))].sort((a,b)=>b.length-a.length)
+function missingNotes(rows,text){
+  const all=notedLines(rows),names=[...new Set(all.map(line=>line.name))].sort((a,b)=>b.length-a.length)
   function labelOf(line){
     const owners=[]
     for(;;){
-      const own=['',...line.match(/^\d+번 /)||[]].flatMap(number=>names.map(name=>number+name)).find(own=>line.startsWith(own+':')||line.startsWith(own+', '))
+      const own=['',...line.match(/^\d+번/)||[]].flatMap(number=>names.map(name=>`${number} ${name}`.trim())).find(own=>own&&(line.startsWith(own+':')||line.startsWith(own+', ')))
       if(own===undefined)return null
       const last=line[own.length]===':'
       owners.push(own)
@@ -64,8 +68,8 @@ function missingNotes(models,text){
     }
   }
   const lines=linesOf(text),labels=lines.map(labelOf),labeled=labels.findIndex(Boolean)
-  return all.filter(({plain,numbered,split,alone,note:[first,...rest]})=>{
-    const mine=label=>label?.first===first&&(label.owners.includes(numbered+plain)||!split&&label.owners.includes(plain))
+  return all.filter(({name,numbered,split,alone,note:[first,...rest]})=>{
+    const mine=label=>label?.first===first&&(label.owners.includes(numbered)||!split&&label.owners.includes(name))
     return first&&!lines.some((line,i)=>(alone&&(labeled<0||i<=labeled)&&line===first||mine(labels[i]))&&rest.every((next,n)=>lines[i+1+n]===next))
   })
 }
@@ -237,12 +241,12 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     const auto=modelCells(m)
     return Object.keys(rowNames).some(key=>(cells[key]||'')!==(auto[key]||'')&&(cells[key]||!unsized||!sizeKeys.includes(key)))
   }
-  // 넣은 모델로 채우는 머리 칸이다.
-  function autoCells(models){
-    const first=models[0]?.spec||{},loss=String(sheetSetup.loss(first.layers)??'')
+  // 넣은 줄로 채우는 머리 칸이다.
+  function autoCells(rows){
+    const models=rows.map(({m})=>m),first=models[0]?.spec||{},loss=String(sheetSetup.loss(first.layers)??'')
     return {print:sheetSetup.prints[0]||'',layers:String(first.layers??''),thickness:String(first.thickness??''),
       cu_inner:ozText(first.cu_inner)||'',cu_outer:ozText(first.cu_outer)||'',company:[...new Set(models.map(m=>m.order.customer))].join(', '),
-      due:models.map(m=>m.due_date).filter(Boolean).sort()[0]||'',special:[sheetSetup.special,...noteTexts(notedLines(models))].filter(Boolean).join('\n'),method:sheetSetup.method,
+      due:models.map(m=>m.due_date).filter(Boolean).sort()[0]||'',special:[sheetSetup.special,...noteTexts(notedLines(rows))].filter(Boolean).join('\n'),method:sheetSetup.method,
       gap:models.length?String(sheetSetup.gap(models.map(m=>m.spec))):'',loss_width:loss,loss_height:loss}
   }
   // 한 장에 섞인 다른 사양을 알린다. 저장을 막지는 않는다.
@@ -405,7 +409,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       const taken=sheet.lines.filter(({m})=>m&&lost.has(m.id))
       const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[],
         // 고친 뒤에 모델을 더 넣었거나 이미 저장한 사양서면 칸은 바꾸지 않고 알리기만 한다.
-        ...noteTexts(editable?missingNotes(models(),sheet.cells.special):[]).map(text=>`특이사항에 이 내용이 그대로 있지 않습니다: ${text}`),
+        ...noteTexts(editable?missingNotes(sheet.lines,sheet.cells.special):[]).map(text=>`특이사항에 이 내용이 그대로 있지 않습니다: ${text}`),
         ...taken.map(({m})=>`‘${m.spec.name}’ 모델은 ${lost.get(m.id)?`그사이 다른 사양서에 넣는 중입니다. (사용 중 · ${lost.get(m.id)})`:'이제 수주 대기 모델이 아닙니다.'} 적은 값은 남아 있고 저장할 때 다시 확인합니다.`)]
       const html=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
       // 1분마다 다시 볼 때 같은 글을 또 읽어 주지 않게 한다.
@@ -420,7 +424,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     // 모델을 넣거나 빼면 고치지 않은 머리 칸을 다시 채운다.
     function change(lines){
       sheet.lines=lines
-      const auto=autoCells(models())
+      const auto=autoCells(lines)
       for(const key in auto)if(!sheet.manual.has(key))sheet.cells[key]=auto[key]
       draw()
       bring.focus()
@@ -514,11 +518,15 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       if(key==='number')sheet.typed=text
       else if(!line){
         sheet.cells[key]=text
-        sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
+        sheet.manual[text===autoCells(sheet.lines)[key]?'delete':'add'](key)
         if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
         if(key==='special')drawNotes()
       }else{
+        // 저절로 적은 특이사항은 고친 제품명을 따라간다. 다시 그리지 않아 쓰던 자리가 남는다.
+        const follow=key==='name'&&!sheet.manual.has('special')&&(sheet.cells.special||'')===autoCells(sheet.lines).special
         line.cells[key]=text
+        if(follow)paper.querySelector('[data-key=special]').textContent=sheet.cells.special=autoCells(sheet.lines).special
+        if(key==='name')drawNotes()
         if(key==='quantity'&&follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
       }
       update()
