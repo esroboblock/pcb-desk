@@ -98,6 +98,7 @@ def test_list(virtual, tagged, db):  # noqa: F811
     tagged.visit("mail/2?q=문의&state=미등록")
     listed, rows = tagged.locator(".mailbox > section").first, tagged.locator(".results .item")
     expect(tagged.locator("article")).to_have_text("센서 5개")
+    expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
     before = rows.evaluate_all("rows => rows.map(row => row.outerHTML)")
     listed.evaluate("el => {el.scrollTop = 400}")
     tagged.locator(".addTag").click()
