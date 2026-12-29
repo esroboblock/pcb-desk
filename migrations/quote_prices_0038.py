@@ -105,10 +105,10 @@ def identify(db, qid, rows, items, products, review, legacy, copying):
             spec["note"] = base.get("note")
         if row.get("combo"):
             # 발주용 변환은 조합원의 KIT를 비운다. 견적은 개별 크기와 조합 공통 크기를 별도로 유지한다.
-            own = row.get("item_kit") or ([original["kit_width"], original["kit_height"]] if original else [None, None])
-            values["kit_width"], values["kit_height"] = own
-            if own[0] is not None:
-                row["item_kit"] = own
+            # 빈 크기도 발행 당시 값이다. 개정 폐기 시 현재 품목에서 다시 읽지 않는다.
+            if "item_kit" not in row:
+                row["item_kit"] = [original["kit_width"], original["kit_height"]] if original else [None, None]
+            values["kit_width"], values["kit_height"] = row["item_kit"]
         dims = tuple(values[k] for k in DIMENSIONS)
         kind = kind if kind in ITEM_TYPES else original["type"] if original else "반복" if pid else "신규"
         key = signature(pid, spec, dims)
@@ -302,6 +302,11 @@ def sync(db, qid, document, *, previous=None, legacy=False, copying=False, resto
         undo = dict(previous.get("removed_items", {}))
         undo.update({str(r["quote_item"]): {"product": r.get("product"), "spec": r["spec"]}
                      for r in previous.get("rows", []) if r.get("quote_item") and r.get("spec")})
+    if restore and not legacy:
+        for row in rows:
+            if row.get("combo"):
+                # 빈 크기를 생략하던 초기 가격 행 발행본도 같은 의미로 복원한다.
+                row.setdefault("item_kit", [None, None])
     if copying:
         for row in rows:
             for key in (*TARGETS, "legacy_price"):

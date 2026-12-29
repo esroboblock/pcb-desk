@@ -258,3 +258,37 @@ def test_combo_preserves_individual_kit_and_order_analysis(db, quote, common):
         for pid, name in [(4, "제어 보드"), (5, "전원 보드")]
     ]))
     assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("",), ("",)]
+
+
+@pytest.mark.parametrize("width,height", [(None, None), (110, 70)])
+def test_discard_restores_individual_kit_after_combo_release(db, quote, width, height):
+    db.execute("UPDATE quote_item SET array_cols=2,array_rows=1,kit_width=%s,kit_height=%s", (width, height))
+    app.save_combo(db, dict(action="create", quote=quote, items=[1, 2]))
+    app.save_combo(db, dict(action="size", quote=quote, combo=1, kit_width=120, kit_height=80))
+    app.create_estimate(db, handoff_data(db, quote))
+    rows = sheet_of(db)["rows"]
+    for line in rows:
+        line["cells"].update(pcs="100", price="10")
+    save(db, rows)
+    change(db, "complete")
+    original = published(db, 1)
+
+    def individual_sizes():
+        return db.execute("SELECT kit_width,kit_height FROM quote_item ORDER BY id").fetchall()
+
+    change(db, "revise")
+    for line in rows:
+        line.pop("combo")
+        line.pop("combo_id")
+        line.pop("merged", None)
+        line["cells"].update(array=line.pop("own"), kit_size="250*90")
+    save(db, rows)
+    assert individual_sizes() == [(250, 90)] * 2
+    change(db, "discard")
+    restored = individual_sizes()
+    change(db, "revise")
+    change(db, "complete")
+    assert published(db, 1) == original
+    assert restored == [(width, height)] * 2
+    for revision in (1, 2):
+        assert [line["item_kit"] for line in published(db, revision)["rows"]] == [[width, height]] * 2
