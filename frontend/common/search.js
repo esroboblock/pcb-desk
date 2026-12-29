@@ -1,5 +1,5 @@
 // 목록에서 찾기와 거르기. 찾는 말과 거르기는 주소 끝에 ?q=…&state=…로 남긴다.
-import {setShown,shownHash} from './navigation.js'
+import {hashQuery,setShown,shownHash} from './navigation.js'
 import {safe} from './page.js'
 
 // 탭마다 마지막에 본 찾기. 상세에서 목록으로 돌아가는 링크가 이어 쓴다.
@@ -39,7 +39,7 @@ export function searchList(host,{page,name,hint,list,texts,states=[],stateOf,dra
     ${states.map(s=>`<button type="button" class="filter" value="${s}">${s} <b></b></button>`).join('')}
     <button type="button" class="all">모두 보기</button></form><div class="results"></div>`
   const form=host.querySelector('.search'),input=form.querySelector('input'),all=form.querySelector('.all'),results=host.querySelector('.results')
-  const filters=[...form.querySelectorAll('.filter')],query=new URLSearchParams(location.hash.split('?')[1])
+  const filters=[...form.querySelectorAll('.filter')],query=hashQuery()
   const read=()=>list.map(row=>({row,text:texts(row).filter(Boolean).join('\n')}))
   let entries=read(),notice=''
   let state=states.find(s=>s===query.get('state'))||''

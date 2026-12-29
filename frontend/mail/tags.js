@@ -99,7 +99,13 @@ export function createMailTags({host,finder,dialog,readMessages,tell}){
         ||`<small>${usable.length?`${safe(having(words.trim()))}태그가 없습니다.`:'사용하는 태그가 없습니다. 태그 관리에서 추가해 주세요.'}</small>`
     },'<b role="alert"></b><div role="status"></div><div class="productActions"><a href="#tags">태그 관리</a><button type="button">닫기</button></div>')
     const words=form.elements.words,found=form.querySelector('.found'),refused=form.querySelector('[role=alert]'),status=form.querySelector('[role=status]')
-    const open=()=>form.isConnected&&finder.open
+    const open=()=>form.isConnected&&finder.open,redraw=finder.redraw
+    // 저장한 뒤의 읽기가 늦게 끝나 다시 그려도 다음 단추로 옮긴 초점을 돌려준다.
+    finder.redraw=()=>{
+      const tag=found.contains(document.activeElement)&&document.activeElement.dataset.tag
+      redraw()
+      if(tag)(found.querySelector(`[data-tag="${tag}"]`)||words).focus({preventScroll:true})
+    }
     // 다른 탭이 메일을 보내 화면을 다시 그려도 창은 남긴다.
     finder.stay=location.hash
     finder.onclose=()=>{if(document.activeElement===document.body)host.querySelector('.addTag')?.focus({preventScroll:true})}
@@ -189,5 +195,5 @@ export function createMailTags({host,finder,dialog,readMessages,tell}){
     dialog.showModal()
     name.select()
   }
-  return {replace,tagsOf,showLine,render}
+  return {all:()=>tags,namesOf:mid=>tagsOn(mid).map(t=>'#'+t.name),replace,tagsOf,showLine,render}
 }

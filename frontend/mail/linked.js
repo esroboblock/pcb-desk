@@ -166,7 +166,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     }
   }
   panel.querySelector('header button').onclick=()=>{
-    const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문',words=>{
+    const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문, 태그',words=>{
       // 목록을 다시 그려도 고른 메일은 그대로 둔다.
       const chosen=Number(finder.querySelector('[name=mail]:checked')?.value)
       const known=linked(),left=getMessages().filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))

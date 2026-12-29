@@ -2,6 +2,8 @@
 export let shownHash=''
 export const setShown=hash=>{shownHash=hash}
 export const route=()=>location.hash.slice(1).split('?')[0].split('/')
+// 주소 끝의 조건. 찾는 말에도 물음표가 들어 있을 수 있으므로 첫 물음표 뒤를 모두 읽는다.
+export const hashQuery=()=>new URLSearchParams(location.hash.split('?').slice(1).join('?'))
 // 초기 조회와 이벤트 설치는 앱 수명 동안 한 번만 실행한다.
 let started=false
 

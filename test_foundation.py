@@ -32,6 +32,7 @@ ASSETS = {
     'frontend/common/search.css': 'text/css',
     'frontend/mail/view.js': 'text/javascript',
     'frontend/mail/linked.js': 'text/javascript',
+    'frontend/mail/list.js': 'text/javascript',
     'frontend/mail/tags.js': 'text/javascript',
     'frontend/mail/guest.js': 'text/javascript',
     'frontend/mail/style.css': 'text/css',
