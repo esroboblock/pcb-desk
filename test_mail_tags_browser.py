@@ -1,0 +1,276 @@
+"""메일의 태그 화면. 상세에서 붙이고 떼기, 태그 관리, 저장하지 못했을 때, 권한, 넓은 화면의 배치."""
+import pytest
+
+from backend.mail.tags import add_tag, change_mail_tag, change_tag
+
+expect = pytest.importorskip("playwright.sync_api").expect
+
+from test_late_reply import hold, settle  # noqa: E402
+from test_mail_browser import both, desk, new_tab, permit, virtual  # noqa: E402,F401
+from test_product_dialog import page  # noqa: E402,F401
+from test_virtual_mail import enabled  # noqa: E402,F401
+
+pytestmark = pytest.mark.browser
+LONG = "가나다라마바사아자차" * 3
+
+
+@pytest.fixture
+def tagged(desk, db):  # noqa: F811
+    """이름순으로 납기문의 3, 발주요청 1, 옛 분류 2(사용 안 함). 메일 1에는 셋이 다 붙어 있고 메일 2에는 없다."""
+    for name, description in (("발주요청", "제작을 맡긴 메일"), ("옛 분류", ""), ("납기문의", "출고일을 물은 메일")):
+        tag = add_tag(db, {"name": name, "description": description})
+        change_mail_tag(db, {"action": "add", "mail": 1, "tag": tag})
+    change_tag(db, {"action": "deactivate", "tag": 2, "version": 1})
+    return desk
+
+
+def shown(page):  # noqa: F811
+    return page.locator(".mailTags .tag")
+
+
+def attached(db, mail):
+    return [tag for tag, in db.execute("SELECT tag_id FROM mail_tag WHERE mail_id=%s ORDER BY 1", (mail,))]
+
+
+def pick(page, words, press="Enter"):  # noqa: F811
+    """열린 창에서 찾아 첫 태그를 키보드로 붙인다."""
+    page.keyboard.type(words)
+    expect(page.locator("#finder .found button")).to_have_count(1)
+    page.keyboard.press("Tab")
+    if page.evaluate("document.activeElement.className") == "found":
+        page.keyboard.press("Tab")
+    page.keyboard.press(press)
+
+
+@both
+def test_attach_and_detach(tagged, db):
+    """키보드로 여러 태그를 이어 붙이고 하나만 뗀다. 그동안 고른 고객사와 읽던 자리가 남는다. 사용하지 않는 태그는 붙은 메일에만 보인다."""
+    db.execute("UPDATE mail SET body=repeat(E'긴 본문\n',200) WHERE id=2")
+    tagged.visit("mail/2")
+    detail, search = tagged.locator(".detail"), tagged.locator("#finder [name=words]")
+    expect(detail.locator("h2 + .mailTags")).to_have_count(1)
+    expect(shown(tagged)).to_have_count(0)
+    tagged.locator("#customer").select_option("2")
+    detail.evaluate("el => {el.scrollTop = 30}")
+    tagged.locator(".addTag").focus()
+    tagged.keyboard.press("Enter")
+    expect(tagged.locator("#finder .hit b")).to_have_text(["#납기문의", "#발주요청"])
+    pick(tagged, "맡긴")
+    expect(tagged.locator("#finder [role=status]")).to_have_text("#발주요청 태그를 붙였습니다.")
+    expect(tagged.locator("#finder .hit em")).to_have_text("붙음")
+    expect(search).to_be_focused()
+    pick(tagged, "납기", "Space")
+    expect(shown(tagged)).to_have_text(["#납기문의×", "#발주요청×"])
+    expect(tagged.locator("#finder [role=status]")).to_have_text("#납기문의 태그를 붙였습니다.")
+    # 첫 Esc는 찾는 말을 지우고 다음 Esc가 창을 닫는다.
+    tagged.keyboard.press("Escape")
+    expect(search).to_have_value("")
+    tagged.keyboard.press("Escape")
+    expect(tagged.locator(".addTag")).to_be_focused()
+    tagged.keyboard.press("Shift+Tab")
+    expect(tagged.get_by_role("button", name="발주요청 태그 떼기")).to_be_focused()
+    tagged.keyboard.press("Enter")
+    expect(shown(tagged)).to_have_text(["#납기문의×"])
+    expect(tagged.locator(".addTag")).to_be_focused()
+    settle(tagged)
+    assert attached(db, 2) == [3]
+    assert (tagged.locator("#customer").input_value(), detail.evaluate("el => el.scrollTop")) == ("2", 30)
+    tagged.reload()
+    expect(shown(tagged)).to_have_text(["#납기문의×"])
+    tagged.visit("mail/1")
+    expect(shown(tagged)).to_have_text(["#납기문의×", "#발주요청×", "#옛 분류 · 사용 안 함×"])
+    assert tagged.asked == []
+
+
+@both
+def test_list(virtual, tagged, db):  # noqa: F811
+    """받은 메일과 보낸 메일 목록에도 태그가 보인다. 붙이고 떼면 그 줄만 바뀌고 찾는 말, 거르기, 스크롤, 초점과 다른 탭에서 적던 글이 남는다."""
+    db.execute("INSERT INTO mail(sender,title) SELECT '담당자','문의 '||n FROM generate_series(1,30) n")
+    db.execute("UPDATE mailbox_entry SET sent=true WHERE mid=3 AND mailbox='staff'")
+    writer = new_tab(tagged)
+    writer.goto(f"{tagged.base}/#write")
+    writer.locator(".draft textarea").fill("적던 글")
+    tagged.visit("mail")
+    expect(tagged.locator('.item[href="#mail/1"] .tag')).to_have_text(["#납기문의", "#발주요청", "#옛 분류 · 사용 안 함"])
+    expect(tagged.locator(".itemTags")).to_have_count(1)
+    tagged.visit("mail/2?q=문의&state=미등록")
+    listed, rows = tagged.locator(".mailbox > section").first, tagged.locator(".results .item")
+    expect(tagged.locator("article")).to_have_text("센서 5개")
+    before = rows.evaluate_all("rows => rows.map(row => row.outerHTML)")
+    listed.evaluate("el => {el.scrollTop = 400}")
+    tagged.locator(".addTag").click()
+    tagged.get_by_role("button", name="발주요청 태그 붙이기").click()
+    expect(tagged.locator(".active .tag")).to_have_text(["#발주요청"])
+    expect(writer.locator('.item[href="#mail/2"] .tag')).to_have_text(["#발주요청"])
+    expect(writer.locator(".draft textarea")).to_have_value("적던 글")
+    tagged.locator("#finder .productActions button").click()
+    settle(tagged)
+    after = rows.evaluate_all("rows => rows.map(row => row.outerHTML)")
+    assert [i for i, (old, new) in enumerate(zip(before, after, strict=True)) if old != new] == [30]
+    rows.nth(29).evaluate("el => el.focus({preventScroll: true})")
+    writer.goto(f"{tagged.base}/#mail/2")
+    writer.once("dialog", lambda dialog: dialog.accept())
+    writer.reload()
+    writer.get_by_role("button", name="발주요청 태그 떼기").click()
+    expect(tagged.locator(".tag")).to_have_count(0)
+    expect(rows.nth(29)).to_be_focused()
+    assert rows.evaluate_all("rows => rows.map(row => row.outerHTML)") == before
+    assert listed.evaluate("el => el.scrollTop") == 400 and tagged.locator(".search input").input_value() == "문의"
+    expect(tagged.locator('.filter[value="미등록"]')).to_have_attribute("aria-pressed", "true")
+
+    tagged.visit("sent/3")
+    tagged.locator(".addTag").click()
+    tagged.get_by_role("button", name="납기문의 태그 붙이기").click()
+    expect(tagged.locator('.active[href="#sent/3"] .tag')).to_have_text(["#납기문의"])
+    assert attached(db, 3) == [3] and writer.errors == []
+
+
+@both
+def test_manage(tagged, db):
+    """추가하고 고치고 사용을 멈춘다. 이름을 바꾸면 붙은 메일에 새 이름이 보이고, 다시 사용해도 뗀 태그는 돌아오지 않는다."""
+    tagged.visit("mail")
+    tagged.get_by_role("link", name="태그 관리").click()
+    expect(tagged.locator("#mail")).to_have_class("on")
+    rows, dialog = tagged.locator(".tagTable tbody tr"), tagged.locator("#tagDialog")
+    expect(rows).to_have_count(3)
+    expect(rows.nth(2).locator("td")).to_contain_text(["#옛 분류", "", "1통", "사용 안 함", "다시 사용"])
+    tagged.locator("#newTag").click()
+    tagged.keyboard.type("# 발주요청")
+    tagged.keyboard.press("Tab")
+    tagged.keyboard.type("<b>적던</b> 설명")
+    dialog.locator("[type=submit]").click()
+    expect(dialog.locator("[role=alert]")).to_have_text("이미 있는 태그입니다: 발주요청")
+    expect(dialog.locator("textarea")).to_have_value("<b>적던</b> 설명")
+    dialog.locator("[name=name]").fill("# 긴급")
+    tagged.keyboard.press("Enter")
+    expect(dialog).to_be_hidden()
+    expect(rows).to_have_count(4)
+    expect(rows.first).to_contain_text("#긴급<b>적던</b> 설명0통사용 중")
+
+    tagged.get_by_role("button", name="발주요청 고치기").click()
+    expect(dialog.locator(".note")).to_be_hidden()
+    dialog.locator("[name=name]").fill("발주")
+    expect(dialog.locator(".note")).to_have_text("이 태그가 붙은 메일 1통에 새 이름이 보입니다.")
+    dialog.locator("[type=submit]").click()
+    expect(tagged.get_by_role("button", name="발주 고치기")).to_be_focused()
+    tagged.agree = False
+    stop = tagged.get_by_role("button", name="발주 사용 안 함")
+    stop.click()
+    assert db.execute("SELECT active FROM tag WHERE id=1").fetchone() == (True,)
+    tagged.agree = True
+    stop.click()
+    again = tagged.get_by_role("button", name="발주 다시 사용")
+    expect(again).to_be_focused()
+    assert tagged.asked == ["‘발주’ 태그를 사용하지 않을까요? 새로 붙일 수 없게 되고, 이미 붙은 메일 1통에는 남습니다."] * 2
+
+    tagged.visit("mail/1")
+    tagged.get_by_role("button", name="발주 태그 떼기").click()
+    expect(shown(tagged)).to_have_text(["#납기문의×", "#옛 분류 · 사용 안 함×"])
+    tagged.visit("tags")
+    again.click()
+    expect(stop).to_be_enabled()
+    tagged.visit("mail/1")
+    expect(shown(tagged)).to_have_text(["#납기문의×", "#옛 분류 · 사용 안 함×"])
+    assert len(tagged.asked) == 2
+
+
+def test_not_saved(tagged, db):
+    """다른 탭에서 바꾼 태그는 바로 보인다. 저장하지 못하면 까닭을 알리고 저장된 상태로 되돌리며, 고치던 값은 둔다."""
+    tagged.visit("mail/2")
+    tagged.locator("#customer").select_option("2")
+    other = new_tab(tagged)
+    other.goto(f"{tagged.base}/#mail/2")
+    other.locator(".addTag").click()
+    other.get_by_role("button", name="발주요청 태그 붙이기").click()
+    expect(shown(tagged)).to_have_text(["#발주요청×"])
+    expect(tagged.locator("#customer")).to_have_value("2")
+
+    problem = tagged.locator(".mailTags [role=alert]")
+    tagged.route("**/mail-tags", lambda route: route.abort(), times=1)
+    shown(tagged).locator("button").click()
+    expect(problem).to_have_text("저장 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.")
+    expect(shown(tagged).locator("button")).to_be_focused()
+    # 창을 연 뒤 다른 곳에서 사용하지 않게 바꾼 태그
+    tagged.locator(".addTag").click()
+    expect(problem).to_be_hidden()
+    change_tag(db, {"action": "deactivate", "tag": 3, "version": 1})
+    tagged.get_by_role("button", name="납기문의 태그 붙이기").click()
+    expect(tagged.locator("#finder [role=alert]")).to_have_text("사용하지 않는 태그라 붙일 수 없습니다: 납기문의")
+    expect(tagged.locator("#finder .hit b")).to_have_text(["#발주요청"])
+    assert attached(db, 2) == [1]
+
+    tagged.visit("tags")
+    tagged.get_by_role("button", name="납기문의 고치기").click()
+    dialog = tagged.locator("#tagDialog")
+    dialog.locator("textarea").fill("적던 설명")
+    change_tag(db, {"action": "activate", "tag": 3, "version": 2})
+    dialog.locator("[type=submit]").click()
+    expect(dialog.locator("[role=alert]")).to_have_text("다른 화면에서 먼저 바꾼 태그입니다. 새로고침해 확인해 주세요.")
+    expect(dialog.locator("textarea")).to_have_value("적던 설명")
+    assert db.execute("SELECT description FROM tag WHERE id=3").fetchone() == ("출고일을 물은 메일",)
+    assert other.errors == []
+
+
+def test_late_answer(tagged, db):
+    """답을 기다리는 동안 그 단추를 막는다. 그사이 다른 메일로 옮기면 그 메일의 태그와 화면은 그대로다."""
+    tagged.visit("mail/1")
+    held = hold(tagged, "**/mail-tags")
+    tagged.get_by_role("button", name="납기문의 태그 떼기").click()
+    expect(tagged.get_by_role("button", name="납기문의 태그 떼기")).to_be_disabled()
+    expect(tagged.get_by_role("button", name="발주요청 태그 떼기")).to_be_enabled()
+    tagged.evaluate("location.hash='mail/2'")
+    expect(tagged.locator("article")).to_have_text("센서 5개")
+    with tagged.expect_response("**/messages/staff/overview"):
+        held[0].continue_()
+    settle(tagged)
+    expect(shown(tagged)).to_have_count(0)
+    expect(tagged.locator(".mailTags [role=alert]")).to_be_hidden()
+    tagged.go_back()
+    expect(shown(tagged)).to_have_count(2)
+    assert attached(db, 1) == [1, 2]
+
+
+def test_who_can_tag(virtual, tagged, monkeypatch, db):  # noqa: F811
+    """메일 권한이 없으면 태그만 보인다. 가상 고객 화면에는 태그도 태그 관리도 없다."""
+    guest = new_tab(tagged)
+    guest.goto(f"{tagged.base}/guest?box=a@example.test#write")
+    guest.locator(".draft [name=title]").fill("가상 문의")
+    guest.locator(".draft button").click()
+    expect(guest.locator(".detail h2")).to_have_text("가상 문의")
+    mid, = db.execute("SELECT mid FROM mailbox_entry JOIN mail ON id=mid WHERE mailbox='staff' AND title='가상 문의'").fetchone()
+    change_mail_tag(db, {"action": "add", "mail": mid, "tag": 1})
+    guest.reload()
+    expect(guest.locator(".detail h2")).to_have_text("가상 문의")
+    settle(guest)
+    expect(guest.locator(".mailTags, .itemTags, a[href='#tags']")).to_have_count(0)
+    assert "발주요청" not in guest.locator("body").inner_text() and guest.errors == []
+
+    permit(monkeypatch, "quotes")
+    tagged.visit("mail/1")
+    expect(shown(tagged)).to_have_text(["#납기문의", "#발주요청", "#옛 분류 · 사용 안 함"])
+    expect(tagged.locator(".mailTags button")).to_have_count(0)
+    tagged.visit("mail/2")
+    expect(tagged.locator(".mailTags")).to_be_hidden()
+    tagged.visit("tags")
+    buttons = tagged.locator("#newTag, .tagTable button")
+    expect(buttons).to_have_count(7)
+    assert all(button.is_disabled() for button in buttons.all())
+
+
+def test_many_long_tags(tagged, db):
+    """이름이 30자인 태그가 열 개 붙어도 페이지와 목록, 상세가 옆으로 밀리지 않고, 떼는 단추가 다 보인다."""
+    for n in range(10):
+        change_mail_tag(db, {"action": "add", "mail": 2, "tag": add_tag(db, {"name": f"{LONG[:-1]}{n}", "description": "긴 설명 " * 40})})
+    for width in (1024, 1366, 1920):
+        tagged.set_viewport_size({"width": width, "height": 900})
+        for route, count in (("mail/2", 10), ("tags", 13)):
+            tagged.visit(route)
+            expect(tagged.locator(".mailTags .tag, .tagTable tbody tr")).to_have_count(count)
+            expect(tagged.locator(".active .tag")).to_have_count(10 if route == "mail/2" else 0)
+            over = tagged.evaluate("""() => [document.documentElement, ...document.querySelectorAll('#app section, .item, .itemTags, .mailTags, .tag')]
+                .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)""")
+            assert over == [], (width, route)
+        tagged.visit("mail/2")
+        for button in shown(tagged).locator("button").all():
+            box = button.bounding_box()
+            assert box["width"] >= 32 and box["height"] >= 30

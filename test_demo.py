@@ -33,6 +33,10 @@ def test_seed_once_and_reset(demo_db):
         (True, "P3", 3, 2), (True, "P2", 2, 1), (True, "P1", 1, 1)]
     assert db.execute("""SELECT bool_and(m.sheet_id=s.id AND m.status='투입' AND r->'cells'->>'name'=m.spec->>'name' AND r->'cells'->>'quantity'=m.quantity::text)
                          FROM spec_sheet s, jsonb_array_elements(rows) r JOIN order_model m ON m.id=(r->>'model')::int""").fetchone() == (True,)
+    # 태그 넷이 메일에 붙어 있고, 여러 개가 붙은 메일도 있다. 태그마다 적은 제목의 메일이 모두 있다.
+    assert db.execute("SELECT name,(SELECT count(*) FROM mail_tag WHERE tag_id=tag.id) FROM tag ORDER BY id").fetchall() == [
+        ("견적요청", 4), ("발주요청", 2), ("납기문의", 3), ("긴급", 1)]
+    assert db.execute("SELECT max(n) FROM (SELECT count(*) n FROM mail_tag GROUP BY mail_id) t").fetchone() == (3,)
     board = db.execute("SELECT version FROM process_board").fetchone()[0]
     assert not db.execute("SELECT 1 FROM business_history").fetchall()
     assert app.create_app().test_client().post("/product-size", json=dict(product=1, width=1, height=2)).status_code == 204
