@@ -38,6 +38,9 @@
 @media print{.recallMark{position:fixed}}
 /* 종이에서는 모델 30개와 두세 줄인 공정 이름이 한 장에 들어가게 줄을 조금 낮춘다. */
 #papers .specModels :is(td,th){height:18.2px;padding-block:1px}
+/* 모델이 둘 이상이면 제품명 왼쪽에 줄 번호를 보인다. 칸의 글이 아니라서 고치거나 복사할 때 섞이지 않는다. 배경은 표의 선을 가리지 않게 칸 안쪽에만 칠한다. */
+.specPaper .numbered tbody{counter-reset:line}.specPaper .numbered tbody tr{counter-increment:line}.specPaper .numbered tbody td:first-child{position:relative;padding-left:15px;background-clip:padding-box}
+.specPaper .numbered tbody td:first-child::before{content:counter(line);position:absolute;top:50%;left:2px;transform:translateY(-50%);font-size:9px;line-height:1}
 .specPaper .specModels thead th{padding-block:0;line-height:1.1;white-space:normal;word-break:keep-all}
 /* 모델이 많으면 다음 쪽으로 이어진다. 쪽마다 여백을 두고 모델 표의 머리를 되풀이한다. */
 @media print{.specPaper{min-height:0;margin:0;border:0;box-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}.specPaper :is(tr,.specHead,.specSteps){break-inside:avoid}}

@@ -38,32 +38,40 @@ const rowNames={name:['제품명',19.8],pcs_size:['PCS 크기',8.6],array:['ARRA
 const noteOf=m=>(m.spec.note||'').trim()
 // 글을 줄마다 견준다. 이어진 빈칸은 하나로 보고 앞뒤 빈칸과 빈 줄은 뺀다.
 const linesOf=text=>(text||'').split('\n').map(line=>line.replace(/\s+/g,' ').trim()).filter(Boolean)
+// 넣은 모델마다 이름표에 적을 이름과 특이사항. 이름이 같은데 특이사항이 다르면(없는 것도) 모델 표의 줄 번호를 붙여 가른다.
+function notedLines(models){
+  const lines=models.map((m,i)=>({name:m.spec.name,plain:linesOf(m.spec.name).join(' '),numbered:`${i+1}번 `,text:noteOf(m),note:linesOf(noteOf(m))}))
+  const same=Map.groupBy(lines,line=>line.plain)
+  return lines.map(line=>({...line,split:same.get(line.plain).some(other=>other.note.join('\n')!==line.note.join('\n'))}))
+}
 // 특이사항이 같은 모델끼리 묶는다. 이름은 줄이지 않고 모두 적는다.
-const sameNotes=models=>[...Map.groupBy(models.filter(noteOf),m=>linesOf(noteOf(m)).join('\n')).values()].map(same=>({names:[...new Set(same.map(m=>m.spec.name))],text:noteOf(same[0]),count:same.length}))
+const sameNotes=lines=>[...Map.groupBy(lines.filter(line=>line.text),line=>line.note.join('\n')).values()]
+  .map(same=>({names:[...new Set(same.map(line=>(line.split?line.numbered:'')+line.name))],text:same[0].text,count:same.length}))
 // 넣은 모델이 모두 같으면 내용만, 아니면 어느 모델의 것인지 함께 적는다.
 function notesText(models){
-  const groups=sameNotes(models)
+  const groups=sameNotes(notedLines(models))
   return groups[0]?.count===models.length?groups[0].text:groups.map(({names,text})=>`${names.join(', ')}: ${text}`).join('\n')
 }
 /* 특이사항이 양식에 줄 전체로 그대로 있지 않은 모델. 일부만 같으면 다른 수치(150옴과 50옴)나 다른 모델의 것일 수 있어 없는 것으로 본다.
-   ‘A, B: 내용’의 앞부분이 넣은 모델의 이름뿐이면 이름표이고, 그 줄은 거기 적힌 모델의 것이다. 이름표가 나오기 전의 줄은 모두의 것이다. */
+   ‘A, 2번 B: 내용’의 앞부분이 넣은 모델의 이름뿐이면 이름표이고, 그 줄은 거기 적힌 모델의 것이다. 이름표가 나오기 전의 줄은 모두의 것이다.
+   줄 번호를 적었으면 그 줄의 모델만, 번호로 갈라야 하는 이름에 번호가 없으면 누구의 것도 아니다. */
 function missingNotes(models,text){
-  const nameOf=m=>linesOf(m.spec.name).join(' '),names=[...new Set(models.map(nameOf))].sort((a,b)=>b.length-a.length)
+  const all=notedLines(models),names=[...new Set(all.map(line=>line.plain))].sort((a,b)=>b.length-a.length)
   function labelOf(line){
     const owners=[]
     for(;;){
-      const name=names.find(name=>line.startsWith(name+':')||line.startsWith(name+', '))
-      if(name===undefined)return null
-      const last=line[name.length]===':'
-      owners.push(name)
-      line=line.slice(name.length+1).trim()
+      const own=['',...line.match(/^\d+번 /)||[]].flatMap(number=>names.map(name=>number+name)).find(own=>line.startsWith(own+':')||line.startsWith(own+', '))
+      if(own===undefined)return null
+      const last=line[own.length]===':'
+      owners.push(own)
+      line=line.slice(own.length+1).trim()
       if(last)return {owners,first:line}
     }
   }
   const lines=linesOf(text),labels=lines.map(labelOf),labeled=labels.findIndex(Boolean)
-  return models.filter(m=>{
-    const [first,...rest]=linesOf(noteOf(m))
-    return first&&!lines.some((line,i)=>((labeled<0||i<=labeled)&&line===first||labels[i]?.owners.includes(nameOf(m))&&labels[i].first===first)&&rest.every((next,n)=>lines[i+1+n]===next))
+  return all.filter(({plain,numbered,split,note:[first,...rest]})=>{
+    const mine=label=>label?.first===first&&(label.owners.includes(numbered+plain)||!split&&label.owners.includes(plain))
+    return first&&!lines.some((line,i)=>((labeled<0||i<=labeled)&&line===first||mine(labels[i]))&&rest.every((next,n)=>lines[i+1+n]===next))
   })
 }
 
@@ -282,7 +290,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       <tr>${label(12,'특이사항')}${label(4,'제품 간격')}${cell(2,'gap','red')}${label(2,'mm')}${label(6,'판넬 여백')}${cell(2,'loss_width','red')}<td colspan="2" class="red">X</td>${cell(2,'loss_height','red')}</tr>
       <tr class="tall">${cell(12,'special','red')}${label(3,'판넬 수량','yellow')}${cell(2,'panels','red')}${label(2,'장','yellow')}${label(2,'납기','yellow')}${cell(4,'due','red')}
         ${label(3,'도금 종류','yellow')}${cell(4,'method','red')}</tr></table>
-      <table class="specModels"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
+      <table class="specModels ${lines.length>1?'numbered':''}"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
         <thead><tr>${Object.values(rowNames).map(([name])=>`<th>${name}</th>`).join('')}</tr></thead><tbody>
         ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${fixed&&['quantity','kit'].includes(key)?safe(line.cells[key]||''):field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
           edit&&!fixed&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
