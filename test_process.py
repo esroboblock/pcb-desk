@@ -441,7 +441,7 @@ def test_rejected_history(db, sheets, action):
 
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter')")]
+    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter','estimate_unsend')")]
     read = lambda: migrations.read(db, names)  # noqa: E731
     before = read()
     command.downgrade(config, "0017")

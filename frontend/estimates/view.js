@@ -3,7 +3,7 @@
 import {sheetColumns,numberKeys,sheetLimit,leastRows,toNumber,cellOf,isManual,blocksOf,spreadOf,sheetSums,missingOf,
   sheetTable,sheetFrame,showHead,showTotal,sheetPages,sheetGrid} from './sheet.js'
 
-export function createEstimatesView({host,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,number,stateBadge,
+export function createEstimatesView({host,finder,memoDialog,cancelDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,number,stateBadge,
   openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,
   getRows,getOrders,shownHash,unsaved,setUnsaved}){
@@ -14,7 +14,7 @@ function replace(catalog){
     const request=e.quote_id?getRows().find(r=>r.qid===e.quote_id):undefined
     const customer=customers.get((request||e).customer_id)
     return {...e,request,customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
-      revisions:catalog.revisions.filter(r=>r.estimate_id===e.id),mails:catalog.mails.filter(l=>l.estimate_id===e.id)}
+      revisions:catalog.revisions.filter(r=>r.estimate_id===e.id).map(r=>({...r,unsends:catalog.unsends.filter(u=>u.estimate_id===e.id&&u.revision===r.revision)})),mails:catalog.mails.filter(l=>l.estimate_id===e.id)}
   })
 }
 const estimateNo=e=>e.number
@@ -38,6 +38,51 @@ async function changeEstimate(e,action,version,stored){
     else if(drawn)refocus(`[data-estimate="${e.id}"]`)
     return result.ok
   }catch{alert((stored?'저장했습니다. ':'')+'새로고침해 견적서 상태를 확인해 주세요.')}
+}
+// 잘못 누른 발신 기록을 사유를 적고 되돌린다. 앞 리비전의 것도 되돌릴 수 있고 발주와 견적서의 내용은 그대로다.
+function askUnsend(e,r){
+  if(unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
+  // 창에 보인 발주다. 서버에 더 있으면 되돌리지 않고 돌려주므로 그것으로 바꿔 다시 확인받는다.
+  let used=ordersOf(e).filter(([,models])=>models.some(m=>m.estimate_id===e.id&&m.revision===r.revision)).map(([o])=>o)
+  const warn=()=>used.length?`이 리비전으로 올린 발주가 있습니다: ${used.map(orderNo).join(', ')}. 발주는 바뀌지 않습니다.`:''
+  cancelDialog.ask({title:'발신 기록 되돌리기',name:`${estimateNo(e)} 리비전 ${r.revision} · ${r.sent.slice(0,16)}`,reason:'되돌리는 사유',
+    warn:warn(),unsure:'새로고침해 발신 기록을 확인해 주세요.',send:async why=>{
+      const failed=await unsend(e,r,why,used.map(o=>o.id))
+      if(!failed?.orders)return failed?.message
+      used=failed.orders
+      return {message:failed.message,warn:warn()}
+    }})
+}
+// 되돌리지 못했으면 그 까닭(message)과, 못 본 발주가 있을 때는 지금의 발주(orders)를 돌려준다.
+async function unsend(e,r,why,seen){
+  const redraw=redrawHere(),form=host.querySelector('#sheetForm'),shown=`[data-why="estimate/${e.id}/${r.revision}"]`
+  const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action:'unsend',revision:r.revision,undone:r.unsends.length,orders:seen,reason:why})})
+  if(!result.ok){
+    const {orders}=await result.clone().json().catch(()=>({}))
+    return {orders,message:await reason(result,'발신 기록을 되돌리지 못했습니다. 새로고침해 확인해 주세요.')}
+  }
+  if(!form){
+    if(await redraw())refocus(shown)
+    return
+  }
+  // 새 리비전을 적는 화면은 다시 그리면 답을 기다리는 동안 적은 값이 사라지므로 바뀐 곳만 고친다.
+  if(!await refresh()||!form.isConnected)return
+  const now=data.find(now=>now.id===e.id)
+  host.querySelector('#orderLinks').innerHTML=orderPanel(now)
+  host.querySelector('#revisions').outerHTML=revisionTable(now)
+  redraw.close()
+  refocus(shown)
+}
+host.addEventListener('click',event=>{
+  const button=event.target.closest('[data-unsend]')
+  if(!button)return
+  const [id,revision]=button.dataset.unsend.split('/').map(Number),e=data.find(e=>e.id===id)
+  askUnsend(e,e.revisions.find(r=>r.revision===revision))
+})
+// 되돌린 적이 있는 리비전의 시각과 사유. 여러 번이면 차례로 모두 보여 준다.
+function showReason(id,revision){
+  const e=data.find(e=>e.id===id),{unsends}=e.revisions.find(r=>r.revision===revision)
+  cancelDialog.show(`${estimateNo(e)} 리비전 ${revision}`,unsends.map(u=>`${u.undone.slice(0,16)}에 되돌림 (발신 기록 ${u.sent.slice(0,16)})\n${u.reason}`).join('\n\n'),'되돌린 사유')
 }
 // 상태 메뉴에 넣을 이름과 할 일이다.
 function menu(id){
@@ -123,7 +168,8 @@ function revisionTable(e,shown){
   if(!e.revisions.length)return ''
   return `<div id="revisions"><h3>리비전</h3><div><table><tr><th>리비전</th><th>상태</th><th>합계</th><th>완료 일시</th><th>발신 일시</th><th></th></tr>
     ${e.revisions.map(r=>`<tr><td>리비전 ${r.revision}</td><td>${stateBadge({status:r.sent?'발신':'완료'})}</td><td>${won(sheetSums(r.sheet.rows).total)}</td>
-      <td>${r.completed.slice(0,16)}</td><td>${r.sent?r.sent.slice(0,16):'—'}</td>
+      <td>${r.completed.slice(0,16)}</td><td><span class="sentAt">${r.sent?r.sent.slice(0,16):'—'}${r.sent&&can('estimates')?`<button type="button" class="quiet" data-unsend="${e.id}/${r.revision}" aria-label="리비전 ${r.revision} 발신 기록 되돌리기">되돌리기</button>`:''}${
+        r.unsends.length?cancelDialog.reasonButton('estimate',`${e.id}/${r.revision}`,`리비전 ${r.revision}`,'<em>되돌림</em>','되돌린 사유'):''}</span></td>
       <td>${r.revision===shown?'보는 중':`<a href="#estimates/${e.id}/${r.revision}">보기 →</a>`}</td></tr>`).join('')}</table></div></div>`
 }
 const fixedSheet=()=>sheetFrame('<div class="sheetScroll"></div>')
@@ -170,7 +216,7 @@ function renderFixedSheet(e){
 function bindActions(e,version=()=>e.version,hold=()=>{}){
   const panel=host.querySelector('#estimateActions')
   const questions={
-    send:()=>'고객에게 보낸 견적서로 기록할까요? 실제 메일은 보내지 않으며 되돌릴 수 없습니다.',
+    send:()=>'고객에게 보낸 견적서로 기록할까요? 실제 메일은 보내지 않습니다. 잘못 눌렀으면 리비전 표에서 되돌릴 수 있습니다.',
   }
   panel.onclick=async event=>{
     const action=event.target.dataset.act
@@ -618,6 +664,6 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
   }
   finder.onclose=()=>{if(last!==undefined)show(last)}
 }
-return {replace,all:()=>data,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,
+return {replace,all:()=>data,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,showReason,
   render:renderEstimates,print:renderPrint,bindRows}
 }

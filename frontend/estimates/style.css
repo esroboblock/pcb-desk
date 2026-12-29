@@ -46,7 +46,7 @@
 #estimateActions span{display:flex;flex-wrap:wrap;gap:8px;background:none;padding:0;align-items:center}
 .printLink{margin-right:8px}
 #sheetForm>footer small{flex:1}#sheetForm>footer button{width:auto}
-#revisions h3{margin:var(--space-section) 0 8px}#revisions div{overflow-x:auto}
+#revisions h3{margin:var(--space-section) 0 8px}#revisions div{overflow-x:auto}.sentAt{display:inline-flex;align-items:center;gap:8px;padding:0;background:none;color:inherit;font:inherit;white-space:nowrap}.sentAt .quiet{width:auto;min-height:28px;padding:0 10px;font-size:var(--font-small);font-weight:400}
 #estimateState{display:contents}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{width:auto;background:var(--surface);color:var(--text);border-color:var(--border);text-align:left;overflow-wrap:anywhere}.chips button small{margin-right:7px;color:inherit;opacity:.75}
 #specBubble{position:absolute;inset:auto;margin:0;width:min(400px,calc(100vw - 16px));overflow:auto;border:1px solid var(--border);border-radius:var(--radius-panel);padding:16px;box-shadow:0 12px 34px color-mix(in srgb,var(--text) 18%,transparent);color:inherit;overflow-wrap:anywhere}

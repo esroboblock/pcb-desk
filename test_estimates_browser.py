@@ -1,4 +1,6 @@
 """견적서 화면. 표를 저장하고 제품과 수주 모델을 불러와 완료하고 새 리비전을 쓰는 흐름과 다른 곳에서 먼저 바꾼 때."""
+import re
+
 import pytest
 
 import app
@@ -345,6 +347,170 @@ def test_from_complete_to_next_revision(desk, db):
     expect(desk.locator("#app h1")).to_have_text("견적서 리비전 1")
     expect(desk.locator("#app h2")).to_contain_text("발신")
     expect(desk.locator(".printLink")).to_have_attribute("href", "#print/1/1")
+
+
+def undo_send(page, revision, why):  # noqa: F811
+    """리비전 표의 [되돌리기]를 눌러 사유를 적고 보낸다."""
+    page.locator(f'[data-unsend$="/{revision}"]').click()
+    page.locator("#cancelDialog textarea").fill(why)
+    page.locator("#cancelDialog button").last.click()
+
+
+@both
+def test_undo_send(desk, db):
+    """잘못 누른 발신 기록을 사유를 적고 되돌린다. 다시 보내고 또 되돌려도 사유가 모두 보이고, 다른 화면에서 먼저 바꿨으면 알린다."""
+    save(db, [row(model="보드", pcs=100, kit=10, price=1000)])
+    change(db, "complete")
+    desk.visit("estimates/1")
+    dialog, submit = desk.locator("#cancelDialog"), desk.locator("#cancelDialog button").last
+    revisions, undone = desk.locator("#revisions"), desk.get_by_role("button", name="리비전 1 되돌린 사유 보기")
+    expect(revisions.locator("[data-unsend]")).to_have_count(0)
+    desk.locator("[data-act=send]").click()
+    assert desk.asked.pop() == "고객에게 보낸 견적서로 기록할까요? 실제 메일은 보내지 않습니다. 잘못 눌렀으면 리비전 표에서 되돌릴 수 있습니다."
+    expect(state(desk)).to_have_text("발신")
+    # 사유를 적지 않으면 보내지 않고, 닫으면 그대로다.
+    desk.get_by_role("button", name="리비전 1 발신 기록 되돌리기").click()
+    expect(dialog.locator("h2")).to_have_text("발신 기록 되돌리기")
+    expect(dialog.locator("label span")).to_have_text("되돌리는 사유")
+    expect(dialog.locator("b")).to_contain_text("리비전 1 · ")
+    expect(dialog.locator(".warning")).to_be_empty()
+    submit.click()
+    expect(dialog).to_be_visible()
+    dialog.locator("button").first.click()
+    assert status(db) == "발신"
+    undo_send(desk, 1, "<b>잘못</b> 누름")
+    expect(dialog).to_be_hidden()
+    expect(state(desk)).to_have_text("완료")
+    expect(revisions.locator("tr").nth(1)).to_contain_text("—되돌림")
+    expect(undone).to_be_focused()
+    expect(desk.locator("#estimateActions [data-act]")).to_have_text(["발신 기록", "새 리비전 작성", "새 견적으로 복사"])
+    desk.locator("[data-act=send]").click()
+    expect(state(desk)).to_have_text("발신")
+    # 창을 연 사이 다른 화면이 되돌리고 다시 보냈다.
+    desk.locator("[data-unsend]").click()
+    app.change_status(db, {"estimate": 1, "action": "unsend", "revision": 1, "undone": 1, "orders": [], "reason": "다른 화면"})
+    change(db, "send")
+    db.execute("UPDATE estimate_revision SET sent='2026-01-02 03:04:05'")
+    dialog.locator("textarea").fill("옛 화면")
+    submit.click()
+    expect(dialog.locator("small")).to_contain_text("먼저 바꿨습니다")
+    assert db.execute("SELECT count(*) FROM estimate_unsend").fetchone() == (2,) and status(db) == "발신"
+    desk.visit("estimates/1/1")
+    undo_send(desk, 1, "두 번째")
+    expect(desk.locator("#app h2")).to_contain_text("완료")
+    undone.click()
+    expect(dialog.locator("h2")).to_have_text("되돌린 사유")
+    shown = dialog.locator("p").inner_text().split("\n\n")
+    assert [text.split("\n")[1] for text in shown] == ["<b>잘못</b> 누름", "다른 화면", "두 번째"] and "(발신 기록 2026-01-02 03:04)" in shown[2]
+
+
+def test_undo_send_with_new_order(desk, db):
+    """창을 연 뒤 다른 화면이 같은 리비전으로 발주를 올렸으면 되돌리지 않고 새 번호를 보여 준다. 사유는 남고, 확인하고 다시 누르면 되돌린다."""
+    save(db, [row(model="보드", pcs=100, price=1000)])
+    for action in ("complete", "send"):
+        change(db, action)
+    dialog, submit = desk.locator("#cancelDialog"), desk.locator("#cancelDialog button").last
+    desk.visit("estimates/1")
+    desk.locator("[data-unsend]").click()
+    expect(dialog.locator(".warning")).to_be_empty()
+    line, = app.estimate_models(db, 1)["models"]
+    for _ in range(2):
+        order_from(db, 1, {**line, "product": line["product_id"], "initial": line["spec"], "due_date": None})
+    numbers = ", ".join(number for number, in db.execute("SELECT number FROM sales_order ORDER BY id DESC"))
+    dialog.locator("textarea").fill("잘못 누름")
+    submit.click()
+    expect(dialog.locator("small")).to_have_text(f"이 리비전으로 올린 발주가 더 있어 되돌리지 않았습니다: {numbers}. 발주 번호를 확인하고 다시 눌러 주세요.")
+    expect(dialog.locator(".warning")).to_have_text(f"이 리비전으로 올린 발주가 있습니다: {numbers}. 발주는 바뀌지 않습니다.")
+    expect(dialog.locator("textarea")).to_have_value("잘못 누름")
+    assert status(db) == "발신" and not db.execute("SELECT 1 FROM estimate_unsend").fetchone()
+    # 답을 기다리는 사이 창을 닫고 다른 창을 열었으면 까닭만 알리고 그 창의 글은 바꾸지 않는다.
+    dialog.locator("button").first.click()
+    held = hold(desk, "**/estimate-status")
+    undo_send(desk, 1, "닫은 창")
+    wait_for(desk, held)
+    dialog.locator("button").first.click()
+    desk.locator("[data-unsend]").click()
+    held[0].continue_()
+    desk.wait_for_function("() => !document.querySelector('#cancelDialog button:last-child').disabled")
+    assert "발주가 더 있어" in desk.asked[-1]
+    expect(dialog.locator(".warning")).to_be_empty()
+    dialog.locator("textarea").fill("확인하고 되돌림")
+    submit.click()
+    expect(dialog.locator(".warning")).to_contain_text(numbers)
+    submit.click()
+    expect(dialog).to_be_hidden()
+    expect(state(desk)).to_have_text("완료")
+    expect(desk.locator(".linkedOrders a[href='#orders/1']")).to_be_visible()
+    assert db.execute("SELECT reason FROM estimate_unsend").fetchall() == [("확인하고 되돌림",)]
+
+
+def test_undo_send_while_writing(desk, db):
+    """새 리비전을 적는 중에도 앞 리비전의 기록을 되돌린다. 저장하지 않은 것이 있으면 먼저 저장하라고 알리고, 답을 기다리는 동안 적은 값도 남는다."""
+    order_from(db, None, model("보드"))
+    finish_analysis(db)
+    eid = quote_models(db, 1)
+    save(db, [{**line, "cells": {**line["cells"], "price": "1000"}} for line in sheet_of(db, eid)["rows"]], eid)
+    change(db, "complete", eid=eid)
+    change(db, "send", eid=eid)
+    order_from(db, eid, {**(line := app.estimate_models(db, eid)["models"][0]), "product": line["product_id"], "initial": line["spec"], "due_date": None})
+    change(db, "revise", eid=eid)
+    desk.visit(f"estimates/{eid}")
+    type_cell(desk, "저장 전")
+    desk.locator("[data-unsend]").click()
+    assert desk.asked == ["저장하지 않은 내용이 있습니다. 먼저 저장해 주세요."]
+    expect(desk.locator("#cancelDialog")).to_be_hidden()
+    expect(grid_cell(desk)).to_have_text("저장 전")
+    desk.locator("#sheetForm [type=submit]").click()
+    expect(said(desk)).to_have_text("저장했습니다.")
+    held = hold(desk, "**/estimate-status")
+    undo_send(desk, 1, "잘못 누름")
+    expect(desk.locator("#cancelDialog .warning")).to_have_text(re.compile(r"^이 리비전으로 올린 발주가 있습니다: SO-\d{6}0002\. 발주는 바뀌지 않습니다\.$"))
+    wait_for(desk, held)
+    desk.keyboard.press("Escape")
+    type_cell(desk, "기다리며 적음")
+    held.pop().continue_()
+    expect(desk.locator("#revisions .why")).to_have_text("되돌림")
+    expect(desk.locator("[data-unsend]")).to_have_count(0)
+    expect(grid_cell(desk)).to_have_text("기다리며 적음")
+    desk.locator("#sheetForm [type=submit]").click()
+    expect(said(desk)).to_have_text("저장했습니다.")
+    assert status(db, eid) == "작성중" and db.execute("SELECT sheet#>>'{rows,0,cells,model}' FROM estimate WHERE id=%s", (eid,)).fetchone() == ("기다리며 적음",)
+    assert db.execute("SELECT estimate_id,revision FROM order_model WHERE order_id=2").fetchall() == [(eid, 1)]
+    # 발주를 올리지 않은 리비전 2를 되돌릴 때는 리비전 1의 발주를 알리지 않는다.
+    change(db, "complete", eid=eid)
+    change(db, "send", eid=eid)
+    desk.reload()
+    desk.locator('[data-unsend$="/2"]').click()
+    expect(desk.locator("#cancelDialog b")).to_contain_text("리비전 2 · ")
+    expect(desk.locator("#cancelDialog .warning")).to_be_empty()
+
+
+def test_revision_to_order_after_undo(desk, db, monkeypatch):
+    """리비전 1의 발신을 되돌리면 발주로 불러올 때 리비전 2가 먼저 골라진다. 견적서 권한이 없으면 사유만 볼 수 있다."""
+    save(db, [row(model="첫 번째", pcs=100, price=1000)])
+    for action in ("complete", "send", "revise"):
+        change(db, action)
+    save(db, [row(model="두 번째", pcs=100, price=1000)])
+    change(db, "complete")
+
+    def first_choice():
+        desk.visit("orders/new?customer=1")
+        desk.locator("#findEstimate").click()
+        labels = desk.locator("#finder .hit option").all_inner_texts()
+        return desk.locator("#finder .hit select").input_value(), labels
+
+    assert first_choice() == ("1", ["리비전 2 (보내지 않음)", "리비전 1"])
+    desk.visit("estimates/1")
+    undo_send(desk, 1, "잘못 누름")
+    expect(desk.locator("#revisions .why")).to_have_text("되돌림")
+    assert first_choice() == ("2", ["리비전 2 (보내지 않음)", "리비전 1 (보내지 않음)"])
+    change(db, "send")
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "독자", set()))
+    desk.visit("estimates/1")
+    expect(state(desk)).to_have_text("발신")
+    expect(desk.locator("[data-unsend]")).to_have_count(0)
+    desk.locator("#revisions .why").click()
+    expect(desk.locator("#cancelDialog p")).to_contain_text("잘못 누름")
 
 
 @both

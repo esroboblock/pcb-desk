@@ -12,7 +12,7 @@ function open(title,name,reading){
   label.hidden=submit.hidden=reading
   written.hidden=!reading
 }
-// send는 취소하지 못했으면 그 까닭을 돌려준다. unsure는 결과를 알 수 없을 때의 안내, warn은 누르기 전에 알릴 글이다.
+// send는 취소하지 못했으면 그 까닭을 돌려준다. 누르기 전에 알릴 글도 바뀌었으면 {message,warn}으로 함께 돌려준다. unsure는 결과를 알 수 없을 때의 안내, warn은 누르기 전에 알릴 글이다.
 function ask({title,name,send,unsure,reason='취소 사유',warn=''}){
   open(title,name,false)
   what.textContent=reason
@@ -25,7 +25,8 @@ function ask({title,name,send,unsure,reason='취소 사유',warn=''}){
     const {closings}=dialog
     const answer=message=>dialog.closings===closings?tell(status,message):alert(message)
     try{
-      const message=await send(form.elements.reason.value)
+      const failed=await send(form.elements.reason.value),{message=failed,warn}=failed||{}
+      if(warn!==undefined&&dialog.closings===closings)warning.textContent=warn
       if(message)answer(message)
     }catch{answer(unsure)}
     finally{submit.disabled=false}

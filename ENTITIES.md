@@ -35,6 +35,7 @@ erDiagram
     estimate ||--o{ estimate_item : "키트 견적서만"
     kit ||--o{ estimate_item : "견적 품목"
     estimate ||--o{ estimate_revision : "완료"
+    estimate_revision ||--o{ estimate_unsend : "되돌린 발신 기록"
     estimate ||--o{ estimate_mail : "더 이은 메일"
     mail ||--o{ estimate_mail : "견적서에 연결"
     customer ||--o{ sales_order : "발주"
@@ -80,7 +81,8 @@ erDiagram
 | 제품 조합 | `quote_combo` | 한 KIT에 함께 배열할 요청 품목을 묶고 KIT 크기를 한 번만 저장한다. 품목은 조합 하나에만 들 수 있고 복합 외래 키로 같은 견적요청의 품목만 묶는다. |
 | 견적서 순번 | `estimate_counter` | 날짜별로 마지막에 사용한 견적서 순번을 보관한다. |
 | 견적서 | `estimate` | 견적서 번호, 원본 견적요청 또는 고객사, 작성 일시와 견적서 한 장의 내용(`sheet`)을 기록한다. 한 요청으로 여러 견적서를 만들 수 있다. 저장할 때마다 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사는 견적요청을 통해 조회하고, 견적요청 없이 만든 견적서만 `customer_id`에 직접 저장한다. `analyzed`는 견적요청으로 만들 때 그 요청에 있던 제품 번호이고 바꾸지 않는다. 복사하면 원본의 값을 옮기고, 견적요청 없이 만들면 비어 있다. |
-| 견적서 리비전 | `estimate_revision` | 완료할 때마다 견적서의 `sheet`를 1부터 차례로 복사해 두고 완료 시각과 발신 시각을 기록한다. 이름으로 이은 제품은 이때 줄의 `product`에 번호를 적어 `sheet`와 리비전에 함께 남긴다. 줄에 이어진 제품의 그때 사양을 `specs`에 제품 번호별로 함께 남긴다. 만든 뒤에는 내용을 바꾸지 않는다. |
+| 견적서 리비전 | `estimate_revision` | 완료할 때마다 견적서의 `sheet`를 1부터 차례로 복사해 두고 완료 시각과 발신 시각을 기록한다. 이름으로 이은 제품은 이때 줄의 `product`에 번호를 적어 `sheet`와 리비전에 함께 남긴다. 줄에 이어진 제품의 그때 사양을 `specs`에 제품 번호별로 함께 남긴다. 만든 뒤에는 내용을 바꾸지 않는다. 발신 시각은 되돌리면 비운다. |
+| 되돌린 발신 기록 | `estimate_unsend` | 리비전의 발신 기록을 되돌릴 때마다 한 줄씩 원래의 발신 시각, 되돌린 시각과 사유를 남긴다. 다시 보냈다가 또 되돌려도 앞의 줄이 남는다. 누가 했는지는 업무 이력에 있다. 줄이 하나라도 있으면 그 견적서는 삭제할 수 없다. |
 | 견적서의 메일 | `estimate_mail` | 견적서에 이은 메일과 메모를 기록한다. `(estimate_id, mid)`가 기본 키다. 견적요청에서 만들거나 복사할 때 그 메일(`quote.mid`)을 넣고, 그 뒤로는 다른 메일과 똑같이 다룬다. 견적서를 삭제하면 함께 지워지고, 연결된 메일은 삭제할 수 없다. |
 | 견적서 아이템 | `estimate_item` | 이전에 만든 키트 견적서의 키트 ID와 당시의 키트 번호, 이름, 배열과 구성, 수량, 키트당 단가를 키트별 한 행에 보관한다. 제품 견적서는 쓰지 않는다. |
 | 수주 순번 | `order_counter` | 날짜별로 마지막에 사용한 수주 순번을 보관한다. |
@@ -107,7 +109,7 @@ erDiagram
 | products | product | create, copy, edit(제품명·사양·특이사항), resize, delete | |
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
-| estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서 또는 연결 메일 ID |
+| estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), unsend(발신 기록 되돌리기), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서, 연결 메일 또는 되돌린 기록 ID |
 | orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
 | specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
@@ -118,7 +120,7 @@ erDiagram
 ### 기록 단위와 변경 판정
 
 - 문서 ID를 중심으로 품목·조합·모델·메일 연결은 각각 변경한 행별로 기록한다. 수주 등록 시 선택한 모델과 메일도 포함한다. 새 제품이나 수정한 제품은 별도 대상이다. 같은 제품을 여러 모델에서 고치면 최종 반영값으로 한 번만 판정한다. 단순 참조에는 이력이 없다. 견적요청과 발주의 제품 복사 버튼은 새 제품을 만들 때 `copy`를 표시한다. 기존 클라이언트가 표시 없이 신규 등록하면 create로 남는다.
-- 기본 KIT, 견적서 작성 시 따라오는 메일, 번호 발급, 품목 제거에 따른 조합 정리, 삭제에 딸린 구성 정리 등은 원래 행위에 포함한다. 문서 리비전의 내용과 발신 시각은 계속 `estimate_revision`에 보관한다. 새 리비전 시작·폐기·완료는 내용이 같아도 구분한다.
+- 기본 KIT, 견적서 작성 시 따라오는 메일, 번호 발급, 품목 제거에 따른 조합 정리, 삭제에 딸린 구성 정리 등은 원래 행위에 포함한다. 문서 리비전의 내용과 발신 시각은 계속 `estimate_revision`에, 발신 기록을 되돌린 사유는 `estimate_unsend`에 보관하고 이력에는 넣지 않는다. 새 리비전 시작·폐기·완료는 내용이 같아도 구분한다.
 - 사양서를 저장하거나 회수하거나 삭제해 투입이나 대기로 바뀐 수주 모델은 수주 화면에서 바꾼 것과 같이 수주의 model_release, model_resume으로 모델마다 남긴다. 그대로 둔 모델은 남기지 않는다. 내용이 같은 사양서 저장과 이미 있는 공정에서 다시 찍은 것은 무변경이다.
 - 기존 잠금, 버전과 고유 키를 유지한다. PostgreSQL 18의 `RETURNING`에서 변경 전후 행을 비교하거나 잠근 문서의 정규화된 값과 비교한다. KIT는 구성 순서와 수량까지 본다. 첫 저장으로 접수에서 작성중으로 바뀌면 기록하고 이후 버전만 증가한 저장은 제외한다. 같은 UID·요청 UUID는 최초 저장만, 기존 미수집 원문은 최초 수집 완료만 기록한다.
 - 조회·검색·미리보기·다운로드·읽음·비교·삭제 영향 조회, 인증·권한·검증·버전 거부, 롤백과 무변경은 제외한다. 본문·첨부·전송 자료·오류 응답·사양·양식·필드별 값·인증 자료는 복사하지 않는다.
@@ -175,6 +177,8 @@ erDiagram
 `0031`은 `tag`와 `mail_tag`를 만든다. 처음에는 비어 있고 기존 자료는 바꾸지 않는다. `0030`으로 되돌리면 두 표가 지워져 등록한 태그와 메일에 붙인 연결은 돌아오지 않는다. 태그의 업무 이력은 남는다.
 
 `0032`는 `saved_filter`를 만든다. 처음에는 비어 있고 기존 자료는 바꾸지 않는다. `0031`로 되돌리면 표가 지워져 모든 사람이 저장한 필터가 돌아오지 않는다. 메일과 태그, 업무 이력은 그대로다.
+
+`0033`은 `estimate_unsend`를 만든다. 처음에는 비어 있고 기존 자료는 바꾸지 않는다. 한 줄이라도 있으면 `0032`로 되돌리지 않고 멈춘다. 이전 버전은 되돌린 기록을 몰라 보낸 적이 있는 견적서를 삭제할 수 있기 때문이다.
 
 ## 메일 태그
 
@@ -250,12 +254,12 @@ ARRAY는 같은 제품도 요청마다 다를 수 있어 `quote_item`에 저장�
 | 접수 | `drafting`이 참이고 저장한 적도 리비전도 없다 | 저장, 완료, 취소 |
 | 작성중 | `drafting`이 참이고 저장했거나 리비전이 있다 | 저장, 완료, 취소. 리비전이 있으면 취소 대신 새 리비전 취소, 앞 리비전으로 발주 모델 추가 |
 | 완료 | `drafting`이 거짓이고 마지막 리비전에 발신 시각이 없다 | 발신 기록, 발주 모델 추가, 새 리비전 |
-| 발신 | `drafting`이 거짓이고 마지막 리비전에 발신 시각이 있다 | 발주 모델 추가, 새 리비전 |
+| 발신 | `drafting`이 거짓이고 마지막 리비전에 발신 시각이 있다 | 발주 모델 추가, 새 리비전, 발신 기록 되돌리기 |
 | 취소 | `canceled`가 참이다 | 재개 |
 
 상태는 저장하지 않고 이 조건으로 정한다. `estimate.sheet`는 작성 중인 내용이며 작성 중이 아니면 마지막 리비전과 같다. 새 리비전을 취소하면 마지막 리비전의 내용으로 되돌린다. 키트 견적서는 리비전이 없고 불러온 발주 모델이 있으면 완료다.
 
-저장과 상태 변경은 견적요청, 견적서 순서로 행을 잠그고 화면에서 확인한 `version`과 상태를 다시 본다. 취소와 재개는 내용을 바꾸지 않으므로 `version`을 올리지 않는다.
+저장과 상태 변경은 견적요청, 견적서 순서로 행을 잠그고 화면에서 확인한 `version`과 상태를 다시 본다. 취소와 재개는 내용을 바꾸지 않으므로 `version`을 올리지 않는다. 발신 기록을 되돌릴 때는 `version` 대신 화면에서 본 되돌린 횟수(`estimate_unsend`의 줄 수)가 그대로인지 보고, 새 리비전을 쓰던 다른 화면의 저장을 막지 않도록 `version`도 올리지 않는다.
 
 ## 발주 모델
 
