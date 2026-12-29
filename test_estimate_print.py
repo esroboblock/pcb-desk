@@ -120,7 +120,7 @@ FINISHES = ["HASL", "무연납", "금도금", "OSP", "TIN"]
 VALUES = {
     "type": ["신규", "반복", "수정"], "material": ["FR-4", "High-TG", "할로겐", "로저스", "테프론"], "layers": ["2", "16"], "thickness": ["1.6", "0.25", "1.55"],
     "cu_inner": ["Hoz", "1oz", "2oz"], "cu_outer": ["1/3oz", "Hoz", "1oz", "3oz"], "psr": pairs(["GREEN", "유광검정", "무광검정", "파랑"]),
-    "silk": pairs(["흰색", "검정", "노랑"]), "finish": [*FINISHES, *(name + "+단자금" for name in FINISHES)], "array": ["무", "1*2", "10*10"],
+    "silk": [*pairs(["흰색", "검정", "노랑"]), "WHITE", "BLACK"], "finish": [*FINISHES, *(name + "+단자금" for name in FINISHES)], "array": ["무", "1*2", "10*10"],
     "pcs_size": ["50*40", "120.5*80", "250*300"], "kit_size": ["50*40", "120.5*80", "250*300"], "pcs": ["1,000", "100,000"], "kit": ["1,000", "100,000"],
     "price": ["1,200", "125,000", "1,250,000"], "amount": ["1,200,000", "12,500,000", "125,000,000"]}
 

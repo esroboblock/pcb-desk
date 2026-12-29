@@ -321,7 +321,7 @@ function showTotal(frame,{total,missing,count}){
 
 // 견적서를 A4 가로 쪽으로 나누어 host에 그린다. 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다.
 // 칸의 너비(%)는 맑은 고딕에서 화면에서 고를 수 있는 값과 1억 원대의 금액이 낱말 가운데에서 나뉘지 않게 정했다.
-const printWidths=[2.8,11,3.3,5.3,3.2,3.7,3.2,3.9,5.9,4,5.2,5.6,6.4,6.4,4.9,4.9,5.8,7.1,7.4]
+const printWidths=[2.8,10.6,3.3,5.3,3.2,3.7,3.2,3.9,5.9,4.4,5.2,5.6,6.4,6.4,4.9,4.9,5.8,7.1,7.4]
 function sheetPages(host,{head,rows}){
   const columns=`<colgroup>${printWidths.map(width=>`<col style="width:${width}%">`).join('')}</colgroup>`
   const height=el=>el.getBoundingClientRect().height
