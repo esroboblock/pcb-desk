@@ -655,6 +655,8 @@ def test_complete_while_deleting_the_product(db, registered_products, earlier):
 @pytest.mark.parametrize("change", ["이름 변경", "같은 이름", "다시 만듦"])
 def test_product_linked_by_name(db, registered_products, change):
     """이름으로 이은 제품은 완료할 때 줄에 적어 둔다. 뒤에 제품이 어떻게 바뀌어도 견적할 때의 사양이 들어가고 다음 리비전도 이어받는다."""
+    from test_estimate import finish_reanalysis
+
     def act(action):
         with db.transaction():
             app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action})
@@ -680,15 +682,21 @@ def test_product_linked_by_name(db, registered_products, change):
     first = app.estimate_models(db, 1)["models"][0]
     assert (first["product_id"], first["spec"]["name"], first["spec"]["min_drill"]) == (found, "제어", 0.3)
     if change != "다시 만듦":
+        finish_reanalysis(db)
         act("complete")
         assert app.estimate_models(db, 1, 2)["models"][0]["product_id"] == 1
 
 
 def test_chosen_revision(db, registered_products, web):
     """정하지 않으면 마지막으로 보낸 리비전, 보낸 것이 없으면 마지막으로 완료한 리비전이다. 작성 중이어도 불러온다."""
+    from test_estimate import finish_reanalysis, row, save as save_estimate
+
     def change(action, pcs=None):
         if pcs:
-            db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps([{"cells": {"model": "가", "pcs": str(pcs), "price": "1", "amount": "1"}}]),))
+            rows = sheet_of(db, 1)["rows"] or [row(model="가", price=1)]
+            rows[0]["cells"]["pcs"] = str(pcs)
+            save_estimate(db, rows)
+            finish_reanalysis(db)
         with db.transaction():
             app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action, "revision": 2})
 
@@ -712,7 +720,9 @@ def test_chosen_revision(db, registered_products, web):
     change("revise")
     change("complete", 777)
     change("revise")
-    db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows,0,cells,pcs}','\"9\"')")
+    rows = sheet_of(db, 1)["rows"]
+    rows[0]["cells"]["pcs"] = "9"
+    save_estimate(db, rows)
     assert read() == [(2, 100)] and read("?revision=3") == [(3, 777)] and read("?revision=1") == [(1, 50)]
     assert [refused("?revision=" + n) for n in ("4", "0", "a", "9999999999", "")] == [409, 400, 400, 400, 400]
     line, = app.estimate_models(db, 1, 3)["models"]

@@ -385,3 +385,40 @@ def test_sales_can_resume_own_stage(db, quote):
     act(db, sales, eid, "resume")
     assert status(db, eid) == "작성 중"
     assert db.execute("SELECT cancel_reason FROM quote WHERE id=%s", (eid,)).fetchone() == ("",)
+
+
+@pytest.mark.parametrize("qty,price", [(1, 2**53 - 1), (2**26, 2**27)])
+def test_unsafe_total_is_text_only_on_the_wire(db, quote, desk, qty, price):
+    """브라우저로 보낼 때만 큰 금액을 문자열로 보낸다. 발행 자료에는 숫자로 남긴다."""
+    eid, rows = draft(db, quote)
+    rows[0]["cells"].update(thickness="2", pcs="100000001", price="100000001")
+    rows[1]["cells"].update(pcs=str(qty), price=str(price))
+    amounts = [10_000_000_200_000_001, qty * price]
+    expected = [str(amounts[0]), str(amounts[1]) if amounts[1] >= 2**53 else amounts[1]]
+
+    def check_api(prices):
+        assert [p["amount"] for p in prices] == expected
+        assert [(p["quantity"], p["price"]) for p in prices] == [(100_000_001, 100_000_001), (qty, price)]
+
+    def reload_quote():
+        entry = next(e for e in desk.get("/products").json["estimates"] if e["id"] == eid)
+        check_api(entry["sheet"]["prices"])
+        assert [p["amount"] for p in sheet_of(db, eid)["prices"]] == amounts
+        assert db.execute("SELECT amount FROM quote_price WHERE quote_id=%s ORDER BY position", (eid,)).fetchall() == [
+            (value,) for value in amounts]
+
+    response = desk.post("/estimate-sheet", json=payload(db, eid, rows))
+    assert response.status_code == 200, response.data
+    check_api(response.json["prices"])
+    reload_quote()
+    decide(db, desk, eid, {1: True})
+    analyst = client("quotes")
+    finish_review(db, analyst, eid, 1)
+    assert analyst.post("/estimates", json=review_payload(db, eid)).status_code == 201
+    reload_quote()
+    act(db, desk, eid, "confirm_prices", items=[1])
+    act(db, desk, eid, "complete")
+    issued, = db.execute("SELECT sheet FROM quote_revision WHERE quote_id=%s AND revision=1", (eid,)).fetchone()
+    assert [p["amount"] for p in issued["prices"]] == amounts
+    revision = next(r for r in desk.get("/products").json["revisions"] if r["estimate_id"] == eid)
+    check_api(revision["sheet"]["prices"])

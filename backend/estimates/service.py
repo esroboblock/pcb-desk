@@ -507,6 +507,19 @@ def draft_from_items(db, qid, *, record=None):
     return insert(db, qid, new_document(db, company, *(linked_person(db, "quote", [qid]) or sender), sheet.product_rows(items)), record=record)
 
 
+def display_prices(prices):
+    """브라우저의 JSON 정수 정밀도를 넘는 수량·단가·공급가액만 십진 문자열로 보낸다."""
+    result = []
+    for price in prices:
+        line = price.copy()
+        for field in ("quantity", "price", "amount"):
+            n = line.get(field)
+            if isinstance(n, int) and abs(n) >= 2**53:
+                line[field] = str(n)
+        result.append(line)
+    return result
+
+
 def save_sheet(db, data, *, record=None):
     eid = data["estimate"]
     document = {"head": sheet.read_head(data["head"]), "rows": sheet.read_rows(data["rows"])}
@@ -532,7 +545,8 @@ def save_sheet(db, data, *, record=None):
         if (draft["sheet"] != document or draft["status"] == "견적 대기") and record is not None:
             record(db, "estimate", eid, "sheet")
         if data.get("return_rows") is True:
-            return {"rows": document["rows"], "prices": document.get("prices", []), "reanalysis": pending}
+            return {"rows": document["rows"], "prices": display_prices(document.get("prices", [])),
+                    "reanalysis": pending}
 
 
 def save_prices(db, data, *, record=None):
@@ -592,7 +606,7 @@ def save_lines(db, eid, customer_id, lines):
 def catalog(db):
     """분석 중인 요청을 제외한 영업 목록과 주소 이관 정보."""
     with db.cursor(row_factory=dict_row) as cursor:
-        return {
+        result = {
             "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,e.sheet,e.canceled,
                                                 e.drafting,q.reanalysis,q.review_version,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
@@ -607,6 +621,12 @@ def catalog(db):
                                         FROM quote_mail l JOIN quote q ON q.id=l.quote_id ORDER BY l.quote_id,l.mid""").fetchall(),
             "lines": cursor.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
         }
+    for group in ("estimates", "revisions"):
+        for row in result[group]:
+            document = row["sheet"]
+            if document and "prices" in document:
+                document["prices"] = display_prices(document["prices"])
+    return result
 
 
 def deletion_info(db, rid, *, lock=False):
