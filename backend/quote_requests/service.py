@@ -243,6 +243,17 @@ def review_items(db, qid=None):
         """, (qid,) if qid is not None else ()).fetchall()
 
 
+def lock_sources(db, sources):
+    """검토 저장과 인계 확정이 끝날 때까지 선택한 분석 원본의 변경을 막는다."""
+    models = [s["id"] for s in sources if s["kind"] == "order_model"]
+    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
+    if models:
+        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
+    if lines:
+        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
+        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))
+
+
 def review_item(db, data, *, record=None):
     qid, iid, decision = data["quote"], data["item"], data["decision"]
     selected = data.get("update_product", False)
@@ -262,6 +273,13 @@ def review_item(db, data, *, record=None):
         source = item["available_source"]
         if not source:
             raise Conflict("이어 쓸 신규 분석 완료 근거가 없습니다.")
+        seen = data.get("source")
+        if not isinstance(seen, dict) or type(seen.get("id")) is not int or seen != source:
+            raise Conflict("승계 근거가 바뀌었습니다. 근거를 다시 확인해 주세요.")
+        lock_sources(db, [source])
+        current = next(i for i in review_items(db, qid) if i["id"] == iid)
+        if current["available_source"] != source:
+            raise Conflict("승계 근거가 바뀌었습니다. 근거를 다시 확인해 주세요.")
     db.execute("""UPDATE quote_item SET analysis_required=%s,analysis_result=%s,analysis_source=%s,
                       update_product=%s,confirmed_at=NULL WHERE id=%s""",
                (decision in ("분석", "완료"), decision, Jsonb(source) if source else None, selected, iid))
@@ -283,13 +301,7 @@ def confirm_items(db, data, *, record=None):
     # 잠금을 기다리는 동안 원본의 사양·완료 상태가 바뀌거나 모델이 삭제될 수 있다.
     # 검토 때 선택한 원본을 확정까지 보호한 뒤 새 스냅샷에서 일치 여부를 확인한다.
     sources = [source for _, source in rows if source]
-    models = [s["id"] for s in sources if s["kind"] == "order_model"]
-    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
-    if models:
-        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
-    if lines:
-        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
-        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))
+    lock_sources(db, sources)
     items = review_items(db, qid)
     if len(locked) != len(ids):
         owned = {pid for pid, in locked}

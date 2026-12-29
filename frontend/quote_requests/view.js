@@ -21,6 +21,8 @@ function keepDrafts(){
       const el=host.querySelector(`[data-draft="${old.dataset.draft}"]`)
       if(!el||el.disabled)continue
       el.checked=old.checked
+      // 바뀐 근거를 이전 화면의 미저장 승계 선택으로 승인하지 않는다.
+      if(old.value==='승계'&&el.dataset.source!==old.dataset.source)continue
       if(el.options&&![...el.options].some(option=>option.value===old.value))continue
       el.value=old.value
       el.dispatchEvent(new Event('change',{bubbles:true}))
@@ -124,7 +126,7 @@ function reviewCell(item,editable){
   const stale=result==='승계'&&proofChanged(item)
   const warning=source?'승계 근거가 바뀌었습니다. 새 근거를 확인하고 검토를 다시 저장하세요.':'승계 근거가 사라졌습니다. 이 품목을 다시 분석해 주세요.'
   return `<td class="review">
-    <div><select data-review="${id}" data-draft="review/${id}/decision" aria-label="${safe(name)} 분석 검토">
+    <div><select data-review="${id}" data-source="${source?source.kind+'/'+source.id:''}" data-draft="review/${id}/decision" aria-label="${safe(name)} 분석 검토">
       ${options.map(([value,label])=>`<option value="${value}" ${value===result?'selected':''} ${value==='미검토'||value==='승계'&&!source?'disabled':''}>${label}</option>`).join('')}
     </select><button type="button" data-save-review="${id}" disabled>검토 저장</button></div>
     ${stale?`<small>${warning}</small>`: ''}
@@ -210,8 +212,11 @@ function bindItems(request){
     }
     cell.onchange=sync
     sync()
-    button.onclick=()=>save({item:item.id,version:item.review_version,decision:select.value,update_product:!!update?.checked},
-      '검토 결과를 저장했습니다.',{url:'./quote-review',saved:`review/${item.id}/`})
+    button.onclick=()=>{
+      const data={item:item.id,version:item.review_version,decision:select.value,update_product:!!update?.checked}
+      if(data.decision==='승계')data.source=item.available_source
+      save(data,'검토 결과를 저장했습니다.',{url:'./quote-review',saved:`review/${item.id}/`})
+    }
   }
   kits.bindCombos(panel,request,saveCombo)
   panel.querySelector('.findItem').onclick=()=>products.find(screen(request))

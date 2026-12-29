@@ -31,6 +31,8 @@ def handoff(db, quote=1):
 
 def review(db, item, decision, update=False):
     data = dict(handoff(db), item=item, decision=decision, update_product=update)
+    if decision == "승계":
+        data["source"] = items(db)[item]["available_source"]
     response = client("quotes").post("/quote-review", json=data)
     assert response.status_code == 204, response.data
 
@@ -144,7 +146,7 @@ def test_order_evidence_survives_master_change(db, quote, thickness):
         app.update_item(db, dict(action="update", quote=quote, item=1, type="신규", thickness=thickness,
                                  array_cols=1, array_rows=1, seen=seen(db, item=1)))
         assert items(db)[1]["available_source"] is None
-        payload = dict(handoff(db), item=1, decision="승계", update_product=False)
+        payload = dict(handoff(db), item=1, decision="승계", update_product=False, source={"kind": "order_model", "id": 1})
         assert client("quotes").post("/quote-review", json=payload).status_code == 409
         return
     assert items(db)[1]["available_source"] == {"kind": "order_model", "id": 1}
@@ -262,12 +264,17 @@ def test_saved_new_model_rechecks_changed_spec(db, quote, inherited):
     assert state() == "분석"
 
 
-def reviewed_order(db, quote):
+def completed_source(db, quote):
     order = app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=1.6,
                                                 array_cols=1, array_rows=1)))
     finish_analysis(db)
     app.update_item(db, dict(action="update", quote=quote, item=1, type="신규", thickness=1.6,
                              array_cols=1, array_rows=1, seen=seen(db, item=1)))
+    return order
+
+
+def reviewed_order(db, quote):
+    order = completed_source(db, quote)
     review(db, 1, "승계")
     review(db, 2, "불필요")
     return order, handoff(db)
@@ -318,3 +325,43 @@ def test_order_evidence_is_locked_until_handoff_commits(db, quote):
     assert db.execute("SELECT analysis FROM order_model WHERE id=1").fetchone() == ("분석",)
     assert items(db)[1]["confirmed_at"]
     assert sheet_of(db, eid)["rows"][0]["cells"]["thickness"] == "1.6"
+
+
+def test_replaced_source_before_first_review(db, quote):
+    """검토자가 본 발주를 다른 발주로 바꿔 저장하지 않는다. 새 근거를 직접 고른 뒤에만 의뢰한다."""
+    from test_order import save as save_order
+
+    order = completed_source(db, quote)
+    review(db, 2, "불필요")
+    desk = client("quotes")
+    original = items(db)[1]["available_source"]
+    assert original == {"kind": "order_model", "id": 1}
+    payload = dict(handoff(db), item=1, decision="승계", update_product=False, source=original)
+    history = db.execute("SELECT id FROM business_history WHERE action='item_review' ORDER BY id").fetchall()
+    save_order(db, order, model("제어", product=1, id=1, type="신규", thickness=2, array_cols=1, array_rows=1))
+    app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=1.6, array_cols=1, array_rows=1)))
+    finish_analysis(db, 2)
+    replacement = items(db)[1]["available_source"]
+    assert replacement == {"kind": "order_model", "id": 2}
+    assert desk.post("/quote-review", json=payload).status_code == 409
+    assert desk.post("/estimates", json=handoff(db)).status_code == 409
+    assert db.execute("SELECT id FROM business_history WHERE action='item_review' ORDER BY id").fetchall() == history
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    assert items(db)[1]["analysis_source"] is None
+    assert desk.post("/quote-review", json=dict(payload, source=replacement)).status_code == 204
+    issue(db)
+    assert items(db)[1]["analysis_source"] == replacement
+
+
+def test_invalid_review_source(db, quote):
+    completed_source(db, quote)
+    desk = client("quotes")
+    payload = dict(handoff(db), item=1, decision="승계", update_product=False)
+    assert desk.post("/quote-review", json=payload).status_code == 409
+    for source in ({"kind": "unknown", "id": 1}, {"kind": "order_model", "id": True},
+                   {"kind": "order_model", "id": 0}, {"kind": "order_model", "id": "1"}):
+        assert desk.post("/quote-review", json=dict(payload, source=source)).status_code == 409
+    for source in ({"kind": "quote_item", "id": 1}, {"kind": "order_model", "id": 99}):
+        assert desk.post("/quote-review", json=dict(payload, source=source)).status_code == 409
+    assert items(db)[1]["analysis_source"] is None
+    assert not db.execute("SELECT id FROM business_history WHERE action='item_review'").fetchall()

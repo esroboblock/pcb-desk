@@ -25,7 +25,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 |---|---|---|
 | POST /quotes | `register` | 204. 번호를 만들어도 돌려주지 않는다 |
 | POST /quote-items | `update_item` | 204. 동일 제품과 사양이 중복되거나 고칠 품목이 화면이 읽은 뒤에 바뀌었으면 409 |
-| POST /quote-review | `review_item` | 품목별 분석 판단과 제품 반영 선택을 저장한다. 의뢰 이후 또는 요청 버전 불일치 시 409 |
+| POST /quote-review | `review_item` | 품목별 분석 판단과 제품 반영 선택을 저장한다. 승계는 화면의 `source`(kind, id)를 함께 보낸다. 의뢰 이후 또는 버전·근거 불일치 시 409 |
 | POST /estimates (quote, version) | `confirm_items` → `draft_from_items` | quotes 권한으로 전체 검토·사양 확정·제품 반영·초안과 이력을 한 번에 저장한다. 성공 시 201 |
 | POST /quote-combos | `save_combo` | 204 |
 | POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
