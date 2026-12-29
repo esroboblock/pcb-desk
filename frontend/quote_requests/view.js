@@ -94,6 +94,19 @@ function drawTable(list,both=false){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th>${both?'<th>요청</th>':''}<th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
 }
+// 사양이 바뀌어 기존 근거가 사라지거나 같은 사양의 다른 근거가 잡히면 새 선택을 저장해야 한다.
+function proofChanged(item){
+  const source=item.available_source,proof=item.analysis_source
+  return !source||source.kind!==proof?.kind||source.id!==proof?.id
+}
+function handoffState(items){
+  const pending=items.flatMap((item,index)=>{
+    const lost=item.analysis_result==='승계'&&proofChanged(item)
+    if(['완료','불필요','승계'].includes(item.analysis_result)&&!lost)return []
+    return [`${index+1}번 ${safe(item.name)}${lost?' (승계 근거 재검토 필요)':''}`]
+  })
+  return {pending,count:items.length}
+}
 function reviewCell(item,editable){
   const {id,name,type,analysis_result:result,available_source:source}=item
   const required=type==='신규'
@@ -108,10 +121,13 @@ function reviewCell(item,editable){
   const options=[['미검토','미검토'],['분석',required?'분석 중':'재분석 중'],['완료','분석 완료']]
   if(!required)options.push(['불필요','재분석 불필요'])
   if(source||result==='승계')options.push(['승계',source?'기존 분석 승계':'승계 근거 없음'])
+  const stale=result==='승계'&&proofChanged(item)
+  const warning=source?'승계 근거가 바뀌었습니다. 새 근거를 확인하고 검토를 다시 저장하세요.':'승계 근거가 사라졌습니다. 이 품목을 다시 분석해 주세요.'
   return `<td class="review">
     <div><select data-review="${id}" data-draft="review/${id}/decision" aria-label="${safe(name)} 분석 검토">
-      ${options.map(([value,label])=>`<option value="${value}" ${value===result?'selected':''} ${value==='미검토'?'disabled':''}>${label}</option>`).join('')}
+      ${options.map(([value,label])=>`<option value="${value}" ${value===result?'selected':''} ${value==='미검토'||value==='승계'&&!source?'disabled':''}>${label}</option>`).join('')}
     </select><button type="button" data-save-review="${id}" disabled>검토 저장</button></div>
+    ${stale?`<small>${warning}</small>`: ''}
     ${source?`<small>${sourceName} #${safe(source.id)}의 분석 결과를 이어 쓸 수 있습니다.</small>`:''}
     ${required?'<small data-auto-update>신규는 견적의뢰 시 제품 기본 사양을 자동 갱신합니다.</small>':
       `<label hidden><input type="checkbox" data-update-product="${id}" data-draft="review/${id}/update" ${item.update_product?'checked':''}> 제품 기본 사양 갱신</label>`}
@@ -187,9 +203,9 @@ function bindItems(request){
         update.parentElement.hidden=select.value!=='완료'
         if(select.value!=='완료')update.checked=false
       }else cell.querySelector('[data-auto-update]').hidden=select.value==='승계'
-      const source=item.available_source,proof=item.analysis_source
-      const newProof=select.value==='승계'&&source&&(source.kind!==proof?.kind||source.id!==proof?.id)
-      button.disabled=!(changed(select)||update&&changed(update)||newProof)
+      const inherit=select.value==='승계'
+      const edited=changed(select)||update&&changed(update)||inherit&&proofChanged(item)
+      button.disabled=!edited||inherit&&!item.available_source
       syncIssue()
     }
     cell.onchange=sync
@@ -242,7 +258,7 @@ function render(id){
   const m=requests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid))}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(itemsOf(m.qid)))}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
   keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)

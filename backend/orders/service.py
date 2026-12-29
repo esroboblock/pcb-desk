@@ -130,7 +130,7 @@ def first_analysis(db, model, pid):
     if model["type"] != "신규":
         return ""
     done, = db.execute(f"""SELECT EXISTS(SELECT 1 FROM ({EVIDENCE}) proof WHERE product_id=%s
-                                         AND (specs IS NULL OR specs=%s::jsonb-'name'-'note'))""",
+                                         AND specs=%s::jsonb-'name'-'note')""",
                        (pid, Jsonb(model["spec"]))).fetchone()
     return "" if done else "분석"
 

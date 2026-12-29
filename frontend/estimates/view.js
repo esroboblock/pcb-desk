@@ -94,17 +94,11 @@ function menu(id){
     if(!message||confirm(message))changeEstimate(e,action,e.version)
   }]]
 }
-function estimateLinks({qid,status},items){
+function estimateLinks({qid,status},{count,pending}){
   const docs=data.filter(e=>e.quote_id===qid)
-  const pending=items.flatMap((item,index)=>{
-    const source=item.available_source,proof=item.analysis_source
-    const lost=item.analysis_result==='승계'&&(!source||source.kind!==proof?.kind||source.id!==proof?.id)
-    const ready=['완료','불필요','승계'].includes(item.analysis_result)&&!lost
-    return ready?[]:[`${index+1}번 ${safe(item.name)}${lost?' (승계 근거 확인)':''}`]
-  })
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimateNo(e)} →</a>${stateBadge(e)}</span>`).join('')}
-    ${docs.length||!can('quotes')||status!=='접수'?'':!items.length?'<small>품목을 추가하고 검토하면 견적의뢰를 할 수 있습니다.</small>':
+    ${docs.length||!can('quotes')||status!=='접수'?'':!count?'<small>품목을 추가하고 검토하면 견적의뢰를 할 수 있습니다.</small>':
       `${pending.length?`<small id="remainingReview">검토가 남은 품목　${pending.join(', ')}</small>`:''}
        <button id="issue" ${pending.length?'disabled':''}>견적의뢰</button>`}
   </footer>`

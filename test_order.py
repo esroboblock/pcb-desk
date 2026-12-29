@@ -270,14 +270,14 @@ def test_analyzed_products_are_not_taken_again(db, quote):
 
 
 def test_analyzed_when_the_estimate_was_made(db, quote):
-    """이전 자료의 분석 근거는 보존하되 복사본에 옮기지 않는다."""
+    """옛 제품 번호는 보존하되 복사나 새 발주에서 완료 근거로 쓰지 않는다."""
     first = app.estimates.draft_from_items(db, quote)
     db.execute("UPDATE estimate SET analyzed=ARRAY[1]")
     app.copy_estimate(db, first)
     app.create_estimate(db, {"customer": 1})
     assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([],), ([],)]
     app.create_order(db, new_order(*(model("보드", product=pid, type="신규") for pid in (1, 3))))
-    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("",), ("분석",)]
+    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("분석",), ("분석",)]
 
 
 def test_analysis_follows_the_type(db, quote, web):

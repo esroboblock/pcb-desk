@@ -1,13 +1,17 @@
 """견적의뢰의 권한, 품목별 분석 근거, 제품 반영과 동시 저장."""
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 import app
 from backend.quote_requests import service
 from conftest import finish_analysis, seen
+from database import connect
 from test_estimate import change, save, sheet_of
 from test_order import model, new_order
 from test_quote_requests import client, mails
-from test_transactions import simultaneous
+from test_transactions import post, simultaneous
 
 pytestmark = pytest.mark.integration
 
@@ -256,3 +260,61 @@ def test_saved_new_model_rechecks_changed_spec(db, quote, inherited):
     assert state() == expected
     save_order(db, order, model("제어", product=1, type="신규", id=1, quantity=20, thickness=2))
     assert state() == "분석"
+
+
+def reviewed_order(db, quote):
+    order = app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=1.6,
+                                                array_cols=1, array_rows=1)))
+    finish_analysis(db)
+    app.update_item(db, dict(action="update", quote=quote, item=1, type="신규", thickness=1.6,
+                             array_cols=1, array_rows=1, seen=seen(db, item=1)))
+    review(db, 1, "승계")
+    review(db, 2, "불필요")
+    return order, handoff(db)
+
+
+def wait_for_lock(db, blocker, pending, query):
+    limit = time.monotonic() + 20
+    while not db.execute("""SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                            WHERE %s=ANY(pg_blocking_pids(pid)) AND wait_event_type='Lock'
+                              AND query ILIKE %s)""", (blocker.info.backend_pid, query)).fetchone()[0]:
+        assert not pending.done() and time.monotonic() < limit
+        time.sleep(.01)
+
+
+def test_handoff_rechecks_order_after_product_lock(db, quote, web):
+    """제품 잠금을 기다리는 동안 승계 근거가 달라지면 의뢰 전체를 거절한다."""
+    from test_order import save as save_order
+
+    order, payload = reviewed_order(db, quote)
+    with ThreadPoolExecutor(1) as pool:
+        with connect() as writer:
+            with writer.transaction():
+                save_order(writer, order, model("제어", product=1, id=1, type="신규", thickness=2,
+                                               array_cols=1, array_rows=1))
+                pending = pool.submit(post, web + "/estimates", payload)
+                wait_for_lock(db, writer, pending, "%FROM product%FOR UPDATE%")
+        assert pending.result(20) == 409
+    assert db.execute("SELECT spec->'thickness',analysis FROM order_model").fetchone() == (2, "분석")
+    assert not any(line["confirmed_at"] for line in items(db).values())
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    assert not db.execute("SELECT id FROM business_history WHERE action='handoff'").fetchall()
+
+
+def test_order_evidence_is_locked_until_handoff_commits(db, quote):
+    """제품을 건드리지 않는 원본 모델 변경도 의뢰 커밋 뒤에야 진행된다."""
+    _, payload = reviewed_order(db, quote)
+
+    def edit_source():
+        with connect() as editor:
+            editor.execute("UPDATE order_model SET analysis='분석' WHERE id=1")
+
+    with ThreadPoolExecutor(1) as pool:
+        with connect() as issuer, issuer.transaction():
+            eid = app.create_estimate(issuer, payload)
+            pending = pool.submit(edit_source)
+            wait_for_lock(db, issuer, pending, "UPDATE order_model%")
+        pending.result(20)
+    assert db.execute("SELECT analysis FROM order_model WHERE id=1").fetchone() == ("분석",)
+    assert items(db)[1]["confirmed_at"]
+    assert sheet_of(db, eid)["rows"][0]["cells"]["thickness"] == "1.6"

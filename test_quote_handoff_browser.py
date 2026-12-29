@@ -3,6 +3,8 @@ import pytest
 
 import app
 import identity
+from conftest import finish_analysis, seen
+from test_order import model, new_order, save as save_order
 from test_quote_requests_browser import both, desk, page  # noqa: F401
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -16,7 +18,7 @@ def confirm(page, item, decision, update=False):
     with page.expect_response("**/quote-review") as answer:
         page.locator(f'[data-save-review="{item}"]').click()
     assert answer.value.status == 204
-    expect(page.locator(f'[data-review="{item}"]')).to_have_value(decision)
+    expect(page.locator(f'[data-review="{item}"] option[selected]')).to_have_attribute("value", decision)
 
 
 @both
@@ -64,3 +66,38 @@ def test_review_failure_keeps_choice(desk, db):
     expect(desk.locator("#products [role=status]")).to_have_text("검토 결과를 저장했습니다.")
     desk.reload()
     expect(decision).to_have_value("완료")
+
+
+@both
+@pytest.mark.parametrize("replacement", [False, True])
+def test_inherited_proof_must_be_reviewed_after_conflict(desk, db, replacement):
+    """발주 사양을 고친 사이 의뢰하면 409를 받고 다시 검토해야 한다. 같은 사양의 다른 근거도 재확인한다."""
+    original = model("제어", product=1, type="신규", material="FR-4", via="HP", array_cols=1, array_rows=1)
+    order = app.create_order(db, new_order(original))
+    finish_analysis(db)
+    app.update_item(db, dict(action="update", quote=1, item=1, type="신규",
+                             array_cols=1, array_rows=1, kit_width=None, kit_height=None, seen=seen(db, item=1)))
+    desk.visit("quotes/1")
+    confirm(desk, 1, "승계")
+    confirm(desk, 2, "완료")
+    issue = desk.locator("#issue")
+    expect(issue).to_be_enabled()
+    save_order(db, order, model("제어", product=1, type="신규", id=1, thickness=2, array_cols=1, array_rows=1))
+    if replacement:
+        app.create_order(db, new_order(original))
+        finish_analysis(db)
+    with desk.expect_response("**/estimates") as refused, desk.expect_event("dialog"):
+        issue.click()
+    assert refused.value.status == 409
+    expect(issue).to_be_disabled()
+    expect(desk.locator("#remainingReview")).to_contain_text("승계 근거 재검토 필요")
+    save = desk.locator('[data-save-review="1"]')
+    if replacement:
+        expect(save).to_be_enabled()
+        confirm(desk, 1, "승계")
+    else:
+        expect(save).to_be_disabled()
+        confirm(desk, 1, "완료")
+    expect(issue).to_be_enabled()
+    issue.click()
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")

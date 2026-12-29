@@ -305,7 +305,7 @@ def test_analyzed_products(db, quote, migrate):
 
 
 def test_analyzed_products_of_a_kit_estimate(db, quote, migrate):
-    """이전 키트 견적서는 그때의 제품만 분석한 것으로 본다. 그 뒤 견적요청에서 바꾼 제품과, 근거가 없는 견적서의 제품은 분석을 받는다."""
+    """이전 키트의 구성 제품 번호는 보존하되 분석을 완료했다는 근거로 쓰지 않는다."""
     kit, = db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES (1,'제어 키트',1,1) RETURNING id").fetchone()
     db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES (1,%s,1,1)", (kit,))
     app.insert_line(db, app.insert_estimate(db, quote, None), kit, 10)
@@ -315,7 +315,7 @@ def test_analyzed_products_of_a_kit_estimate(db, quote, migrate):
     migrate()
     assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([],)]
     app.create_order(db, new_order(model("제어", 1, type="신규"), model("전원", 3, type="신규")))
-    assert db.execute("SELECT product_id,analysis FROM order_model ORDER BY id").fetchall() == [(1, ""), (3, "분석")]
+    assert db.execute("SELECT product_id,analysis FROM order_model ORDER BY id").fetchall() == [(1, "분석"), (3, "분석")]
 
 
 def test_same_customer_names(db, migrate):
@@ -603,3 +603,37 @@ def test_combo_membership_invalidates_other_members(db, quote):
     db.execute("UPDATE quote_item SET analysis_result='완료',confirmed_at=now()")
     db.execute("UPDATE quote_item SET combo_id=NULL WHERE id=1")
     assert db.execute("SELECT analysis_result FROM quote_item ORDER BY id").fetchall() == [("미검토",)] * 2
+
+
+@pytest.mark.parametrize("thickness", [1.6, 2.0])
+def test_legacy_draft_cannot_confirm_new_analysis(db, quote, migrate, thickness):
+    """0034 초안의 제품 번호는 기존 의뢰만 보존하고 새 견적·발주의 완료 근거가 되지 않는다."""
+    from backend.quote_requests.service import list_items
+    from test_order import model, new_order
+    from test_quote_requests import client
+
+    command.downgrade(CONFIG, "0034")
+    db.execute("UPDATE quote_item SET spec=spec || '{\"thickness\":1.6}',array_cols=1,array_rows=1 WHERE id=1")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting,analyzed)
+                  SELECT 1,'E-1',jsonb_build_object('rows',jsonb_build_array(
+                      jsonb_build_object('product',product_id,'spec',spec,'cells','{}'::jsonb))),true,ARRAY[product_id]
+                  FROM quote_item WHERE id=1""")
+    kept = read(db, ["estimate"])
+    migrate()
+    assert read(db, kept) == kept
+    assert db.execute("""SELECT analysis_result,analysis_source,confirmed_at=e.created
+                         FROM quote_item i JOIN estimate e ON e.quote_id=i.quote_id WHERE i.id=1""").fetchone() == (
+        "기존", {"kind": "estimate", "id": 1}, True)
+
+    db.execute("INSERT INTO mail(title) VALUES ('신규 접수')")
+    app.create_quote(db, 2, 1)
+    app.update_item(db, dict(action="add", quote=2, product=1, type="신규", thickness=thickness,
+                             array_cols=1, array_rows=1))
+    item = next(line for line in list_items(db) if line["quote_id"] == 2)
+    assert item["thickness"] == thickness
+    payload = dict(quote=2, version=item["review_version"], item=item["id"], decision="승계", update_product=False)
+    response = client("quotes").post("/quote-review", json=payload)
+    app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=thickness, array_cols=1, array_rows=1)))
+    assert (item["available_source"], response.status_code, db.execute("SELECT analysis FROM order_model").fetchone()) == (
+        None, 409, ("분석",))
+    assert read(db, kept) == kept

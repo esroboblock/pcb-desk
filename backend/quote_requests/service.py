@@ -236,7 +236,7 @@ def review_items(db, qid=None):
             LEFT JOIN quote_combo c ON c.id=i.combo_id
             LEFT JOIN LATERAL (
                 SELECT jsonb_build_object('kind',kind,'id',id) AS source FROM ({EVIDENCE}) proof
-                WHERE proof.product_id=i.product_id AND (proof.specs IS NULL OR proof.specs=({ITEM_SPECS}))
+                WHERE proof.product_id=i.product_id AND proof.specs=({ITEM_SPECS})
                 ORDER BY kind DESC,id LIMIT 1
             ) e ON i.type='신규'
             {'WHERE i.quote_id=%s' if qid is not None else ''} ORDER BY {ITEM_ORDER}
@@ -272,13 +272,25 @@ def review_item(db, data, *, record=None):
 def confirm_items(db, data, *, record=None):
     owner = lock_review(db, data)
     qid = data["quote"]
-    items = review_items(db, qid)
-    if not items:
+    rows = db.execute("""SELECT product_id,analysis_source FROM quote_item
+                         WHERE quote_id=%s ORDER BY id""", (qid,)).fetchall()
+    if not rows:
         raise documents.Invalid("견적요청에 제품을 추가해 주세요.")
-    # 다른 요청에서도 같은 제품을 갱신할 수 있으므로 항상 제품 번호 순으로 잠근다.
-    ids = {i["product_id"] for i in items}
+    # 다른 요청과 수주에서도 같은 제품을 갱신할 수 있으므로 제품 번호 순으로 잠근다.
+    ids = {pid for pid, _ in rows}
     locked = db.execute("""SELECT id FROM product WHERE customer_id=%s AND id=ANY(%s)
                            ORDER BY id FOR UPDATE""", (owner, list(ids))).fetchall()
+    # 잠금을 기다리는 동안 원본의 사양·완료 상태가 바뀌거나 모델이 삭제될 수 있다.
+    # 검토 때 선택한 원본을 확정까지 보호한 뒤 새 스냅샷에서 일치 여부를 확인한다.
+    sources = [source for _, source in rows if source]
+    models = [s["id"] for s in sources if s["kind"] == "order_model"]
+    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
+    if models:
+        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
+    if lines:
+        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
+        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))
+    items = review_items(db, qid)
     if len(locked) != len(ids):
         owned = {pid for pid, in locked}
         names = [f"{i['spec']['name']} (품목 {i['id']})" for i in items if i["product_id"] not in owned]
