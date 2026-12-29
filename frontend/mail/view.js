@@ -239,8 +239,9 @@ export const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender
       ${reply}
       <article>${safe(m.body)}</article>
       ${m.files.length?`<div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`:''}`
-// 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사를 모두 본다.
-export const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[]]
+// 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
+// 직원 메일함의 목록은 서버가 같은 곳에서 찾는다. 찾는 곳을 바꾸면 backend/mail/search.py도 함께 바꾼다.
+export const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
 // 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
 const bodies=new Map()
 export async function readBodies(list,url){
@@ -249,26 +250,23 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-// 찾기와 고른 메일을 두고 목록만 그린다.
+// 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 조건이 많아 list.js가 그린다.
 function drawMessages(target,messages,url,identity){
-  const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail'
-  searchList(target.querySelector('.mailbox section'),{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
-    more:()=>readBodies(list,url),failed:noBodies,
-    states:sent||identity?[]:['미등록','등록 완료'],stateOf:m=>m.qid||m.ordered?'등록 완료':'미등록',none:'<p>메일이 없습니다.</p>',
-    draw:found=>found.map(m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
+  const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail',host=target.querySelector('.mailbox section')
+  const item=m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
       <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')} ${m.ordered?'수주':''}</small>${links?.tagsOf(m.id)||''}
-      </a>`).join('')})
+      </a>`
+  if(!identity)return links.drawList(host,kind,Number(key)||0,item)
+  searchList(host,{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
+    more:()=>readBodies(list,url),failed:noBodies,none:'<p>메일이 없습니다.</p>',draw:found=>found.map(item).join('')})
 }
 // 지금 메일함의 목록만 새 자료로 다시 그린다. 찾는 말과 고른 메일, 스크롤이 남고 목록에 있던 초점은 같은 메일로 돌아간다.
-// 메일함이 없거나 다른 화면으로 옮기는 중이면 그리지 않고 false를 돌려준다.
+// 조건이 있으면 새 답까지 그린 뒤 true다. 메일함이 없거나 다른 화면으로 옮기는 중이면 그리지 않고 false를 돌려준다.
 let drawList
-export function redrawList(){
+export async function redrawList(){
   if(!document.querySelector('.mailbox')||location.hash!==shownHash)return false
-  const at=document.activeElement.closest('.mailbox .item')?.getAttribute('href')
-  drawList()
-  if(at)[...document.querySelectorAll('.mailbox .item')].find(item=>item.getAttribute('href')===at)?.focus({preventScroll:true})
-  return true
+  return drawList()
 }
 // 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리는 직원 화면에만 있다.
 export const mailbar=(page,identity)=>`<div class="mailbar">
@@ -295,7 +293,7 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   drawMessages(target,messages,url,identity)
   drawList=()=>drawMessages(target,links.messages(),url,identity)
   const bar=target.querySelector('.mailExtension')
-  if(fresh&&bar)extendBar(bar,sent?'sent':'mail',async()=>await links.readMessages()&&bar.isConnected&&redrawList())
+  if(fresh&&bar)extendBar(bar,sent?'sent':'mail',async()=>await links.readMessages()&&bar.isConnected&&await redrawList()&&bar.isConnected)
   const panel=document.createElement('section')
   panel.className='detail'
   panel.textContent='메일을 선택하세요.'

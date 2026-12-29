@@ -103,9 +103,9 @@ def hold_reads(page):  # noqa: F811
     }""")
 
 
-def reading(page):  # noqa: F811
+def reading(page, count=2):  # noqa: F811
     """붙잡을 읽기가 올 때까지 기다린다."""
-    page.wait_for_function("window.reads.length===2")
+    page.wait_for_function("count=>window.reads.length===count", arg=count)
 
 
 def move(page, route):  # noqa: F811
@@ -120,9 +120,9 @@ def move(page, route):  # noqa: F811
     settle(page)
 
 
-def finish(page):  # noqa: F811
+def finish(page, count=2):  # noqa: F811
     """붙잡은 읽기를 놓고 다 그릴 때까지 기다린다. 그 뒤의 읽기는 붙잡지 않는다."""
-    reading(page)
+    reading(page, count)
     page.evaluate("""()=>{
       const held=window.reads
       window.reads=null
@@ -947,7 +947,10 @@ def test_saved_sheet_is_shown(desk, db):
 
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
 def test_searching_while_mail_is_reread(desk, db):
-    """다른 탭의 알림으로 다시 읽는 동안 찾기 칸에 쳐서 주소만 바뀌어도 새 메일이 보이고, 치던 자리도 그대로다."""
+    """다른 탭의 알림으로 다시 읽는 동안 찾기 칸에 쳐서 주소만 바뀌어도 새 메일이 보이고, 치던 자리도 그대로다.
+
+    서버가 아직 읽지 않은 메일을 찾아 주면 메일부터 새로 읽는다. 그동안은 앞의 목록이 남는다.
+    """
     visit(desk, "mail")
     hold_reads(desk)
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','새로 온 메일')")
@@ -955,9 +958,10 @@ def test_searching_while_mail_is_reread(desk, db):
     reading(desk)
     search, found = desk.locator(".search input"), desk.locator(".results .item")
     search.type("메일")
-    expect(found).to_have_count(1)
+    reading(desk, 3)
+    expect(desk.locator(".results[aria-busy=true] .item")).to_have_count(2)
     assert "?q=" in desk.url
-    finish(desk)
+    finish(desk, 3)
     expect(found).to_have_count(2)
     expect(search).to_have_value("메일")
     expect(search).to_be_focused()

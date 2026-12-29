@@ -57,7 +57,7 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(page.locator(".mailbox .item.active")).to_contain_text("바깥 문의")
     expect(page.locator(".search input")).to_have_value("문의")
     expect(page.locator("#customer")).to_have_value("2")
-    assert [url for url in read if not url.endswith("/bodies")] == ["messages/staff/overview"]
+    assert [url.split("?")[0] for url in read] == ["messages/staff/overview", "messages/staff/search"]
     page.locator(".mailbar a", has_text="보낸 메일").click()
     expect(page.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
     bar.get_by_role("button", name="새로 읽기").click()

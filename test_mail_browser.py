@@ -14,7 +14,7 @@ from test_mail_sync import CHANNEL, LETTER, external, sent_letter, submit  # noq
 from test_order import model, new_order  # noqa: E402
 from test_preview import xlsx  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
-from test_virtual_mail import enabled  # noqa: E402,F401
+from test_virtual_mail import draft, enabled, read  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 both = pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
@@ -91,7 +91,7 @@ def items(page):  # noqa: F811
 
 @both
 def test_find_and_read(desk):
-    """본문은 찾을 때 처음 읽는다. 찾기와 거르기는 주소에 남고, 다른 메일을 열어도 찾던 목록이 그대로다."""
+    """직원의 목록은 서버에서 찾고 본문을 따로 읽지 않는다. 찾기와 거르기는 주소에 남고, 다른 메일을 열어도 찾던 목록이 그대로다."""
     read = []
     desk.on("request", lambda request: read.append(request.url.split("/messages/")[-1]))
     desk.visit("mail")
@@ -100,10 +100,8 @@ def test_find_and_read(desk):
     expect(desk.locator(".filter")).to_have_text(["미등록 2", "등록 완료 1"])
     expect(items(desk).filter(has_text="견적 요청")).to_contain_text("수주")
     expect(items(desk).filter(has_text="바깥 문의")).to_contain_text("📎 첨부")
-    assert "staff/bodies" not in read
     desk.locator(".search input").fill("센서")
     expect(items(desk)).to_have_count(1)
-    assert read.count("staff/bodies") == 1
     items(desk).click()
     expect(desk.locator("article")).to_have_text("센서 5개")
     expect(desk.locator(".detail h2")).to_have_text("<새> 문의")
@@ -118,16 +116,7 @@ def test_find_and_read(desk):
     expect(desk.locator("article")).to_have_text("센서 5개")
     desk.reload()
     expect(items(desk)).to_have_count(1)
-    assert read.count("staff/bodies") == 1
-
-
-def test_bodies_not_read(desk):
-    """본문을 읽지 못하면 알리고 제목과 보낸 사람으로는 찾는다."""
-    desk.route("**/messages/staff/bodies", lambda route: route.fulfill(status=500, json={}))
-    desk.visit("mail")
-    desk.locator(".search input").fill("문의")
-    expect(desk.locator(".results [role=alert]")).to_have_text("본문을 불러오지 못해 본문에서는 찾지 못했습니다.")
-    expect(items(desk)).to_have_count(2)
+    assert "staff/bodies" not in read
 
 
 @both
@@ -389,6 +378,27 @@ def test_virtual_customer(virtual, desk):
     expect(guest.get_by_label("가상 고객 선택").locator("option")).to_have_text(
         ["합성 고객 선택", "새 고객 · new@example.test", "가상 고객 A · a@example.test", "가상 고객 B · b@example.test"])
     assert guest.errors == []
+
+
+def test_guest_finds(virtual, desk):
+    """가상 고객의 목록은 화면에서 찾는다. 본문을 읽지 못하면 알리고 제목과 보낸 사람으로는 찾는다. 조건 단추는 없다."""
+    url = desk.base + "/messages/a@example.test"
+    for title in ("첫 문의", "둘째 문의", "인사"):
+        read(url, draft(title=title, body="센서", files=[]))
+    guest, asked = new_tab(desk), []
+    guest.on("request", lambda request: asked.append(request.url))
+    guest.goto(f"{desk.base}/guest?box=a@example.test#sent")
+    guest.locator(".search input").fill("센서 첫")
+    expect(items(guest)).to_have_count(1)
+    guest.reload()
+    expect(items(guest)).to_have_count(1)
+    guest.route("**/bodies", lambda route: route.fulfill(status=500, json={}))
+    guest.reload()
+    expect(guest.locator(".results [role=alert]")).to_have_text("본문을 불러오지 못해 본문에서는 찾지 못했습니다.")
+    guest.locator(".search input").fill("문의")
+    expect(items(guest)).to_have_count(2)
+    expect(guest.locator(".more, .chips, .total")).to_have_count(0)
+    assert not [url for url in asked if "/search?" in url] and guest.errors == []
 
 
 def test_guest_send_waits(virtual, desk):
