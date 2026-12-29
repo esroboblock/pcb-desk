@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 def estimate(db, quote):
     """메일 1은 견적요청의 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     assert links(db, eid) == [(1, "")]
     app.link_mail(db, {"estimate": eid, "action": "link", "mail": 2})
     return eid
@@ -102,7 +102,7 @@ def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
     # 예전 요청이거나 나중에 제품 크기를 지웠다면 잘못된 단품 견적서를 만들지 않는다.
     db.execute("UPDATE quote_item SET array_none=true,kit_width=60,kit_height=45 WHERE product_id=1")
     with pytest.raises(app.Invalid, match="PCS 크기"):
-        app.create_estimate(db, {"quote": quote})
+        app.estimates.draft_from_items(db, quote, record=app.record)
     with pytest.raises(HTTPError) as error:
         urlopen(f"{web}/estimate-rows/{estimate}/1", timeout=5)
     assert error.value.code == 400 and "PCS 크기" in json.load(error.value)["message"]
@@ -111,7 +111,7 @@ def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
     app.save_combo(db, {"quote": quote, "action": "create", "items": [1, 2]})
     app.save_combo(db, {"quote": quote, "action": "size", "combo": 1, "kit_width": 90, "kit_height": 70})
     app.update_item(db, {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True, "seen": seen(db, item=1)})
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert rows[0]["cells"]["kit_size"] == "90*70" and "kit_size" in rows[1]["merged"]
 

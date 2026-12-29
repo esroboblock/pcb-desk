@@ -14,7 +14,7 @@ from backend.mail import tags
 from backend.mail.search import from_address, read_conditions
 from backend.saved_filters.service import change_filter
 from database import connect
-from test_migrations import CONFIG, shape
+from test_migrations import CONFIG, legacy_quote_snapshot, shape
 from test_permissions import snapshot
 from test_virtual_mail import draft
 
@@ -177,10 +177,13 @@ def test_nothing_else_changes(db, quote, monkeypatch, migrate):
     monkeypatch.setenv("MAIL_DEMO", "1")
     user = app.create_app().test_client()
     assert user.post("/messages/a@example.test", json=draft()).status_code == 200
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1)
     tag = tags.add_tag(db, {"name": "긴급", "description": ""})
     tags.change_mail_tag(db, dict(action="add", mail=1, tag=tag))
     rest = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
+    # 기존 초안의 분석 근거를 이관한 상태에서 비교한다.
+    command.downgrade(CONFIG, "0034")
+    migrate()
     before, new = rest(), shape(db)
     for data in (add(action="add", name="긴급", conditions={"direction": "received", "tags": {"all": [tag]}}), dict(action="rename", filter=1, version=1, name="급함"),
                  dict(action="update", filter=1, version=2, conditions=SENT), dict(action="delete", filter=1, version=3), add(action="add", name="남김", conditions=SENT)):
@@ -189,7 +192,7 @@ def test_nothing_else_changes(db, quote, monkeypatch, migrate):
     # 독립 실행은 모두 같은 기본 사용자다.
     assert db.execute("SELECT owner_id,name FROM saved_filter").fetchall() == [(identity.DEFAULT_USER.actor_id, "남김")]
     command.downgrade(CONFIG, "0031")
-    legacy = {**before, "quote_item": [(dict(item),) for item, in before["quote_item"]]}
+    legacy = legacy_quote_snapshot(before)
     assert not legacy.pop("quote_item_spec_review")
     for item, in legacy["quote_item"]:
         assert item.pop("spec")["name"]

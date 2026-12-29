@@ -6,6 +6,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+from conftest import handoff_data
 from test_estimate import change, row, save, sheet_of, status
 from test_related import current_link, links
 from test_transactions import post, simultaneous
@@ -22,7 +23,7 @@ def blank(db, quote):
 def test_new_estimate(db, quote, web):
     day, today = db.execute("""SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD'),
                                       to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')""").fetchone()
-    requests = [{"customer": 1}, {"quote": quote}, {"customer": 2}]
+    requests = [{"customer": 1}, handoff_data(db, quote), {"customer": 2}]
     assert simultaneous(web + "/estimates", *requests) == [201] * 3
     # 번호는 견적요청으로 만든 견적서와 함께 이어진다.
     numbers = db.execute("SELECT number FROM estimate ORDER BY number").fetchall()

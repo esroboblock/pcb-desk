@@ -9,7 +9,7 @@ from backend.processes import service as processes
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import type_cell  # noqa: E402
-from test_product_dialog import page  # noqa: E402,F401
+from test_product_dialog import page, review_items  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 
@@ -42,6 +42,7 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     expect(dialog).to_be_hidden()
 
     # 견적요청 → 견적서
+    review_items(page)
     page.locator("#issue").click()
     expect(page).to_have_url(f"{web}/#estimates/1")
     expect(page.locator(".grid [data-key=model]").first).to_have_text("흐름 보드")
@@ -93,7 +94,7 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     assert db.execute("SELECT quote_id FROM estimate").fetchone() == (2,)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
-            ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add"), ("estimates", "create sheet complete"),
+            ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add item_review"), ("estimates", "create"), ("quotes", "handoff"), ("estimates", "sheet complete"),
             ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("processes", "enter"),
         ] for action in names.split()]
     assert not errors and asked == ['완료하면 이 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?']

@@ -129,3 +129,16 @@ def desk_value(page, code):
 def desk_wait(page, code):
     """desk_value와 같은 함수가 참이 될 때까지 기다린다. async 함수는 늘 참으로 읽히므로 넘기지 않는다."""
     page.wait_for_function(code, arg=page.evaluate_handle(SCREEN))
+
+
+def handoff_data(db, quote):
+    """의뢰 직전 모든 품목의 분석을 마치고 최신 버전을 읽는다."""
+    from backend.quote_requests.service import review_item
+
+    def payload():
+        version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (quote,)).fetchone()
+        return dict(quote=quote, version=version)
+
+    for item, in db.execute("SELECT id FROM quote_item WHERE quote_id=%s ORDER BY id", (quote,)):
+        review_item(db, dict(payload(), item=item, decision="완료"))
+    return payload()

@@ -9,14 +9,14 @@ from typing import Callable, NamedTuple
 import pytest
 
 import app
-from conftest import desk_value
+from conftest import desk_value, handoff_data
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_estimate import row, save as save_rows  # noqa: E402
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
-from test_product_dialog import give_reason, page  # noqa: E402,F401
+from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
 from test_spec_page import order, wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -292,7 +292,7 @@ SAVES = {
                  "#kits/3", "#app h2", "K-0003", lambda db: "키트 K-0003 · 저장한 키트를 만들었습니다."),
     "키트 고치기": Save("kits/2/edit", save_kit, "kits", "SELECT width=80 FROM kit WHERE id=2", "#kits/2", "#app h2", "저장한 키트"),
     "견적서 생성": Save("quotes/1", lambda page: page.locator("#issue").click(), "estimates", "SELECT count(*)=3 FROM estimate",
-                   "#estimates/3", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다")),
+                   "#estimates/3", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다"), prepare=lambda db: handoff_data(db, 1)),
     "견적서 복사": Save("estimates/1", lambda page: page.locator("[data-act=copy]").click(), "estimates",
                    "SELECT count(*)=3 FROM estimate", "#estimates/3", "#app h1", "견적서 상세",
                    new_number("estimate", "견적서", "만들었습니다")),
@@ -602,6 +602,7 @@ def test_typed_kit_size(desk, db):
     expect(width).to_have_value("200")
     expect(height).to_have_value("90")
     assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == (190, 90)
+    review_items(desk)
     # 고친 가로만 저장하지 않은 값이다.
     desk.locator("#issue").click()
     assert "먼저 저장" in desk.asked[-1]
@@ -666,6 +667,7 @@ def test_combo_size_edited_while_saving(desk, db, initial, method, field, typed)
     expect(height).to_have_js_property("defaultValue", "90")
     assert db.execute(sizes).fetchone() == (120, 90)
 
+    review_items(desk)
     if typed is not None:
         issue.click()
         assert desk.asked == ["조합의 KIT 사이즈를 먼저 저장해 주세요."]
@@ -680,6 +682,8 @@ def test_combo_size_edited_while_saving(desk, db, initial, method, field, typed)
         expect(width).to_have_js_property("defaultValue", expected_width)
         expect(height).to_have_js_property("defaultValue", expected_height)
         assert db.execute(sizes).fetchone() == (int(expected_width), int(expected_height))
+    if typed is not None:
+        review_items(desk)
     issue.click()
     expect(desk).to_have_url(f"{desk.base}/#estimates/3")
     assert not desk.asked

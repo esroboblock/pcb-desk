@@ -258,7 +258,7 @@ def test_item_specs_are_independent(db, quote):
     assert save(**add, thickness=1.6, via="IVH").status_code == 204
     assert save(**add, thickness=1.6, via="IVH").status_code == 409
     assert save(**dict(edit, seen=service.list_items(db)[-3]), thickness=1.6, via="IVH").status_code == 409
-    eid = app.create_estimate(db, {"quote": first})
+    eid = app.estimates.draft_from_items(db, first, record=app.record)
     assert save(**add).status_code == 204
     assert service.list_items(db)[-1]["thickness"] == 2.4
     rows = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]["rows"]
@@ -288,3 +288,10 @@ def test_defaults_only_on_analysis_confirmation(db, quote, kind, selected):
     expected = ("제어", 2, "IVH") if kind == "신규" or selected else ("제어", None, None)
     assert master() == expected
     assert seen(db, item=1) == spec
+
+
+def test_cannot_issue_unreviewed_items(db, quote):
+    version, = db.execute("SELECT review_version FROM quote WHERE id=1").fetchone()
+    response = client("quotes", "estimates").post("/estimates", json={"quote": quote, "version": version})
+    assert response.status_code == 409 and "제어" in response.json["message"]
+    assert not db.execute("SELECT 1 FROM estimate").fetchone()

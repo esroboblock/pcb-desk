@@ -447,6 +447,8 @@ def test_migration(db, sheets, migrate):
     command.downgrade(config, "0017")
     assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == migrations.without_0022(before)
     migrate()
+    for row in before["quote"]:
+        row["review_version"] = 1
     # 0022를 내리면 분석을 마친 기록은 사라진다.
     for row in before["order_model"]:
         row["analysis"] = ""

@@ -116,7 +116,7 @@ def test_combo_after_removing_items(db, items):
 def test_combo_estimate(db, items):
     cid = combine(db, items, 1, 3)
     app.save_combo(db, {"quote": items, "action": "size", "combo": cid, "kit_width": 180, "kit_height": 40})
-    app.create_estimate(db, {"quote": items})
+    app.estimates.draft_from_items(db, items, record=app.record)
     document = "SELECT sheet->'rows' FROM estimate"
     rows = db.execute(document).fetchone()[0]
     # 조합한 줄은 붙어 있고 KIT SIZE는 첫 줄의 병합한 칸 하나에 들어간다. 수량은 모두 빈칸이다.

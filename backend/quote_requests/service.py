@@ -3,6 +3,7 @@ from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from backend.common import documents
+from backend.common.analysis import EVIDENCE, ITEM_SPECS
 from backend.common.documents import Conflict, changed_fields, changed_first, next_number, read_cancel_reason, read_seen, shown
 from backend.customers import service as customers
 from backend.kits import service as kits
@@ -81,7 +82,8 @@ def set_canceled(db, data, *, record=None):
     if canceled:
         if before:
             raise Conflict("이미 취소한 견적요청입니다. 새로고침해 확인해 주세요.")
-        if db.execute("SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled", (qid,)).fetchone():
+        if db.execute("""SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled
+                         UNION ALL SELECT 1 FROM quote_item WHERE quote_id=%s AND confirmed_at IS NOT NULL""", (qid, qid)).fetchone():
             raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
         # 사유를 적는 창이 생기기 전에 열어 둔 화면은 사유를 보내지 않는다.
         reason = read_cancel_reason(data.get("reason", ""))
@@ -157,11 +159,18 @@ def edit_item(db, qid, data, *, record=None):
             record(db, "quote", qid, "item_edit", related=data["item"])
 
 
+def lock_editable_items(db, qid):
+    owner = lock_open_quote(db, qid)
+    if db.execute("SELECT 1 FROM quote_item WHERE quote_id=%s AND confirmed_at IS NOT NULL", (qid,)).fetchone():
+        raise Conflict("이미 의뢰한 품목의 사양은 변경할 수 없습니다.")
+    return owner
+
+
 def update_item(db, data, *, authorize=None, record=None):
     """요청의 품목을 추가·등록·수정·삭제한다. 제품을 만들 때만 authorize로 제품 권한을 확인한다."""
     qid = data["quote"]
     pid = data.get("product")
-    owner = lock_open_quote(db, qid)
+    owner = lock_editable_items(db, qid)
     action = data["action"]
     if action in ("remove", "update") and type(data["item"]) is not int:
         raise ValueError
@@ -204,12 +213,125 @@ def update_item(db, data, *, authorize=None, record=None):
 
 def save_combo(db, data, *, record=None):
     """품목의 조합은 KIT 서비스가 저장한다. 여기서는 취소하지 않은 요청인지 잠가 확인한다."""
-    kits.save_combo(db, data, lock_open_quote=lock_open_quote, record=record)
+    kits.save_combo(db, data, lock_open_quote=lock_editable_items, record=record)
+
+
+# 의뢰 전에는 품목별 검토 결과만 저장한다. 제품 갱신과 확정은 전 품목을 다시 확인한 뒤 한 번에 한다.
+def lock_review(db, data):
+    qid = data["quote"]
+    owner = lock_open_quote(db, qid)
+    if db.execute("SELECT 1 FROM estimate WHERE quote_id=%s", (qid,)).fetchone():
+        raise Conflict("이미 견적의뢰한 요청입니다. 연결된 견적서를 확인해 주세요.")
+    version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (qid,)).fetchone()
+    if type(data.get("version")) is not int or data["version"] != version:
+        raise Conflict("다른 화면에서 요청을 먼저 바꿨습니다. 새로고침 후 품목을 확인해 주세요.")
+    return owner
+
+
+def review_items(db, qid=None):
+    with db.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(f"""
+            SELECT i.*,q.review_version,CASE WHEN i.type='신규' THEN e.source END AS available_source
+            FROM quote_item i JOIN quote q ON q.id=i.quote_id
+            LEFT JOIN quote_combo c ON c.id=i.combo_id
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_object('kind',kind,'id',id) AS source FROM ({EVIDENCE}) proof
+                WHERE proof.product_id=i.product_id AND proof.specs=({ITEM_SPECS})
+                ORDER BY kind DESC,id LIMIT 1
+            ) e ON i.type='신규'
+            {'WHERE i.quote_id=%s' if qid is not None else ''} ORDER BY {ITEM_ORDER}
+        """, (qid,) if qid is not None else ()).fetchall()
+
+
+def lock_sources(db, sources):
+    """검토 저장과 인계 확정이 끝날 때까지 선택한 분석 원본의 변경을 막는다."""
+    models = [s["id"] for s in sources if s["kind"] == "order_model"]
+    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
+    if models:
+        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
+    if lines:
+        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
+        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))
+
+
+def review_item(db, data, *, record=None):
+    qid, iid, decision = data["quote"], data["item"], data["decision"]
+    selected = data.get("update_product", False)
+    if type(iid) is not int or type(selected) is not bool or decision not in ("분석", "완료", "불필요", "승계"):
+        raise ValueError
+    lock_review(db, data)
+    item = next((i for i in review_items(db, qid) if i["id"] == iid), None)
+    if not item:
+        raise Conflict(ITEM_GONE)
+    new = item["type"] == "신규"
+    if new and decision == "불필요":
+        raise Conflict("신규 품목은 최초 분석을 생략할 수 없습니다.")
+    if selected and (new or decision != "완료"):
+        raise Conflict("반복·수정 품목의 분석을 마칠 때만 제품 기본 사양 갱신을 선택할 수 있습니다.")
+    source = None
+    if decision == "승계":
+        source = item["available_source"]
+        if not source:
+            raise Conflict("이어 쓸 신규 분석 완료 근거가 없습니다.")
+        seen = data.get("source")
+        if not isinstance(seen, dict) or type(seen.get("id")) is not int or seen != source:
+            raise Conflict("승계 근거가 바뀌었습니다. 근거를 다시 확인해 주세요.")
+        lock_sources(db, [source])
+        current = next(i for i in review_items(db, qid) if i["id"] == iid)
+        if current["available_source"] != source:
+            raise Conflict("승계 근거가 바뀌었습니다. 근거를 다시 확인해 주세요.")
+    db.execute("""UPDATE quote_item SET analysis_required=%s,analysis_result=%s,analysis_source=%s,
+                      update_product=%s,confirmed_at=NULL WHERE id=%s""",
+               (decision in ("분석", "완료"), decision, Jsonb(source) if source else None, selected, iid))
+    if record is not None:
+        record(db, "quote", qid, "item_review", related=iid)
+
+
+def confirm_items(db, data, *, record=None):
+    owner = lock_review(db, data)
+    qid = data["quote"]
+    rows = db.execute("""SELECT product_id,analysis_source FROM quote_item
+                         WHERE quote_id=%s ORDER BY id""", (qid,)).fetchall()
+    if not rows:
+        raise documents.Invalid("견적요청에 제품을 추가해 주세요.")
+    # 다른 요청과 수주에서도 같은 제품을 갱신할 수 있으므로 제품 번호 순으로 잠근다.
+    ids = {pid for pid, _ in rows}
+    locked = db.execute("""SELECT id FROM product WHERE customer_id=%s AND id=ANY(%s)
+                           ORDER BY id FOR UPDATE""", (owner, list(ids))).fetchall()
+    # 잠금을 기다리는 동안 원본의 사양·완료 상태가 바뀌거나 모델이 삭제될 수 있다.
+    # 검토 때 선택한 원본을 확정까지 보호한 뒤 새 스냅샷에서 일치 여부를 확인한다.
+    sources = [source for _, source in rows if source]
+    lock_sources(db, sources)
+    items = review_items(db, qid)
+    if len(locked) != len(ids):
+        owned = {pid for pid, in locked}
+        names = [f"{i['spec']['name']} (품목 {i['id']})" for i in items if i["product_id"] not in owned]
+        raise Conflict("고객사가 다른 제품입니다. " + ", ".join(names))
+    pending, updates = [], {}
+    for item in items:
+        kind, result, spec = item["type"], item["analysis_result"], item["spec"]
+        pid = item["product_id"]
+        if result == "완료" and item["analysis_required"] is True:
+            if kind == "신규" or item["update_product"]:
+                values = {key: spec[key] for key in products.PRODUCT_SPECS}
+                if pid in updates and updates[pid][1] != values:
+                    raise Conflict(f"‘{spec['name']}’ 제품에 반영할 사양이 여러 개입니다. 한 가지를 선택해 주세요.")
+                updates[pid] = (kind, values)
+        elif result == "승계" and kind == "신규" and item["analysis_source"] and item["analysis_source"] == item["available_source"]:
+            continue
+        elif result != "불필요" or kind == "신규" or item["analysis_required"] is not False:
+            pending.append(f"{spec['name']} (품목 {item['id']})")
+    if pending:
+        raise Conflict("분석 또는 검토가 남은 품목입니다. " + ", ".join(pending))
+    for pid, (kind, values) in updates.items():
+        apply_analysis_defaults(db, pid, kind, values, selected=True, record=record)
+    db.execute("""UPDATE quote_item SET confirmed_at=CURRENT_TIMESTAMP,
+                  analysis_source=coalesce(analysis_source,jsonb_build_object('kind','quote_item','id',id))
+                  WHERE quote_id=%s""", (qid,))
 
 
 def list_items(db):
-    with db.cursor(row_factory=dict_row) as cursor:
-        items = cursor.execute(f"SELECT i.* FROM quote_item i ORDER BY {ITEM_ORDER}").fetchall()
+    items = review_items(db)
     for item in items:
         item.update(item.pop("spec"))
     return items

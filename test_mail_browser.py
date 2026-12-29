@@ -31,7 +31,7 @@ def desk(page, web, db):  # noqa: F811
     메일 3은 첨부가 여섯인 바깥 메일이다. 물음에는 page.agree대로 답하고 뜬 글과 화면 오류를 모아 둔다.
     """
     db.execute("INSERT INTO mail(sender,sender_company_id,title,body,type) VALUES ('둘째 담당',1,'<새> 문의','센서 5개','수정')")
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     with db.transaction():
         app.create_order(db, new_order(model("제어", 1, 10), mails=[1]))
     assert mail_sync.register(db, **dict(LETTER, title="바깥 문의", files=FILES)) == 3

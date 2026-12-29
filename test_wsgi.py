@@ -40,7 +40,7 @@ def test_wsgi_contract(db, quote):
     for path in ("/next//products", "/next/products/", "/next/next/products", "/next/static/app.py"):
         assert client.get(path).status_code == 404
     for mime in (None, "text/plain;charset=UTF-8", "application/json"):
-        response = client.post("/next/estimates", data=json.dumps({"quote": quote}), content_type=mime)
+        response = client.post("/next/estimates", data=json.dumps({"customer": 1}), content_type=mime)
         assert response.status_code == 201
         assert response.location.startswith("/next/#estimates/")
         assert response.data == b""

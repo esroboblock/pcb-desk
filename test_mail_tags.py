@@ -12,7 +12,7 @@ import identity
 from backend.mail import tags
 from database import connect
 from test_history import actions, reject
-from test_migrations import CONFIG, shape
+from test_migrations import CONFIG, legacy_quote_snapshot, shape
 from test_permissions import client, snapshot
 from test_transactions import simultaneous
 from test_virtual_mail import draft
@@ -96,7 +96,7 @@ def mails(monkeypatch, db, quote):
 
 def test_attach(db, mails, send):
     """받은 메일과 보낸 메일에 여러 개를 붙이고 뗀다. 업무는 바뀌지 않고, 이미 그 상태면 이력도 늘지 않는다."""
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1)
     business = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("mail_tag", "business_history", "sequences")}  # noqa: E731
     before = business()
     act = lambda action, mail, tag: send("/mail-tags", action=action, mail=mail, tag=tag)  # noqa: E731
@@ -174,10 +174,13 @@ def test_deleted_mail(db, mails):
 def test_migration(db, mails, migrate):
     """0031을 내리면 태그와 연결만 지워지고, 다시 올리면 빈 표가 생긴다."""
     assert mails.post("/mail-tags", json=dict(action="add", mail=1, tag=1)).status_code == 204
+    # 기존 초안의 분석 근거를 이관한 상태에서 비교한다.
+    command.downgrade(CONFIG, "0034")
+    migrate()
     new, before = shape(db), snapshot(db)
     rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     command.downgrade(CONFIG, "0030")
-    legacy = {**rest(before), "quote_item": [(dict(item),) for item, in before["quote_item"]]}
+    legacy = legacy_quote_snapshot(rest(before))
     assert not legacy.pop("quote_item_spec_review")
     for item, in legacy["quote_item"]:
         assert item.pop("spec")["name"]

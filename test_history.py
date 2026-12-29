@@ -321,6 +321,9 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     assert {row.pop("version") for row, in after["customer"]} == {1}
     assert {row.pop("contact_id") for name in ("quote", "sales_order") for row, in after[name]} == {None}
+    from test_migrations import legacy_quote_snapshot
+
+    after = legacy_quote_snapshot(after)
     assert all(row.pop("spec")["name"] for row, in after["quote_item"])
     assert {row.pop("specs") for row, in after["estimate_revision"]} == {None}
     assert all(bool(row.pop("analyzed")) == bool(row["quote_id"]) for row, in after["estimate"])

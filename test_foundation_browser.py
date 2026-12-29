@@ -14,7 +14,7 @@ pytestmark = pytest.mark.browser
 
 @pytest.mark.parametrize('web', ['/', '/next/'], indirect=True)
 def test_module_start_and_navigation(web, db, quote):
-    app.create_estimate(db, {'quote': quote})
+    app.estimates.draft_from_items(db, quote, record=app.record)
     errors, failed, requests = [], [], []
     with playwright.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv('CHROMIUM'))

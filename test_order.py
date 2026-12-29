@@ -13,6 +13,7 @@ from alembic import command
 from alembic.config import Config
 
 import app
+from conftest import handoff_data
 import identity
 from conftest import finish_analysis, seen
 from database import connect
@@ -255,44 +256,28 @@ def test_analyzed_products_are_not_taken_again(db, quote):
 
     # 견적서를 만들기 전이면 아직 분석하지 않은 것이다. 같은 제품을 두 줄로 적으면 둘 다 분석한다.
     assert add(1, 3, 3) == ["분석", "분석", "분석"]
-    estimate = app.create_estimate(db, {"quote": quote})
+    estimate = app.create_estimate(db, handoff_data(db, quote))
     assert add(1, 3) == ["", ""]
     app.change_status(db, {"estimate": estimate, "version": 1, "action": "cancel"})
-    assert add(1) == ["분석"]
+    # 의뢰 이후 취소해도 실제 분석을 마친 품목의 근거는 남는다.
+    assert add(1) == [""]
     app.change_status(db, {"estimate": estimate, "version": 1, "action": "resume"})
     assert add(1) == [""]
-    db.execute("UPDATE quote SET canceled=true")
-    assert add(1) == ["분석"]
-    # 견적요청 없이 만든 견적서는 분석한 것이 아니다.
-    app.create_estimate(db, {"customer": 1})
-    assert add(3) == ["분석"]
     finish_analysis(db, 2)
-    assert add(3, 1) == ["", "분석"]
-    # 마친 모델이 취소돼도 분석한 제품이다. 이미 분석 중인 줄은 그대로 분석 중이다.
     change(db, 2, "취소", "중복")
     assert add(3) == [""]
     assert db.execute("SELECT analysis FROM order_model WHERE id=3").fetchone() == ("분석",)
 
 
 def test_analyzed_when_the_estimate_was_made(db, quote):
-    """견적서를 만든 뒤에 견적요청에 더한 제품은 분석을 받고, 요청에서 뺀 제품은 분석을 마친 그대로다."""
-    def add(*products):
-        with db.transaction():
-            order = app.create_order(db, new_order(*(model("보드", product=pid, type="신규") for pid in products)))
-        return [row[0] for row in db.execute("SELECT analysis FROM order_model WHERE order_id=%s ORDER BY id", (order,))]
-
-    db.execute("DELETE FROM quote_item WHERE product_id=3")
-    first = app.create_estimate(db, {"quote": quote})
-    db.execute("DELETE FROM quote_item")
-    db.execute("INSERT INTO quote_item(quote_id,product_id) VALUES (1,3)")
-    assert add(1, 3) == ["", "분석"]
-    # 복사한 견적서는 원본을 만들 때의 제품이고, 새로 만든 견적서는 지금 요청의 제품이다.
+    """옛 제품 번호는 보존하되 복사나 새 발주에서 완료 근거로 쓰지 않는다."""
+    first = app.estimates.draft_from_items(db, quote)
+    db.execute("UPDATE estimate SET analyzed=ARRAY[1]")
     app.copy_estimate(db, first)
-    app.change_status(db, {"estimate": first, "version": 1, "action": "cancel"})
-    assert add(1, 3) == ["", "분석"]
-    app.create_estimate(db, {"quote": quote})
-    assert add(1, 3) == ["", ""]
-    assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([1],), ([3],)]
+    app.create_estimate(db, {"customer": 1})
+    assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([],), ([],)]
+    app.create_order(db, new_order(*(model("보드", product=pid, type="신규") for pid in (1, 3))))
+    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("분석",), ("분석",)]
 
 
 def test_analysis_follows_the_type(db, quote, web):

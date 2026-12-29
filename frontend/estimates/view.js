@@ -94,30 +94,29 @@ function menu(id){
     if(!message||confirm(message))changeEstimate(e,action,e.version)
   }]]
 }
-// ready는 견적서에 넣을 품목이 있는지다.
-function estimateLinks({qid,status},ready){
+function estimateLinks({qid,status},{count,pending}){
   const docs=data.filter(e=>e.quote_id===qid)
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimateNo(e)} →</a>${stateBadge(e)}</span>`).join('')}
-    ${!can('estimates')?'':status==='취소'?'<small>취소한 요청입니다. 재개하면 견적서를 생성할 수 있습니다.</small>':
-      ready?'<button id="issue">견적서 생성</button>':'<small>제품을 넣으면 견적서를 생성할 수 있습니다.</small>'}
+    ${docs.length||!can('quotes')||status!=='접수'?'':!count?'<small>품목을 추가하고 검토하면 견적의뢰를 할 수 있습니다.</small>':
+      `${pending.length?`<small id="remainingReview">검토가 남은 품목　${pending.join(', ')}</small>`:''}
+       <button id="issue" ${pending.length?'disabled':''}>견적의뢰</button>`}
   </footer>`
 }
-async function issueEstimate(qid,button){
-  if(data.some(e=>e.quote_id===qid&&e.status!=='취소')&&!confirm('이미 견적서가 있습니다. 하나 더 만들까요?'))return
+async function issueEstimate(qid,version,button){
   button.disabled=true
   const redraw=redrawHere()
   let made=false
   try{
-    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid})})
+    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid,version})})
     if(!result.ok){
       const message=await reason(result,'저장된 제품을 확인해 주세요.')
       if(result.status===409)await redraw().catch(()=>{})
       return alert(message)
     }
+    made=true
     await openSaved(result,redraw)
   }catch(error){
-    made=!!error.saved
     alert(error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
   }finally{button.disabled=made}
 }

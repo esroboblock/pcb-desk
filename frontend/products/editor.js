@@ -196,7 +196,7 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
   const dialog=document.querySelector('#productDialog')
   const editing=item&&!copy,model=request||order
   const {analysis}=order||{},readOnly=!can(request||analysis?'quotes':order?'orders':'products')
-  const locked=readOnly||request?.status==='취소'||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
+  const locked=readOnly||!!request&&request.status!=='접수'||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
   const combo=item&&getCombos().find(c=>c.id===item.combo_id)
   const kit=combo||item
   const filled=analysis&&!locked&&can('products')?blankSpecs(item.spec):{}
@@ -204,7 +204,7 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
     order?{...item.spec,...filled}:{...item,kit_width:kit.kit_width,kit_height:kit.kit_height})
   const notes=[
     copy?`‘${values.name}’의 값을 복사했습니다. ${order?'올리면':'저장하면'} 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
-    readOnly?'조회 전용입니다.':locked?request?'취소한 견적요청이라 고칠 수 없습니다.':analysis&&item.status!=='취소'?'분석을 마친 모델입니다. 사양은 발주 상세에서 고칩니다.':
+    readOnly?'조회 전용입니다.':locked?request?`${request.status}한 견적요청이라 고칠 수 없습니다.`:analysis&&item.status!=='취소'?'분석을 마친 모델입니다. 사양은 발주 상세에서 고칩니다.':
       `${item.status}한 모델이라 고칠 수 없습니다. ${analysis?'재개하면':'대기로 되돌리면'} 고칠 수 있습니다.`:'',
     Object.keys(filled).length?`빈칸에 처음 값을 넣었습니다: ${[...new Set(Object.keys(filled).map(key=>specNames[key]))].join(', ')}. 확인해 주세요.`:'',
     !request&&!locked&&!can('products')?'제품은 조회 전용입니다. 구분, KIT 크기, ARRAY만 변경할 수 있습니다.':'',
@@ -212,7 +212,6 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
     analysis&&!locked?'구분을 신규가 아닌 것으로 바꾸면 분석하지 않고 바로 수주 대기가 됩니다.':'',
     request&&(editing||variant)&&!locked?'변경한 사양은 이 품목에만 저장됩니다.':'',
     editing&&item.type==='반복'&&!locked?'하나라도 바꾸면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
-    request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
