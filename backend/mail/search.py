@@ -206,6 +206,7 @@ _TAGS = "ARRAY(SELECT tag_id FROM mail_tag WHERE mail_id=m.id)"
 # 자모를 합치는 것이 가장 느리고 거의 모든 글은 이미 합쳐져 있어 필요할 때만 한다. OFFSET 0은 글을 한 번만 만들게 한다.
 _WORDS = r"""(SELECT lower(CASE WHEN text IS NFC NORMALIZED THEN text ELSE normalize(text,NFC) END COLLATE pg_c_utf8) LIKE ALL(%(words)s::text[])
               FROM (SELECT concat_ws(E'\n',m.sender,m.sender_address,s.name,c.name,m.title,m.body,array_to_string(m.recipients,E'\n'),
+                           (SELECT string_agg((SELECT name FROM customer WHERE id=(SELECT customer_id FROM sales_order WHERE id=order_id)),E'\n') FROM order_mail WHERE mid=m.id),
                            (SELECT string_agg('#' || tag.name,E'\n') FROM mail_tag JOIN tag ON tag.id=tag_id WHERE mail_id=m.id)) AS text OFFSET 0) t)"""
 
 

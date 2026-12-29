@@ -381,6 +381,26 @@ def test_virtual_customer(virtual, desk):
     assert guest.errors == []
 
 
+def test_ordered_customer(external, desk, db):  # noqa: F811
+    """발주로만 등록한 메일을 수주의 고객사 이름으로 찾고, 고객사 목록의 수와 상세의 연결된 메일에서도 본다."""
+    count = desk.locator('#list tr:has(a[href="#customers/2"]) td').nth(1)
+    desk.visit("customers")
+    expect(count).to_have_text("0건")
+    with db.transaction():
+        for name in ("가", "나"):
+            app.link_mail(db, {"order": app.create_order(db, new_order(model(name), customer=2)), "mail": 3, "action": "link"})
+    desk.visit("customers")
+    expect(count).to_have_text("1건")
+    desk.locator('#list a[href="#customers/2"]').click()
+    expect(desk.locator("#app h3").nth(1)).to_have_text("연결된 메일 1")
+    desk.locator('#app a[href="#mail/3"]').click()
+    expect(desk.locator(".detail h2")).to_have_text("바깥 문의")
+    desk.visit("mail")
+    desk.locator(".search input").fill("다른 고객")
+    expect(items(desk)).to_have_count(1)
+    expect(items(desk)).to_contain_text("바깥 문의")
+
+
 def write(page):  # noqa: F811
     """메일 쓰기의 고칠 수 있는 칸을 모두 채우고 첨부를 고른다."""
     form = page.locator(".draft")

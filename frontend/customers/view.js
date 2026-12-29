@@ -220,7 +220,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     const {rows,products,kits}=getRelatedData()
     function relations(c){
       const requests=list.filter(r=>r.customer_id===c.id)
-      const mails=rows.filter(r=>r.sender_company_id===c.id || r.customer_id===c.id)
+      const mails=rows.filter(r=>r.sender_company_id===c.id || r.customer_id===c.id || r.order_customers.some(o=>o.id===c.id))
       const items=products.filter(p=>p.customer_id===c.id)
       return {mails,requests,items}
     }
