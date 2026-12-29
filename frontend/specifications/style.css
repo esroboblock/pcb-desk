@@ -9,7 +9,7 @@
 .waitingModels select.on{border-color:var(--primary);background:var(--primary-subtle-2)}.waitingModels input{width:18px;height:18px;margin:0;vertical-align:middle}
 .specTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0;padding:10px 0;background:var(--bg)}
 .specTools small{flex:1 1 260px;white-space:pre-line}.specTools button{width:auto}
-.specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specPlace>:is(.state,.why,em):first-child{margin-right:14px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
+.specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specPlace>:is(.state,.why,em):first-child{margin-right:14px}.specNotes .note{margin-bottom:14px}.specNotes .note div{white-space:pre-line}.specArea{overflow-x:auto}
 /* 사양서 양식은 화면의 색, 글꼴, 줄 높이를 물려받지 않게 값을 직접 적는다. 공정 화면의 양식은 둘레가 없다. */
 :where(section).specPaper{border:1px solid #dee5ef;background:white}
 .specPaper{position:relative;width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black;font:15px/normal "Malgun Gothic",sans-serif;letter-spacing:normal;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -37,6 +37,10 @@
 .recallMark small{display:block;color:inherit;font-size:5mm}
 @media print{.recallMark{position:fixed}}
 /* 종이에서는 모델 30개와 두세 줄인 공정 이름이 한 장에 들어가게 줄을 조금 낮춘다. */
-#papers .specModels :is(td,th){height:18.5px;padding-block:1px}
+#papers .specModels :is(td,th){height:18.2px;padding-block:1px}
+/* 모델이 둘 이상이면 제품명 왼쪽에 줄 번호를 보인다. 칸의 글이 아니라서 고치거나 복사할 때 섞이지 않는다. 배경은 표의 선을 가리지 않게 칸 안쪽에만 칠한다. */
+.specPaper .numbered tbody{counter-reset:line}.specPaper .numbered tbody tr{counter-increment:line}.specPaper .numbered tbody td:first-child{position:relative;padding-left:15px;background-clip:padding-box}
+.specPaper .numbered tbody td:first-child::before{content:counter(line);position:absolute;top:50%;left:2px;transform:translateY(-50%);font-size:9px;line-height:1}
+.specPaper .specModels thead th{padding-block:0;line-height:1.1;white-space:normal;word-break:keep-all}
 /* 모델이 많으면 다음 쪽으로 이어진다. 쪽마다 여백을 두고 모델 표의 머리를 되풀이한다. */
 @media print{.specPaper{min-height:0;margin:0;border:0;box-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}.specPaper :is(tr,.specHead,.specSteps){break-inside:avoid}}

@@ -1,12 +1,12 @@
 // 사양 탭. 등록한 사양서의 목록과, 수주 대기 모델을 골라 채우는 사양서 양식이다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
 import {createHolds} from './holds.js'
-import {copyRows,ledgerRows} from './ledger.js'
+import {copyRows,ledgerRows,sizesOf} from './ledger.js'
 
 export const sheetSetup={
   prints:[],      // 인쇄 종류로 고를 값. 첫 값이 기본이고 비우면 글자로 적는다.
   method:'',      // 도금 종류
-  special:'',     // 특이사항
+  special:'',     // 특이사항의 앞에 적을 말. 모델의 특이사항은 그 아래에 잇는다.
   gap:specs=>'',  // 모델들의 사양으로 정하는 제품 간격
   loss:layers=>'',// 층수로 정하는 판넬 여백
   ledger:'',      // [내역 복사]의 이름 뒤에 괄호로 붙일 말
@@ -31,8 +31,48 @@ function kitText(spec,quantity){
 const headNames={print:'인쇄 종류',kind:'생산 구분',cut:'원판당 재단 수',per_panel:'판넬당 PCS',per_kit:'KIT당 PCS',per_sheet:'원판당 PCS',deliver:'납품 수량',put:'투입 수량',
   panel_width:'판넬 크기 가로',panel_height:'판넬 크기 세로',company:'고객사',plating:'도금 여부',layers:'층수',thickness:'두께',cu_inner:'내층 동박',cu_outer:'외층 동박',
   link:'내층 연결',special:'특이사항',gap:'제품 간격',loss_width:'판넬 여백 가로',loss_height:'판넬 여백 세로',panels:'판넬 수량',due:'납기',method:'도금 종류'}
-const rowNames={name:['제품명',22],quantity:['수량',8],kit:['KIT',5],cu_outer:['외층 동박',9],psr_top:['PSR TOP',9],psr_bottom:['PSR BOT',9],
-  silk_top:['SILK TOP',9],silk_bottom:['SILK BOT',9],finish:['표면처리',10],due:['납기',10]}
+// 줄의 칸과 너비(%). 맑은 고딕에서 30줄이 한 장에 들어가게 정했다.
+const rowNames={name:['제품명',19.8],pcs_size:['PCS 크기',8.6],array:['ARRAY',6.2],kit_size:['KIT 크기',8.6],quantity:['수량',6.3],kit:['KIT',5.2],cu_outer:['외층 동박',4.9],
+  psr_top:['PSR TOP',6.8],psr_bottom:['PSR BOT',6.8],silk_top:['SILK TOP',5.5],silk_bottom:['SILK BOT',5.5],finish:['표면처리',7.1],due:['납기',8.7]}
+
+const noteOf=m=>(m.spec.note||'').trim()
+// 글을 줄마다 견준다. 이어진 빈칸은 하나로 보고 앞뒤 빈칸과 빈 줄은 뺀다.
+const linesOf=text=>(text||'').split('\n').map(line=>line.replace(/\s+/g,' ').trim()).filter(Boolean)
+// 줄마다 이름표에 적을 이름과 특이사항. 이름은 모델이 아니라 표에 지금 적힌 제품명이라야 종이에서 이어진다.
+// 이름이 비었거나, 이름이 같은데 특이사항이 다르면(없는 것도) 표의 줄 번호를 붙여 가른다.
+function notedLines(rows){
+  const lines=rows.map(({m,cells},i)=>{
+    const name=linesOf(cells.name).join(' ')
+    return {name,numbered:`${i+1}번 ${name}`.trim(),text:noteOf(m),note:linesOf(noteOf(m))}
+  })
+  const same=Map.groupBy(lines,line=>line.name),differs=line=>other=>other.note.join('\n')!==line.note.join('\n')
+  return lines.map(line=>({...line,split:!line.name||same.get(line.name).some(differs(line)),alone:!lines.some(differs(line))}))
+}
+// 양식에 적을 글. 특이사항이 같은 모델끼리 이름을 줄이지 않고 모아 적고, 넣은 모델이 모두 같으면 내용만 적는다.
+const noteTexts=lines=>[...Map.groupBy(lines.filter(line=>line.text),line=>line.note.join('\n')).values()]
+  .map(same=>(same[0].alone?'':[...new Set(same.map(line=>line.split?line.numbered:line.name))].join(', ')+': ')+same[0].text)
+/* 특이사항이 양식에 줄 전체로 그대로 있지 않은 모델. 일부만 같으면 다른 수치(150옴과 50옴)나 다른 모델의 것일 수 있어 없는 것으로 본다.
+   ‘A, 2번 B: 내용’의 앞부분이 넣은 모델의 이름뿐이면 이름표이고, 그 줄은 거기 적힌 모델의 것이다. 이름표가 나오기 전의 줄은 넣은 모델이 모두 같을 때만 있는 것으로 본다.
+   줄 번호를 적었으면 그 줄의 모델만, 번호로 갈라야 하는 이름에 번호가 없으면 누구의 것도 아니다. */
+function missingNotes(rows,text){
+  const all=notedLines(rows),names=[...new Set(all.map(line=>line.name))].sort((a,b)=>b.length-a.length)
+  function labelOf(line){
+    const owners=[]
+    for(;;){
+      const own=['',...line.match(/^\d+번/)||[]].flatMap(number=>names.map(name=>`${number} ${name}`.trim())).find(own=>own&&(line.startsWith(own+':')||line.startsWith(own+', ')))
+      if(own===undefined)return null
+      const last=line[own.length]===':'
+      owners.push(own)
+      line=line.slice(own.length+1).trim()
+      if(last)return {owners,first:line}
+    }
+  }
+  const lines=linesOf(text),labels=lines.map(labelOf),labeled=labels.findIndex(Boolean)
+  return all.filter(({name,numbered,split,alone,note:[first,...rest]})=>{
+    const mine=label=>label?.first===first&&(label.owners.includes(numbered)||!split&&label.owners.includes(name))
+    return first&&!lines.some((line,i)=>(alone&&(labeled<0||i<=labeled)&&line===first||mine(labels[i]))&&rest.every((next,n)=>lines[i+1+n]===next))
+  })
+}
 
 // 사양서 자료는 이 안에만 둔다. 다른 화면은 돌려주는 함수를 쓴다.
 export function createSpecificationsView({host,finder,processes,customers,getOrders,getRows,getEstimates,findModel,orderLine,orderNo,safe,can,josa,nameKey,plainText,matchesSpec,
@@ -192,15 +232,21 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     reread()
   }
 
-  const modelCells=({spec,quantity,due_date})=>({name:spec.name,quantity:quantity===null?'':quantityText(quantity),kit:kitText(spec,quantity),
+  const modelCells=({spec,quantity,due_date})=>({name:spec.name,...sizesOf(spec),quantity:quantity===null?'':quantityText(quantity),kit:kitText(spec,quantity),
     cu_outer:ozText(spec.cu_outer)||'',psr_top:spec.psr_top||'',psr_bottom:spec.psr_bottom||'',silk_top:spec.silk_top||'',silk_bottom:spec.silk_bottom||'',
     finish:spec.finish||'',due:due_date||''})
-  // 넣은 모델로 채우는 머리 칸이다.
-  function autoCells(models){
-    const first=models[0]?.spec||{},loss=String(sheetSetup.loss(first.layers)??'')
+  const sizeKeys=['pcs_size','array','kit_size']
+  // 줄에 고친 값이 있는지. 크기 칸이 생기기 전에 저장한 줄(unsized)에서는 빈 크기를 고친 것으로 보지 않는다.
+  function changedLine({m,cells,unsized}){
+    const auto=modelCells(m)
+    return Object.keys(rowNames).some(key=>(cells[key]||'')!==(auto[key]||'')&&(cells[key]||!unsized||!sizeKeys.includes(key)))
+  }
+  // 넣은 줄로 채우는 머리 칸이다.
+  function autoCells(rows){
+    const models=rows.map(({m})=>m),first=models[0]?.spec||{},loss=String(sheetSetup.loss(first.layers)??'')
     return {print:sheetSetup.prints[0]||'',layers:String(first.layers??''),thickness:String(first.thickness??''),
       cu_inner:ozText(first.cu_inner)||'',cu_outer:ozText(first.cu_outer)||'',company:[...new Set(models.map(m=>m.order.customer))].join(', '),
-      due:models.map(m=>m.due_date).filter(Boolean).sort()[0]||'',special:sheetSetup.special,method:sheetSetup.method,
+      due:models.map(m=>m.due_date).filter(Boolean).sort()[0]||'',special:[sheetSetup.special,...noteTexts(notedLines(rows))].filter(Boolean).join('\n'),method:sheetSetup.method,
       gap:models.length?String(sheetSetup.gap(models.map(m=>m.spec))):'',loss_width:loss,loss_height:loss}
   }
   // 한 장에 섞인 다른 사양을 알린다. 저장을 막지는 않는다.
@@ -243,11 +289,11 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       <tr>${label(12,'특이사항')}${label(4,'제품 간격')}${cell(2,'gap','red')}${label(2,'mm')}${label(6,'판넬 여백')}${cell(2,'loss_width','red')}<td colspan="2" class="red">X</td>${cell(2,'loss_height','red')}</tr>
       <tr class="tall">${cell(12,'special','red')}${label(3,'판넬 수량','yellow')}${cell(2,'panels','red')}${label(2,'장','yellow')}${label(2,'납기','yellow')}${cell(4,'due','red')}
         ${label(3,'도금 종류','yellow')}${cell(4,'method','red')}</tr></table>
-      <table class="specModels"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
+      <table class="specModels ${lines.length>1?'numbered':''}"><colgroup>${Object.values(rowNames).map(([,width])=>`<col style="width:${width}%">`).join('')}</colgroup>
         <thead><tr>${Object.values(rowNames).map(([name])=>`<th>${name}</th>`).join('')}</tr></thead><tbody>
         ${lines.map((line,i)=>`<tr data-line="${i}">${Object.entries(rowNames).map(([key,[name]])=>`<td>${fixed&&['quantity','kit'].includes(key)?safe(line.cells[key]||''):field(key,`${i+1}번 줄 ${name}`,line.cells[key])}${
           edit&&!fixed&&key==='due'?`<button type="button" class="drop" title="사양서에서 빼기" aria-label="${safe(line.cells.name)} 빼기">×</button>`:''}</td>`).join('')}</tr>`).join('')
-          ||`<tr><td colspan="10">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
+          ||`<tr><td colspan="${Object.keys(rowNames).length}">${edit?'[수주 대기 모델 불러오기]로 모델을 넣어 주세요.':''}</td></tr>`}</tbody></table>
       <table class="specSteps"><tr><th>NO</th>${processes.list().map((_,i)=>`<th>${i+1}</th>`).join('')}</tr><tr><th>공정</th>${processes.list().map(p=>`<th>${safe(p.name).replace(/\([^)]*\)/g,'<b>$&</b>')}</th>`).join('')}</tr>
         ${steps.map(name=>`<tr><th>${name}</th>${'<td></td>'.repeat(processes.list().length)}</tr>`).join('')}</table>`
   }
@@ -322,7 +368,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     if(id!=='new'&&!s){location.hash='specs';return}
     const recalled=s?.recalled,editable=can('specifications')&&!recalled
     // manual은 사람이 고쳐서 다시 계산하지 않는 칸이다.
-    const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,recalled,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells}}))}:
+    const sheet=s?{number:s.number,made:s.made,cells:{...s.head.cells},manual:new Set(s.head.manual),fixed:s.locked,recalled,lines:s.rows.map(row=>({m:findModel(row.model),cells:{...row.cells},unsized:!sizeKeys.some(key=>row.cells[key])}))}:
       {made:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),cells:{},manual:new Set(),lines:[],typed:''}
     const barred=recalled?'disabled title="회수한 사양서입니다."':!editable?'disabled title="사양서를 변경할 권한이 없습니다."':sheet.fixed?'disabled title="공정에 들어간 뒤에는 모델을 더할 수 없습니다."':''
     const tools=`<div class="specTools"><small role="status"></small><button type="button" class="quiet copyRows">내역 복사${sheetSetup.ledger?`(${safe(sheetSetup.ledger)})`:''}</button><button type="button" class="quiet bring" ${barred}>수주 대기 모델 불러오기</button>
@@ -362,6 +408,8 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     function drawNotes(){
       const taken=sheet.lines.filter(({m})=>m&&lost.has(m.id))
       const mixed=[...mixedSpecs(models()),...editable&&sheet.fixed?['공정에 들어간 사양서라 모델과 수량은 바꿀 수 없습니다. 나머지 칸은 고칠 수 있습니다.']:[],
+        // 고친 뒤에 모델을 더 넣었거나 이미 저장한 사양서면 칸은 바꾸지 않고 알리기만 한다.
+        ...noteTexts(editable?missingNotes(sheet.lines,sheet.cells.special):[]).map(text=>`특이사항에 이 내용이 그대로 있지 않습니다: ${text}`),
         ...taken.map(({m})=>`‘${m.spec.name}’ 모델은 ${lost.get(m.id)?`그사이 다른 사양서에 넣는 중입니다. (사용 중 · ${lost.get(m.id)})`:'이제 수주 대기 모델이 아닙니다.'} 적은 값은 남아 있고 저장할 때 다시 확인합니다.`)]
       const html=mixed.length?`<div class="note">${mixed.map(text=>`<div>${safe(text)}</div>`).join('')}</div>`:''
       // 1분마다 다시 볼 때 같은 글을 또 읽어 주지 않게 한다.
@@ -376,7 +424,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     // 모델을 넣거나 빼면 고치지 않은 머리 칸을 다시 채운다.
     function change(lines){
       sheet.lines=lines
-      const auto=autoCells(models())
+      const auto=autoCells(lines)
       for(const key in auto)if(!sheet.manual.has(key))sheet.cells[key]=auto[key]
       draw()
       bring.focus()
@@ -470,10 +518,15 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       if(key==='number')sheet.typed=text
       else if(!line){
         sheet.cells[key]=text
-        sheet.manual[text===autoCells(models())[key]?'delete':'add'](key)
+        sheet.manual[text===autoCells(sheet.lines)[key]?'delete':'add'](key)
         if(key==='print')box.closest('td').classList.toggle('usual',!!text&&text===sheetSetup.prints[0])
+        if(key==='special')drawNotes()
       }else{
+        // 저절로 적은 특이사항은 고친 제품명을 따라간다. 다시 그리지 않아 쓰던 자리가 남는다.
+        const follow=key==='name'&&!sheet.manual.has('special')&&(sheet.cells.special||'')===autoCells(sheet.lines).special
         line.cells[key]=text
+        if(follow)paper.querySelector('[data-key=special]').textContent=sheet.cells.special=autoCells(sheet.lines).special
+        if(key==='name')drawNotes()
         if(key==='quantity'&&follows)box.closest('tr').querySelector('[data-key=kit]').textContent=line.cells.kit=kitText(line.m.spec,text)
       }
       update()
@@ -482,7 +535,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       const drop=event.target.closest('.drop')
       if(!drop)return event.target.closest('td')?.querySelector('[data-key]')?.focus()
       const line=sheet.lines[drop.closest('tr').dataset.line]
-      if(JSON.stringify(filled(line.cells))!==JSON.stringify(filled(modelCells(line.m)))&&!confirm(`‘${line.cells.name||'제품명 없음'}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
+      if(changedLine(line)&&!confirm(`‘${line.cells.name||'제품명 없음'}’ 줄에 고친 값이 있습니다. 사양서에서 뺄까요?`))return
       change(sheet.lines.filter(other=>other!==line))
       // 뺀 모델은 바로 다른 사람이 고를 수 있다.
       if(line.m)holders.delete(line.m.id)

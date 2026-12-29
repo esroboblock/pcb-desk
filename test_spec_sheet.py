@@ -92,13 +92,13 @@ def test_refused(db, models, web):
     for wrong in ({"rows": []}, {"rows": good["rows"] * 2}, {"rows": [{**good["rows"][0], "cells": {"other": "가"}}]},
                   {"rows": [{**good["rows"][0], "cells": {"name": 3}}]}, {"rows": [{"model": models[1], "cells": {}}]},
                   {"head": {"cells": {"other": ""}, "manual": []}}, {"head": {"cells": {}, "manual": ["other"]}},
-                  {"head": {"cells": {"special": "가" * 301}, "manual": []}}, {"sheet": "1", "version": 1}):
+                  {"head": {"cells": {"special": "가" * 20_001}, "manual": []}}, {"head": {"cells": {"company": "가" * 301}, "manual": []}}, {"sheet": "1", "version": 1}):
         assert post(url, {**good, **wrong}) == 400, wrong
-    # 너무 긴 칸은 그 칸의 앞 글자로 알린다.
-    for long in ({"head": {"cells": {"company": "고객", "special": "모서리 \n둥글게 " + "가" * 300}, "manual": []}},
-                 {"rows": [{**good["rows"][0], "cells": {"name": "짧은 이름", "finish": "모서리 둥글게 " + "가" * 300}}]}):
+    # 너무 긴 칸은 그 칸의 앞 글자로 알린다. 특이사항에는 넣은 모델의 것을 모두 이어 적으므로 더 길게 받는다.
+    for limit, long in ((20000, {"head": {"cells": {"company": "고객", "special": "모서리 \n둥글게 " + "가" * 20000}, "manual": []}}),
+                        (300, {"rows": [{**good["rows"][0], "cells": {"name": "짧은 이름", "finish": "모서리 둥글게 " + "가" * 300}}]})):
         answer = client("specifications").post("/specs", json={**good, **long})
-        assert (answer.status_code, answer.json["message"]) == (400, "사양서의 ‘모서리 둥글게 가가가가가가가가가가가가…’ 칸은 300자까지 적을 수 있습니다.")
+        assert (answer.status_code, answer.json["message"]) == (400, "사양서의 ‘모서리 둥글게 가가가가가가가가가가가가…’ 칸은 %d자까지 적을 수 있습니다." % limit)
     assert db.execute("SELECT count(*),(SELECT count(*) FROM spec_counter) FROM spec_sheet").fetchone() == (0, 0)
 
 

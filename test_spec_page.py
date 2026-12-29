@@ -1,6 +1,7 @@
 """사양 탭 화면 검사. 수주 대기 모델을 찾고 걸러 사양서 양식에 넣는다."""
 
 import re
+import zlib
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -8,7 +9,7 @@ from psycopg.types.json import Jsonb
 import app
 import identity
 from backend.processes import service as process
-from conftest import desk_value, finish_analysis
+from conftest import desk_value, finish_analysis, has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -223,6 +224,293 @@ def test_setup_values_and_keys(sheet):
     sheet.keyboard.type("나")
     field(sheet, "link").click()
     assert field(sheet, "special").inner_text() == "가\n나"
+
+
+def bring(page, *models):  # noqa: F811
+    page.locator(".bring").click()
+    pick(page, *models)
+
+
+def with_notes(page, db, **notes):  # noqa: F811
+    """특이사항이 있는 모델로 새 사양서를 다시 연다."""
+    for name, note in notes.items():
+        db.execute("UPDATE order_model SET spec=spec||%s WHERE spec->>'name'=%s", (Jsonb({"note": note}), name.replace("_", " ")))
+    page.goto("about:blank")
+    page.goto(f"{page.base}/#specs/new")
+
+
+def test_notes(sheet, db):
+    """넣은 모델의 특이사항이 양식에 들어간다. 모두 같으면 내용만, 아니면 모델명과 함께 적는다. 고친 글은 두고 빠진 것을 알린다."""
+    first, other = "임피던스 50옴 <관리> & 검사\n둘째 줄", "금도금 두께 확인"
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    with_notes(sheet, db, 제어_보드=first, 전원_보드=first, 센서_보드=other)
+    for name, text in (("제어 보드", first), ("전원 보드", first), ("센서 보드", f"제어 보드, 전원 보드: {first}\n센서 보드: {other}"),
+                       ("14층", f"제어 보드, 전원 보드: {first}\n센서 보드: {other}")):
+        bring(sheet, name)
+        assert special.inner_text() == text
+    # 빼면 그 모델의 것도 빠지고, 특이사항이 없는 모델이 섞여 있으면 하나여도 이름을 붙인다.
+    for line, text in ((2, f"제어 보드, 전원 보드: {first}"), (1, f"제어 보드: {first}")):
+        sheet.locator(f'[data-line="{line}"] .drop').click()
+        assert special.inner_text() == text
+    expect(told).to_have_count(0)
+    # 고친 글은 모델을 넣거나 빼도 그대로이고, 들어 있지 않은 것은 어느 모델의 것인지 알린다. 빈칸의 수와 빈 줄만 다르면 알리지 않는다.
+    special.fill("따로 적은 말\n임피던스  50옴 <관리> & 검사\n\n둘째 줄")
+    expect(told).to_have_count(1)
+    # 칸을 떠나며 빈 줄이 정리되면 표가 움직이므로 먼저 떠난다.
+    special.blur()
+    sheet.locator('[data-line="1"] .drop').click()
+    expect(told).to_have_count(0)
+    typed = special.inner_text()
+    bring(sheet, "전원 보드")
+    expect(told).to_have_count(0)
+    # 특이사항이 다른 모델을 더하면 이름 없이 적은 줄이 어느 모델의 것인지 알 수 없다. 알림의 글을 그대로 옮겨 적으면 알리지 않는다.
+    bring(sheet, "센서 보드")
+    assert special.inner_text() == typed
+    notice = "특이사항에 이 내용이 그대로 있지 않습니다: "
+    expect(told).to_have_count(2)
+    assert told.all_inner_texts() == [f"{notice}제어 보드, 전원 보드: {first}", f"{notice}센서 보드: {other}"]
+    special.fill("급함\n" + "\n".join(text.removeprefix(notice) for text in told.all_inner_texts()))
+    expect(told).to_have_count(0)
+    sheet.locator('[data-line="1"] .drop').click()
+    special.fill("")
+    expect(told).to_have_count(2)
+    # 저절로 적히는 글과 같게 되돌리면 다시 모델을 따라간다.
+    special.fill(f"제어 보드: {first}\n센서 보드: {other}")
+    expect(told).to_have_count(0)
+    sheet.locator('[data-line="1"] .drop').click()
+    assert special.inner_text() == first
+
+
+def test_similar_notes(sheet, db):
+    """다른 수치나 다른 모델의 특이사항이 비슷하게 적혀 있어도 있는 것으로 보지 않는다. 적은 글은 바꾸지 않는다."""
+    told = sheet.locator(".specNotes .note div", has_text="특이사항")
+    special = field(sheet, "special")
+    with_notes(sheet, db, 제어_보드="150옴 관리", 전원_보드="50옴 관리", 센서_보드="앞줄\n50옴 관리")
+    bring(sheet, "제어 보드")
+    special.fill("제어 보드: 150옴 관리 (필수)")
+    bring(sheet, "전원 보드")
+    expect(told).to_have_text([f"특이사항에 이 내용이 그대로 있지 않습니다: {name} 보드: {note} 관리" for name, note in (("제어", "150옴"), ("전원", "50옴"))])
+    assert special.inner_text() == "제어 보드: 150옴 관리 (필수)"
+    bring(sheet, "센서 보드")
+    for typed, missing in (
+        # 특이사항이 서로 다르므로 이름표가 없는 줄은 누구의 것도 아니고, 있으면 거기 적힌 모델의 것이다.
+        ("150옴 관리\n앞줄\n50옴 관리", ["제어", "전원", "센서"]), ("전원 보드: 50옴 관리 안 함\n제어 보드: 150옴 관리", ["전원", "센서"]), ("급함\n제어 보드: 150옴 관리\n전원 보드:50옴  관리\n센서 보드: 앞줄\n50옴 관리", []),
+        ("센서 보드: 앞줄\n50옴 관리\n제어 보드: 150옴 관리", ["전원"]), ("제어 보드, 전원 보드: 150옴 관리\n센서 보드: 앞줄\n50옴 관리", ["전원"]),
+        ("제어 보드, 센서 보드: 50옴 관리\n전원 보드: 50옴 관리", ["제어", "센서"]), ("다른 보드: 150옴 관리", ["제어", "전원", "센서"]),
+        ("전원 보드: 150옴 관리\n제어 보드: 50옴 관리", ["제어", "전원", "센서"]), ("센서 보드: 앞줄\n제어 보드: 150옴 관리\n전원 보드: 50옴 관리", ["센서"]),
+    ):
+        special.fill(typed)
+        expect(told).to_have_count(len(missing))
+        assert [re.search(": (.+) 보드: ", text)[1] for text in told.all_text_contents()] == missing, typed
+
+
+def test_same_names(sheet, db):
+    """이름이 같은 모델의 특이사항이 다르면 모델 표의 줄 번호로 가른다. 화면과 저장한 뒤의 인쇄에서 번호와 글이 맞고, 바꿔 적으면 알린다."""
+    for customer, note in ((1, "150옴 관리"), (2, "50옴 관리")):
+        order(db, customer, ("CTRL", 100, "2027-02-10", {"note": note}))
+    special, told, numbers = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항"), """page => [...document.querySelectorAll('.specModels tbody td:first-child')].map(cell => {
+      const {content,counterIncrement}=getComputedStyle(cell,'::before')
+      return content==='none'?'':content+cell.innerText.trim()
+    })"""
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    with_notes(sheet, db)
+    both, swapped = "1번 CTRL: 150옴 관리\n2번 CTRL: 50옴 관리", "1번 CTRL: 50옴 관리\n2번 CTRL: 150옴 관리"
+    sheet.locator(".bring").click()
+    rows = sheet.locator(".waitingModels tbody tr", has_text="CTRL")
+    rows.first.locator("input").check()
+    sheet.locator("#finder .add").click()
+    # 모델이 하나면 번호가 없다.
+    expect(special).to_have_text("150옴 관리")
+    assert sheet.evaluate(numbers) == [""]
+    bring(sheet, "CTRL")
+    assert special.inner_text() == both and field(sheet, "name", 1).inner_text() == "CTRL"
+    assert sheet.evaluate(numbers) == ["counter(line)CTRL"] * 2
+    expect(told).to_have_count(0)
+
+    def missing(typed):
+        special.fill(typed)
+        return [re.search("않습니다: (.+)", text)[1] for text in told.all_text_contents()]
+
+    # 번호가 없거나 다른 번호면 그 줄의 것이 아니다.
+    lines = both.split("\n")
+    for typed, expected in ((swapped, lines), ("CTRL: 150옴 관리\nCTRL: 50옴 관리", lines), ("150옴 관리\n50옴 관리", lines),
+                            ("3번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리", lines[1:]), ("2번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리\n급함", [])):
+        assert missing(typed) == expected, typed
+    # 고친 글은 줄을 빼도 그대로이고 번호가 밀린 것을 알린다. 고치지 않았으면 다시 채운다.
+    typed = special.inner_text()
+    sheet.locator('[data-line="0"] .drop').click()
+    assert special.inner_text() == typed
+    expect(told).to_have_text(["특이사항에 이 내용이 그대로 있지 않습니다: 50옴 관리"])
+    assert missing("50옴 관리") == []
+    bring(sheet, "CTRL")
+    bring(sheet, "전원 보드")
+    assert special.inner_text() == "1번 CTRL: 50옴 관리\n2번 CTRL: 150옴 관리"
+    # 저장하고 다시 열어도, 인쇄한 종이에서도 같은 번호다. 열기만 해서는 고친 것이 되지 않는다.
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    head, kept = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
+    assert head["cells"]["special"] == swapped and [row["cells"]["name"] for row in kept] == ["CTRL", "CTRL", "전원 보드"]
+    sheet.reload()
+    expect(field(sheet, "special")).to_have_text(swapped)
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specTools [role=status]")).to_be_empty()
+    expect(told).to_have_count(0)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    paper = opened.value
+    expect(paper.locator(".specHead")).to_contain_text("1번 CTRL: 50옴 관리")
+    # 번호는 칸의 글보다 나중에 찍히므로 이름 뒤에 읽힌다.
+    printed = pdf_text(paper.pdf(prefer_css_page_size=True))
+    assert re.search(r"CTRL1CTRL2.*3$", printed), printed
+
+
+def test_changed_names(sheet, db):
+    """이름표는 표에 지금 적힌 제품명이다. 제품명을 고치면 저절로 적힌 특이사항이 따라가고, 직접 고친 글은 두고 알린다."""
+    order(db, 1, *((f"CTRL-{n}", 100, "2027-02-10", {"note": note}) for n, note in ((1, "150옴 관리"), (2, "50옴 관리"))))
+    with_notes(sheet, db)
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    bring(sheet, "CTRL-1", "CTRL-2")
+    assert special.inner_text() == "CTRL-1: 150옴 관리\nCTRL-2: 50옴 관리"
+    for line in (0, 1):
+        field(sheet, "name", line).press("End")
+        for _ in range(2):
+            sheet.keyboard.press("Backspace")
+        expect(field(sheet, "name", line)).to_be_focused()
+    both = "1번 CTRL: 150옴 관리\n2번 CTRL: 50옴 관리"
+    assert special.inner_text() == both
+    field(sheet, "name", 0).fill("")
+    assert special.inner_text() == "1번: 150옴 관리\nCTRL: 50옴 관리"
+    expect(told).to_have_count(0)
+    # 직접 고친 글은 그대로 두고, 알림의 줄을 옮겨 적으면 알리지 않는다.
+    typed = special.inner_text() + "\n급함"
+    special.fill(typed)
+    expect(told).to_have_count(0)
+    field(sheet, "name", 0).fill("CTRL")
+    assert special.inner_text() == typed
+    notice = "특이사항에 이 내용이 그대로 있지 않습니다: "
+    assert told.all_inner_texts() == [notice + line for line in both.split("\n")]
+    special.fill(both)
+    expect(told).to_have_count(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    sheet.reload()
+    expect(field(sheet, "name", 1)).to_have_text("CTRL")
+    assert special.inner_text() == both
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(told).to_have_count(0)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    expect(opened.value.locator(".specHead")).to_contain_text("2번 CTRL: 50옴 관리")
+    printed = pdf_text(opened.value.pdf(prefer_css_page_size=True))
+    assert re.search(r"1\S* CTRL: 150.*2\S* CTRL: 50.*CTRL1CTRL2$", printed), printed
+    # 공정에 들어간 사양서도 제품명을 고치면 따라간다. 특이사항이 빈 채 저장한 것은 비어 있는 그대로 두고 알리기만 한다.
+    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
+    assert sheet.request.post(f"{sheet.base}/process-scan", data={"text": number, "process": "P1"}).status == 200
+    sheet.reload()
+    expect(sheet.locator(".bring")).to_be_disabled()
+    field(sheet, "name", 1).fill("CTRL-3")
+    assert special.inner_text() == "CTRL: 150옴 관리\nCTRL-3: 50옴 관리"
+    db.execute("UPDATE spec_sheet SET head=head#-'{cells,special}'")
+    sheet.reload()
+    expect(told).to_have_count(2)
+    field(sheet, "name", 1).fill("CTRL-4")
+    expect(told).to_have_text([notice + "CTRL: 150옴 관리", notice + "CTRL-4: 50옴 관리"])
+    expect(special).to_be_empty()
+
+
+def test_same_names_with_others(sheet, db):
+    """이름이 같은 모델이 모두 같은 특이사항이면 번호를 붙이지 않고, 하나만 없어도 붙인다."""
+    order(db, 1, *(("CTRL", 100, due, {"note": "50옴 관리"}) for due in ("2027-02-10", "2027-02-11", "2027-02-12")))
+    with_notes(sheet, db, 전원_보드="50옴 관리")
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    bring(sheet, "제어 보드")
+    sheet.locator(".bring").click()
+    for line in sheet.locator(".waitingModels tbody tr", has_text="CTRL").all():
+        line.locator("input").check()
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(4)
+    assert special.inner_text() == "CTRL: 50옴 관리"
+    # 특이사항을 지운 줄이 섞이면 그 이름만 번호로 가르고 다른 이름과는 함께 묶는다.
+    db.execute("UPDATE order_model SET spec=spec-'note' WHERE spec->>'name'='CTRL' AND due_date='2027-02-11'")
+    with_notes(sheet, db)
+    bring(sheet, "전원 보드")
+    sheet.locator(".bring").click()
+    for line in sheet.locator(".waitingModels tbody tr", has_text="CTRL").all():
+        line.locator("input").check()
+    sheet.locator("#finder .add").click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(4)
+    assert special.inner_text() == "전원 보드, 2번 CTRL, 4번 CTRL: 50옴 관리"
+    special.press_sequentially(" ")
+    expect(told).to_have_count(0)
+
+
+def test_cleared_sizes(sheet, db):
+    """직접 지운 크기와 ARRAY는 고친 값이라 줄을 빼기 전에 묻는다. 크기 칸이 생기기 전에 저장한 줄만 묻지 않는다."""
+    asked, accept = [], []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
+    lines, drop = sheet.locator("tr[data-line]"), lambda line: sheet.locator(f'[data-line="{line}"] .drop').click()
+    pick(sheet, "제어 보드", "전원 보드", "센서 보드")
+    assert field(sheet, "array", 0).inner_text() == "3*2"
+    field(sheet, "array", 0).fill("")
+    drop(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    # 둘째 줄은 예전에 저장한 줄이고, 첫 줄은 ARRAY만 지우고 저장한 줄이다.
+    db.execute("""UPDATE spec_sheet SET rows=jsonb_set(rows#-'{1,cells,pcs_size}'#-'{1,cells,array}'#-'{1,cells,kit_size}','{0,cells,kit_size}','"160*90"')""")
+    db.execute("""UPDATE order_model SET spec=spec||'{"kit_width":160,"kit_height":90}'""")
+    sheet.reload()
+    expect(lines).to_have_count(3)
+    drop(0)
+    expect(field(sheet, "array", 0)).to_be_empty()
+    expect(lines).to_have_count(3)
+    assert len(asked) == 2 and all("‘제어 보드’ 줄에 고친 값이 있습니다." in message for message in asked)
+    drop(1)
+    expect(lines).to_have_count(2)
+    assert len(asked) == 2
+    accept.append(True)
+    drop(0)
+    expect(lines).to_have_count(1)
+    assert len(asked) == 3
+
+
+def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
+    """가장 긴 특이사항이 있는 모델 둘도 저장된다. 이 칸들이 없을 때 저장한 사양서는 그대로 두고 특이사항만 알린다."""
+    note = "가" * 299 + "끝"
+    db.execute("""UPDATE order_model SET spec=spec||'{"width":50,"height":40.5,"kit_width":160,"kit_height":90}'""")
+    with_notes(sheet, db, 제어_보드=note, 전원_보드="나" * 300)
+    bring(sheet, "제어 보드", "전원 보드", "센서 보드")
+    sizes = [[field(sheet, key, line).inner_text() for key in ("pcs_size", "array", "kit_size")] for line in range(3)]
+    assert sizes == [["50*40.5", "3*2", "160*90"], ["", "무", "160*90"], ["50*40.5", "", "160*90"]]
+    field(sheet, "array", 2).fill("1*1")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    head, rows = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
+    assert head["cells"]["special"] == f"제어 보드: {note}\n전원 보드: {'나' * 300}" and "special" not in head["manual"]
+    assert [[row["cells"].get(key) for key in ("pcs_size", "array", "kit_size")] for row in rows] == [["50*40.5", "3*2", "160*90"], [None, "무", "160*90"], ["50*40.5", "1*1", "160*90"]]
+    sheet.reload()
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
+    # 이 칸들이 생기기 전의 사양서
+    db.execute("UPDATE spec_sheet SET head=head#-'{cells,special}',rows=(SELECT jsonb_agg(row#-'{cells,pcs_size}'#-'{cells,array}'#-'{cells,kit_size}') FROM jsonb_array_elements(rows) row)")
+    with monkeypatch.context() as reader:
+        reader.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
+        sheet.reload()
+        expect(sheet.locator(".specTools [role=status]")).to_contain_text("조회 전용입니다.")
+        expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
+    sheet.reload()
+    expect(sheet.locator(".specNotes")).to_contain_text("특이사항에 이 내용이 그대로 있지 않습니다: 제어 보드: 가가")
+    for cell in (field(sheet, "special"), *(field(sheet, key, 0) for key in ("pcs_size", "array", "kit_size"))):
+        expect(cell).to_be_empty()
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specTools [role=status]")).to_be_empty()
+    # 빈 크기는 고친 값이 아니므로 묻지 않고 뺀다.
+    asked = []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    sheet.locator('[data-line="1"] .drop').click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(2)
+    assert not asked and field(sheet, "special").inner_text() == f"제어 보드: {note}"
 
 
 def test_typed_kit(sheet):
@@ -929,6 +1217,62 @@ def test_copied_contact(sheet, db, monkeypatch):
     assert [rows[0][i][0] for i in (7, 10, 13)] == ["앞 담당", "제어 보드", "4"]
 
 
+def pdf_text(data):
+    """PDF에 찍힌 글. 글꼴마다 든 글자표(ToUnicode)로 코드를 글자로 바꾼다. 코드의 길이도 글꼴마다 다르다."""
+    objects = {int(n): body for n, body in re.findall(rb"(?:^|\n)(\d+) 0 obj\s(.*?)\nendobj", data, re.S)}
+    fonts, texts = {}, []
+
+    def stream(key, body):
+        owner = objects[int(re.search(rb"/%s (\d+) 0 R" % key, body)[1])]
+        raw = re.search(rb"stream\r?\n(.*?)\r?\nendstream", owner, re.S)[1]
+        return zlib.decompress(raw) if b"FlateDecode" in owner.split(b"stream", 1)[0] else raw
+
+    def letters(font):
+        cmap, table = stream(b"ToUnicode", objects[font]), {}
+        for block in re.findall(rb"beginbfchar(.*?)endbfchar", cmap, re.S):
+            table.update((int(code, 16), bytes.fromhex(text.decode()).decode("utf-16-be")) for code, text in re.findall(rb"<(\w+)>\s*<(\w+)>", block))
+        for block in re.findall(rb"beginbfrange(.*?)endbfrange", cmap, re.S):
+            for first, last, text in re.findall(rb"<(\w+)>\s*<(\w+)>\s*<(\w+)>", block):
+                table.update((code, chr(int(text, 16) + code - int(first, 16))) for code in range(int(first, 16), int(last, 16) + 1))
+        return len(re.search(rb"begincodespacerange\s*<(\w+)>", cmap)[1]), table
+
+    for page in (body for body in objects.values() if re.search(rb"/Type\s*/Page\b", body)):
+        named = dict(re.findall(rb"/(\w+) (\d+) 0 R", re.search(rb"/Font\s*<<(.*?)>>", page, re.S)[1]))
+        for name, codes in re.findall(rb"/(\w+) [\d.]+ Tf|<([0-9A-Fa-f]+)>", stream(b"Contents", page)):
+            if name:
+                font = int(named[name])
+                size, table = fonts[font] = fonts.get(font) or letters(font)
+            else:
+                texts += [table.get(int(codes[i:i + size], 16), "?") for i in range(0, len(codes), size)]
+    return "".join(texts)
+
+
+def test_full_page(sheet, db):
+    """모든 칸을 채운 모델 30개가 맑은 고딕으로 한 장에 들어가고, 머리글과 흔한 값은 낱말 가운데에서 나뉘지 않는다."""
+    if not has_malgun(sheet):
+        pytest.skip("맑은 고딕이 없어 한 장에 들어가는지 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
+    sheet.keyboard.press("Escape")
+    cells = {"name": "PCB-MAIN-REV2 (0412)", "pcs_size": "120.5*80.5", "array": "10*10", "kit_size": "250.5*300", "quantity": "100,000", "kit": "10,000", "cu_outer": "1/3oz",
+             "psr_top": "무광검정", "psr_bottom": "GREEN", "silk_top": "WHITE", "silk_bottom": "BLACK", "finish": "무연납", "due": "2026-12-29"}
+    db.execute("INSERT INTO spec_sheet(number,made,head,rows) VALUES ('W-1','2026-12-29',%s,%s)",
+               (Jsonb({"cells": {}, "manual": []}), Jsonb([{"model": 1, "cells": cells}] * 30)))
+    paper = sheet.context.browser.new_page(device_scale_factor=2)
+    paper.goto(f"{sheet.base}/#specs/1/print")
+    expect(paper.locator(".specModels tbody tr")).to_have_count(30)
+    assert len(re.findall(rb"/Type\s*/Page\b", paper.pdf(prefer_css_page_size=True))) == 1
+    paper.emulate_media(media="print")
+    # 낱말마다 한 줄인지 본다. 머리글은 두 줄까지 쓴다.
+    assert paper.evaluate("""() => [...document.querySelectorAll('.specModels :is(th,tbody tr:first-child td)')].filter(cell => {
+      const node=cell.firstChild
+      return [...node.data.matchAll(/\\S+/g)].some(({index,0:word}) => {
+        const range=document.createRange()
+        range.setStart(node,index)
+        range.setEnd(node,index+word.length)
+        return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size>1
+      })||cell.scrollWidth>cell.clientWidth
+    }).map(cell => cell.textContent)""") == []
+
+
 def test_print(sheet, db):
     """고친 것을 저장한 뒤 새 탭에 A4 세로로 연다. 모델 30개는 한 장이고 더 많으면 잘리지 않고 이어진다."""
     view = sheet.locator(".view")
@@ -960,6 +1304,15 @@ def test_print(sheet, db):
         paper.reload()
         expect(paper.locator(".specModels tbody tr")).to_have_count(count)
         assert pages() == expected
+    # 특이사항이 한 장보다 길어도 빠지는 줄 없이 다음 장으로 이어진다. 한글 글꼴이 없는 곳에서도 읽을 수 있게 영문으로 적는다.
+    printed = []
+    for lines in (0, 60, 120):
+        db.execute("UPDATE spec_sheet SET head=%s,rows=rows#>'{0}'||'[]'::jsonb", (Jsonb({"cells": {"special": "\n".join(["NOTE50"] * lines)}, "manual": []}),))
+        paper.reload()
+        expect(paper.locator(".specHead")).to_be_visible()
+        printed.append((pdf_text(paper.pdf(prefer_css_page_size=True)).count("NOTE50"), pages()))
+    counts, sheets = zip(*printed)
+    assert counts == (0, 60, 120) and sheets[0] == 1 and sheets == tuple(sorted(sheets)) and sheets[2] > 1
     # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
     db.execute("UPDATE spec_sheet SET version=9")
     field(sheet, "panels").fill("3")

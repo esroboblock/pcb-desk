@@ -14,6 +14,11 @@ function amount(value){
   return /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(text)?Number(text.replaceAll(',','')):text
 }
 const size=(width,height)=>width&&height?`${width}*${height}`:''
+// 모델의 크기와 ARRAY. ARRAY가 없는 단품은 제품 하나가 KIT이므로 PCS 크기를 비우고 KIT 크기만 적는다. 사양서의 줄도 같은 값으로 시작한다.
+export function sizesOf(spec){
+  const kit=size(spec.kit_width,spec.kit_height),pcs=size(spec.width,spec.height)
+  return spec.array_none?{pcs_size:'',array:'무',kit_size:kit||pcs}:{pcs_size:pcs,array:size(spec.array_cols,spec.array_rows),kit_size:kit}
+}
 // 한쪽만 있으면 다른 쪽은 없다는 표시를 넣는다.
 const sides=(top,bottom)=>[plain(top),plain(bottom)].map((text,i,both)=>text||(both[1-i]?'X':''))
 
@@ -21,7 +26,7 @@ const sides=(top,bottom)=>[plain(top),plain(bottom)].map((text,i,both)=>text||(b
 function rowOf({m,cells},{number,head,mixed,contact}){
   const {spec}=m,shared=(key,own)=>mixed.has(key)?own:head[key]
   const layers=amount(shared('layers',spec.layers))
-  const kit=size(spec.kit_width,spec.kit_height),pcs=size(spec.width,spec.height),row=Array(width).fill('')
+  const sizes=sizesOf(spec),row=Array(width).fill('')
   row[0]=m.created_day
   row[1]=plain(cells.due)
   row[6]=plain(shared('company',m.order.customer))
@@ -38,9 +43,9 @@ function rowOf({m,cells},{number,head,mixed,contact}){
   ;[row[19],row[20]]=sides(cells.silk_top,cells.silk_bottom)
   row[21]=plain(cells.finish)
   row[22]=1
-  row[25]=spec.array_none?'무':size(spec.array_cols,spec.array_rows)
-  row[26]=spec.array_none?'':pcs
-  row[27]=spec.array_none?kit||pcs:kit
+  row[25]=sizes.array
+  row[26]=sizes.pcs_size
+  row[27]=sizes.kit_size
   row[28]=amount(cells.quantity)
   row[29]=amount(cells.kit)
   row[35]=plain(spec.note)
