@@ -116,6 +116,11 @@ def seen(db, *, product=None, item=None, kit=None):
     return {**next(row for row in list_products(db) if row["id"] == line["product_id"]), **line}
 
 
+def has_malgun(page):
+    """맑은 고딕이 있는지. 종이의 칸 너비는 이 글꼴로 정했으므로 없으면 한 줄에 들어가는지 확인하지 못한다."""
+    return page.evaluate("""() => new FontFace('probe','local("Malgun Gothic")').load().then(() => true, () => false)""")
+
+
 def desk_value(page, code):
     """열린 화면이 쓰는 자료와 상태를 읽는다. code는 frontend/app.js가 내보낸 것(desk)을 받는 함수다."""
     return page.evaluate(code, page.evaluate_handle(SCREEN))

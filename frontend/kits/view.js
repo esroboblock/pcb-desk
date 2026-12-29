@@ -166,7 +166,8 @@ function renderKits(id,mode){
   const read=k&&{seen:k}
   form.onsubmit=e=>{
     e.preventDefault()
-    const items=[{product:first.id,quantity:remaining()},...extra]
+    // 저장하면 이 값이 다음에 견줄 기준이 된다. 그사이 수량을 더 고쳐도 바뀌지 않게 복사한다.
+    const items=[{product:first.id,quantity:remaining()},...extra.map(i=>({...i}))]
     saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items},read)
   }
   paint()
