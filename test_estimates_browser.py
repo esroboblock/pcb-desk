@@ -9,7 +9,7 @@ from conftest import desk_value, finish_analysis, handoff_data
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_estimate import change, row, save, sheet_of, status  # noqa: E402
+from test_estimate import change, finish_reanalysis, row, save, sheet_of, status  # noqa: E402
 from test_late_reply import grid_cell, hold, settle, type_cell  # noqa: E402
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
 from test_order import model, order_from, quote_models  # noqa: E402
@@ -249,7 +249,7 @@ FULL = dict(layers="4", pcs=100, kit=10, price=1000)
 
 @both
 def test_save_and_complete(desk, db):
-    """고친 것을 한 번에 저장하고 발행하면 마지막으로 고친 값이 리비전에 남는다. 빠진 값이 있으면 까닭을 보이고 누를 수 없다."""
+    """고친 것을 한 번에 저장하고 발행하면 마지막으로 고친 단가가 리비전에 남는다. 빠진 값이 있으면 까닭을 보이고 누를 수 없다."""
     save(db, [row(model="보드", **{**FULL, "price": ""})])
     desk.visit("quote/1")
     complete = desk.locator("[data-act=complete]")
@@ -257,8 +257,9 @@ def test_save_and_complete(desk, db):
     expect(complete).to_be_disabled()
     expect(desk.locator("#completeNote")).to_contain_text("빠진 값을 입력해 주세요")
     save(db, [row(model="보드", **FULL)])
+    finish_reanalysis(db)
     desk.visit("quote/1")
-    type_cell(desk, "마지막 이름")
+    type_cell(desk, "2500", "price")
     sent, held = posts(desk), hold(desk, "**/estimate-sheet")
     complete.click()
     wait_for(desk, held)
@@ -268,18 +269,19 @@ def test_save_and_complete(desk, db):
     expect(state(desk)).to_have_text("발행 완료")
     assert desk.asked == ["발행하면 이 내용이 R1로 남고 고칠 수 없습니다. 발행할까요?"]
     assert sent == ["estimate-sheet", "estimate-status"]
-    assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'model' FROM quote_revision").fetchall() == [(1, "마지막 이름")]
+    assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'price' FROM quote_revision").fetchall() == [(1, "2500")]
 
 
 @pytest.mark.parametrize("why", ["먼저 저장함", "줄이 더해짐", "떠남", "완료 실패"])
 def test_saved_but_not_completed(desk, db, why):
     """저장하지 못했거나 그사이 더 바뀌었거나 떠났으면 완료를 보내지 않는다. 저장만 되었으면 그렇게 알린다."""
     save(db, [row(model="보드", **FULL)])
+    finish_reanalysis(db)
     desk.visit("quote/1")
     number = db.execute("SELECT number FROM estimate").fetchone()[0]
     if why == "먼저 저장함":
         save(db, [row(model="먼저 저장한 보드", **FULL)])
-    type_cell(desk, "적은 보드")
+    type_cell(desk, "1500", "price")
     sent, held = posts(desk), hold(desk, "**/estimate-sheet")
     if why == "완료 실패":
         desk.route("**/estimate-status", lambda route: route.fulfill(status=409, json={"message": "완료할 수 없습니다."}))
@@ -299,14 +301,14 @@ def test_saved_but_not_completed(desk, db, why):
         held[0].continue_()
     if why == "먼저 저장함":
         expect(said(desk)).to_contain_text("입력한 값은 이 화면에 남아 있습니다.")
-        expect(grid_cell(desk)).to_have_text("적은 보드")
+        expect(grid_cell(desk, "price")).to_have_text("1,500")
     elif why == "줄이 더해짐":
         expect(said(desk)).to_have_text("저장했습니다. 저장하는 동안 바뀐 내용은 아직 저장하지 않았습니다. 다시 저장해 주세요.")
     else:
         assert desk.asked[-1] == (f"{number} 견적서를 저장했지만 완료하지 않았습니다." if why == "떠남" else "저장했지만 완료하지 못했습니다. 완료할 수 없습니다.")
     settle(desk)
     assert sent == ["estimate-sheet"] + ["estimate-status"] * (why == "완료 실패") and status(db) == "작성 중"
-    assert sheet_of(db)["rows"][0]["cells"]["model"] == ("먼저 저장한 보드" if why == "먼저 저장함" else "적은 보드")
+    assert sheet_of(db)["rows"][0]["cells"]["model" if why == "먼저 저장함" else "price"] == ("먼저 저장한 보드" if why == "먼저 저장함" else "1500")
     if why != "떠남":
         expect(state(desk)).to_have_text("작성 중")
         expect(desk.locator("[data-act=copy]")).to_be_enabled()
@@ -316,6 +318,7 @@ def test_saved_but_not_completed(desk, db, why):
 def test_from_complete_to_next_revision(desk, db):
     """완료하고 발신한 뒤 새 리비전을 쓴다. 쓰던 리비전은 물어보고 버리며, 앞 리비전은 그대로 볼 수 있다."""
     save(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000, memo="쓰는 사람만 보는 글")])
+    finish_reanalysis(db)
     desk.visit("quote/1")
     act = desk.locator("#estimateActions [data-act]")
     desk.agree = False
@@ -361,6 +364,7 @@ def undo_send(page, revision, why):  # noqa: F811
 def test_undo_send(desk, db):
     """잘못 누른 발신 기록을 사유를 적고 되돌린다. 다시 보내고 또 되돌려도 사유가 모두 보이고, 다른 화면에서 먼저 바꿨으면 알린다."""
     save(db, [row(model="보드", pcs=100, kit=10, price=1000)])
+    finish_reanalysis(db)
     change(db, "complete")
     desk.visit("quote/1")
     dialog, submit = desk.locator("#cancelDialog"), desk.locator("#cancelDialog button").last
@@ -408,6 +412,7 @@ def test_undo_send(desk, db):
 def test_undo_send_with_new_order(desk, db):
     """창을 연 뒤 다른 화면이 같은 리비전으로 발주를 올렸으면 되돌리지 않고 새 번호를 보여 준다. 사유는 남고, 확인하고 다시 누르면 되돌린다."""
     save(db, [row(model="보드", pcs=100, price=1000)])
+    finish_reanalysis(db)
     for action in ("complete", "send"):
         change(db, action)
     dialog, submit = desk.locator("#cancelDialog"), desk.locator("#cancelDialog button").last
@@ -478,6 +483,7 @@ def test_undo_send_while_writing(desk, db):
     assert status(db, eid) == "작성 중" and db.execute("SELECT sheet#>>'{rows,0,cells,model}' FROM estimate WHERE id=%s", (eid,)).fetchone() == ("기다리며 적음",)
     assert db.execute("SELECT estimate_id,revision FROM order_model WHERE order_id=2").fetchall() == [(eid, 1)]
     # 발주를 올리지 않은 리비전 2를 되돌릴 때는 리비전 1의 발주를 알리지 않는다.
+    finish_reanalysis(db, eid)
     change(db, "complete", eid=eid)
     change(db, "send", eid=eid)
     desk.reload()
@@ -489,9 +495,11 @@ def test_undo_send_while_writing(desk, db):
 def test_revision_to_order_after_undo(desk, db, monkeypatch):
     """리비전 1의 발신을 되돌리면 발주로 불러올 때 리비전 2가 먼저 골라진다. 견적서 권한이 없으면 사유만 볼 수 있다."""
     save(db, [row(model="첫 번째", pcs=100, price=1000)])
+    finish_reanalysis(db)
     for action in ("complete", "send", "revise"):
         change(db, action)
     save(db, [row(model="두 번째", pcs=100, price=1000)])
+    finish_reanalysis(db)
     change(db, "complete")
 
     def first_choice():
@@ -542,6 +550,7 @@ def test_reading_only(desk, db, monkeypatch, why):
     """고칠 수 없는 견적서에서도 제품 사양을 펴 보고 그 줄로 간다. 연결된 메일과 제품을 넣는 단추는 없다."""
     if why == "완료":
         save(db, [row(model="제어", product=1, pcs=10, kit=10, price=1000), row(model="적기만 한 보드", pcs=5, kit=5, price=10)])
+        finish_reanalysis(db)
         change(db, "complete")
     else:
         monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "독자", set()))
@@ -620,6 +629,7 @@ def test_new_estimate_from_the_list(desk, db):
 def test_estimates_on_other_screens(desk, db):
     """메일과 발주 화면에도 견적서가 이어진다. 발주에는 같은 고객사의 완료한 견적서만 불러올 수 있다."""
     save(db, [row(model="보드", pcs=100, kit=10, price=1000), row(model="다른 보드", pcs=5, kit=5, price=10)])
+    finish_reanalysis(db)
     change(db, "complete")
     app.create_estimate(db, {"customer": 1})
     number, = db.execute("SELECT number FROM estimate WHERE id=1").fetchone()

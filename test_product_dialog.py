@@ -7,8 +7,8 @@ import pytest
 from psycopg.types.json import Jsonb
 
 import app
-from conftest import handoff_data
-from conftest import desk_value, finish_analysis
+from conftest import desk_value, finish_analysis, handoff_data
+from test_estimate import change, finish_reanalysis, row, save as save_rows
 
 pytestmark = pytest.mark.browser
 
@@ -234,8 +234,6 @@ def returned_rows(response, db, eid):
 
 
 def open_sheet(page, db, quote):
-    from test_estimate import change
-
     eid = app.create_estimate(db, handoff_data(db, quote))
     change(db, "start", eid)
     # 생성 전 자료로 해시 이동을 처리하지 않도록 새 문서에서 연다.
@@ -760,8 +758,13 @@ def visit(page, route):
 def test_repeat_after_editing_import(page, db, quote):
     set_item_specs(db, thickness=1.6, finish='HASL')
     eid = app.create_estimate(db, handoff_data(db, quote))
-    db.execute("UPDATE quote SET drafting=false,stage='발행 완료'")
-    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
+    change(db, "start", eid)
+    rows, = db.execute("SELECT sheet->'rows' FROM quote WHERE id=%s", (eid,)).fetchone()
+    for line in rows:
+        line["cells"].update(pcs="10", price="100")
+    save_rows(db, rows, eid)
+    finish_reanalysis(db, eid)
+    change(db, "complete", eid)
     db.execute("UPDATE product SET thickness=2 WHERE id=1")
     visit(page, f"orders/new?quote={eid}")
     first = page.locator('#orderForm [data-act=open]').first
@@ -814,7 +817,10 @@ def test_confirm_order_model_once(page, db, web):
     with db.transaction():
         source = app.create_estimate(db, {"customer": 1})
         canceled = app.create_estimate(db, {"customer": 1})
-        db.execute("UPDATE quote SET drafting=false,stage='발행 완료' WHERE id=%s", (source,))
+        save_rows(db, [row(model="단품", array="무", pcs_size="50*40", kit_size="60*45", kit=10,
+                           manual=["kit"], price=100)], eid=source)
+        finish_reanalysis(db, source)
+        change(db, "complete", source)
         app.create_order(db, new_order(
             model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
             model("취소만", estimate=canceled), model("기존")))

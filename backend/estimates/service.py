@@ -11,7 +11,7 @@ from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_
 
 from migrations.quote_prices_0038 import sync
 
-from . import sheet
+from . import reanalysis, sheet
 
 # 취소한 동안에도 직전 단계는 유지한다. 개정 초안과 발행본의 발송 여부는 독립적이다.
 LATEST_REVISION = """LEFT JOIN LATERAL (SELECT revision,sent FROM quote_revision
@@ -42,6 +42,8 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
                           (customer, next_number(db, "estimate_counter", "E-"), value, copied_from)).fetchone()
     if document and document.get("rows"):
         sync(db, eid, document, copying=copied_from is not None)
+        if qid is None:
+            reanalysis.collect(db, eid, {}, [], record=record)
         db.execute("UPDATE quote SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
     if record is not None:
         record(db, "estimate", eid, "copy" if copied_from is not None else "create", related=copied_from)
@@ -56,10 +58,10 @@ def lock_estimate(db, eid, version):
         raise Conflict("견적을 찾을 수 없습니다.")
     with db.cursor(row_factory=dict_row) as cursor:
         estimate = cursor.execute(f"""
-            SELECT e.sheet,e.version,e.stage,e.customer_id AS customer,r.revision,r.sent,{STATUS}
+            SELECT e.sheet,e.version,e.reanalysis,e.stage,e.customer_id AS customer,r.revision,r.sent,{STATUS}
             FROM quote e {LATEST_REVISION} WHERE e.id=%s
         """, (eid,)).fetchone()
-    if estimate["stage"] in ("접수", "분석 중"):
+    if estimate["stage"] in ("접수", "분석 중") and not estimate["reanalysis"]:
         raise Conflict("분석 중인 견적은 제품 분석 화면에서 처리해 주세요.")
     estimate["changed"] = estimate["version"] != version
     return estimate
@@ -157,6 +159,8 @@ def transition(db, data, *, record, actor):
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
+        if draft["reanalysis"]:
+            raise Conflict("재분석 판단과 분석 후 가격 확인을 먼저 마쳐 주세요.")
         check_complete(draft["sheet"]["rows"])
         draft["sheet"].pop("removed_items", None)
         draft["sheet"].pop("removed_prices", None)
@@ -183,18 +187,20 @@ def transition(db, data, *, record, actor):
         # 견적서에 없는 세부 사양도 나중에 제품을 고치기 전의 값으로 발주를 받도록 함께 남긴다.
         db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
                    (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb(specs)))
-        db.execute("UPDATE quote SET drafting=false,stage='발행 완료',version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
+        db.execute("UPDATE quote SET revision_analysis=NULL,drafting=false,stage='발행 완료',version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
         if record is not None:
             record(db, "estimate", eid, action)
         return
     estimate = lock_estimate(db, eid, data["version"])
+    if action in ("decide", "confirm_prices"):
+        return reanalysis.decide(db, eid, estimate, data, record)
     status, revision = estimate["status"], estimate["revision"]
     allowed = {
         "start": status == "견적 대기",
         "cancel": status in EDITABLE and not revision,
-        "resume": status == "취소",
+        "resume": status == "취소" and estimate["stage"] not in ("접수", "분석 중"),
         "revise": status in ("발행 완료", "발송 완료") and revision,
-        "discard": status == "작성 중" and revision,
+        "discard": status in (*EDITABLE, "분석 중") and revision,
     }
     if action not in allowed:
         raise ValueError
@@ -209,6 +215,7 @@ def transition(db, data, *, record, actor):
             db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false FROM quote_revision r
                           WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     elif action == "discard":
+        reanalysis.restore_links(db, eid)
         db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false,version=version+1,
                       stage=CASE WHEN r.sent IS NULL THEN '발행 완료' ELSE '발송 완료' END
                       FROM quote_revision r WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
@@ -219,6 +226,10 @@ def transition(db, data, *, record, actor):
         if document and ("prices" not in document or action == "discard"):
             sync(db, eid, document, legacy="prices" not in document, restore=True)
             db.execute("UPDATE quote SET sheet=%s WHERE id=%s", (Jsonb(document), eid))
+        if action == "revise":
+            reanalysis.start_revision(db, eid)
+        else:
+            reanalysis.restore(db, eid)
     if record is not None:
         record(db, "estimate", eid, action)
 
@@ -236,8 +247,11 @@ def copy(db, eid, *, record=None):
     document.pop("removed_items", None)
     document["head"]["date"] = today(db)
     # 복사한 견적서는 수주 모델과 잇지 않는다.
+    kinds = dict(db.execute("SELECT id,type FROM quote_item WHERE quote_id=%s", (eid,)))
     for row in document["rows"]:
         row.pop("order_model", None)
+        if row.get("quote_item") in kinds:
+            row["_copied_type"] = kinds[row["quote_item"]]
     return insert(db, None, document, source[1], copied_from=eid, record=record)
 
 
@@ -439,7 +453,7 @@ def new_document(db, company, person, phone, rows):
                      "valid_days": "3", "valid_off": False, "notice": ""}, "rows": rows}
 
 
-def create(db, data, *, record=None):
+def create(db, data, *, record=None, authorize=None):
     if "copy" in data:
         return copy(db, data["copy"], record=record)
     if "order_models" in data:
@@ -457,7 +471,11 @@ def create(db, data, *, record=None):
         named = ("", "") if person is None else customers.choose_contact(db, customer, person)
         return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
     with db.transaction():
-        confirm_items(db, data, record=record)
+        pending = confirm_items(db, data, record=record, authorize=authorize)
+        if pending:
+            qid = data["quote"]
+            document, = db.execute("SELECT sheet FROM quote WHERE id=%s", (qid,)).fetchone()
+            return reanalysis.handback(db, qid, document, pending, record=record)
         eid = draft_from_items(db, data["quote"], record=record)
         if record is not None:
             record(db, "quote", data["quote"], "handoff", related=eid)
@@ -507,12 +525,14 @@ def save_sheet(db, data, *, record=None):
         products = {row["product"] for row in document["rows"] if "product" in row}
         if len(lock_products(db, draft["customer"], products)) != len(products):
             raise ValueError
-        sync(db, eid, document, previous=draft["sheet"])
+        before = reanalysis.snapshot(db, eid)
+        sync(db, eid, document, previous=draft["sheet"], prepare=reanalysis.cleared_fields)
+        pending = reanalysis.collect(db, eid, before, draft["reanalysis"], record=record)
         db.execute("UPDATE quote SET stage='작성 중',version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         if (draft["sheet"] != document or draft["status"] == "견적 대기") and record is not None:
             record(db, "estimate", eid, "sheet")
         if data.get("return_rows") is True:
-            return {"rows": document["rows"]}
+            return {"rows": document["rows"], "prices": document.get("prices", []), "reanalysis": pending}
 
 
 def save_prices(db, data, *, record=None):
@@ -574,7 +594,7 @@ def catalog(db):
     with db.cursor(row_factory=dict_row) as cursor:
         return {
             "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,e.sheet,e.canceled,
-                                                e.drafting,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
+                                                e.drafting,q.reanalysis,q.review_version,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
             "price_reviews": cursor.execute("SELECT quote_id,position,reason FROM quote_price_review ORDER BY quote_id,position").fetchall(),
             "estimate_map": cursor.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall(),

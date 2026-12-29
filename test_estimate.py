@@ -72,6 +72,32 @@ def change(db, action, eid=1, **data):
         app.change_status(db, {"estimate": eid, "version": version, "action": action, **data})
 
 
+def finish_reanalysis(db, eid=1):
+    """발행 이후를 다루는 테스트에서 판단·필수 분석·재인계·가격 확인을 실제로 마친다."""
+    from backend.quote_requests.service import review_item
+
+    def payload():
+        version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (eid,)).fetchone()
+        return dict(quote=eid, version=version)
+
+    def advance(action, **data):
+        version, = db.execute("SELECT version FROM quote WHERE id=%s", (eid,)).fetchone()
+        service.change_status(db, dict(estimate=eid, version=version, action=action, **data))
+
+    pending, = db.execute("SELECT reanalysis FROM quote WHERE id=%s", (eid,)).fetchone()
+    decisions = [dict(item=p["item"], required=p["mandatory"]) for p in pending if p["state"] == "판단"]
+    if decisions:
+        advance("decide", decisions=decisions)
+    targets = [p["item"] for p in decisions if p["required"]]
+    if targets:
+        for iid in targets:
+            review_item(db, dict(payload(), item=iid, decision="완료"))
+        service.create(db, payload())
+    prices = targets + [p["item"] for p in pending if p["state"] == "가격"]
+    if prices:
+        advance("confirm_prices", items=prices)
+
+
 def status(db, eid=1):
     return db.execute(f"SELECT {app.ESTIMATE_STATUS} FROM estimate e {app.LATEST_REVISION} WHERE e.id=%s", (eid,)).fetchone()[0]
 
@@ -90,6 +116,7 @@ def test_quote_single_sizes_round_trip(db, quote, kit_width, kit_height, pcs_cel
     rows[0]["cells"].update(kit="10", price="5")
     rows[0]["manual"] = ["kit"]
     save(db, rows, eid)
+    finish_reanalysis(db, eid)
     change(db, "complete", eid)
 
     # 제품이 바뀌어도 견적서에 적힌 크기를 복원해야 한다.
@@ -299,12 +326,14 @@ def test_complete_needs_every_value(db, request_items):
     ):
         save(db, [rows[0], line, rows[2]])
         with pytest.raises(app.Invalid, match=message):
+            finish_reanalysis(db)
             change(db, "complete")
     save(db, [])
     with pytest.raises(app.Invalid, match="품목"):
         change(db, "complete")
     assert status(db) == "작성 중"
     save(db, [rows[0], rows[2]])
+    finish_reanalysis(db)
     change(db, "complete")
     assert status(db) == "발행 완료"
 
@@ -316,6 +345,7 @@ def test_revisions(db, request_items):
     assert status(db) == "작성 중"
     with pytest.raises(app.Conflict):
         change(db, "send")
+    finish_reanalysis(db)
     change(db, "complete")
     first = sheet_of(db)
     for action in ("complete", "cancel", "resume", "discard"):
@@ -340,6 +370,7 @@ def test_revisions(db, request_items):
     assert status(db) == "발송 완료"
     change(db, "revise")
     save(db, priced(note="두 번째"))
+    finish_reanalysis(db)
     change(db, "complete")
     assert status(db) == "발행 완료"
     kept = db.execute("SELECT revision,sheet,sent IS NOT NULL FROM estimate_revision ORDER BY revision").fetchall()
@@ -357,6 +388,7 @@ def test_revisions(db, request_items):
         assert source.pop(key) != copied.pop(key)
     assert source == copied
     # 저장하지 않은 복사본도 값이 모두 있으면 바로 발행할 수 있다.
+    finish_reanalysis(db, 2)
     change(db, "complete", 2)
     assert app.delete_record(db, "estimates", 2, 1)[0] == 409
     assert app.delete_record(db, "estimates", 2, 2)[0] == 409
@@ -393,6 +425,7 @@ def test_simultaneous_status_changes(db, request_items, web):
     app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
 
+    finish_reanalysis(db)
     base, = db.execute("SELECT version FROM quote WHERE id=1").fetchone()
 
     def ask(action, version):
@@ -434,9 +467,11 @@ def test_undo_send(db, request_items):
     """되돌리면 상태와 발주로 불러올 리비전이 남은 기록을 따른다. 내용, 리비전 번호, 완료 시각, 버전은 그대로다."""
     app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced(note="첫 번째"))
+    finish_reanalysis(db)
     for action in ("complete", "send", "revise"):
         change(db, action)
     save(db, priced(note="두 번째"))
+    finish_reanalysis(db)
     change(db, "complete")
     chosen = lambda: {line["revision"] for line in app.estimate_models(db, 1)["models"]}  # noqa: E731
     kept = lambda: (db.execute("SELECT id,number,sheet FROM estimate").fetchall(), db.execute("SELECT revision,sheet,specs,completed FROM estimate_revision ORDER BY 1").fetchall())  # noqa: E731
@@ -474,6 +509,7 @@ def test_undo_the_seen_send(db, request_items):
     """다시 보낸 때가 처음과 같은 초여도, 처음 발신을 본 화면의 요청이 새 발신을 지우지 않는다."""
     app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
+    finish_reanalysis(db)
     for action, part in (("complete", None), ("send", ".069445"), ("unsend", None), ("send", ".133753")):
         undo(db) if action == "unsend" else change(db, action)
         if part:
@@ -491,6 +527,7 @@ def sent_twice(db, request_items):
     """리비전 1과 2를 모두 보낸 견적서 1. 주어진 연결과 리비전으로 발주를 올리는 함수를 돌려준다."""
     app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
+    finish_reanalysis(db)
     for action in ("complete", "send", "revise", "complete", "send"):
         change(db, action)
     line, *_ = app.estimate_models(db, 1)["models"]
@@ -546,6 +583,7 @@ def test_undo_with_others(db, request_items, web):
     """둘이 함께 되돌리면 하나만 되고 이력도 하나다. 새 리비전을 적던 다른 화면의 저장은 막지 않고, 올린 발주는 그대로다."""
     app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
+    finish_reanalysis(db)
     for action in ("complete", "send"):
         change(db, action)
     line, *_ = app.estimate_models(db, 1)["models"]
@@ -573,6 +611,7 @@ def test_revisions_keep_sheets(db, request_items, web):
         row(model="운송비", amount=50000, manual=["amount"], fee=True),
     ]
     save(db, rows)
+    finish_reanalysis(db)
     for action in ("complete", "revise", "complete"):
         change(db, action)
     copied = sheet_of(db)
@@ -619,6 +658,7 @@ def test_service_without_request(db, request_items):
     service.save_sheet(db, {"estimate": eid, "version": current, **sheet_of(db, eid), "rows": lines})
     mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('합성','이을 메일') RETURNING id").fetchone()
     version = service.link_mail(db, {"estimate": eid, "action": "link", "mail": mid, "note": " 참고 "})
+    finish_reanalysis(db, eid)
     for action in ("complete", "revise", "discard"):
         change(action)
     assert service.models(db, eid)["models"][0]["spec"]["name"] == "가"
@@ -649,6 +689,8 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
     for eid in (draft, completed, revised):
         save(db, lines, eid)
     change(db, "cancel", canceled)
+    for target in (draft, completed, revised):
+        finish_reanalysis(db, target)
     for action, eid in (("complete", completed), ("complete", revised), ("revise", revised)):
         change(db, action, eid)
     order_from(db, draft, model("발주한 보드", product=1))
@@ -705,12 +747,16 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
     # 삭제는 이력을 쓰기 전에 거절한다.
     assert delete(canceled, 3).status_code == 409 and rows() == before
     db.execute("DROP TRIGGER reject_history ON business_history")
-    for resource, data, _ in changes:
+    for resource, data, action in changes:
+        if action == "complete":
+            finish_reanalysis(db, draft)
         data = data()
         response = desk.post(path + resource, json=data)
         assert response.status_code == (201 if resource == "estimates" else 204), (resource, data, response.json)
     assert delete(canceled, 3).status_code == 409
-    assert [action for action, in db.execute("SELECT action FROM business_history ORDER BY id")] == [action for *_, action in changes]
+    expected = [action for *_, action in changes]
+    expected.insert(expected.index("copy"), "analysis_inherit")
+    assert [action for action, in db.execute("SELECT action FROM business_history ORDER BY id")] == expected
 
 
 def test_products_in_sheets_are_kept(db, request_items):
@@ -728,6 +774,7 @@ def test_products_in_revisions_are_kept(db, request_items):
     pid = db.execute("SELECT id FROM product WHERE name='단품'").fetchone()[0]
     db.execute("DELETE FROM quote_item")
     save(db, [dict(line, product=pid) for line in priced()])
+    finish_reanalysis(db)
     change(db, "complete")
     change(db, "revise")
     save(db, priced())
@@ -824,6 +871,7 @@ def test_item_details_survive_undo_and_issue(db, quote):
         line["spec"]["via"] = "위조"
         line["cells"].update(pcs="100", price="5000")
     save(db, rows, eid)
+    finish_reanalysis(db, eid)
     change(db, "complete", eid)
     models = app.estimate_models(db, eid)["models"]
     assert [(m["spec"]["thickness"], m["spec"]["via"]) for m in models] == [(1.6, "IVH"), (2, "Laser")]

@@ -340,7 +340,7 @@ const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSp
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,reread,openSaved})
 const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  ...memo,estimates:()=>estimates.all(),estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,getOrders:()=>orders,getMessages:()=>messages,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:cancelReason,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,

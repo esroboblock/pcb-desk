@@ -28,7 +28,9 @@ const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
 // 견적서는 작성을 마치기 전에만 취소할 수 있다. 새 리비전을 쓰던 중이면 그 작성분만 버리고 앞 리비전으로 돌아간다.
 const estimateMenu=e=>['발행 완료','발송 완료'].includes(e.status)?null:
+  e.status==='취소'&&e.stage==='분석 중'?null:
   e.status==='취소'?['재개','resume']:
+  e.status==='분석 중'&&!e.revisions.length?null:
   e.revisions.length?['개정 폐기','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
 const estimateControl=e=>`<span class="state">${e.status==='취소'?cancelDialog.reasonButton('estimate',e.id,estimateNo(e),stateBadge(e)):stateBadge(e)}${can('estimates')&&estimateMenu(e)?
   `<button type="button" class="more" data-estimate="${e.id}" aria-haspopup="menu" aria-label="${estimateNo(e)} 상태 변경">…</button>`:''}</span>`
@@ -121,13 +123,13 @@ function menu(id){
     if(!message||confirm(message))changeEstimate(e,action,e.version)
   }]]
 }
-function estimateLinks({qid,status},{count,pending}){
+function estimateLinks({qid,status,reanalysis},{count,pending}){
   const docs=data.filter(e=>e.id===qid)
   return `<footer><b>견적서 <span>${docs.length}</span></b>
     ${docs.map(e=>`<span class="state"><a href="#quote/${e.id}">${estimateNo(e)} →</a>${stateBadge(e)}</span>`).join('')}
-    ${docs.length||!can('quotes')||!['접수','분석 중'].includes(status)?'':!count?'<small>품목을 추가하고 검토하면 견적의뢰를 할 수 있습니다.</small>':
+    ${docs.length&&!reanalysis||!can('quotes')||!['접수','분석 중'].includes(status)?'':!count?'<small>품목을 추가하고 검토하면 견적의뢰를 할 수 있습니다.</small>':
       `${pending.length?`<small id="remainingReview">검토가 남은 품목　${pending.join(', ')}</small>`:''}
-       <button id="issue" ${pending.length?'disabled':''}>견적의뢰</button>`}
+       <button id="issue" ${pending.length?'disabled':''}>${reanalysis?'재인계':'견적의뢰'}</button>`}
   </footer>`
 }
 async function issueEstimate(qid,version,button){
@@ -143,7 +145,9 @@ async function issueEstimate(qid,version,button){
     }
     made=true
     // 견적의뢰 전후 주소가 같아도 확정된 같은 견적을 다시 그린다.
-    if(location.hash==='#quote/'+qid&&redraw.here()){
+    if(location.hash==='#quote/'+qid+'/analysis'&&redraw.here()){
+      location.hash='quote/'+qid
+    }else if(location.hash==='#quote/'+qid&&redraw.here()){
       if(!await redraw())alert(`${qid}번 견적을 의뢰했습니다. 견적서 목록에서 확인해 주세요.`)
     }else await openSaved(result,redraw)
   }catch(error){
@@ -195,7 +199,7 @@ function estimateHead(e){
   const phase=last?(e.status==='작성 중'?`R${last} 개정 중`:'R'+last):''
   const source=data.find(row=>row.id===e.copied_from)
   return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(e.customer)}</h2>
-    <footer>${e.request?`<a href="#quote/${e.id}/analysis">분석 내역 · ${safe(e.request.title)} ↗</a>`:'<small>원본 메일 없이 작성한 견적서</small>'}
+    <footer>${e.request?`<a href="#quote/${e.id}/analysis">분석 내역 · ${safe(e.request.title)} ↗</a>`:e.reanalysis?.length?`<a href="#quote/${e.id}/analysis">분석 내역 ↗</a>`:'<small>원본 메일 없이 작성한 견적서</small>'}
       ${source?`<a href="#quote/${source.id}">복사 원본　${estimateNo(source)} ↗</a>`:''}
       ${e.legacy_number?`<small>이전 번호　${safe(e.legacy_number)}</small>`:''}
       ${phase?`<b>${phase}</b>`:''}<small>등록　${e.created}</small></footer>`
@@ -241,19 +245,120 @@ function renderRevision(e,n){
     ${fixedSheet()}${memoNotes(r.sheet.rows)}<footer>${printLink(e.id,n)}</footer>${orderPanel(e,r)}${revisionTable(e,n)}</section>`
   showSheet(host,r.sheet)
 }
-// 완료, 발신, 취소한 견적서는 읽기만 한다.
+// 영업의 판단과 재인계 후 확인에는 저장한 가격을 공통으로 보여 준다.
+const money=value=>value===null?'미입력':value.toLocaleString('ko-KR')+'원'
+const dimensions=(a,b)=>a&&b?a+' × '+b:''
+function previous(item){
+  if(!item.before)return '최초 등록'
+  const b=item.before
+  return [b.spec?.name,b.spec?.material,b.spec?.layers&&b.spec.layers+'층',b.spec?.thickness&&b.spec.thickness+' mm',
+    b.array_none?'단품':dimensions(b.array_cols,b.array_rows),b.combo_id?'조합 KIT '+dimensions(b.combo_width,b.combo_height):dimensions(b.kit_width,b.kit_height)].filter(Boolean).join(' · ')
+}
+function reanalysisPanel(e,rows,dirty=()=>false){
+  const box=host.querySelector('#reanalysis'),work=e.reanalysis||[]
+  const editable=can('estimates')&&['작성 중','견적 대기'].includes(e.status)
+  box.hidden=!work.length
+  if(!work.length)return
+  const queue=state=>work.filter(item=>item.state===state)
+  const decisions=queue('판단'),confirmations=queue('가격'),analysis=queue('분석')
+  const changed=new Set(work.map(i=>i.item))
+  // 합친 칸은 첫 줄의 값을 보이되 조합 ARRAY는 각 구성품의 원래 배열을 쓴다.
+  const keys=Object.keys(sheetColumns).filter(key=>!numberKeys.includes(key)&&key!=='note')
+  const specs=Object.fromEntries(keys.map(key=>[key,blocksOf(rows,key).flatMap(([start,end])=>
+    Array(end-start).fill(cellOf(rows[start],key)))]))
+  const spec=item=>{
+    const i=rows.findIndex(row=>row.quote_item===item.item)
+    if(i<0)return '조합에서 제외 · '+safe(previous(item))
+    const row=rows[i]
+    const values=keys.slice(1).flatMap(key=>{
+      const value=key==='array'&&row.combo?row.own:specs[key][i]
+      const label=key==='kit_size'&&row.combo?'조합 KIT':sheetColumns[key]
+      return value?[label+' '+value]:[]
+    })
+    return `<b>${safe(specs.model[i])}</b><small>변경 전　${safe(previous(item))}</small>
+      <small>현재　${safe(values.join(' · '))}</small>`
+  }
+  // 공급가액을 합친 칸은 표시용 합계다. 가격 검토에는 저장된 가격 행 자체의 수량과 금액을 쓴다.
+  const stored=new Map((e.sheet.prices||[]).map(line=>[line.id,line]))
+  const prices=new Map()
+  for(const [start,end] of blocksOf(rows,'price')){
+    const id=rows[start].price_id,price=stored.get(id)
+    if(!price||prices.has(id)||!rows.slice(start,end).some(row=>changed.has(row.quote_item)))continue
+    prices.set(id,`<li>${safe(specs.model.slice(start,end).join(' + '))}${end-start>1?' 공통':''}
+     　${price.quantity?.toLocaleString('ko-KR')??'미입력'} ${price.unit} × ${money(price.price)}　
+      공급가액 ${money(price.amount)}</li>`)
+  }
+  const choice=item=>`<label>${spec(item)}
+    <select data-decision="${item.item}" aria-label="${item.item}번 품목 재분석" ${item.mandatory?'disabled':''}>
+      ${item.mandatory?'':'<option value="">판단 선택</option><option value="skip">사양과 가격 확인 · 재분석 생략</option>'}
+      <option value="required">${item.mandatory?'최초 분석 필수':'재분석 의뢰'}</option>
+    </select></label>`
+  box.innerHTML=`<h3>사양 변경과 가격 확인</h3>
+    <div class="specPrices"><div>
+      ${decisions.map(choice).join('')}
+      ${analysis.map(item=>`<div>${spec(item)}<small>분석 중</small></div>`).join('')}
+      ${confirmations.map(item=>`<label>${spec(item)}<span><input type="checkbox" data-confirm-price="${item.item}"> 가격 확인</span></label>`).join('')}
+    </div><div><b>저장된 가격</b><ul>${[...prices.values()].join('')||'<li>입력한 가격이 없습니다.</li>'}</ul></div></div>
+    <footer>${analysis.length?`<a href="#quote/${e.id}/analysis">재분석 내역 →</a>`:''}
+    ${editable&&decisions.length?'<button type="button" data-decide>판단 저장</button>':''}
+    ${editable&&confirmations.length?'<button type="button" data-confirm-prices>확인한 가격 저장</button>':''}
+    <small role="status"></small></footer>`
+  const decision=box.querySelector('[data-decide]'),confirm=box.querySelector('[data-confirm-prices]')
+  const inputs=[...box.querySelectorAll('[data-decision]')],checks=[...box.querySelectorAll('[data-confirm-price]')]
+  function sync(){
+    if(decision)decision.disabled=inputs.some(input=>!input.value)
+    if(confirm)confirm.disabled=!checks.every(input=>input.checked)
+  }
+  box.onchange=sync
+  sync()
+  if(!editable)box.querySelectorAll('select,input').forEach(el=>el.disabled=true)
+  async function submit(data){
+    const status=box.querySelector('[role=status]'),redraw=redrawHere()
+    if(dirty()){
+      status.textContent='먼저 견적서의 변경 내용을 저장해 주세요.'
+      return
+    }
+    const controls=box.parentElement
+    controls.inert=true
+    box.querySelectorAll('[data-review-reload]').forEach(button=>button.remove())
+    try{
+      const result=await quoteRequest('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,version:e.version,...data})})
+      if(!result.ok){
+        const why=await reason(result,'저장하지 못했습니다. 변경한 사양과 가격을 확인해 주세요.')
+        status.textContent=why
+        if(result.status===409){
+          const reopen=document.createElement('button')
+          reopen.type='button'
+          reopen.dataset.reviewReload=''
+          reopen.textContent='최신 사양과 가격 다시 확인'
+          reopen.onclick=()=>redraw().catch(error=>tell(status,error.message))
+          status.after(reopen)
+        }
+        return
+      }
+      if(!await redraw()&&box.isConnected)status.textContent='저장했습니다. 새로고침해 결과를 확인하세요.'
+    }catch(error){status.textContent=error.saved||'저장 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.'}
+    finally{controls.inert=false}
+  }
+  if(decision)decision.onclick=()=>submit({action:'decide',decisions:inputs.map(el=>({item:Number(el.dataset.decision),required:el.value==='required'}))})
+  if(confirm)confirm.onclick=()=>submit({action:'confirm_prices',items:checks.filter(c=>c.checked).map(c=>Number(c.dataset.confirmPrice))})
+}
+
+// 완료, 발신, 취소하거나 분석 중인 견적서는 읽기만 한다.
 function renderFixedSheet(e){
-  const open=e.status!=='취소'
-  const notes={'발행 완료':'발행한 견적서는 고칠 수 없습니다. 고치려면 개정을 시작해 주세요.','발송 완료':'고객에게 보낸 견적서입니다. 고치려면 개정을 시작해 주세요.',
+  const open=!['취소','분석 중'].includes(e.status)
+  const notes={'분석 중':'사양팀에서 재분석을 진행 중입니다.','발행 완료':'발행한 견적서는 고칠 수 없습니다. 고치려면 개정을 시작해 주세요.','발송 완료':'고객에게 보낸 견적서입니다. 고치려면 개정을 시작해 주세요.',
     '견적 대기':'검토가 끝난 견적입니다. 작성을 시작하면 가격과 거래 조건을 입력할 수 있습니다.',취소:open?'취소한 견적서입니다. 재개하면 이어서 고칠 수 있습니다.':'취소한 견적입니다. 재개하면 취소 전 단계로 돌아갑니다.'}
   host.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
     ${e.reviews.map(review=>`<small class="note">${review.position}번 줄 가격 확인 필요 · ${safe(review.reason)}</small>`).join('')}
+    <section id="reanalysis" hidden></section>
     ${fixedSheet()}${memoNotes(e.sheet.rows)}
     <footer id="estimateActions"><small>${can('estimates')?notes[e.status]:'조회 전용입니다.'}</small><span>${printLink(e.id)}${e.status==='견적 대기'?'<button type="button" data-act="start">작성 시작</button>':''}
       ${['발행 완료','발송 완료'].includes(e.status)?'<button type="button" class="quiet" data-act="revise">개정 시작</button>':''}
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
     ${relatedPanel(false,can('estimates')&&open)}${orderPanel(e)}${revisionTable(e)}</section>`
   showSheet(host,e.sheet)
+  reanalysisPanel(e,e.sheet.rows)
   if(can('estimates'))bindActions(e)
   else host.querySelectorAll('#estimateActions button').forEach(button=>button.remove())
   bindRelated(e,{mailEditable:can('estimates')&&open,lines:()=>e.sheet.rows,show:showLine})
@@ -285,6 +390,7 @@ function bindActions(e,version=()=>e.version,hold=()=>{}){
 }
 function renderSheet(e){
   host.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
+    <section id="reanalysis" hidden></section>
     <form id="sheetForm">
       <div class="gridTools"></div>
       ${sheetFrame('<div class="sheetScroll"></div>',true)}
@@ -311,6 +417,8 @@ function renderSheet(e){
   const content=()=>JSON.stringify([head(),grid.rows()])
   let saved=content(),sent,held=false,completing=false
   const dirty=()=>content()!==saved
+  const review=rows=>reanalysisPanel(e,rows,dirty)
+  review(e.sheet.rows)
   const hold=on=>{held=on;checkComplete()}
   bindActions(e,()=>version,hold)
   const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert})
@@ -328,7 +436,8 @@ function renderSheet(e){
   function checkComplete(){
     const missing=missingOf(grid.all())
     const message=!grid.rows().length?'견적서에 품목을 입력해 주세요.':
-      missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:''
+      missing.length?`빠진 값을 입력해 주세요: ${missing.slice(0,3).join(', ')}${missing.length>3?' 등':''}`:
+      e.reanalysis?.length?'품목 분석 판단과 가격 확인을 마친 뒤 발행할 수 있습니다.':''
     form.querySelector('#completeNote').textContent=message||'발행하면 발주 모델로 불러올 수 있습니다.'
     form.querySelector('[data-act=complete]').disabled=held||!!message
     return !message
@@ -385,7 +494,7 @@ function renderSheet(e){
     try{
       if(stored&&!await store())return
       if(!form.isConnected||location.hash!==shownHash())return alert(`${estimateNo(e)} 견적서를 저장했지만 완료하지 않았습니다.`)
-      if(dirty())return
+      if(dirty()||e.reanalysis?.length)return
       lock(true)
       await changeEstimate(e,'complete',version,stored)
     }finally{
@@ -417,7 +526,9 @@ function renderSheet(e){
         tell(status,await reason(result,'저장하지 못했습니다. 입력한 값을 확인해 주세요.'))
         return
       }
-      const {rows}=await result.json()
+      const {rows,reanalysis=[],prices}=await result.json()
+      e.sheet.prices=prices
+      e.reanalysis=reanalysis
       version++
       e.version=version
       saved=sent
@@ -429,6 +540,8 @@ function renderSheet(e){
       // 답을 기다리는 동안 찾기 창으로 넣은 줄은 보내지 않았으므로 저장한 것으로 보지 않는다.
       const added=content()!==sent
       grid.savedRows(submitted,rows)
+      review(rows)
+      if(reanalysis.length&&!added)host.querySelector('#reanalysis').scrollIntoView({block:'nearest'})
       if(!added){
         grid.tidy()
         saved=content()
@@ -519,7 +632,7 @@ function renderEstimates(id,revision){
     create.onclick=startEstimate
     searchList(host.querySelector('#list'),{page:'estimates',name:'견적서',hint:'견적서 번호, 고객사, 견적요청 번호, 건명, 모델명',list:data,
       texts:e=>[estimateNo(e),e.legacy_number,e.customer,e.request?.legacy_number,e.request?.title,subject(e),...modelsOf(e)],
-      states:['견적 대기','작성 중','발행 완료','발송 완료','취소'],stateOf:e=>e.status,
+      states:['견적 대기','작성 중','분석 중','발행 완료','발송 완료','취소'],stateOf:e=>e.status,
       none:'<section><center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center></section>',
       draw:found=>`<section><table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>건명</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
       ${found.map(e=>{
@@ -536,7 +649,7 @@ function renderEstimates(id,revision){
   const e=data.find(e=>e.id===Number(id))
   if(!e){location.hash='estimates';return}
   if(revision)return renderRevision(e,Number(revision))
-  if(e.sheet)return can('estimates')&&e.status==='작성 중'?renderSheet(e):renderFixedSheet(e)
+  if(e.sheet)return can('estimates')&&e.status==='작성 중'&&!e.reanalysis?.some(r=>r.state==='분석')?renderSheet(e):renderFixedSheet(e)
   host.innerHTML=`<h1>견적서 상세</h1><section class="detail">${estimateHead(e)}
     <form id="pricing">
       <div class="itemTable"><table>

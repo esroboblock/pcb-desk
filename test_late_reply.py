@@ -13,7 +13,7 @@ from conftest import desk_value, handoff_data
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_estimate import row, save as save_rows  # noqa: E402
+from test_estimate import finish_reanalysis, row, save as save_rows  # noqa: E402
 from test_mail_sync import CHANNEL, external, sent_letter, submit  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
 from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
@@ -905,6 +905,7 @@ def test_other_cancel_dialog(desk, db, answer):
 def test_nothing_is_added_while_completing(desk, db, way, done):
     """견적서를 완료하는 동안에는 제품과 수주 모델을 넣을 수 없다. 열어 둔 창이나 늦게 온 답이 넣으려 하면 알린다. 완료하지 못했으면 다시 넣을 수 있다."""
     save_rows(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000)], eid=2)
+    finish_reanalysis(db, 2)
     price_id, = db.execute("SELECT id FROM quote_price WHERE quote_id=2").fetchone()
     visit(desk, "quote/2")
     expect(desk.locator("#sheetForm")).to_be_visible()
@@ -923,7 +924,7 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
         wait_for(desk, late)
         close()
     if way == "열린 창":
-        type_cell(desk, "고친 보드")
+        type_cell(desk, "1200", "price")
         stored = hold(desk, "**/estimate-sheet")
     held = hold(desk, "**/estimate-status")
     desk.locator("[data-act=complete]").click()

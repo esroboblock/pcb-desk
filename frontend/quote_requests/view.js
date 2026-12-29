@@ -4,12 +4,26 @@ import {createOrderAnalysis} from './analysis.js'
 
 export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
-  getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
+  estimates,getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
 let data=[]
 const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText:kits.arrayText,stateBadge,backLink,
   memoPanel,bindMemo,memoOf,letterEntry,keepLetters,reason,redrawHere,setUnsaved})
 const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
+// 원본 메일이 없는 직접 작성·복사·발주 후 견적도 같은 품목 검토 화면으로 보낸다.
+function analysisRequests(){
+  const requestsById=new Map(requests().map(r=>[r.qid,r]))
+  for(const e of estimates()){
+    const active=(e.reanalysis||[]).filter(r=>r.state==='분석')
+    if(!active.length||e.stage!=='분석 중')continue
+    const original=requestsById.get(e.id)
+    requestsById.set(e.id,{...original,qid:e.id,number:e.number,created:e.created,customer_id:e.customer_id,
+      customer:e.customer,status:e.status,stage:e.stage,cancel_reason:e.cancel_reason,title:original?.title||'재분석 · '+e.customer,memo:original?.memo||'',
+      direct:!original,reanalysis:active,issued:e.revisions.length>0,review_version:e.review_version})
+  }
+  return [...requestsById.values()]
+}
 const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
+const targets=request=>request.reanalysis?itemsOf(request.qid).filter(i=>request.reanalysis.some(r=>r.item===i.id)):itemsOf(request.qid)
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 그리기 직전에 불러야 자료를 읽는 동안 적은 값까지 남는다.
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
 const changed=el=>el.type==='checkbox'?el.checked!==el.defaultChecked:el.value!==savedValue(el)
@@ -51,8 +65,8 @@ function sentDrafts(panel,key){
 }
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
 const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick])')].some(changed)
-// 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
-const editableStage=r=>['접수','분석 중'].includes(r.stage||r.status)
+// 재분석 중인 견적은 취소해도 직전 단계의 사양팀이 재개한다.
+const editableStage=r=>!r.issued&&['접수','분석 중'].includes(r.stage||r.status)
 const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||!editableStage(r)?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
 const unsure='새로고침해 견적요청 상태를 확인해 주세요.'
@@ -74,7 +88,7 @@ async function resume(qid){
     else if(drawn)refocus(`[data-state="${qid}"]`)
   }catch(error){alert(error.saved||unsure)}
 }
-const requestOf=qid=>getRows().find(r=>r.qid===qid)
+const requestOf=qid=>analysisRequests().find(r=>r.qid===qid)
 function showReason(qid){
   const r=requestOf(qid)
   cancelDialog.show(number(r),r.cancel_reason)
@@ -89,13 +103,14 @@ function menu(qid){
   }]]
 }
 // 제품 분석 목록의 줄. 등록한 때의 내림차순이고 때가 같으면 견적요청이 먼저다. key는 상세의 주소다.
-const line=r=>({...r,key:r.qid,source:'견적',names:itemsOf(r.qid).map(p=>p.name)})
-const lines=()=>[...requests().map(line),...analysis.lines()].sort((a,b)=>b.created.localeCompare(a.created))
+const line=r=>({...r,key:r.qid,source:'견적',names:targets(r).map(p=>p.name)})
+const lines=()=>[...analysisRequests().map(line),...analysis.lines()].sort((a,b)=>b.created.localeCompare(a.created))
+const address=r=>r.qid?'quote/'+r.key+(r.reanalysis?'/analysis':''):'quotes/'+r.key
 const table=list=>drawTable(list.map(line))
 // 요청 칸은 견적요청과 발주가 함께 있는 목록에서만 보인다.
 function drawTable(list,both=false){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th>${both?'<th>요청</th>':''}<th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#${r.qid?'quote':'quotes'}/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#${r.qid?'quote':'quotes'}/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
+    ${list.map(r=>`<tr><td><a href="#${address(r)}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#${address(r)}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
 }
 // 사양이 바뀌어 기존 근거가 사라지거나 같은 사양의 다른 근거가 잡히면 새 선택을 저장해야 한다.
 function proofChanged(item){
@@ -110,20 +125,20 @@ function handoffState(items){
   })
   return {pending,count:items.length}
 }
-function reviewCell(item,editable){
+function reviewCell(item,editable,again){
   const {id,name,type,analysis_result:result,available_source:source}=item
   const required=type==='신규'
   const evidence=item.confirmed_at?item.analysis_source:source
   const sourceName={order_model:'발주 모델',quote_item:'견적요청 품목',estimate:'견적서'}[evidence?.kind]
-  if(!editable||item.confirmed_at){
+  if(!editable||(!again&&item.confirmed_at)){
     const label={분석:'분석 중',불필요:'재분석 불필요',승계:'기존 분석 승계',기존:'기존 견적서'}[result]||result
     const defaults=item.confirmed_at&&result==='완료'&&(required||item.update_product)
     const proof=result==='승계'&&sourceName?`<br><small>${sourceName} #${safe(evidence.id)}</small>`:''
     return `<td>${label}${proof}${defaults?'<br><small>제품 기본 사양 갱신</small>':''}${item.confirmed_at?`<br><small>확정　${safe(item.confirmed_at.slice(0,16))}</small>`:''}</td>`
   }
   const options=[['미검토','미검토'],['분석',required?'분석 중':'재분석 중'],['완료','분석 완료']]
-  if(!required)options.push(['불필요','재분석 불필요'])
-  if(source||result==='승계')options.push(['승계',source?'기존 분석 승계':'승계 근거 없음'])
+  if(!required&&!again)options.push(['불필요','재분석 불필요'])
+  if(!again&&(source||result==='승계'))options.push(['승계',source?'기존 분석 승계':'승계 근거 없음'])
   const stale=result==='승계'&&proofChanged(item)
   const warning=source?'승계 근거가 바뀌었습니다. 새 근거를 확인하고 검토를 다시 저장하세요.':'승계 근거가 사라졌습니다. 이 품목을 다시 분석해 주세요.'
   return `<td class="review">
@@ -137,9 +152,16 @@ function reviewCell(item,editable){
   </td>`
 }
 function itemPanel(request){
-  const items=itemsOf(request.qid)
+  const items=targets(request)
   const editable=can('quotes')&&['접수','분석 중'].includes(request.status)
   const {combined,pickCell,kitCell}=kits.comboCells(items)
+  if(request.reanalysis)return `<div id="products"><b>재분석 대상　<span>${items.length}</span></b>
+    ${editable?'<p>제품명을 눌러 사양을 수정하고 분석 완료를 저장한 뒤 영업팀에 다시 넘겨 주세요.</p>':''}
+    <div class="itemTable"><table><thead><tr><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th><th>분석 검토</th></tr></thead>
+      <tbody>${items.map(i=>`<tr><td class="name"><button type="button" data-open="${i.id}">${safe(i.name)}</button></td>
+       <td>${i.type}</td><td>${products.sizeText(i)}${i.thickness?` · 두께 ${safe(i.thickness)} mm`:''}</td>
+       <td>${kits.arrayText(i)}</td>${reviewCell(i,editable,true)}</tr>`).join('')}</tbody></table></div>
+       <small role="status"></small></div>`
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${editable&&items.length?'<small class="note">제품명을 눌러 사양을 확인하세요. 검토 결과를 저장한 뒤 견적의뢰를 하면 사양이 확정됩니다.</small>':''}
     <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>분석 검토</th><th>관리</th></tr></thead>
@@ -197,7 +219,7 @@ function bindItems(request){
   function syncIssue(){
     if(issue)issue.disabled=!!host.querySelector('#remainingReview')||!!panel.querySelector('.review button:enabled')
   }
-  for(const item of itemsOf(quote)){
+  for(const item of targets(request)){
     const select=panel.querySelector(`[data-review="${item.id}"]`)
     if(!select)continue
     const cell=select.closest('td'),update=cell.querySelector('[data-update-product]'),button=cell.querySelector('button')
@@ -214,10 +236,17 @@ function bindItems(request){
     cell.onchange=sync
     sync()
     button.onclick=()=>{
-      const data={item:item.id,version:item.review_version,decision:select.value,update_product:!!update?.checked}
+      const data={item:item.id,version:request.review_version??item.review_version,decision:select.value,update_product:!!update?.checked}
       if(data.decision==='승계')data.source=item.available_source
       save(data,'검토 결과를 저장했습니다.',{url:'./quote-review',saved:`review/${item.id}/`})
     }
+  }
+  if(request.reanalysis){
+    panel.onclick=event=>{
+      const id=Number(event.target.dataset.open)
+      if(id)products.openEditor({request,item:targets(request).find(i=>i.id===id)})
+    }
+    return
   }
   kits.bindCombos(panel,request,saveCombo)
   panel.querySelector('.findItem').onclick=()=>products.find(screen(request))
@@ -261,15 +290,16 @@ function renderList(){
 function render(id){
   if(!id)return renderList()
   if(/^o\d+$/.test(id))return analysis.render(Number(id.slice(1)))
-  const m=requests().find(r=>r.qid==id)
+  const m=analysisRequests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
-  const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(itemsOf(m.qid)))}<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
-  keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
-  setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
+  const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts()
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}</section>`
+  if(!m.direct)keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
+  if(m.direct)setUnsaved(()=>false)
+  else setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)
   restore()
-  const issue=host.querySelector('#issue'),version=itemsOf(m.qid)[0]?.review_version
+  const issue=host.querySelector('#issue'),version=m.review_version??itemsOf(m.qid)[0]?.review_version
   if(issue)issue.onclick=()=>{
     if(host.querySelector('.review button:enabled'))return alert('품목 검토를 먼저 저장해 주세요.')
     if(typed())return alert('조합의 KIT 사이즈를 먼저 저장해 주세요.')

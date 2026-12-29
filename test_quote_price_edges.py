@@ -85,7 +85,7 @@ def test_merged_pcs_keeps_local_kit_in_migration(db, migrate, merged_total):
 @pytest.mark.parametrize("merged_total", [False, True])
 def test_merged_pcs_keeps_local_kit_on_issue(db, quote, merged_total):
     import app
-    from test_estimate import change, save, sheet_of
+    from test_estimate import change, finish_reanalysis, save, sheet_of
 
     eid = app.create_estimate(db, {"customer": 1})
     rows = mixed_units(merged_total)
@@ -95,6 +95,7 @@ def test_merged_pcs_keeps_local_kit_on_issue(db, quote, merged_total):
     assert [r["cells"].get("amount") for r in document["rows"]] == (
         ["2000", None] if merged_total else ["1000", "1000"])
     check_unit_prices(document["prices"])
+    finish_reanalysis(db, eid)
     change(db, "complete", eid)
     issued, = db.execute("SELECT sheet FROM quote_revision WHERE quote_id=%s AND revision=1", (eid,)).fetchone()
     assert issued["rows"] == document["rows"]

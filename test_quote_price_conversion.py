@@ -30,9 +30,10 @@ def test_unregistered_items_and_removed_specs(db, quote):
     db.execute("INSERT INTO quote_item(quote_id,product_id,spec) SELECT quote_id,product_id,spec FROM quote_item WHERE id=1")
     with pytest.raises(errors.UniqueViolation):
         db.execute("UPDATE quote_item SET sales_removed=false WHERE id=1")
+    current = version(db)
     with pytest.raises(RuntimeError):
         command.downgrade(CONFIG, "0037")
-    assert version(db) == ["0038"]
+    assert version(db) == current
 
 
 def test_only_saved_drafts_migrate(db, migrate):
@@ -125,8 +126,9 @@ def test_mismatch_rolls_back_and_later_edits_are_safe(db, migrate, monkeypatch):
             migrate()
     assert version(db) == ["0037"] and read(db, original) == original
     migrate()
+    current = version(db)
     db.execute("UPDATE quote SET version=version+1,sheet=sheet||'{\"memo\":\"이관 후 변경\"}'")
     with pytest.raises(RuntimeError, match="이관 후"):
         command.downgrade(CONFIG, "0037")
-    assert version(db) == ["0038"]
+    assert version(db) == current
     assert db.execute("SELECT sheet->>'memo' FROM quote").fetchone() == ("이관 후 변경",)
