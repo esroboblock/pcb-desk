@@ -8,6 +8,7 @@ from psycopg.rows import dict_row, tuple_row
 import app
 import identity
 from backend.common.documents import Conflict
+from conftest import seen
 from database import connect
 from backend.quote_requests import service
 from test_permissions import snapshot
@@ -162,8 +163,8 @@ def test_history_failure_undoes_everything(db, quote, path):
     changes = [("quotes", dict(id=mid, customer="테스트 전자")),
                ("quote-items", dict(quote=quote, action="add", product=pid)),
                ("quote-items", dict(quote=quote, action="create", name="새 제품")),
-               ("quote-items", dict(quote=quote, action="update", item=1, name="제어 변경")),
-               ("quote-items", dict(quote=quote, action="update", item=1, type="수정")),
+               ("quote-items", dict(quote=quote, action="update", item=1, name="제어 변경", seen=seen(db, item=1))),
+               ("quote-items", dict(quote=quote, action="update", item=1, type="수정", seen=seen(db, item=1))),
                ("quote-items", dict(quote=quote, action="remove", item=1)),
                ("quote-combos", dict(quote=quote, action="size", combo=1, kit_width=50, kit_height=40)),
                ("quote-combos", dict(quote=quote, action="release", combo=1)),
@@ -192,7 +193,8 @@ def test_product_permission_only_for_product_values(db, quote):
     """제품 권한이 없어도 품목의 구분과 ARRAY는 고친다. 제품 값까지 바꾸면 품목도 저장하지 않는다."""
     desk = client("quotes")
     item = dict(quote=quote, action="update", item=1, name="제어", array_cols=2, array_rows=3)
-    assert desk.post("/quote-items", json=dict(item, type="수정")).status_code == 204
+    assert desk.post("/quote-items", json=dict(item, type="수정", seen=seen(db, item=1))).status_code == 204
+    item["seen"] = seen(db, item=1)
     assert db.execute("SELECT type,array_cols,array_rows FROM quote_item WHERE id=1").fetchone() == ("수정", 2, 3)
     before = snapshot(db)
     for change in (dict(item, name="제어 변경", type="반복"), dict(item, layers=4, array_cols=1)):

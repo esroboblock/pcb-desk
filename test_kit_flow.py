@@ -1,6 +1,7 @@
 import pytest
 
 import app
+from conftest import seen
 
 
 pytestmark = pytest.mark.integration
@@ -37,6 +38,7 @@ def test_kit_flow(db, kit_estimate):
                 "width": 100,
                 "height": 80,
                 "items": [{"product": 1, "quantity": 1}],
+                "seen": seen(db, kit=mixed),
             },
         )
     assert db.execute(

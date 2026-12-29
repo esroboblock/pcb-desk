@@ -14,7 +14,7 @@ from alembic.config import Config
 
 import app
 import identity
-from conftest import finish_analysis
+from conftest import finish_analysis, seen
 from database import connect
 from test_transactions import post, simultaneous
 
@@ -128,7 +128,7 @@ def test_silk_method_is_ignored(db, quote, web):
     """SILK 방식을 없애기 전에 열어 둔 화면이 그 값을 보내와도 저장하고, 값은 남기지 않는다."""
     assert post(web + "/orders", new_order(model("제어", product=1, silk_method="잉크젯", silk_top="흰색"))) == 201
     assert post(web + "/quote-items", {"quote": quote, "action": "create", "name": "새 보드", "silk_method": "노광"}) == 204
-    assert post(web + "/product-specs", {"product": 3, "layers": 2, "silk_method": ["틀린 값"]}) == 204
+    assert post(web + "/product-specs", {"product": 3, "layers": 2, "silk_method": ["틀린 값"], "seen": seen(db, product=3)}) == 204
     assert db.execute("SELECT spec->>'silk_top',spec ? 'silk_method' FROM order_model").fetchall() == [("흰색", False)]
     with urlopen(web + "/products", timeout=5) as response:
         assert not any("silk_method" in product for product in json.load(response)["products"])

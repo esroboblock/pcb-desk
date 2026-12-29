@@ -2,9 +2,12 @@
 from decimal import Decimal
 from psycopg.rows import dict_row, tuple_row
 from backend.common import documents
-from backend.common.documents import Conflict, Invalid
+from backend.common.documents import Conflict, Invalid, changed_fields, changed_first, read_seen, shown
 from backend.products import service as products
 from backend.products.service import MAX_INTEGER, dimensions
+
+KIT_GONE = "다른 화면에서 삭제한 키트입니다. 새로고침해 확인해 주세요."
+
 
 def parts(db, kid):
     return [{"product": p, "quantity": qty} for p, qty in db.execute(
@@ -48,7 +51,30 @@ def create_product(db, data, owner, code=None, *, authorize=None, record=None):
     return pid
 
 
+def lock_kit(db, kid):
+    """키트를 잠그고 고객사와 지금 값을 읽는다."""
+    if type(kid) is not int:
+        raise ValueError
+    with db.cursor(row_factory=dict_row) as cursor:
+        kit = cursor.execute("SELECT customer_id,name,cols,rows,width,height FROM kit WHERE id=%s FOR UPDATE", (kid,)).fetchone()
+    if not kit:
+        raise Conflict(KIT_GONE)
+    return kit.pop("customer_id"), {**kit, "items": parts(db, kid)}
+
+
+def changes_since(db, kid, current, seen):
+    """화면이 읽은 뒤에 바뀐 키트의 칸 이름과 지금 값. 함께 적는 가로와 세로는 하나로 알린다."""
+    changed = changed_fields(current, seen, lambda before: {**before, "name": before["name"].strip()})
+    if not changed:
+        return []
+    values = (("키트명", ("name",), shown(current["name"])), ("개수", ("cols", "rows"), f"{current['cols']}×{current['rows']}"),
+              ("크기", ("width", "height"), f"{shown(current['width'])}×{shown(current['height'])}"),
+              ("구성", ("items",), kit_snapshot(db, kid)[2].partition(" · ")[2]))
+    return [f"{name}: {value}" for name, keys, value in values if set(keys) & set(changed)]
+
+
 def save_kit(db, data, *, record=None):
+    """키트를 만들거나 고친다. 화면이 읽은 뒤에 바뀐 키트는 저장하지 않는다."""
     w, h = dimensions(data)
     cols, rows = data["cols"], data["rows"]
     validate_grid(cols, rows)
@@ -63,30 +89,33 @@ def save_kit(db, data, *, record=None):
     name = data.get("name", "")
     if not isinstance(name, str) or len(name.strip()) > 100:
         raise ValueError
+    kid = data.get("id")
+    if kid is not None:
+        seen = read_seen(data)
+        kit_owner, current = lock_kit(db, kid)
+        wanted = {"name": name.strip(), "cols": cols, "rows": rows, "width": w, "height": h,
+                  "items": [{"product": i["product"], "quantity": i["quantity"]} for i in items]}
+        # 저장할 값이 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다.
+        if wanted == current:
+            return kid
+        changes = changes_since(db, kid, current, seen)
+        if changes:
+            raise changed_first("키트를", changes)
     owner = db.execute("SELECT customer_id FROM product WHERE id=%s", (items[0]["product"],)).fetchone()
-    if not owner:
+    if not owner or kid is not None and owner[0] != kit_owner:
         raise ValueError
     values = (name.strip(), cols, rows, w, h, owner[0])
-    kid = data.get("id")
-    changed = True
     if kid is None:
         kid = db.execute("INSERT INTO kit(name,cols,rows,width,height,customer_id) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", values).fetchone()[0]
     else:
-        if type(kid) is not int:
-            raise ValueError
-        row = db.execute("""UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s
-                            WHERE customer_id=%s AND id=%s RETURNING old.* IS DISTINCT FROM new.*""",
-                         (*values, kid)).fetchone()
-        if not row:
-            raise ValueError
-        changed = row[0] or parts(db, kid) != [{"product": i["product"], "quantity": i["quantity"]} for i in items]
+        db.execute("UPDATE kit SET name=%s,cols=%s,rows=%s,width=%s,height=%s WHERE customer_id=%s AND id=%s", (*values, kid))
         db.execute("DELETE FROM kit_product WHERE kit_id=%s", (kid,))
     with db.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO kit_product(kit_id,product_id,quantity,customer_id,position)
             VALUES(%s,%s,%s,%s,%s)
         """, ((kid, i["product"], i["quantity"], owner[0], pos) for pos, i in enumerate(items)))
-    if changed and record is not None:
+    if record is not None:
         record(db, "kit", kid, "save")
     return kid
 

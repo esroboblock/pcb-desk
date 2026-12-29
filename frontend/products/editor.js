@@ -1,6 +1,6 @@
 // 제품 사양 입력과 공용 편집창. 호출 업무는 저장/복귀 callback을 제공한다.
 export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getQuoteItems,getCombos,
-  reason,redrawHere,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
+  reason,redrawHere,reread,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
 const productDialog=document.querySelector('#productDialog')
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다. 발주에 적는 새 모델은 빈칸으로 열고 제품 분석에서 넣는다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
@@ -127,7 +127,9 @@ function readSpecs(form){
   if(data.name!==undefined&&!data.name.trim())throw Error('제품명을 입력해 주세요.')
   return data
 }
-async function submitProduct(form,url,extra,body=data=>({...data,...extra})){
+/* read는 이 양식이 읽은 값({seen})이다. 함께 보내 그사이 다른 사람이 바꾼 값을 덮어쓰지 않는다. 저장하면 보낸 값으로 바꾼다.
+   다시 그리지 못한 채 이어서 저장해도 제 저장과 부딪히지 않고, 새로 읽은 자료에 남이 바꾼 것이 있으면 여전히 알게 된다. */
+async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,...read})}={}){
   const notice=form.querySelector('[role=status]')
   const button=form.querySelector('[type=submit]')
   let data
@@ -138,8 +140,11 @@ async function submitProduct(form,url,extra,body=data=>({...data,...extra})){
     const result=await fetch(url,{method:'POST',body:JSON.stringify(body(data))})
     if(!result.ok){
       tell(notice,await reason(result,'제품 정보를 확인해 주세요.'))
+      if(read&&result.status===409)await catchUp(form,redraw)
       return
     }
+    productDialog.onclose=null
+    if(read)read.seen={...read.seen,...data}
     if(result.headers.get('Location'))return await openSaved(result,redraw)
     if(await redraw()){
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
@@ -148,6 +153,15 @@ async function submitProduct(form,url,extra,body=data=>({...data,...extra})){
     }else if(extra.action==='create')alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
   }catch{tell(notice,'새로고침 후 저장 여부를 확인해 주세요.')}
   finally{button.disabled=false}
+}
+// 먼저 바뀐 것이 있어 저장하지 못했으면 자료만 새로 읽는다. 적은 값은 그대로 두고, 창이면 닫을 때 뒤의 화면을 다시 그린다.
+// 제품 분석에서는 부르지 않는다. 마칠 때 화면이 읽은 사양과 견주므로, 몰래 새로 읽으면 보지 않은 값으로 마칠 수 있다.
+async function catchUp(form,redraw){
+  if(form.closest('dialog'))productDialog.onclose=()=>{
+    productDialog.onclose=null
+    redraw().catch(()=>{})
+  }
+  await reread().catch(()=>{})
 }
 const itemTypes=['신규','반복','수정']
 // 바꾸면 구분이 수정이 되는 값들이다. 1.60과 1.6처럼 적은 모양만 다르면 같은 값이 되게 읽는다.
@@ -224,7 +238,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     <div role="status"></div>
     <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
       ${locked?'':`<button type="submit">${order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
-  const form=dialog.querySelector('form')
+  const form=dialog.querySelector('form'),read={seen:{...product,...item}}
   bindSpecs(form,values)
   // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
   if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
@@ -259,7 +273,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
   form.onsubmit=event=>{
     event.preventDefault()
     if(locked)return
-    if(analysis)return submitProduct(form,'./order-analysis',{action:'update'},data=>order.body(data,item))
+    if(analysis)return submitProduct(form,'./order-analysis',{action:'update'},{body:data=>order.body(data,item)})
     if(order){
       try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
         form.querySelector('[role=status]').textContent=error.message
@@ -270,7 +284,8 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     submitProduct(form,request?'./quote-items':'./products',
       editing?{action:'update',quote:request.qid,item:item.id}:
       request?{action:'create',quote:request.qid,copy}:
-      customer?{customer_id:customer}:{})
+      customer?{customer_id:customer}:{},
+      editing?{read}:{})
   }
   dialog.showModal()
   dialog.scrollTop=0

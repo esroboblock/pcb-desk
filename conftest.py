@@ -104,6 +104,18 @@ def finish_analysis(db, *models):
             app.analyze_model(db, {"model": mid, "seen": {"spec": spec, "type": kind}, "spec": spec, "type": kind, "done": True})
 
 
+def seen(db, *, product=None, item=None, kit=None):
+    """제품, 견적요청의 품목, 키트를 고치는 화면이 읽은 값. 저장할 때 함께 보낸다."""
+    from backend.kits.service import list_kits
+    from backend.products.service import list_products
+    from backend.quote_requests.service import list_items
+
+    if kit:
+        return next(row for row in list_kits(db) if row["id"] == kit)
+    line = next(row for row in list_items(db) if row["id"] == item) if item else {"product_id": product}
+    return {**next(row for row in list_products(db) if row["id"] == line["product_id"]), **line}
+
+
 def desk_value(page, code):
     """열린 화면이 쓰는 자료와 상태를 읽는다. code는 frontend/app.js가 내보낸 것(desk)을 받는 함수다."""
     return page.evaluate(code, page.evaluate_handle(SCREEN))

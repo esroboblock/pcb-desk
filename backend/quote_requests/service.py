@@ -2,13 +2,12 @@
 from psycopg.rows import dict_row, tuple_row
 
 from backend.common import documents
-from backend.common.documents import Conflict, next_number, read_cancel_reason
+from backend.common.documents import Conflict, changed_fields, changed_first, next_number, read_cancel_reason, read_seen, shown
 from backend.customers import service as customers
 from backend.kits import service as kits
 from backend.kits.service import check_single_size, item_array, kit_size
 from backend.products import service as products
-from backend.products.service import (ITEM_GONE, MODEL_FIELDS, item_type, product_name, product_note,
-                                      product_specs)
+from backend.products.service import ITEM_GONE, item_type, product_name, product_note, product_specs
 from mail_store import incoming_sender, lock_incoming
 
 # 조합한 품목은 가장 먼저 추가한 품목의 자리에 붙여 놓는다.
@@ -95,6 +94,64 @@ def save_memo(db, data, *, record=None):
     documents.save_memo(db, "quote", data["quote"], data, lock=lock_open_quote, record=record)
 
 
+def item_changes(current, seen):
+    """화면이 읽은 뒤에 바뀐 품목의 칸 이름과 지금 값. current에는 이번에 저장하는 칸만 있다."""
+    def tidy(before):
+        array = dict(zip(("array_none", "array_cols", "array_rows"), item_array(before)))
+        return {**before, **array}
+
+    def pair(w, h):
+        return "빈칸" if current[w] is None else f"{shown(current[w])}×{shown(current[h])}"
+
+    changed = changed_fields(current, seen, tidy)
+    changes = [f"구분: {current['type']}"] if "type" in changed else []
+    if any(key.startswith("array_") for key in changed):
+        changes.append(f"ARRAY: {'없음' if current['array_none'] else pair('array_cols', 'array_rows')}")
+    if any(key.startswith("kit_") for key in changed):
+        changes.append(f"KIT 크기: {pair('kit_width', 'kit_height')}")
+    return changes
+
+
+def edit_item(db, qid, data, *, authorize=None, record=None):
+    """품목과 그 제품을 고친다. 화면이 읽은 뒤에 어느 하나라도 바뀌었으면 둘 다 저장하지 않는다."""
+    seen, kind, (none, cols, rows), (width, height) = read_seen(data), item_type(data), item_array(data), kit_size(data)
+    with db.cursor(row_factory=dict_row) as cursor:
+        item = cursor.execute("""SELECT product_id,combo_id,type,array_none,array_cols,array_rows,kit_width,kit_height
+                                 FROM quote_item WHERE id=%s AND quote_id=%s""", (data["item"], qid)).fetchone()
+    if not item:
+        raise Conflict(ITEM_GONE)
+    pid, alone = item["product_id"], item["combo_id"] is None
+    product = products.lock_product(db, pid)
+    # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
+    whole = bool(product.keys() & data.keys())
+    values = products.read_values(data) if whole else product
+    if alone:
+        check_single_size({**data, **values, "kit_width": data.get("kit_width", item["kit_width"])})
+    # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
+    wanted = {"array_none": none, "array_cols": cols, "array_rows": rows, **({"type": kind} if kind else {})}
+    # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
+    size = {"kit_width": width, "kit_height": height} if "kit_width" in data else {}
+    if alone:
+        wanted.update(size)
+    current = {key: item[key] for key in wanted}
+    if values != product and authorize is not None:
+        authorize("products")
+    # 보낸 값이 모두 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다. 일부만 같으면 다른 사람이 먼저 바꾼 것일 수 있어 보낸 쪽을 모두 견준다.
+    resent = values == product and wanted == current
+    changes = [] if resent else [*(products.changes_since(product, seen) if whole else ()), *item_changes(current, seen)]
+    # 화면을 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없다.
+    if not alone and seen.get("combo_id") is None and any(value not in (item[key], seen.get(key)) for key, value in size.items()):
+        changes.append("조합: 다른 제품과 묶음")
+    if changes:
+        raise changed_first("제품을", changes)
+    if values != product:
+        products.write_product_fields(db, pid, values, record=record)
+    if wanted != current:
+        db.execute(f"UPDATE quote_item SET {','.join(f'{key}=%s' for key in wanted)} WHERE id=%s", (*wanted.values(), data["item"]))
+        if record is not None:
+            record(db, "quote", qid, "item_edit", related=data["item"])
+
+
 def update_item(db, data, *, authorize=None, record=None):
     """요청의 품목을 추가·등록·수정·삭제한다. 제품을 만들거나 제품 값을 바꿀 때만 authorize로 제품 권한을 확인한다."""
     qid = data["quote"]
@@ -111,41 +168,11 @@ def update_item(db, data, *, authorize=None, record=None):
         # 하나만 남은 조합은 푼다.
         kits.release_incomplete_combos(db, qid)
         return
+    if action == "update":
+        return edit_item(db, qid, data, authorize=authorize, record=record)
     # 등록된 제품을 추가할 때 ARRAY를 보내지 않으면 1×1로 시작한다.
     array = (False, 1, 1) if action == "add" and "array_none" not in data else item_array(data)
     kit = kit_size(data)
-    if action == "update":
-        item = db.execute("SELECT product_id,combo_id,kit_width FROM quote_item WHERE id=%s AND quote_id=%s",
-                          (data["item"], qid)).fetchone()
-        if not item:
-            raise Conflict(ITEM_GONE)
-        pid, combo, old_kit_width = item
-        # 품목만 저장할 때는 제품 필드를 생략한다. 기존 전체 양식도 실제 차이가 있을 때만 쓴다.
-        with db.cursor(row_factory=dict_row) as cursor:
-            current = cursor.execute(f"SELECT {','.join(MODEL_FIELDS)} FROM product WHERE id=%s FOR UPDATE",
-                                     (pid,)).fetchone()
-        values = current
-        if current.keys() & data.keys():
-            values = {"name": product_name(data), "note": product_note(data), **product_specs(data)}
-        if combo is None:
-            check_single_size({**data, **values, "kit_width": data.get("kit_width", old_kit_width)})
-        if values != current:
-            if authorize is not None:
-                authorize("products")
-            products.write_product_fields(db, pid, values, record=record)
-        # 조합한 품목의 KIT 크기는 조합에서 고친다. 원래 적은 크기는 조합을 풀 때까지 그대로 둔다.
-        # 반복 제품의 값을 고치면 제품 창이 구분을 수정으로 바꿔 보낸다. 여기서는 받은 구분을 그대로 저장한다.
-        sized = "kit_width" in data
-        changed, = db.execute("""
-            UPDATE quote_item SET array_none=%s,array_cols=%s,array_rows=%s,
-                kit_width=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_width END,
-                kit_height=CASE WHEN %s AND combo_id IS NULL THEN %s ELSE kit_height END,
-                type=coalesce(%s,type)
-            WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*
-        """, (*array, sized, kit[0], sized, kit[1], item_type(data), data["item"])).fetchone()
-        if changed and record is not None:
-            record(db, "quote", qid, "item_edit", related=data["item"])
-        return
     if action == "create":
         # 견적요청에서 등록한 제품은 키트를 만들지 않는다.
         check_single_size(data)
