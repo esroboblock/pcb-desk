@@ -256,18 +256,30 @@ def test_notes(sheet, db):
     expect(told).to_have_count(0)
     # 고친 글은 모델을 넣거나 빼도 그대로이고, 들어 있지 않은 것은 어느 모델의 것인지 알린다. 빈칸의 수와 빈 줄만 다르면 알리지 않는다.
     special.fill("따로 적은 말\n임피던스  50옴 <관리> & 검사\n\n둘째 줄")
+    expect(told).to_have_count(1)
+    # 칸을 떠나며 빈 줄이 정리되면 표가 움직이므로 먼저 떠난다.
+    special.blur()
+    sheet.locator('[data-line="1"] .drop').click()
     expect(told).to_have_count(0)
     typed = special.inner_text()
+    bring(sheet, "전원 보드")
+    expect(told).to_have_count(0)
+    # 특이사항이 다른 모델을 더하면 이름 없이 적은 줄이 어느 모델의 것인지 알 수 없다. 알림의 글을 그대로 옮겨 적으면 알리지 않는다.
     bring(sheet, "센서 보드")
     assert special.inner_text() == typed
-    expect(told).to_have_text([f"‘센서 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {other}"])
+    notice = "특이사항에 이 내용이 그대로 있지 않습니다: "
+    expect(told).to_have_count(2)
+    assert told.all_inner_texts() == [f"{notice}제어 보드, 전원 보드: {first}", f"{notice}센서 보드: {other}"]
+    special.fill("급함\n" + "\n".join(text.removeprefix(notice) for text in told.all_inner_texts()))
+    expect(told).to_have_count(0)
+    sheet.locator('[data-line="1"] .drop').click()
     special.fill("")
-    expect(told).to_have_text(["‘제어 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 임피던스 50옴 <관리> & 검사 둘째 줄", f"‘센서 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {other}"])
+    expect(told).to_have_count(2)
     # 저절로 적히는 글과 같게 되돌리면 다시 모델을 따라간다.
     special.fill(f"제어 보드: {first}\n센서 보드: {other}")
     expect(told).to_have_count(0)
-    sheet.locator('[data-line="2"] .drop').click()
-    assert special.inner_text() == f"제어 보드: {first}"
+    sheet.locator('[data-line="1"] .drop').click()
+    assert special.inner_text() == first
 
 
 def test_similar_notes(sheet, db):
@@ -278,20 +290,19 @@ def test_similar_notes(sheet, db):
     bring(sheet, "제어 보드")
     special.fill("제어 보드: 150옴 관리 (필수)")
     bring(sheet, "전원 보드")
-    expect(told).to_have_text([f"‘{name} 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {note} 관리" for name, note in (("제어", "150옴"), ("전원", "50옴"))])
+    expect(told).to_have_text([f"특이사항에 이 내용이 그대로 있지 않습니다: {name} 보드: {note} 관리" for name, note in (("제어", "150옴"), ("전원", "50옴"))])
     assert special.inner_text() == "제어 보드: 150옴 관리 (필수)"
     bring(sheet, "센서 보드")
     for typed, missing in (
-        ("150옴 관리", ["전원", "센서"]), ("150옴 관리\n50옴 관리 안 함", ["전원", "센서"]),
-        # 이름표가 없으면 모두의 것이고, 있으면 거기 적힌 모델의 것이다.
-        ("150옴 관리\n앞줄\n50옴 관리", []), ("급함\n제어 보드: 150옴 관리\n전원 보드:50옴  관리\n센서 보드: 앞줄\n50옴 관리", []),
+        # 특이사항이 서로 다르므로 이름표가 없는 줄은 누구의 것도 아니고, 있으면 거기 적힌 모델의 것이다.
+        ("150옴 관리\n앞줄\n50옴 관리", ["제어", "전원", "센서"]), ("전원 보드: 50옴 관리 안 함\n제어 보드: 150옴 관리", ["전원", "센서"]), ("급함\n제어 보드: 150옴 관리\n전원 보드:50옴  관리\n센서 보드: 앞줄\n50옴 관리", []),
         ("센서 보드: 앞줄\n50옴 관리\n제어 보드: 150옴 관리", ["전원"]), ("제어 보드, 전원 보드: 150옴 관리\n센서 보드: 앞줄\n50옴 관리", ["전원"]),
         ("제어 보드, 센서 보드: 50옴 관리\n전원 보드: 50옴 관리", ["제어", "센서"]), ("다른 보드: 150옴 관리", ["제어", "전원", "센서"]),
         ("전원 보드: 150옴 관리\n제어 보드: 50옴 관리", ["제어", "전원", "센서"]), ("센서 보드: 앞줄\n제어 보드: 150옴 관리\n전원 보드: 50옴 관리", ["센서"]),
     ):
         special.fill(typed)
         expect(told).to_have_count(len(missing))
-        assert [re.match("‘(.+) 보드’", text)[1] for text in told.all_text_contents()] == missing, typed
+        assert [re.search(": (.+) 보드: ", text)[1] for text in told.all_text_contents()] == missing, typed
 
 
 def test_same_names(sheet, db):
@@ -319,17 +330,18 @@ def test_same_names(sheet, db):
 
     def missing(typed):
         special.fill(typed)
-        return [text.split(" 모델의")[0] for text in told.all_text_contents()]
+        return [re.search("않습니다: (.+)", text)[1] for text in told.all_text_contents()]
 
-    # 번호가 없거나 다른 번호면 그 줄의 것이 아니다. 번호 없는 이름표 아래의 줄도 모두의 것이 되지 않는다.
-    for typed, expected in ((swapped, ["‘1번 CTRL’", "‘2번 CTRL’"]), ("CTRL: 150옴 관리\nCTRL: 50옴 관리", ["‘1번 CTRL’", "‘2번 CTRL’"]), ("CTRL: 급함\n150옴 관리\n50옴 관리", ["‘1번 CTRL’", "‘2번 CTRL’"]),
-                            ("3번 CTRL: 급함\n50옴 관리\n1번 CTRL: 150옴 관리", ["‘2번 CTRL’"]), ("2번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리\n급함", [])):
+    # 번호가 없거나 다른 번호면 그 줄의 것이 아니다.
+    lines = both.split("\n")
+    for typed, expected in ((swapped, lines), ("CTRL: 150옴 관리\nCTRL: 50옴 관리", lines), ("150옴 관리\n50옴 관리", lines),
+                            ("3번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리", lines[1:]), ("2번 CTRL: 50옴 관리\n1번 CTRL: 150옴 관리\n급함", [])):
         assert missing(typed) == expected, typed
     # 고친 글은 줄을 빼도 그대로이고 번호가 밀린 것을 알린다. 고치지 않았으면 다시 채운다.
     typed = special.inner_text()
     sheet.locator('[data-line="0"] .drop').click()
     assert special.inner_text() == typed
-    expect(told).to_have_text(["‘CTRL’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 50옴 관리"])
+    expect(told).to_have_text(["특이사항에 이 내용이 그대로 있지 않습니다: 50옴 관리"])
     assert missing("50옴 관리") == []
     bring(sheet, "CTRL")
     bring(sheet, "전원 보드")
@@ -433,7 +445,7 @@ def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
         expect(sheet.locator(".specTools [role=status]")).to_contain_text("조회 전용입니다.")
         expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
     sheet.reload()
-    expect(sheet.locator(".specNotes")).to_contain_text("‘제어 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 가가")
+    expect(sheet.locator(".specNotes")).to_contain_text("특이사항에 이 내용이 그대로 있지 않습니다: 제어 보드: 가가")
     for cell in (field(sheet, "special"), *(field(sheet, key, 0) for key in ("pcs_size", "array", "kit_size"))):
         expect(cell).to_be_empty()
     expect(sheet.locator(".save")).to_be_disabled()

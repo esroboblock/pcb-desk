@@ -9,7 +9,7 @@
 .waitingModels select.on{border-color:var(--primary);background:var(--primary-subtle-2)}.waitingModels input{width:18px;height:18px;margin:0;vertical-align:middle}
 .specTools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0;padding:10px 0;background:var(--bg)}
 .specTools small{flex:1 1 260px;white-space:pre-line}.specTools button{width:auto}
-.specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specPlace>:is(.state,.why,em):first-child{margin-right:14px}.specNotes .note{margin-bottom:14px}.specArea{overflow-x:auto}
+.specOrders{display:grid;gap:9px}.specPlace b{margin-right:12px}.specPlace>:is(.state,.why,em):first-child{margin-right:14px}.specNotes .note{margin-bottom:14px}.specNotes .note div{white-space:pre-line}.specArea{overflow-x:auto}
 /* 사양서 양식은 화면의 색, 글꼴, 줄 높이를 물려받지 않게 값을 직접 적는다. 공정 화면의 양식은 둘레가 없다. */
 :where(section).specPaper{border:1px solid #dee5ef;background:white}
 .specPaper{position:relative;width:210mm;min-height:297mm;margin:0 auto;padding:8mm;border-radius:0;color:black;font:15px/normal "Malgun Gothic",sans-serif;letter-spacing:normal;-webkit-print-color-adjust:exact;print-color-adjust:exact}
