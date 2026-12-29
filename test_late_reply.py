@@ -457,6 +457,82 @@ def test_later_product_dialog(desk, db, late):
     assert not desk.asked
 
 
+def test_someone_saved_first(desk, db):
+    """먼저 저장한 사람이 있으면 까닭을 알리고 적은 값과 창을 그대로 둔다. 창을 닫거나 다시 열면 지금 값이 보인다."""
+    def send(form, reason):
+        with reads(desk):
+            form.locator("[type=submit]").click()
+        expect(form.locator("[role=status]")).to_contain_text(reason)
+        expect(note).to_have_value("늦은 특이사항")
+
+    saved = "SELECT name,thickness,note FROM product WHERE id=1"
+    visit(desk, "quotes/1")
+    dialog, opened = desk.locator("#productDialog"), desk.locator('[data-open="1"]')
+    note = dialog.locator("[name=note]")
+    opened.click()
+    db.execute("UPDATE product SET name='먼저 바꾼 이름',thickness=2 WHERE id=1")
+    note.fill("늦은 특이사항")
+    # 자료를 새로 읽은 뒤에 그대로 다시 눌러도 덮어쓰지 않는다.
+    for _ in range(2):
+        send(dialog, "먼저 바꿨습니다. 제품명: 먼저 바꾼 이름, 두께: 2.")
+    assert db.execute(saved).fetchone() == ("먼저 바꾼 이름", 2, None)
+    dialog.get_by_text("취소", exact=True).click()
+    expect(opened).to_have_text("먼저 바꾼 이름")
+    opened.click()
+    expect(dialog.locator("[name=thickness]")).to_have_value("2")
+    note.fill("본 뒤에 적음")
+    dialog.locator("[type=submit]").click()
+    expect(desk.locator("#products [role=status]")).to_have_text("제품을 저장했습니다.")
+    assert db.execute(saved).fetchone() == ("먼저 바꾼 이름", 2, "본 뒤에 적음")
+
+    visit(desk, "products/1")
+    form = desk.locator("#productSpecs")
+    note = form.locator("[name=note]")
+    db.execute("UPDATE product SET thickness=3.2 WHERE id=1")
+    note.fill("늦은 특이사항")
+    send(form, "두께: 3.2.")
+
+    visit(desk, "kits/2/edit")
+    db.execute("UPDATE kit SET width=70 WHERE id=2")
+    form, name = desk.locator("#kitForm"), desk.locator("#kitForm [name=name]")
+    name.fill("늦은 이름")
+    with reads(desk):
+        form.locator("[type=submit]").click()
+    assert "크기: 70×40" in desk.asked[-1]
+    expect(name).to_have_value("늦은 이름")
+    # 새로 읽은 뒤에 구성을 고쳐도 첫 제품은 추가할 제품에 나오지 않는다.
+    form.locator("select").select_option("3")
+    form.get_by_role("button", name="제품 추가").click()
+    expect(form.locator("select option[value='1']")).to_have_count(0)
+    assert db.execute("SELECT name,width FROM kit WHERE id=2").fetchone() == ("고칠 키트", 70)
+
+
+@pytest.mark.parametrize("route,form,first,second,done", [
+    ("products/1", "#productSpecs", ("thickness", "2"), ("note", "이어 적음"), "SELECT thickness=2 AND note='이어 적음' FROM product WHERE id=1"),
+    ("quotes/1", "#productDialog", ("name", " 바꾼 이름 "), ("array_cols", "3"), "SELECT name='바꾼 이름' AND array_cols=3 FROM product p JOIN quote_item i ON product_id=p.id WHERE i.id=1"),
+    ("kits/2/edit", "#kitForm", ("name", " 바꾼 이름 "), ("width", "80"), "SELECT name='바꾼 이름' AND width=80 FROM kit WHERE id=2"),
+], ids=["product", "item", "kit"])
+def test_own_save_is_not_someone_else(desk, db, route, form, first, second, done):
+    """저장한 뒤 자료를 다시 읽지 못해 화면이 그대로여도, 이어서 적고 저장하면 제 저장 때문에 막히지 않는다."""
+    visit(desk, route)
+    if route == "quotes/1":
+        desk.locator('[data-open="1"]').click()
+        desk.locator(form).locator("[name=array_rows]").fill("1")
+        desk.locator(form).locator("[name=array_cols]").fill("1")
+    form = desk.locator(form)
+    desk.route("**/products", lambda route: route.abort(), times=1)
+    for field, value in (first, second):
+        form.locator(f"[name={field}]").fill(value)
+        with desk.expect_response(lambda r: r.request.method == "POST") as saved:
+            form.locator("[type=submit]").click()
+        assert saved.value.ok
+        settle(desk)
+        if field == first[0]:
+            expect(form.locator("[type=submit]")).to_be_enabled()
+            expect(form.locator(f"[name={field}]")).to_have_value(value)
+    assert db.execute(done).fetchone() == (True,)
+
+
 def test_typed_kit_size(desk, db):
     """같은 견적요청에서 답을 기다리거나 자료를 다시 읽는 동안 적은 KIT 크기는 남는다. 저장한 칸은 저장한 값이 된다."""
     app.update_item(db, {"action": "create", "quote": 1, "name": "셋째"})

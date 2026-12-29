@@ -2,7 +2,7 @@
 import re
 from psycopg.rows import dict_row, tuple_row
 from backend.common import documents
-from backend.common.documents import MAX_TEXT, Invalid
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, changed_fields, changed_first, read_seen, shown
 
 MAX_INTEGER = 9007199254740991  # 브라우저가 정확히 다루는 가장 큰 정수
 
@@ -112,12 +112,41 @@ def write_product_fields(db, pid, values, action="edit", *, record=None):
         record(db, "product", pid, action)
 
 
+def lock_product(db, pid, fields=MODEL_FIELDS):
+    """제품을 잠그고 지금 값을 읽는다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        product = cursor.execute(f"SELECT {','.join(fields)} FROM product WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+    if not product:
+        raise Conflict(ITEM_GONE)
+    return product
+
+
+def read_values(data):
+    """제품 창이 보낸 제품의 저장값. MODEL_FIELDS와 이름이 같다."""
+    return {"name": product_name(data), "note": product_note(data), **product_specs(data)}
+
+
+def changes_since(current, seen, tidy=read_values):
+    """화면이 읽은 뒤에 바뀐 제품의 칸 이름과 지금 값."""
+    return [f"{FIELD_NAMES[key]}: {shown(current[key])}" for key in changed_fields(current, seen, tidy)]
+
+
 def update_specs(db, data, *, record=None):
-    """제품의 사양과 특이사항을 저장한다."""
-    pid, specs, note = data["product"], product_specs(data), product_note(data)
+    """제품의 사양과 특이사항을 저장한다. 화면이 읽은 뒤에 바뀐 제품은 저장하지 않는다."""
+    def read(source):
+        return {"note": product_note(source), **product_specs(source)}
+
+    pid, values, seen = data["product"], read(data), read_seen(data)
     if type(pid) is not int:
         raise ValueError
-    write_product_fields(db, pid, {"note": note, **specs}, record=record)
+    current = lock_product(db, pid, values)
+    # 저장할 값이 이미 들어 있으면 답을 받지 못해 다시 보낸 것이므로 거절하지 않는다.
+    if values == current:
+        return
+    changes = changes_since(current, seen, read)
+    if changes:
+        raise changed_first("제품을", changes)
+    write_product_fields(db, pid, values, record=record)
 
 
 def save_size(db, data, *, record=None):
@@ -147,7 +176,7 @@ def model_edits(product, before, spec):
     if not edits:
         return {}
     merged = {**product, **edits}
-    checked = {"name": product_name(merged), "note": product_note(merged), **product_specs(merged)}
+    checked = read_values(merged)
     # 층수가 바뀌면 내층 동박도 최종 층수에 맞춘다.
     if "layers" in edits and checked["layers"] in (1, 2):
         edits["cu_inner"] = None

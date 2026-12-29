@@ -2,7 +2,7 @@
 const arrayText=i=>i.array_none?'없음':i.array_cols?`${i.array_cols} × ${i.array_rows}`:'미입력'
 const kitSizeText=i=>i.kit_width?`${i.kit_width} × ${i.kit_height} mm`:'미입력'
 
-export function createKitsView({host:app,products,safe,can,searchList,backLink,quoteTable,getRows,getEstimates,reason,redrawHere,openSaved}){
+export function createKitsView({host:app,products,safe,can,searchList,backLink,quoteTable,getRows,getEstimates,reason,redrawHere,reread,openSaved}){
 let data=[],combos=[]
 const getProduct=id=>products.get(id)
 const productLabel=p=>products.label(p)
@@ -67,7 +67,7 @@ function kitTable(list){
     ${list.map(k=>`<tr><td><a href="#kits/${k.id}">${kitNo(k)}</a></td>
       <td><a href="#kits/${k.id}">${kitName(k)}</a></td><td>${ownerLink(k)}</td><td>${k.cols} × ${k.rows}개</td><td>${sizeText(k)}</td></tr>`).join('')}</table></section>`
 }
-async function saveDimensions(form,url,extra){
+async function saveDimensions(form,url,extra,read){
   const fields=Object.fromEntries(new FormData(form))
   const width=Number(fields.width),height=Number(fields.height)
   if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
@@ -75,8 +75,14 @@ async function saveDimensions(form,url,extra){
   const redraw=redrawHere()
   button.disabled=true
   try{
-    const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height})})
-    if(!res.ok)return alert(await reason(res,'입력한 크기와 수량을 확인해 주세요.'))
+    const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height,...read})})
+    if(!res.ok){
+      alert(await reason(res,'입력한 크기와 수량을 확인해 주세요.'))
+      // 먼저 바뀐 것이 있으면 자료만 새로 읽고 적은 값은 그대로 둔다.
+      if(res.status===409)await reread().catch(()=>{})
+      return
+    }
+    if(read)read.seen={...read.seen,...extra,width,height}
     await openSaved(res,redraw,!extra.id)
   }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
   finally{button.disabled=false}
@@ -137,7 +143,7 @@ function renderKits(id,mode){
     return left
   }
   function paint(){
-    const choices=products.all().filter(p=>p.customer_id===first.customer_id&&p!==first&&!extra.some(i=>i.product===p.id))
+    const choices=products.all().filter(p=>p.customer_id===first.customer_id&&p.id!==first.id&&!extra.some(i=>i.product===p.id))
     select.innerHTML='<option value="">다른 제품 선택 (혼합 키트)</option>'+choices.map(p=>`<option value="${p.id}">${productLabel(p)}</option>`).join('')
     add.disabled=!choices.length
     add.parentElement.hidden=!choices.length
@@ -156,10 +162,12 @@ function renderKits(id,mode){
     if(e.target.dataset.index!==undefined)extra[Number(e.target.dataset.index)].quantity=Number(e.target.value)
     remaining()
   }
+  // 화면이 읽은 값을 함께 보내 그사이 다른 사람이 바꾼 키트를 덮어쓰지 않는다.
+  const read=k&&{seen:k}
   form.onsubmit=e=>{
     e.preventDefault()
     const items=[{product:first.id,quantity:remaining()},...extra]
-    saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items})
+    saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items},read)
   }
   paint()
 }

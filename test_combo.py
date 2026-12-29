@@ -2,6 +2,7 @@ import psycopg
 import pytest
 
 import app
+from conftest import seen
 
 
 pytestmark = pytest.mark.integration
@@ -43,7 +44,7 @@ def test_combine_and_release(db, items):
     assert db.execute(size, (cid,)).fetchone() == (40, 180)
 
     # 조합한 제품을 창에서 고쳐도 원래 적은 KIT 크기는 남는다.
-    change = {"quote": items, "action": "update", "item": 1, "name": "제어 보드"}
+    change = {"quote": items, "action": "update", "item": 1, "name": "제어 보드", "seen": seen(db, item=1)}
     app.update_item(db, dict(change, kit_width=1, kit_height=1))
     app.update_item(db, change)
     app.save_combo(db, {"quote": items, "action": "release", "combo": cid})

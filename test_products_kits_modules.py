@@ -3,6 +3,7 @@ import pytest
 import psycopg
 
 import app
+from conftest import seen
 
 pytestmark = [pytest.mark.module, pytest.mark.integration]
 
@@ -17,7 +18,7 @@ def test_services_roundtrip_and_compatibility(db, quote):
     from backend.kits import service as kits
 
     pid = kits.create_product(db, {'name': '공개 제품', 'width': 20, 'height': 30, 'cols': 2, 'rows': 3}, 1)
-    products.update_specs(db, {'product': pid, 'width': 25, 'height': 35, 'layers': 2, 'cu_inner': '1oz', 'note': '줄\r\n둘'})
+    products.update_specs(db, {'product': pid, 'width': 25, 'height': 35, 'layers': 2, 'cu_inner': '1oz', 'note': '줄\r\n둘', 'seen': seen(db, product=pid)})
     saved = next(p for p in products.list_products(db) if p['id'] == pid)
     assert (saved['width'], saved['height'], saved['cu_inner'], saved['note']) == (25, 35, None, '줄\n둘')
     kit = kits.list_kits(db)[0]
@@ -45,7 +46,7 @@ def test_kit_replacement_failure_keeps_all_data(db, quote, failure):
     with db.transaction():
         kid = kits.save_kit(db, payload)
     before = snapshot(db)
-    changed = {**payload, 'id': kid, 'width': 50}
+    changed = {**payload, 'id': kid, 'width': 50, 'seen': seen(db, kit=kid)}
     if failure == 'reference':
         changed['items'] = [{'product': 1, 'quantity': 1}, {'product': 2, 'quantity': 1}]
     if failure == 'grid':
@@ -75,9 +76,10 @@ def test_blueprints_identity_history_failure_and_rollback(db, quote, path, resou
     kid = app.save_kit(db, dict(cols=1, rows=1, width=10, height=10, items=[{'product': 1, 'quantity': 1}]))
     payloads = {
         'products': {'customer_id': 1, 'name': '생성 후 롤백'},
-        'product-specs': {'product': 1, 'width': 40, 'height': 50},
+        'product-specs': {'product': 1, 'width': 40, 'height': 50, 'seen': seen(db, product=1)},
         'product-size': {'product': 1, 'width': 40, 'height': 50},
-        'kits': {'id': kid, 'cols': 1, 'rows': 1, 'width': 40, 'height': 50, 'items': [{'product': 3, 'quantity': 1}]},
+        'kits': {'id': kid, 'cols': 1, 'rows': 1, 'width': 40, 'height': 50, 'items': [{'product': 3, 'quantity': 1}],
+                 'seen': seen(db, kit=kid)},
         'quote-combos': {'quote': quote, 'action': 'create', 'items': [1, 2]},
     }
     url = path.rstrip('/') + '/' + resource

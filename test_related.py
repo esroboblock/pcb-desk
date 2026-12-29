@@ -6,6 +6,7 @@ import psycopg
 import pytest
 
 import app
+from conftest import seen
 from database import connect
 from test_transactions import post, simultaneous
 
@@ -109,7 +110,7 @@ def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
     # 조합의 공유 KIT는 개별 제품의 PCS가 없어도 허용한다.
     app.save_combo(db, {"quote": quote, "action": "create", "items": [1, 2]})
     app.save_combo(db, {"quote": quote, "action": "size", "combo": 1, "kit_width": 90, "kit_height": 70})
-    app.update_item(db, {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True})
+    app.update_item(db, {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True, "seen": seen(db, item=1)})
     eid = app.create_estimate(db, {"quote": quote})
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert rows[0]["cells"]["kit_size"] == "90*70" and "kit_size" in rows[1]["merged"]

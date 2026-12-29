@@ -14,6 +14,7 @@ import database
 import identity
 import mail_sync
 import samples
+from conftest import seen
 from test_estimate import priced
 from test_mail_sync import CHANNEL, CONFIG, LETTER, external as external, sent_letter
 from test_order import model, new_order
@@ -98,8 +99,8 @@ def test_products_and_quotes(db, quote):
     post("products", name="새 제품", customer_id=1)
     kit = dict(id=2, name="새 제품", cols=1, rows=1, width=20, height=30)
     for pid in (4, 4, 1, 1):
-        post("kits", **kit, items=[dict(product=pid, quantity=1)])
-        post("product-specs", product=4, layers=2, cu_outer="1 oz")
+        post("kits", **kit, items=[dict(product=pid, quantity=1)], seen=seen(db, kit=2))
+        post("product-specs", product=4, layers=2, cu_outer="1 oz", seen=seen(db, product=4))
     post("quotes", id=1, customer="테스트 전자")
     post("quote-combos", quote=1, action="create", items=[1, 2])
     for _ in range(2):
@@ -107,7 +108,7 @@ def test_products_and_quotes(db, quote):
     post("quote-combos", quote=1, action="release", combo=1)
     post("quote-items", quote=1, action="create", name="신규")
     for _ in range(2):
-        post("quote-items", quote=1, item=3, action="update", name="수정", array_rows=2, array_cols=1)
+        post("quote-items", quote=1, item=3, action="update", name="수정", array_rows=2, array_cols=1, seen=seen(db, item=3))
     post("quote-items", quote=1, item=3, action="remove")
     post("quote-items", quote=1, action="add", product=5)
     assert actions(db) == ["create", "save", "edit", "save", "combo_create", "combo_size", "combo_release",

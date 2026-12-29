@@ -2,6 +2,7 @@
 import app
 import identity
 import mail_sync
+from conftest import seen
 from test_mail_sync import CHANNEL, CONFIG, external, sent_letter
 from test_order import model, new_order
 from test_virtual_mail import draft
@@ -108,6 +109,8 @@ def test_registered_actions(db, kit_estimate):
         for key, data in group.items():
             if key == "estimate-sheet":
                 data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
+            if key == "product-specs":
+                data["seen"] = seen(db, product=4)
             if key == "order-analysis":
                 # 발주에 올린 신규 모델의 분석은 견적요청 권한으로 마친다.
                 app.create_order(db, new_order(model("새 보드")))
@@ -186,7 +189,7 @@ def test_shared_targets(db, quote):
 
 
 def test_item_normalizes_product_once(db, quote):
-    data = dict(quote=quote, action="update", item=1, name="제어", cu_outer="1 oz oz")
+    data = dict(quote=quote, action="update", item=1, name="제어", cu_outer="1 oz oz", seen=seen(db, item=1))
     assert client("quotes", "products").post("/quote-items", json=data).status_code == 204
     assert db.execute("SELECT cu_outer FROM product WHERE id=1").fetchone() == ("1 oz",)
     assert client("quotes").post("/quote-items", json=data).status_code == 204
@@ -195,8 +198,9 @@ def test_item_normalizes_product_once(db, quote):
 def test_product_writes(db, quote):
     quotes = client("quotes")
     item = dict(action="update", quote=1, item=1, array_cols=3, array_rows=1)
-    assert quotes.post("/quote-items", json=dict(item, name="제어")).status_code == 204
-    assert quotes.post("/quote-items", json=dict(item, type="수정")).status_code == 204
+    for change in ({"name": "제어"}, {"type": "수정"}):
+        assert quotes.post("/quote-items", json=dict(item, **change, seen=seen(db, item=1))).status_code == 204
+    item["seen"] = seen(db, item=1)
     before = snapshot(db)
     for change in (dict(item, name="수정"), dict(quote=1, action="create", name="신규")):
         for user in (quotes, client("products")):

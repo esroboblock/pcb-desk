@@ -1,4 +1,5 @@
 import app
+from conftest import seen
 from test_order import model, order_from
 
 import pytest
@@ -59,6 +60,7 @@ def test_snapshot_alone_blocks_deletion(db, quote, kit_estimate):
                 "width": 40,
                 "height": 20,
                 "items": [{"product": 3, "quantity": 1}],
+                "seen": seen(db, kit=kid),
             },
         )
         app.update_item(db, {"quote": quote, "item": 1, "action": "remove"})
