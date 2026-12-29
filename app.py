@@ -162,9 +162,9 @@ _UNSET = object()
 
 
 def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET, connect=None, mail_extension=None,
-               spec_number=None):
+               spec_number=None, workday=None):
     """화면과 API를 만든다. connect는 요청마다 DB 연결을 여는 함수, mail_extension은 직원 메일 화면에 붙일 모듈의 주소,
-    spec_number는 날짜와 그날의 순번으로 작지번호를 만드는 함수다."""
+    spec_number는 날짜와 그날의 순번으로 작지번호를 만드는 함수, workday는 날짜를 받아 근무일인지 알려 주는 함수다."""
     standalone = user_provider is _UNSET and candidate_provider is _UNSET
     if not standalone and not callable(user_provider):
         raise StartupError("현재 사용자 제공 함수가 필요합니다.")
@@ -176,6 +176,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         raise StartupError("DB 연결 함수를 확인하세요.")
     if spec_number is not None and not callable(spec_number):
         raise StartupError("작지번호를 만드는 함수를 확인하세요.")
+    if workday is not None and not callable(workday):
+        raise StartupError("근무일을 알려 주는 함수를 확인하세요.")
     # 다른 서버의 코드를 불러오지 않도록 같은 서버의 주소만 받는다.
     if mail_extension is not None and not (isinstance(mail_extension, str) and re.fullmatch(r"\.?/(?!/)[!-~]+", mail_extension)
                                            and "\\" not in mail_extension):
@@ -204,6 +206,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         DATABASE_URL=os.environ["DATABASE_URL"],
         CONNECT=connect,
         MAIL_EXTENSION=mail_extension,
+        WORKDAY=workday,
         MAIL_MODE=mode,
         MAIL_FROM=sender,
         MAIL_DEMO=mode == "virtual" and os.environ.get("MAIL_DEMO") == "1",

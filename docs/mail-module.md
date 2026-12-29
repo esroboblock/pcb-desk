@@ -12,6 +12,7 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 | 메일함, 본문, 첨부, 발송 요청의 HTTP 경로 | `backend/mail/routes.py` |
 | 메일 삭제, 견적서와 수주에 메일을 잇는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
+| 직원 메일함의 조회 조건과 조회 | `backend/mail/search.py`. Flask를 쓰지 않는다. 오늘과 보고 업무일, 근무일 달력은 `backend/common/workdays.py` |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
 | 바깥의 분류 프로그램이 태그를 읽고 붙이고 떼기 | `mail_tags.py`. 규칙은 `backend/mail/tags.py`의 함수를 그대로 부른다 |
@@ -35,6 +36,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | GET /messages/주소/번호/첨부 | 내려받기. 뒤에 `/view`를 붙이면 미리 보기 |
 | POST /messages/주소 | 보내기, 답장, 다시 보내기(`retry`), 원본 견주기(`compare`)와 잇기(`link`) |
 | GET /messages/staff/overview, progress, requests, history | 직원 화면의 메일과 발송 요청 |
+| GET /messages/staff/search | 조건에 맞는 메일 모두의 번호와 등록 여부마다의 수, 실제 기간. [아래](#조회-조건) |
 | POST /tags | 태그의 추가(`add`), 고치기(`edit`), 사용 안 함(`deactivate`), 다시 사용(`activate`). 추가하면 번호를 `Tag-Id` 헤더로 알린다 |
 | POST /mail-tags | 메일에 태그 붙이기(`add`)와 떼기(`remove`) |
 | GET /data | 받은 메일의 목록 |
@@ -51,6 +53,36 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
   목록을 읽는 `mail_store.messages()`에는 넣지 않으므로 가상 고객의 응답과 `/data`에는 태그가 없다.
+
+### 조회 조건
+
+조건의 판정은 `search.py` 한 곳에서 한다. 주소로 온 조건은 `from_address`가 아래의 구조로 바꾸고, `read_conditions`가
+구조를 확인한다. 조건을 저장해 두었다가 다시 쓰거나 집계와 인쇄에 쓸 때도 같은 구조로 `search`를 부르면 같은 메일이 나온다.
+
+| 구조 | 주소 | 뜻 |
+|---|---|---|
+| `direction`: `received`, `sent` | `box=mail`, `sent` | 받은 메일, 보낸 메일. 꼭 있어야 한다 |
+| `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사, 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
+| `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 견적요청으로 등록했거나 수주에 이은 메일이 등록 완료다 |
+| `tags.all`, `tags.any` | `tags=1,4`, 여기에 `match=any` | 고른 태그가 모두 붙은 메일, 하나라도 붙은 메일. 둘을 함께 쓸 수 없다 |
+| `tags.exclude` | `without=3` | 하나라도 붙은 메일을 뺀다. 이것만 쓸 수도 있다 |
+| `tags.none`: `true` | `untagged=1` | 태그가 한 개도 없는 메일. 다른 태그 조건과 함께 쓸 수 없다 |
+| `period.kind`: `today`, `report` | `period=today`, `report` | 오늘, [보고 업무일](../README.md#보고-업무일과-근무일-달력). 조회할 때마다 셈한다 |
+| `period.from`, `period.to` | `from=2026-12-01&to=2026-12-28` | 시작일 0시부터 종료일 다음 날 0시 전까지 |
+| `receipt`: `direct`, `cc` | `receipt=direct`, `cc` | 우리 주소가 참조에만 있으면 `cc`, 나머지는 모두 `direct`. 받은 메일에만 쓴다 |
+| `replied`: `true`, `false` | `replied=yes`, `no` | 원문에 이어진 보낸 메일이 직원 메일함에 하나라도 있는지. 받은 메일에만 쓴다 |
+
+- 서로 다른 조건은 모두 맞아야 한다. 없는 조건으로는 결과를 제한하지 않는다.
+- 모르는 이름이나 값, 두 번 적은 이름, 함께 쓸 수 없는 조건, 없는 태그는 빼지 않고 까닭과 함께 400으로 거절한다. 빼고
+  조회하면 더 많은 메일이 조건에 맞는 것처럼 보인다.
+- 태그는 번호로 고르므로 이름을 바꿔도 그대로다. 사용하지 않는 태그도 고를 수 있다.
+- 기간은 받은 메일은 수신 시각, 보낸 메일은 발신 시각으로 본다. 시각이 없는 옛 메일은 기간을 고르면 빠지고, 나머지
+  조건에 맞는 그런 메일의 수를 `undated`로 알린다.
+- 우리 주소는 `MAIL_FROM`, 가상 메일함의 직원 주소, 그 메일을 가져온 계정(주소일 때)이다. 숨은 참조로 왔거나 참조
+  칸이 없던 옛 메일은 참조로만 받았는지 알 수 없으므로 직접 수신으로 본다.
+- 회신은 답장을 보낸 때를 가리지 않는다. 보내 달라고만 한 발송 요청은 회신이 아니다.
+- 응답의 `ids`는 쪽을 나누지 않은 전부이고 목록과 같은 차례다. `counts`는 등록 여부만 빼고 나머지 조건에 맞는 수다.
+  가상 고객의 주소에는 이 조회가 없다.
 
 삭제가 모두 각 업무의 서비스에 있으므로 `backend/desk.py`의 `RECORDS`에는 주소의 종류마다 이력에 적는 종류와
 영향 조회, 삭제 함수를 잇는 표만 남았다.
