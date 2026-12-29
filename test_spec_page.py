@@ -254,19 +254,73 @@ def test_notes(sheet, db):
         sheet.locator(f'[data-line="{line}"] .drop').click()
         assert special.inner_text() == text
     expect(told).to_have_count(0)
-    # 고친 글은 모델을 넣거나 빼도 그대로이고, 들어 있지 않은 것은 어느 모델의 것인지 알린다. 빈칸과 줄바꿈만 다르면 알리지 않는다.
-    special.fill("임피던스 50옴 <관리> &\n검사 둘째 줄, 따로 적은 말")
+    # 고친 글은 모델을 넣거나 빼도 그대로이고, 들어 있지 않은 것은 어느 모델의 것인지 알린다. 빈칸의 수와 빈 줄만 다르면 알리지 않는다.
+    special.fill("따로 적은 말\n임피던스  50옴 <관리> & 검사\n\n둘째 줄")
     expect(told).to_have_count(0)
+    typed = special.inner_text()
     bring(sheet, "센서 보드")
-    assert special.inner_text() == "임피던스 50옴 <관리> &\n검사 둘째 줄, 따로 적은 말"
-    expect(told).to_have_text([f"‘센서 보드’ 모델의 특이사항이 양식에 없습니다: {other}"])
+    assert special.inner_text() == typed
+    expect(told).to_have_text([f"‘센서 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {other}"])
     special.fill("")
-    expect(told).to_have_text(["‘제어 보드’ 모델의 특이사항이 양식에 없습니다: 임피던스 50옴 <관리> & 검사 둘째 줄", f"‘센서 보드’ 모델의 특이사항이 양식에 없습니다: {other}"])
+    expect(told).to_have_text(["‘제어 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 임피던스 50옴 <관리> & 검사 둘째 줄", f"‘센서 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {other}"])
     # 저절로 적히는 글과 같게 되돌리면 다시 모델을 따라간다.
     special.fill(f"제어 보드: {first}\n센서 보드: {other}")
     expect(told).to_have_count(0)
     sheet.locator('[data-line="2"] .drop').click()
     assert special.inner_text() == f"제어 보드: {first}"
+
+
+def test_similar_notes(sheet, db):
+    """다른 수치나 다른 모델의 특이사항이 비슷하게 적혀 있어도 있는 것으로 보지 않는다. 적은 글은 바꾸지 않는다."""
+    told = sheet.locator(".specNotes .note div", has_text="특이사항")
+    special = field(sheet, "special")
+    with_notes(sheet, db, 제어_보드="150옴 관리", 전원_보드="50옴 관리", 센서_보드="앞줄\n50옴 관리")
+    bring(sheet, "제어 보드")
+    special.fill("제어 보드: 150옴 관리 (필수)")
+    bring(sheet, "전원 보드")
+    expect(told).to_have_text([f"‘{name} 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: {note} 관리" for name, note in (("제어", "150옴"), ("전원", "50옴"))])
+    assert special.inner_text() == "제어 보드: 150옴 관리 (필수)"
+    bring(sheet, "센서 보드")
+    for typed, missing in (
+        ("150옴 관리", ["전원", "센서"]), ("150옴 관리\n50옴 관리 안 함", ["전원", "센서"]),
+        # 이름표가 없으면 모두의 것이고, 있으면 거기 적힌 모델의 것이다.
+        ("150옴 관리\n앞줄\n50옴 관리", []), ("급함\n제어 보드: 150옴 관리\n전원 보드:50옴  관리\n센서 보드: 앞줄\n50옴 관리", []),
+        ("센서 보드: 앞줄\n50옴 관리\n제어 보드: 150옴 관리", ["전원"]), ("제어 보드, 전원 보드: 150옴 관리\n센서 보드: 앞줄\n50옴 관리", ["전원"]),
+        ("제어 보드, 센서 보드: 50옴 관리\n전원 보드: 50옴 관리", ["제어", "센서"]), ("다른 보드: 150옴 관리", ["제어", "전원", "센서"]),
+        ("전원 보드: 150옴 관리\n제어 보드: 50옴 관리", ["제어", "전원", "센서"]), ("센서 보드: 앞줄\n제어 보드: 150옴 관리\n전원 보드: 50옴 관리", ["센서"]),
+    ):
+        special.fill(typed)
+        expect(told).to_have_count(len(missing))
+        assert [re.match("‘(.+) 보드’", text)[1] for text in told.all_text_contents()] == missing, typed
+
+
+def test_cleared_sizes(sheet, db):
+    """직접 지운 크기와 ARRAY는 고친 값이라 줄을 빼기 전에 묻는다. 크기 칸이 생기기 전에 저장한 줄만 묻지 않는다."""
+    asked, accept = [], []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
+    lines, drop = sheet.locator("tr[data-line]"), lambda line: sheet.locator(f'[data-line="{line}"] .drop').click()
+    pick(sheet, "제어 보드", "전원 보드", "센서 보드")
+    assert field(sheet, "array", 0).inner_text() == "3*2"
+    field(sheet, "array", 0).fill("")
+    drop(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    # 둘째 줄은 예전에 저장한 줄이고, 첫 줄은 ARRAY만 지우고 저장한 줄이다.
+    db.execute("""UPDATE spec_sheet SET rows=jsonb_set(rows#-'{1,cells,pcs_size}'#-'{1,cells,array}'#-'{1,cells,kit_size}','{0,cells,kit_size}','"160*90"')""")
+    db.execute("""UPDATE order_model SET spec=spec||'{"kit_width":160,"kit_height":90}'""")
+    sheet.reload()
+    expect(lines).to_have_count(3)
+    drop(0)
+    expect(field(sheet, "array", 0)).to_be_empty()
+    expect(lines).to_have_count(3)
+    assert len(asked) == 2 and all("‘제어 보드’ 줄에 고친 값이 있습니다." in message for message in asked)
+    drop(1)
+    expect(lines).to_have_count(2)
+    assert len(asked) == 2
+    accept.append(True)
+    drop(0)
+    expect(lines).to_have_count(1)
+    assert len(asked) == 3
 
 
 def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
@@ -294,7 +348,7 @@ def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
         expect(sheet.locator(".specTools [role=status]")).to_contain_text("조회 전용입니다.")
         expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
     sheet.reload()
-    expect(sheet.locator(".specNotes")).to_contain_text("‘제어 보드’ 모델의 특이사항이 양식에 없습니다: 가가")
+    expect(sheet.locator(".specNotes")).to_contain_text("‘제어 보드’ 모델의 특이사항이 양식에 그대로 있지 않습니다: 가가")
     for cell in (field(sheet, "special"), *(field(sheet, key, 0) for key in ("pcs_size", "array", "kit_size"))):
         expect(cell).to_be_empty()
     expect(sheet.locator(".save")).to_be_disabled()
@@ -1011,17 +1065,34 @@ def test_copied_contact(sheet, db, monkeypatch):
     assert [rows[0][i][0] for i in (7, 10, 13)] == ["앞 담당", "제어 보드", "4"]
 
 
-def glyphs(data):
-    """PDF에 찍힌 글자의 수."""
-    count = 0
-    for stream in re.findall(rb"stream\r?\n(.*?)endstream", data, re.S):
-        try:
-            text = zlib.decompress(stream)
-        except zlib.error:
-            continue
-        if b" Tf" in text and b"BT" in text:
-            count += sum(len(shown) // 4 for shown in re.findall(rb"<([0-9A-Fa-f]+)>", text))
-    return count
+def pdf_text(data):
+    """PDF에 찍힌 글. 글꼴마다 든 글자표(ToUnicode)로 코드를 글자로 바꾼다. 코드의 길이도 글꼴마다 다르다."""
+    objects = {int(n): body for n, body in re.findall(rb"(?:^|\n)(\d+) 0 obj\s(.*?)\nendobj", data, re.S)}
+    fonts, texts = {}, []
+
+    def stream(key, body):
+        owner = objects[int(re.search(rb"/%s (\d+) 0 R" % key, body)[1])]
+        raw = re.search(rb"stream\r?\n(.*?)\r?\nendstream", owner, re.S)[1]
+        return zlib.decompress(raw) if b"FlateDecode" in owner.split(b"stream", 1)[0] else raw
+
+    def letters(font):
+        cmap, table = stream(b"ToUnicode", objects[font]), {}
+        for block in re.findall(rb"beginbfchar(.*?)endbfchar", cmap, re.S):
+            table.update((int(code, 16), bytes.fromhex(text.decode()).decode("utf-16-be")) for code, text in re.findall(rb"<(\w+)>\s*<(\w+)>", block))
+        for block in re.findall(rb"beginbfrange(.*?)endbfrange", cmap, re.S):
+            for first, last, text in re.findall(rb"<(\w+)>\s*<(\w+)>\s*<(\w+)>", block):
+                table.update((code, chr(int(text, 16) + code - int(first, 16))) for code in range(int(first, 16), int(last, 16) + 1))
+        return len(re.search(rb"begincodespacerange\s*<(\w+)>", cmap)[1]), table
+
+    for page in (body for body in objects.values() if re.search(rb"/Type\s*/Page\b", body)):
+        named = dict(re.findall(rb"/(\w+) (\d+) 0 R", re.search(rb"/Font\s*<<(.*?)>>", page, re.S)[1]))
+        for name, codes in re.findall(rb"/(\w+) [\d.]+ Tf|<([0-9A-Fa-f]+)>", stream(b"Contents", page)):
+            if name:
+                font = int(named[name])
+                size, table = fonts[font] = fonts.get(font) or letters(font)
+            else:
+                texts += [table.get(int(codes[i:i + size], 16), "?") for i in range(0, len(codes), size)]
+    return "".join(texts)
 
 
 def test_full_page(sheet, db):
@@ -1081,14 +1152,15 @@ def test_print(sheet, db):
         paper.reload()
         expect(paper.locator(".specModels tbody tr")).to_have_count(count)
         assert pages() == expected
-    # 특이사항이 한 장보다 길어도 글자를 빼지 않고 다음 장으로 이어진다. 글꼴에 따라 글자를 세는 단위가 달라 늘어난 만큼을 견준다.
+    # 특이사항이 한 장보다 길어도 빠지는 줄 없이 다음 장으로 이어진다. 한글 글꼴이 없는 곳에서도 읽을 수 있게 영문으로 적는다.
     printed = []
     for lines in (0, 60, 120):
-        db.execute("UPDATE spec_sheet SET head=%s,rows=rows#>'{0}'||'[]'::jsonb", (Jsonb({"cells": {"special": "\n".join("50옴관리" for _ in range(lines))}, "manual": []}),))
+        db.execute("UPDATE spec_sheet SET head=%s,rows=rows#>'{0}'||'[]'::jsonb", (Jsonb({"cells": {"special": "\n".join(["NOTE50"] * lines)}, "manual": []}),))
         paper.reload()
         expect(paper.locator(".specHead")).to_be_visible()
-        printed.append(glyphs(paper.pdf(prefer_css_page_size=True)))
-    assert printed[2] - printed[1] == printed[1] - printed[0] >= 60 * 5 and pages() > 1
+        printed.append((pdf_text(paper.pdf(prefer_css_page_size=True)).count("NOTE50"), pages()))
+    counts, sheets = zip(*printed)
+    assert counts == (0, 60, 120) and sheets[0] == 1 and sheets == tuple(sorted(sheets)) and sheets[2] > 1
     # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
     db.execute("UPDATE spec_sheet SET version=9")
     field(sheet, "panels").fill("3")
