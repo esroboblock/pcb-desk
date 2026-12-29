@@ -119,7 +119,7 @@ button.addCustomer{width:auto;white-space:nowrap;justify-self:start;align-self:s
 #papers{overflow-x:auto;padding:18px}
 .paper{position:relative;width:297mm;min-height:209mm;margin:0 auto 18px;padding:7mm 9mm 8mm;border:0;box-shadow:0 2px 14px #14203926;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .paper h3{margin-bottom:8px;font-size:26px}.paper h3 small{margin-top:2px}.paper p{margin-bottom:7px}.paper .sheetHead{margin-bottom:8px}.paper :is(.sheetHead,.sheetTotal) :is(td,th){padding:4px 8px}.paper .sheetTerms{margin-top:10px}.paper .sheetTerms :is(td,th){padding:5px 8px}
-.paper .sheetItems{table-layout:fixed}.paper .sheetItems :is(td,th){height:27px;padding:3px 4px}.paper .sheetItems :is(.words,[data-key=note]){min-width:0}.paper .sheetItems tr:hover{background:none}
+.paper .sheetItems{table-layout:fixed}.paper .sheetItems :is(td,th){height:27px;padding:3px 4px}.paper .sheetItems :is(.words,[data-key=note]){min-width:0}.paper .sheetItems tr:hover{background:none}.paper .sheetItems td:not(.words){word-break:keep-all}
 .sheet .pageNo{position:absolute;left:0;right:0;bottom:3mm;margin:0;text-align:center;font-size:11px}
 @media print{body:has(#papers){background:white}.printBar{display:none}#papers{padding:0;overflow:visible}.paper{margin:0;box-shadow:none}.paper+.paper{break-before:page}}
 :is(#products,.models) .pick input{flex:none;width:18px;height:18px;margin:0;vertical-align:middle}
