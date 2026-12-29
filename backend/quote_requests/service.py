@@ -237,7 +237,7 @@ def review_items(db, qid=None):
                 WHERE proof.product_id=i.product_id AND proof.specs=({ITEM_SPECS})
                 ORDER BY kind DESC,id LIMIT 1
             ) e ON i.type='신규'
-            {'WHERE i.quote_id=%s' if qid is not None else ''} ORDER BY {ITEM_ORDER}
+            WHERE NOT i.sales_removed {'AND i.quote_id=%s' if qid is not None else ''} ORDER BY {ITEM_ORDER}
         """, (qid,) if qid is not None else ()).fetchall()
 
 
@@ -340,7 +340,7 @@ def deletion_info(db, rid, *, lock=False):
     with db.cursor(row_factory=tuple_row) as cursor:
         if not cursor.execute(f"SELECT 1 FROM quote WHERE id=%s{clause}", (rid,)).fetchone():
             return None
-        count = cursor.execute("SELECT count(*) FROM quote_item WHERE quote_id=%s", (rid,)).fetchone()[0]
+        count = cursor.execute("SELECT count(*) FROM quote_item WHERE quote_id=%s AND NOT sales_removed", (rid,)).fetchone()[0]
         links = [{"kind": "orders", "id": oid} for oid, in cursor.execute("""
             SELECT id FROM sales_order WHERE estimate_id=%s
             UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""", (rid, rid))]

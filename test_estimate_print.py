@@ -304,8 +304,8 @@ def test_room_goes_to_long_values(paper, db):
     assert widths[3] <= base[3] and widths[1] > base[1]
     # 여러 장이거나 조합과 병합한 칸이 있어도 다른 칸의 줄은 늘지 않고 머리글도 칸을 넘지 않는다.
     rows = [*value_rows(), *(row(COMBO if n % 3 else (), pcs=10, price=1, combo=n // 3 + 1, own="무") for n in range(12))]
-    for line in rows:
-        line["cells"].update(model="가나다라 12V 전원 제어 보드 REV2 (2차)", note="임피던스 50옴 관리, 납기 전에 연락")
+    for index, line in enumerate(rows):
+        line["cells"].update(model=f"가나다라 12V 전원 제어 보드 REV2 ({index}차)", note="임피던스 50옴 관리, 납기 전에 연락")
     others = ".paper .sheetItems :is(tbody td:not([data-key=model],[data-key=note]),#papers .paper:first-child th)"
     with drawn_with(paper, "printWidths"):
         shown(paper, db, rows)
@@ -323,7 +323,7 @@ def test_never_more_pages(paper, db):
     choices = ("printWidths", "formerWidths", *(f"drawPages(host,sheet,printWidths).shared[{n}]" for n in (0, 1)))
     counts = []
     for cells, length in ((wide, 9), (wide, 13), (wide, 18), *(({"model": name * 2, "material": "FR-4 High-TG 할로겐 프리 자재"}, n) for n in (10, 13))):
-        save(db, [row(COMBO if n else (), pcs=1, price=1, combo=1, own="무", **cells) for n in range(length)], eid=paper.eid)
+        save(db, [row(COMBO if n else (), pcs=1, price=1, combo=1, own="무", **{**cells,"model":str(n)+cells.get("model","")}) for n in range(length)], eid=paper.eid)
         paper.visit(paper.eid)
         pages = paper.locator(".paper").count()
         assert pages == pdf_pages(paper)
@@ -369,7 +369,7 @@ def test_many_pages(paper, db):
     rows = []
     for tag in range(1, 13):
         rows += [row(COMBO if i else (), model=f"조합 {tag}-{i}", pcs=10, price=3, combo=tag, own="무") for i in range(3)]
-        rows += [row(["price", "amount"] if i else (), model=f"병합 {tag}-{i}", array="무", pcs=10, **({} if i else {"price": 5})) for i in range(2)]
+        rows += [row([*COMBO, "price", "amount"] if i else (), model=f"병합 {tag}-{i}", combo=tag+12, own="무", pcs=10, **({} if i else {"price": 5})) for i in range(2)]
     save(db, rows, eid=paper.eid)
     paper.visit(paper.eid)
     count = check_pages(paper, rows)
@@ -429,3 +429,35 @@ def test_not_found(paper, db, kit_estimate):
         expect(paper.locator("#papers")).to_have_count(0)
     paper.locator("#app .empty a").click()
     expect(paper.locator("#app h1")).to_contain_text("견적서 목록")
+
+
+@both
+def test_published_legacy_price_print_survives_new_prices(paper, db):
+    """이관 전 비조합 병합 단가가 있는 R1의 내용과 모양은 새 가격으로 R2를 발행해도 그대로다."""
+    from psycopg.types.json import Jsonb
+
+    legacy = [
+        row(manual=["kit", "amount"], model="구형 A", kit=100, price=5000, amount=500000),
+        row(["price", "amount"], manual=["kit"], model="구형 B", kit=100),
+    ]
+    save(db, [row(model="구형 A", pcs=100, price=5000)], eid=paper.eid)
+    change(db, "complete", paper.eid)
+    # 이미 발행했던 문서의 구조를 재현한다. 옛 발행본에는 가격 행 ID가 없다.
+    db.execute("""UPDATE quote_revision SET sheet=jsonb_build_object('head',sheet->'head','rows',%s::jsonb)
+                  WHERE quote_id=%s AND revision=1""", (Jsonb(legacy), paper.eid))
+
+    def printed():
+        paper.visit(f"{paper.eid}/1")
+        assert check_pages(paper, legacy) == pdf_pages(paper) == 1
+        expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩500,000")
+        expect(paper.locator(".sheetItems tbody [data-key=price]")).to_have_attribute("rowspan", "2")
+        return paper.locator("#papers").screenshot()
+
+    first = printed()
+    change(db, "revise", paper.eid)
+    latest = save(db, [row(model="수정", pcs=n, price=300) for n in (100, 500, 1000)], eid=paper.eid)
+    assert len({line["price_id"] for line in latest}) == 3
+    change(db, "complete", paper.eid)
+    paper.visit(f"{paper.eid}/2")
+    expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩480,000")
+    assert printed() == first

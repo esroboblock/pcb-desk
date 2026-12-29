@@ -54,7 +54,13 @@ def test_same_flow_without_a_request(db, blank):
     assert status(db) == "발송 완료"
     copy = app.create_estimate(db, {"copy": blank})
     assert db.execute("SELECT quote_id,customer_id FROM estimate WHERE id=%s", (copy,)).fetchone() == (None, 1)
-    assert sheet_of(db, copy)["rows"] == sheet_of(db)["rows"]
+    original, = sheet_of(db, blank)["rows"]
+    copied, = sheet_of(db, copy)["rows"]
+    assert copied["cells"] == original["cells"]
+    assert copied["quote_item"] != original["quote_item"]
+    assert copied["price_id"] != original["price_id"]
+    assert db.execute("SELECT quote_id,item_id FROM quote_price WHERE id=%s",
+                      (copied["price_id"],)).fetchone() == (copy, copied["quote_item"])
 
 
 def test_fill_from_products_and_mail(db, blank, quote, web):

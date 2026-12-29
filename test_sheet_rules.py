@@ -56,6 +56,10 @@ TABLES = {
     "KIT 수를 모르는 단가 병합": [row(pcs=10, price=7), row(PRICE, pcs=10)],
     "공급가액만 병합": [row(pcs=10, price=7), row(["amount"], pcs=20, price=1), row(["amount"], pcs=20), row(pcs=1, price=1)],
     "KIT만 병합": [row(array="무", pcs=10, price=3), row(["kit"], array="2*1", pcs=50, price=2), row(["kit"], array="2*1", price=2)],
+    "PCS만 병합": [row(pcs=100, price=10), row(["pcs"], manual=["kit"], kit=20, price=50)],
+    "PCS와 공급가액 병합": [row(pcs=100, price=10), row(["pcs", "amount"], manual=["kit"], kit=20, price=50)],
+    "가려진 PCS만 있고 KIT 없음": [row(pcs=100, price=10), row(["pcs"], manual=["amount"], price=50, amount=1000)],
+    "공통 단가에 KIT 없음": [row(pcs=100, price=10, amount=1000, manual=["amount"]), row(PRICE, pcs=10)],
     "수량을 병합한 줄": [row(array="무", pcs=10, price=3), row(["pcs"], array="무", price=2)],
 }
 
@@ -141,7 +145,12 @@ def test_same_rules(page):  # noqa: F811
     # 둘이 함께 틀리지 않았는지 몇 개는 손으로 셈한 값과 견준다.
     assert results["조합"] == {"cells": [["2종조합", "100", "1000000"], ["", "", ""]], "total": "1000000", "empty": 1, "missing": ["2번 줄 단가"]}
     assert results["단가를 병합한 조합"]["cells"][0] == ["2종조합", "100", "500000"]
-    assert results["KIT 수가 다른 단가 병합"]["missing"] == ["1번 줄 공급가액", "2번 줄 공급가액"]
+    assert results["KIT 수가 다른 단가 병합"]["missing"] == ["1번 줄 수량", "2번 줄 수량"]
+    for name, amounts in (("PCS만 병합", ["1000", "1000"]), ("PCS와 공급가액 병합", ["2000", ""])):
+        assert [cells[2] for cells in results[name]["cells"]] == amounts
+        assert results[name]["total"] == "2000" and not results[name]["missing"]
+    assert results["가려진 PCS만 있고 KIT 없음"]["missing"] == ["2번 줄 수량"]
+    assert results["공통 단가에 KIT 없음"]["missing"] == ["1번 줄 수량", "2번 줄 수량"]
     assert results["빈 줄 사이의 줄"]["missing"] == ["2번 줄 수량"]
     assert results["별도 비용"]["total"] == str(15 + 50000 + 1000)
 

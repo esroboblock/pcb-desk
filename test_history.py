@@ -294,9 +294,12 @@ def test_reconcile_savepoint(db, external):
 def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     # 자료는 지금 버전에서 넣고 내린다. 사양서와 공정 기록이 있으면 내릴 수 없다.
     migrate()
-    monkeypatch.setattr(samples, "insert_sheets", lambda db: None)
-    with database.connect() as db:
-        samples.insert(db)
+    # 0016의 자료 보존을 대조할 수 있도록 계산표만 쓰던 방식으로 예제를 준비한다.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(samples, "insert_sheets", lambda db: None)
+        legacy.setattr(app.estimates, "sync", lambda *args, **kwargs: None)
+        with database.connect() as db:
+            samples.insert(db)
     command.downgrade(Config("alembic.ini"), "0016")
     migrate("0017_sent")
     with database.connect() as db:

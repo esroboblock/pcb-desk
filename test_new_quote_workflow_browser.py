@@ -122,5 +122,5 @@ def test_old_tab_must_reload_before_saving(desk, db):
     type_cell(desk, "새로 확인한 보드")
     with desk.expect_response("**/estimate-sheet") as saved:
         desk.locator("#sheetForm [type=submit]").click()
-    assert saved.value.status == 204
+    assert saved.value.status == 200 and saved.value.json()["rows"][0]["quote_item"]
     assert saved.value.request.headers["x-quote-identity"] == "unified-v1"

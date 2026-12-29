@@ -8,7 +8,7 @@ import history
 import identity
 
 from .documents import Conflict, Invalid
-from .responses import empty_response, fail
+from .responses import empty_response, fail, json_response
 
 
 def connect():
@@ -78,6 +78,8 @@ def save(action, resource, area, *, created=False, duplicate="이미 저장된 �
         abort(400)
     if created and result is not None:
         return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
+    if isinstance(result, dict) and header is None:
+        return json_response(result)
     response = empty_response(204)
     if header is not None and result is not None:
         response.headers[header] = result

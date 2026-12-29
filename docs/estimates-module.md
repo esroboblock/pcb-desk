@@ -2,7 +2,7 @@
 
 견적서의 작성과 복사, 표와 단가, 상태와 리비전, 인쇄를 `backend/estimates`와
 `frontend/estimates`로 나눈 기록이다(#68). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
-DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validation.md)에 있다.
+가격과 발행본 자료는 [수량별 가격](../ENTITIES.md#수량별-가격)을 참고한다. 실행한 검사는 [검증 기록](estimates-validation.md)에 있다.
 
 ## 맡는 것
 
@@ -26,7 +26,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | HTTP | 함수 | 응답 |
 |---|---|---|
 | POST /estimates | `create` | 201과 `#quote/{id}` 주소. 견적의뢰는 같은 견적을 인계하며 고객사, 복사, 발주 모델로 시작하면 새 번호를 발급한다. 취소했거나 분석 중인 모델이 있으면 409 |
-| POST /estimate-sheet | `save_sheet` | 204. 먼저 저장한 사람이 있으면 409 |
+| POST /estimate-sheet | `save_sheet` | 기본 204. `return_rows: true`이면 200과 저장한 행(품목·가격 ID 포함). 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
 | POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |
 | POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |

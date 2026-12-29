@@ -19,7 +19,7 @@ def populate(db, *, reset=False):
         if reset:
             db.execute("""
                 TRUNCATE business_history, saved_filter, mail_tag, tag, process_removal, process_place, process_scan, sales_order_item, order_model_hold, order_model, spec_sheet, spec_number, spec_counter, order_mail, sales_order, order_counter, quote_unsend, quote_send, quote_revision, quote_mail, legacy_estimate_map,
-                         estimate_item, quote_item_spec_review, quote_item, quote_combo, quote, dispatch_key, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
+                         estimate_item, quote_price_conversion, quote_price_review, quote_price, quote_item_spec_review, quote_item, quote_combo, quote, dispatch_key, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
                          kit_product, kit, product, mail, customer_contact, customer RESTART IDENTITY
             """)
             # 열려 있는 공정 화면이 비워진 것을 알도록 번호는 되돌리지 않고 올린다.

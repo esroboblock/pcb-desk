@@ -905,6 +905,7 @@ def test_other_cancel_dialog(desk, db, answer):
 def test_nothing_is_added_while_completing(desk, db, way, done):
     """견적서를 완료하는 동안에는 제품과 수주 모델을 넣을 수 없다. 열어 둔 창이나 늦게 온 답이 넣으려 하면 알린다. 완료하지 못했으면 다시 넣을 수 있다."""
     save_rows(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000)], eid=2)
+    price_id, = db.execute("SELECT id FROM quote_price WHERE quote_id=2").fetchone()
     visit(desk, "quote/2")
     expect(desk.locator("#sheetForm")).to_be_visible()
     refused = "완료를 시작한 뒤라 ‘센서’ 사양을 넣지 않았습니다. 완료되지 않았으면 다시 넣어 주세요."
@@ -930,7 +931,11 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
         # 저장하는 동안 창만 열어 두면 이어서 완료한다.
         wait_for(desk, stored)
         desk.locator(".findRow").click()
-        stored[0].continue_()
+        assert stored[0].request.post_data_json["return_rows"] is True
+        with desk.expect_response("**/estimate-sheet") as saved:
+            stored[0].continue_()
+        assert saved.value.status == 200
+        assert saved.value.json()["rows"][0]["price_id"] == price_id
     wait_for(desk, held)
     desk.asked.clear()
     if way == "단추":
@@ -947,7 +952,9 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
         with reads(desk):
             held[0].continue_()
         expect(desk.locator("#estimateState em")).to_have_text("발행 완료")
-        assert db.execute("SELECT jsonb_array_length(sheet->'rows') FROM estimate_revision").fetchall() == [(1,)]
+        issued, = db.execute("SELECT sheet FROM quote_revision WHERE quote_id=2").fetchone()
+        assert [r["price_id"] for r in issued["rows"]] == [price_id]
+        assert [p["id"] for p in issued["prices"]] == [price_id]
         return
     with desk.expect_event("dialog"):
         # 화면을 다시 그리지 않는 거절이라 열어 둔 창이 남는다.
@@ -958,6 +965,19 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
     expect(desk.locator("#finder [role=status]")).to_contain_text("‘센서’ 사양을 2번 줄에 넣었습니다.")
     close()
     expect(desk.locator("#sheetForm footer [role=status]")).to_have_text("저장되지 않은 변경사항이 있습니다.")
+
+    # 거절 후 추가한 수량에는 새 가격 번호를 주고, 앞서 저장한 줄은 기존 번호를 유지한다.
+    desk.locator('.grid [data-r="1"][data-key=pcs]').click()
+    desk.keyboard.type("250")
+    desk.keyboard.press("Enter")
+    with desk.expect_response("**/estimate-sheet") as retry:
+        desk.locator("#sheetForm [type=submit]").click()
+    assert retry.value.status == 200
+    rows = retry.value.json()["rows"]
+    assert len(rows) == 2 and rows[0]["price_id"] == price_id
+    assert rows[1]["price_id"] != price_id
+    assert db.execute("SELECT id,quantity FROM quote_price WHERE quote_id=2 ORDER BY position").fetchall() == [
+        (price_id, 100), (rows[1]["price_id"], 250)]
 
 
 def test_other_sheet_is_untouched(desk, db):

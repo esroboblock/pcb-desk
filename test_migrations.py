@@ -139,7 +139,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0037"] and shape(db) == new
+        assert version(db) == ["0038"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -162,7 +162,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0037"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0038"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -170,7 +170,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0037"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0038"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -253,7 +253,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0037"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0038"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -319,6 +319,7 @@ def test_analyzed_products_of_a_kit_estimate(db, quote, migrate):
     command.downgrade(CONFIG, "0026")
     migrate("0035")
     assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([],)]
+    migrate()
     app.create_order(db, new_order(model("제어", 1, type="신규"), model("전원", 3, type="신규")))
     assert db.execute("SELECT product_id,analysis FROM order_model ORDER BY id").fetchall() == [(1, "분석"), (3, "분석")]
 
@@ -351,7 +352,7 @@ def test_contact_links(db, migrate):
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0037"] and shape(db) == new
+    assert version(db) == ["0038"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -402,7 +403,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0037"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0038"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -476,7 +477,7 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
     with pytest.raises(DBAPIError) as error:
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
-    assert version(db) == ["0037"] and read(db, kept) == kept
+    assert version(db) == ["0038"] and read(db, kept) == kept
 
 
 def issued_items(db, *revisions):
@@ -625,12 +626,15 @@ def test_legacy_draft_cannot_confirm_new_analysis(db, quote, migrate, thickness)
                       jsonb_build_object('product',product_id,'spec',spec,'cells','{}'::jsonb))),true,ARRAY[product_id]
                   FROM quote_item WHERE id=1""")
     kept = read(db, ["estimate"])
-    migrate()
+    migrate("0037")
     assert read(db, kept)["estimate"] == [{**row, "stage": "견적 대기"} for row in kept["estimate"]]
     assert db.execute("""SELECT analysis_result,analysis_source,confirmed_at=e.created
                          FROM quote_item i JOIN estimate e ON e.quote_id=i.quote_id WHERE i.id=1""").fetchone() == (
         "기존", {"kind": "quote", "id": 1}, True)
 
+    migrate()
+    converted = read(db, ["estimate"])
+    assert converted["estimate"][0]["sheet"]["rows"][0]["spec"]["thickness"] == 1.6
     db.execute("INSERT INTO mail(title) VALUES ('신규 접수')")
     app.create_quote(db, 2, 1)
     app.update_item(db, dict(action="add", quote=2, product=1, type="신규", thickness=thickness,
@@ -642,4 +646,4 @@ def test_legacy_draft_cannot_confirm_new_analysis(db, quote, migrate, thickness)
     app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=thickness, array_cols=1, array_rows=1)))
     assert (item["available_source"], response.status_code, db.execute("SELECT analysis FROM order_model").fetchone()) == (
         None, 409, ("분석",))
-    assert read(db, kept)["estimate"] == [{**row, "stage": "견적 대기"} for row in kept["estimate"]]
+    assert read(db, converted) == converted

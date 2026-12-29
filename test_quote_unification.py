@@ -251,6 +251,10 @@ def test_pre_unification_tab_cannot_overwrite_another_customer(db, quote, migrat
     migrate()
     assert db.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall() == [(1, 3), (2, 1)]
     assert db.execute("SELECT id,customer_id,version FROM quote ORDER BY id").fetchall() == [(1, 1, 1), (3, 2, 1)]
+    converted = db.execute("SELECT sheet FROM quote ORDER BY id").fetchall()
+    assert [doc["head"] for doc, in converted] == [current["head"], old["head"]]
+    assert [[line["cells"] for line in doc["rows"]] for doc, in converted] == [
+        [line["cells"] for line in original["rows"]] for original in (current, old)]
     server = app.create_app()
     server.config.update(DELIVER=True, MAIL_MODE="external")
     tab = server.test_client()
@@ -270,8 +274,8 @@ def test_pre_unification_tab_cannot_overwrite_another_customer(db, quote, migrat
         response = tab.post(url, json=body)
         assert response.status_code == 409 and "새로고침" in response.json["message"], (url, response.data)
     assert tab.post("/estimate-sheet", json=payload, headers={"X-Quote-Identity": "old"}).status_code == 409
-    assert db.execute("SELECT sheet FROM quote ORDER BY id").fetchall() == [(current,), (old,)]
+    assert db.execute("SELECT sheet FROM quote ORDER BY id").fetchall() == converted
     assert not db.execute("SELECT id FROM business_history").fetchall()
     assert client("estimates").post("/estimate-sheet", json=dict(payload, estimate=3)).status_code == 204
-    assert db.execute("SELECT sheet FROM quote WHERE id=1").fetchone() == (current,)
+    assert db.execute("SELECT sheet FROM quote WHERE id=1").fetchone() == converted[0]
     assert db.execute("SELECT sheet->'head'->>'company',version FROM quote WHERE id=3").fetchone() == ("다른 고객", 2)

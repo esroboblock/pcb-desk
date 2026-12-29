@@ -261,10 +261,15 @@ def test_other_changes(desk, db, name):  # noqa: F811
 def test_stored_but_not_completed(desk, db):  # noqa: F811
     """[저장하고 완료]에서 저장은 되고 완료의 답이 503이면 저장한 것만 알리고, 완료하지 못했다고 단정하지 않는다."""
     save_rows(db, [row(model="보드", pcs=100, kit=10, price=1000)], eid=2)
+    price_id, = db.execute("SELECT id FROM quote_price WHERE quote_id=2").fetchone()
     visit(desk, "quote/2")
     type_cell(desk, "고친 보드")
     desk.route("**/estimate-status", lambda route: route.fulfill(**ANSWERS["글"]))
-    desk.locator("[data-act=complete]").click()
+    with desk.expect_response("**/estimate-sheet") as saved:
+        desk.locator("[data-act=complete]").click()
+    assert saved.value.request.post_data_json["return_rows"] is True
+    assert saved.value.status == 200
+    assert saved.value.json()["rows"][0]["price_id"] == price_id
     told(desk, "저장했습니다. " + STOPPED)
     assert db.execute("SELECT sheet#>>'{rows,0,cells,model}' FROM estimate WHERE id=2").fetchone() == ("고친 보드",)
     assert not db.execute("SELECT 1 FROM estimate_revision").fetchone()
