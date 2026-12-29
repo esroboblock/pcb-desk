@@ -14,13 +14,16 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 | 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
+| 바깥의 분류 프로그램이 태그를 읽고 붙이고 떼기 | `mail_tags.py`. 규칙은 `backend/mail/tags.py`의 함수를 그대로 부른다 |
 | 가상 메일, 첨부 미리 보기 | `virtual_mail.py`, `preview.py` |
 | 메일을 견적요청으로 등록하기 | 견적요청. 메일을 잠그는 것은 `mail_store.lock_incoming`이 한다 |
 
 mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위에 그대로 두고 한 줄도 바꾸지
 않았다. 바깥의 수집·발송 프로그램이 `from mail_sync import register, claim, finish`로 부르고 README에도
 그 이름으로 적혀 있다. 옮기고 이름만 이어 두면 `RetryConflict`가 두 클래스가 되어 바깥 프로그램이
-예외를 놓칠 수 있다. 함수의 인자와 기본값, 예외, 요청의 키와 차례는 test_mail_contract가 지킨다.
+예외를 놓칠 수 있다. 분류 프로그램은 `from mail_tags import Refused, active_tags, change_tags, mail_tags`로 부른다.
+`Refused`는 화면이 409로 바꾸는 `Conflict`의 하위 클래스라 화면의 글과 응답은 그대로이고, 바깥에서는
+`reason`과 `id`로 까닭을 구분한다. 함수의 인자와 기본값, 예외, 요청의 키와 차례는 test_mail_contract가 지킨다.
 
 ## 서버
 

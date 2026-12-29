@@ -1,7 +1,9 @@
-"""메일의 태그 화면. 상세에서 붙이고 떼기, 태그 관리, 저장하지 못했을 때, 권한, 넓은 화면의 배치."""
+"""메일의 태그 화면. 상세에서 붙이고 떼기, 태그 관리, 저장하지 못했을 때, 권한, 분류 프로그램과 함께 쓰기, 넓은 화면의 배치."""
 import pytest
 
 from backend.mail.tags import add_tag, change_mail_tag, change_tag
+from mail_tags import change_tags, mail_tags
+from test_permissions import snapshot
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -255,6 +257,32 @@ def test_who_can_tag(virtual, tagged, monkeypatch, db):  # noqa: F811
     buttons = tagged.locator("#newTag, .tagTable button")
     expect(buttons).to_have_count(7)
     assert all(button.is_disabled() for button in buttons.all())
+
+
+def test_with_classifier(desk, db):  # noqa: F811
+    """분류 프로그램이 붙인 태그를 직원이 고치고 프로그램이 다시 분류한다. 연결은 2건, 이력은 4건이고 업무는 그대로다."""
+    for name in ("발주요청", "긴급", "납기문의"):
+        add_tag(db, {"name": name, "description": ""})
+    work = lambda: {name: rows for name, rows in snapshot(db).items() if name.startswith(("quote", "estimate", "order", "sales_order", "spec"))}  # noqa: E731
+    before = work()
+    with db.transaction():
+        change_tags(db, 1, add=[1, 2])
+    desk.visit("mail/1")
+    expect(shown(desk)).to_have_text(["#긴급×", "#발주요청×"])
+    desk.get_by_role("button", name="긴급 태그 떼기").click()
+    expect(shown(desk)).to_have_text(["#발주요청×"])
+    desk.locator(".addTag").click()
+    desk.get_by_role("button", name="납기문의 태그 붙이기").click()
+    expect(shown(desk)).to_have_text(["#납기문의×", "#발주요청×"])
+    assert mail_tags(db, 1) == {"attached": [1, 3], "removed": [2]}
+    with db.transaction():
+        change_tags(db, 1, add=[1])
+    desk.reload()
+    expect(shown(desk)).to_have_text(["#납기문의×", "#발주요청×"])
+    program, staff = ("system", "system:mail-classifier"), ("user", "standalone")
+    assert db.execute("SELECT action,related_id,actor_kind,actor_id FROM business_history WHERE target_kind='mail' AND target_id='1' AND action LIKE 'tag%' ORDER BY id").fetchall() == [
+        ("tag_add", 1, *program), ("tag_add", 2, *program), ("tag_remove", 2, *staff), ("tag_add", 3, *staff)]
+    assert attached(db, 1) == [1, 3] and work() == before
 
 
 def test_many_long_tags(tagged, db):

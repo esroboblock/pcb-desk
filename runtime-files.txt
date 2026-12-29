@@ -13,5 +13,6 @@ samples.py
 virtual_mail.py
 mail_store.py
 mail_sync.py
+mail_tags.py
 index.html
 guest.html

@@ -6,7 +6,7 @@ from flask import request
 
 from app import StartupError, create_app
 from identity import (
-    Actor, Candidate, CandidateError, DEFAULT_USER, MAIL_COLLECTOR, MAIL_SENDER, assignee_candidates, current_user,
+    Actor, Candidate, CandidateError, DEFAULT_USER, MAIL_CLASSIFIER, MAIL_COLLECTOR, MAIL_SENDER, assignee_candidates, current_user,
 )
 
 
@@ -120,9 +120,10 @@ def test_candidates(db):
 
 def test_system_actors():
     assert reader.kind == "user"
-    assert MAIL_COLLECTOR.kind == MAIL_SENDER.kind == "system"
+    assert MAIL_COLLECTOR.kind == MAIL_SENDER.kind == MAIL_CLASSIFIER.kind == "system"
     assert MAIL_COLLECTOR.actor_id == "system:mail-collector"
     assert MAIL_SENDER.actor_id == "system:mail-sender"
+    assert MAIL_CLASSIFIER.actor_id == "system:mail-classifier"
     with pytest.raises(ValueError):
         Actor(MAIL_COLLECTOR.actor_id, "이름", set())
     with pytest.raises(ValueError):

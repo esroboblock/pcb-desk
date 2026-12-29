@@ -11,8 +11,7 @@ LINKS = {"estimate": ("estimate_mail", "estimate_id"), "sales_order": ("order_ma
 def lock_mail(db, mid, clause="FOR UPDATE"):
     if type(mid) is not int:
         raise ValueError
-    if not db.execute(f"""SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff'
-                          {clause} OF mail, mailbox_entry""", (mid,)).fetchone():
+    if not db.execute(f"SELECT 1 FROM mail JOIN mailbox_entry ON mid=id WHERE id=%s AND mailbox='staff' {clause}", (mid,)).fetchone():
         raise Conflict("다른 화면에서 삭제한 메일입니다. 새로고침해 확인해 주세요.")
 
 
