@@ -143,16 +143,19 @@ with connect() as db:
 chosen = classify("도면 문의 견적 부탁드립니다.", tags)
 try:
     with connect() as db:
-        removed = mail_tags(db, mid)["removed"]
-        change_tags(db, mid, add=[tag for tag in chosen if tag not in removed])
+        now = mail_tags(db, mid, lock=True)
+        changed = change_tags(db, mid, add=[tag for tag in chosen if tag not in now["attached"] + now["removed"]])
+        # 분류를 마쳤다는 기록도 여기에서 같은 연결로 남기면 태그와 함께 저장되거나 함께 취소됩니다.
+    print("붙인 태그", changed["added"])
 except Refused as error:
     print(error.reason, error.id)
 ```
 
 - `active_tags(db)`는 새로 붙일 수 있는 태그를 `id`, `name`, `description`(적용 기준)으로 돌려줍니다. 이름은 바뀔 수 있으므로 태그는 ID로 다룹니다.
-- `mail_tags(db, mid)`의 `attached`는 지금 붙은 태그, `removed`는 직원이 마지막으로 뗀 태그의 ID입니다. 누가 다시 붙이면 `removed`에서 빠지고, 프로그램이 뗀 태그는 들어가지 않습니다.
-- `change_tags(db, mid, add=[...], remove=[...])`는 여러 태그를 한꺼번에 바꿉니다. 하나라도 실패하면 모두 취소합니다. 이미 붙은 태그를 붙이거나 붙어 있지 않은 태그를 떼면 아무 일도 하지 않습니다. `register`처럼 연결에 열린 트랜잭션이 있으면 그 커밋 때, 없으면 함수가 끝날 때 저장됩니다.
-- 직원이 뗀 태그를 다시 붙이는 것을 막지는 않습니다. 예제처럼 판단을 마친 뒤, 바꾸기 직전에 `removed`를 읽어 빼세요. 읽은 뒤 바꾸기 전에 직원이 뗀 태그는 걸러지지 않습니다.
+- `mail_tags(db, mid)`의 `attached`는 지금 붙은 태그, `removed`는 마지막 실제 변경이 떼기인 태그의 ID입니다. 직원이 뗐든 프로그램이 뗐든 `removed`에 들어가고, 누구든 다시 붙이면 빠집니다. 한 번도 붙지 않은 태그는 어느 쪽에도 없습니다. 둘 다 빈 목록이면 붙거나 뗀 태그가 없는 것이고, 읽지 못하면 예외가 납니다.
+- `mail_tags(db, mid, lock=True)`는 그 메일의 태그를 바꾸는 다른 요청이 끝나기를 기다렸다가 최신 상태를 읽습니다. 그 뒤로 직원과 다른 프로그램의 태그 변경은 이 트랜잭션이 커밋되거나 되돌려질 때까지 기다립니다. 예제처럼 판단을 마친 뒤에 부르고 바로 `change_tags`까지 마쳐 커밋하세요. 메일마다 트랜잭션을 따로 쓰고, 모델의 답을 기다리는 동안에는 잠그지 마세요. 직원이 그 메일을 여는 것은 막지 않습니다.
+- `change_tags(db, mid, add=[...], remove=[...])`는 여러 태그를 한꺼번에 바꿉니다. 실제로 바뀐 것만 `{"added": [...], "removed": [...]}`로 돌려주며, 이미 붙은 태그를 붙이거나 붙어 있지 않은 태그를 떼면 아무 일도 하지 않습니다. 하나라도 실패하면 이 호출에서 바꾼 것을 모두 취소합니다. 저장은 부르는 쪽이 커밋할 때 되고, 되돌리면 태그와 이력이 함께 취소됩니다.
+- 뗀 태그를 다시 붙이는 것을 막지는 않습니다. 자동으로 되살리지 않으려면 예제처럼 `removed`에 있는 태그를 빼고 붙이세요. 다시 시도하거나 다시 분류할 때도 `mail_tags(lock=True)`부터 새로 읽습니다.
 - 바꾼 것은 `system:mail-classifier`(메일 분류기)로 [업무 이력](#업무-이력)에 남습니다. 열려 있는 직원 화면에는 메일을 새로 읽을 때 보입니다.
 
 | 오류 | 뜻 | 처리 |
@@ -161,7 +164,7 @@ except Refused as error:
 | `Refused` · `deleted_mail` | 직원이 메일함에서 삭제했습니다. `id`는 메일 | 이 메일의 분류를 끝냅니다 |
 | `Refused` · `no_tag` | 없는 태그를 붙이려 했습니다. `id`는 태그 | `active_tags`를 다시 읽고 판단합니다 |
 | `Refused` · `inactive_tag` | 사용하지 않는 태그를 새로 붙이려 했습니다. `id`는 태그 | `active_tags`를 다시 읽고 판단합니다 |
-| `ValueError` | ID가 정수가 아니거나, 목록이 아니거나, 같은 태그를 붙이면서 떼려 했습니다 | 부르는 코드를 고칩니다. 바뀐 것은 없습니다 |
+| `ValueError` | ID가 정수가 아니거나, 목록이 아니거나, 같은 태그를 붙이면서 떼려 했습니다. `change_tags`와 `mail_tags(lock=True)`를 트랜잭션 없는 자동 커밋 연결이나 `READ COMMITTED`가 아닌 격리 수준에서 불렀습니다 | 부르는 코드를 고칩니다. 바뀐 것은 없습니다 |
 | psycopg 예외 | DB나 이력 저장 오류 | 트랜잭션을 되돌리고 나중에 다시 부릅니다. 되풀이해도 연결과 이력은 늘지 않습니다 |
 
 `Refused`의 메시지는 직원 화면의 안내이므로 `reason`과 `id`로 구분하세요.

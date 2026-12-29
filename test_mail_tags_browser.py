@@ -265,7 +265,8 @@ def test_with_classifier(desk, db):  # noqa: F811
         add_tag(db, {"name": name, "description": ""})
     work = lambda: {name: rows for name, rows in snapshot(db).items() if name.startswith(("quote", "estimate", "order", "sales_order", "spec"))}  # noqa: E731
     before = work()
-    change_tags(db, 1, add=[1, 2])
+    with db.transaction():
+        change_tags(db, 1, add=[1, 2])
     desk.visit("mail/1")
     expect(shown(desk)).to_have_text(["#긴급×", "#발주요청×"])
     desk.get_by_role("button", name="긴급 태그 떼기").click()
@@ -274,7 +275,8 @@ def test_with_classifier(desk, db):  # noqa: F811
     desk.get_by_role("button", name="납기문의 태그 붙이기").click()
     expect(shown(desk)).to_have_text(["#납기문의×", "#발주요청×"])
     assert mail_tags(db, 1) == {"attached": [1, 3], "removed": [2]}
-    change_tags(db, 1, add=[1])
+    with db.transaction():
+        change_tags(db, 1, add=[1])
     desk.reload()
     expect(shown(desk)).to_have_text(["#납기문의×", "#발주요청×"])
     program, staff = ("system", "system:mail-classifier"), ("user", "standalone")

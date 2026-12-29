@@ -26,6 +26,16 @@ def why_missing(db, mid):
     return "deleted_mail" if db.execute("SELECT 1 FROM mail WHERE id=%s", (mid,)).fetchone() else "no_mail"
 
 
+def lock_tags(db, mid):
+    """같은 메일의 태그를 바꾸는 직원과 외부 프로그램을 트랜잭션이 끝날 때까지 차례로 기다리게 한다.
+
+    메일 삭제와 문서에 메일 잇기도 기다린다. 메일을 열어 읽음으로 바꾸는 것은 기다리지 않는다."""
+    try:
+        lock_mail(db, mid, "FOR NO KEY UPDATE OF mail FOR KEY SHARE OF mailbox_entry")
+    except Conflict as error:
+        raise Refused(str(error), why_missing(db, mid), mid) from None
+
+
 def read_tag(data):
     """저장할 이름과 설명. '#'은 화면에서 붙이므로 이름 앞에 적은 것은 뗀다."""
     name = data["name"]
@@ -79,20 +89,17 @@ def change_tag(db, data, *, record=None):
 
 
 def change_mail_tag(db, data, *, record=None):
-    """직원 메일함의 메일에 태그를 붙이거나(add) 뗀다(remove). 이미 그 상태면 아무것도 바꾸지 않는다."""
+    """직원 메일함의 메일에 태그를 붙이거나(add) 뗀다(remove). 실제로 바뀌었는지 돌려준다."""
     action, mid, tag = data["action"], data["mail"], data["tag"]
     if action not in ("add", "remove") or type(tag) is not int:
         raise ValueError
-    try:
-        lock_mail(db, mid, "FOR SHARE")
-    except Conflict as error:
-        raise Refused(str(error), why_missing(db, mid), mid) from None
+    lock_tags(db, mid)
     with db.cursor(row_factory=tuple_row) as cursor:
         if action == "add":
             # 사용하지 않게 바꾸는 요청과 서로 기다린다. 외래 키의 잠금은 태그의 다른 열을 고치는 것을 막지 않는다.
             found = cursor.execute("SELECT name,active FROM tag WHERE id=%s FOR SHARE", (tag,)).fetchone()
             if cursor.execute("SELECT 1 FROM mail_tag WHERE mail_id=%s AND tag_id=%s", (mid, tag)).fetchone():
-                return
+                return False
             if not found:
                 raise Refused("없는 태그입니다. 새로고침해 확인해 주세요.", "no_tag", tag)
             if not found[1]:
@@ -100,9 +107,10 @@ def change_mail_tag(db, data, *, record=None):
             query = "INSERT INTO mail_tag(mail_id,tag_id) VALUES (%s,%s) ON CONFLICT DO NOTHING"
         else:
             query = "DELETE FROM mail_tag WHERE mail_id=%s AND tag_id=%s"
-        changed = cursor.execute(query, (mid, tag)).rowcount
+        changed = cursor.execute(query, (mid, tag)).rowcount > 0
     if changed and record is not None:
         record(db, "mail", mid, "tag_" + action, related=tag)
+    return changed
 
 
 def overview(db):

@@ -39,7 +39,7 @@ def test_arguments():
     assert shape(mail_sync.claim) == [("source", NONE), ("account", NONE)]
     assert shape(mail_sync.finish) == [("request_id", NONE), ("attempt", NONE), ("state", NONE), ("*result", "")]
     assert shape(mail_tags.active_tags) == [("db", NONE)]
-    assert shape(mail_tags.mail_tags) == [("db", NONE), ("mid", NONE)]
+    assert shape(mail_tags.mail_tags) == [("db", NONE), ("mid", NONE), ("*lock", False)]
     assert shape(mail_tags.change_tags) == [("db", NONE), ("mid", NONE), ("*add", ()), ("*remove", ())]
 
 
