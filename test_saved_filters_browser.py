@@ -280,6 +280,83 @@ def test_two_tabs(tagged, db):  # noqa: F811
     assert conditions(late) == {"state": "미등록", "q": "문의", "filter": "1-2"} and stored(db) == [("함께 연 필터", first, 2)]
 
 
+def test_changed_elsewhere(tagged, db):  # noqa: F811
+    """필터가 든 주소로 돌아오면 다른 탭에서 삭제하거나 고친 것을 안다. 확인하는 동안에도 메일은 보이고 저장은 할 수 없다. 메일을 고르거나 조건을 바꿀 때는 다시 읽지 않는다."""
+    def away(*changes):
+        tagged.locator("#estimateNav").click()
+        expect(name(tagged)).to_have_count(0)
+        for data in changes:
+            with db.transaction():
+                change_filter(db, data, owner=DEFAULT_USER.actor_id)
+        asked.clear()
+
+    asked = []
+    tagged.on("request", lambda request: asked.append(request.url) if request.url.endswith("/saved-filters/mail") else None)
+    for title in ("지울 필터", "고칠 필터"):
+        keep(db, title)
+    tagged.visit("mail")
+    open_filter(tagged, "지울 필터")
+    away({"action": "delete", "filter": 1, "version": 1})
+    held = hold(tagged, "**/saved-filters/mail", "GET")
+    tagged.go_back()
+    expect(items(tagged)).to_have_count(2)
+    tagged.locator(".search input").fill("문의")
+    expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
+    settle(tagged)
+    expect(name(tagged)).to_have_text("지울 필터")
+    expect(save(tagged)).to_be_hidden()
+    name(tagged).focus()
+    held[0].continue_()
+    expect(name(tagged)).to_have_text("저장 필터")
+    expect(name(tagged)).to_be_focused()
+    expect(tagged.locator(".saved > :visible")).to_have_count(1)
+    assert conditions(tagged) == {"state": "미등록", "q": "문의", "filter": "1-1"}
+    items(tagged).first.click()
+    expect(tagged.locator(".detail h2")).to_be_visible()
+    tagged.locator('.filter[value="미등록"]').click()
+    expect(items(tagged)).to_have_count(3)
+    expect(tagged.locator(".saved > :visible")).to_have_count(1)
+    assert len(asked) == 1
+
+    # 이 탭에서 저장한 것은 저장하기 전의 주소로 돌아와도 남이 바꾼 것이 아니다. 남이 이름을 고쳤으면 새 이름과 함께 알린다.
+    tagged.visit("mail?state=미등록&q=문의&filter=2-1")
+    expect(save(tagged)).to_be_enabled()
+    asked.clear()
+    save(tagged).click()
+    expect(save(tagged)).to_be_hidden()
+    assert len(asked) == 1
+    away()
+    tagged.evaluate("location.hash='mail?state=미등록&q=문의&filter=2-1'")
+    expect(name(tagged)).to_have_text("고칠 필터")
+    settle(tagged)
+    expect(state(tagged)).to_be_empty()
+    assert conditions(tagged)["filter"] == "2-2" and len(asked) == 1
+    away({"action": "rename", "filter": 2, "version": 2, "name": "고친 이름"})
+    tagged.go_back()
+    expect(name(tagged)).to_have_text("고친 이름")
+    expect(state(tagged)).to_have_text("다른 곳에서 먼저 바뀜")
+    expect(save(tagged)).to_be_hidden()
+    tagged.locator(".saved .latest").click()
+    expect(state(tagged)).to_be_empty()
+
+    # 확인하지 못했으면 메일은 조회하고 알던 필터도 그대로 쓴다. 창을 연 사이 삭제한 필터를 골라도 이름이 남지 않는다.
+    away()
+    tagged.route("**/saved-filters/mail", lambda route: route.abort(), times=1)
+    tagged.go_back()
+    expect(items(tagged)).to_have_count(2)
+    tagged.locator(".search input").fill("바깥")
+    expect(save(tagged)).to_be_enabled()
+    keep(db, "그사이 지울 필터")
+    name(tagged).click()
+    link = window(tagged).get_by_role("link", name="그사이 지울 필터")
+    expect(link).to_be_visible()
+    with db.transaction():
+        change_filter(db, {"action": "delete", "filter": 3, "version": 1}, owner=DEFAULT_USER.actor_id)
+    link.click()
+    expect(name(tagged)).to_have_text("저장 필터")
+    expect(items(tagged)).to_have_count(2)
+
+
 def test_not_mine(tagged, db):  # noqa: F811
     """남의 필터나 삭제된 필터, 모양이 틀린 필터의 주소는 조건으로만 조회한다. 남의 필터 이름은 화면과 응답 어디에도 없다."""
     keep(db, "남의 비밀 이름", owner="다른 사람")

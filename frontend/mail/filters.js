@@ -10,7 +10,8 @@ const unread='저장 필터를 불러오지 못했습니다.'
 // point는 조건은 두고 주소의 filter만 바꾸는 함수, redraw는 목록을 다시 보이는 함수다.
 export function createSavedFilters({dialog,point,redraw}){
   // now는 지금 주소의 조회다: asking(조건이 있음), waiting(답을 기다림), failed(거절되거나 못 물음), conditions(서버가 답한 조건).
-  let line,now={},filters,problem=false,reading=false,reads=0,latest,checked,busy=false,said={},painted={},jumped=''
+  // checked는 목록을 새로 읽어 확인한(하는) 주소의 filter, checking은 그 답을 기다리는 중이라는 뜻이다.
+  let line,now={},filters,problem=false,reading=false,reads=0,latest,checked,checking=false,busy=false,said={},painted={},jumped=''
   // 이 탭에서 저장해 바뀐 버전. 뒤로 가서 저장하기 전의 주소를 열어도 남이 바꾼 것으로 보지 않는다.
   const moved=new Map()
   function follow(value){
@@ -24,7 +25,7 @@ export function createSavedFilters({dialog,point,redraw}){
     const [,id,version]=/^([1-9]\d{0,8})-([1-9]\d{0,8})$/.exec(hashQuery().get('filter'))||[]
     if(!id)return {}
     const seen=Number(version),filter=filters?.find(f=>f.id===Number(id))
-    if(reading&&filter?.version!==seen)return {seen,filter,waiting:true,stale:filter?.version>seen}
+    if(checking||reading&&filter?.version!==seen)return {seen,filter,waiting:true,stale:filter?.version>seen}
     if(problem&&!(filter?.version>=seen))return {seen,failed:true}
     return {seen,filter,stale:!!filter&&filter.version!==seen}
   }
@@ -36,7 +37,7 @@ export function createSavedFilters({dialog,point,redraw}){
     reading=true
     const next=await requestJSON('./saved-filters/mail').catch(()=>undefined)
     if(turn!==reads)return latest
-    reading=false
+    reading=checking=false
     problem=!next
     if(next)filters=next
     refresh()
@@ -56,11 +57,14 @@ export function createSavedFilters({dialog,point,redraw}){
       line.querySelector('.savedName').onclick=openDialog
       line.querySelector('.keep').onclick=keep
     }
+    // 필터가 든 주소로 옮겨 왔으면 다른 탭에서 삭제하거나 고쳤는지 한 번 확인한다. 조건을 바꾸거나 메일을 고를 때는 filter가 그대로라 읽지 않는다.
     const value=hashQuery().get('filter')
-    if(!reading&&value!==checked){
+    if(value!==checked){
       checked=value
-      const {seen,filter}=opened()
-      if(seen&&!(filter?.version>=seen))read()
+      if(opened().seen){
+        checking=true
+        read()
+      }
     }
     paint()
     if(dialog.open)fill()
@@ -113,7 +117,11 @@ export function createSavedFilters({dialog,point,redraw}){
     if(!error){
       if(value&&saved&&saved!==value)moved.set(value,saved)
       // 그사이 다른 필터를 열었거나 닫았으면 주소를 건드리지 않는다.
-      if(value?hashQuery().get('filter')===value:location.hash===at)point(saved)
+      if(value?hashQuery().get('filter')===value:location.hash===at){
+        // 방금 저장한 것은 위에서 읽고 있으므로 옮겨 온 주소로 보지 않는다.
+        checked=saved
+        point(saved)
+      }
     }
     await done
     return error
