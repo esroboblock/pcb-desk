@@ -4,6 +4,7 @@ import re
 import pytest
 
 import app
+from conftest import has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -162,7 +163,7 @@ def test_where_values_break(paper, db):
 
 def test_values_fit(paper, db):
     """맑은 고딕으로 인쇄하면 고를 수 있는 값, 1억 원대의 금액, 조합의 ARRAY, 표의 머리글이 낱말 가운데에서 나뉘지 않는다."""
-    if not paper.evaluate("""() => new FontFace('probe','local("Malgun Gothic")').load().then(() => true, () => false)"""):
+    if not has_malgun(paper):
         pytest.skip("맑은 고딕이 없어 칸의 너비를 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
     save(db, [*value_rows(), *(row(COMBO if n else (), model=f"조합 {n}", pcs=10, price=1, combo=1, own="무") for n in range(12))])
     address = paper.url.split("#")[0]

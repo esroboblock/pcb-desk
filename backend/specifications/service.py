@@ -15,7 +15,9 @@ from . import holds
 
 HEAD = ("print", "kind", "cut", "per_panel", "per_kit", "per_sheet", "deliver", "put", "panel_width", "panel_height", "company", "plating",
         "layers", "thickness", "cu_inner", "cu_outer", "link", "special", "gap", "loss_width", "loss_height", "panels", "due", "method")
-ROW = ("name", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
+ROW = ("name", "pcs_size", "array", "kit_size", "quantity", "kit", "cu_outer", "psr_top", "psr_bottom", "silk_top", "silk_bottom", "finish", "due")
+# 화면이 넣은 모델의 특이사항을 모두 이어 적으므로 다른 칸보다 길게 받는다.
+LONGER = {"special": 20_000}
 
 
 # 공정에 들어간 뒤에는 바꾸지 않는 줄의 칸
@@ -27,16 +29,16 @@ def amounts(rows):
     return {row["model"]: [row["cells"].get(key, "") for key in AMOUNTS] for row in rows}
 
 
-def read_cell(value):
+def read_cell(key, value):
     # 너무 길면 앞의 글자로 어느 칸인지 알린다.
     start = " ".join(str(value)[:40].split())[:20]
-    return read_text(value, MAX_TEXT, f"사양서의 ‘{start}…’ 칸은")
+    return read_text(value, LONGER.get(key, MAX_TEXT), f"사양서의 ‘{start}…’ 칸은")
 
 
 def read_cells(raw, keys):
     if not isinstance(raw, dict) or raw.keys() - set(keys):
         raise ValueError
-    cells = {key: read_cell(value) for key, value in raw.items()}
+    cells = {key: read_cell(key, value) for key, value in raw.items()}
     return {key: value for key, value in cells.items() if value}
 
 

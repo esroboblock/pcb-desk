@@ -1,6 +1,7 @@
 """사양 탭 화면 검사. 수주 대기 모델을 찾고 걸러 사양서 양식에 넣는다."""
 
 import re
+import zlib
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -8,7 +9,7 @@ from psycopg.types.json import Jsonb
 import app
 import identity
 from backend.processes import service as process
-from conftest import desk_value, finish_analysis
+from conftest import desk_value, finish_analysis, has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -223,6 +224,87 @@ def test_setup_values_and_keys(sheet):
     sheet.keyboard.type("나")
     field(sheet, "link").click()
     assert field(sheet, "special").inner_text() == "가\n나"
+
+
+def bring(page, *models):  # noqa: F811
+    page.locator(".bring").click()
+    pick(page, *models)
+
+
+def with_notes(page, db, **notes):  # noqa: F811
+    """특이사항이 있는 모델로 새 사양서를 다시 연다."""
+    for name, note in notes.items():
+        db.execute("UPDATE order_model SET spec=spec||%s WHERE spec->>'name'=%s", (Jsonb({"note": note}), name.replace("_", " ")))
+    page.goto("about:blank")
+    page.goto(f"{page.base}/#specs/new")
+
+
+def test_notes(sheet, db):
+    """넣은 모델의 특이사항이 양식에 들어간다. 모두 같으면 내용만, 아니면 모델명과 함께 적는다. 고친 글은 두고 빠진 것을 알린다."""
+    first, other = "임피던스 50옴 <관리> & 검사\n둘째 줄", "금도금 두께 확인"
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    with_notes(sheet, db, 제어_보드=first, 전원_보드=first, 센서_보드=other)
+    for name, text in (("제어 보드", first), ("전원 보드", first), ("센서 보드", f"제어 보드, 전원 보드: {first}\n센서 보드: {other}"),
+                       ("14층", f"제어 보드, 전원 보드: {first}\n센서 보드: {other}")):
+        bring(sheet, name)
+        assert special.inner_text() == text
+    # 빼면 그 모델의 것도 빠지고, 특이사항이 없는 모델이 섞여 있으면 하나여도 이름을 붙인다.
+    for line, text in ((2, f"제어 보드, 전원 보드: {first}"), (1, f"제어 보드: {first}")):
+        sheet.locator(f'[data-line="{line}"] .drop').click()
+        assert special.inner_text() == text
+    expect(told).to_have_count(0)
+    # 고친 글은 모델을 넣거나 빼도 그대로이고, 들어 있지 않은 것은 어느 모델의 것인지 알린다. 빈칸과 줄바꿈만 다르면 알리지 않는다.
+    special.fill("임피던스 50옴 <관리> &\n검사 둘째 줄, 따로 적은 말")
+    expect(told).to_have_count(0)
+    bring(sheet, "센서 보드")
+    assert special.inner_text() == "임피던스 50옴 <관리> &\n검사 둘째 줄, 따로 적은 말"
+    expect(told).to_have_text([f"‘센서 보드’ 모델의 특이사항이 양식에 없습니다: {other}"])
+    special.fill("")
+    expect(told).to_have_text(["‘제어 보드’ 모델의 특이사항이 양식에 없습니다: 임피던스 50옴 <관리> & 검사 둘째 줄", f"‘센서 보드’ 모델의 특이사항이 양식에 없습니다: {other}"])
+    # 저절로 적히는 글과 같게 되돌리면 다시 모델을 따라간다.
+    special.fill(f"제어 보드: {first}\n센서 보드: {other}")
+    expect(told).to_have_count(0)
+    sheet.locator('[data-line="2"] .drop').click()
+    assert special.inner_text() == f"제어 보드: {first}"
+
+
+def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
+    """가장 긴 특이사항이 있는 모델 둘도 저장된다. 이 칸들이 없을 때 저장한 사양서는 그대로 두고 특이사항만 알린다."""
+    note = "가" * 299 + "끝"
+    db.execute("""UPDATE order_model SET spec=spec||'{"width":50,"height":40.5,"kit_width":160,"kit_height":90}'""")
+    with_notes(sheet, db, 제어_보드=note, 전원_보드="나" * 300)
+    bring(sheet, "제어 보드", "전원 보드", "센서 보드")
+    sizes = [[field(sheet, key, line).inner_text() for key in ("pcs_size", "array", "kit_size")] for line in range(3)]
+    assert sizes == [["50*40.5", "3*2", "160*90"], ["", "무", "160*90"], ["50*40.5", "", "160*90"]]
+    field(sheet, "array", 2).fill("1*1")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    head, rows = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
+    assert head["cells"]["special"] == f"제어 보드: {note}\n전원 보드: {'나' * 300}" and "special" not in head["manual"]
+    assert [[row["cells"].get(key) for key in ("pcs_size", "array", "kit_size")] for row in rows] == [["50*40.5", "3*2", "160*90"], [None, "무", "160*90"], ["50*40.5", "1*1", "160*90"]]
+    sheet.reload()
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
+    # 이 칸들이 생기기 전의 사양서
+    db.execute("UPDATE spec_sheet SET head=head#-'{cells,special}',rows=(SELECT jsonb_agg(row#-'{cells,pcs_size}'#-'{cells,array}'#-'{cells,kit_size}') FROM jsonb_array_elements(rows) row)")
+    with monkeypatch.context() as reader:
+        reader.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
+        sheet.reload()
+        expect(sheet.locator(".specTools [role=status]")).to_contain_text("조회 전용입니다.")
+        expect(sheet.locator(".specNotes")).not_to_contain_text("특이사항")
+    sheet.reload()
+    expect(sheet.locator(".specNotes")).to_contain_text("‘제어 보드’ 모델의 특이사항이 양식에 없습니다: 가가")
+    for cell in (field(sheet, "special"), *(field(sheet, key, 0) for key in ("pcs_size", "array", "kit_size"))):
+        expect(cell).to_be_empty()
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specTools [role=status]")).to_be_empty()
+    # 빈 크기는 고친 값이 아니므로 묻지 않고 뺀다.
+    asked = []
+    sheet.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    sheet.locator('[data-line="1"] .drop').click()
+    expect(sheet.locator("tr[data-line]")).to_have_count(2)
+    assert not asked and field(sheet, "special").inner_text() == f"제어 보드: {note}"
 
 
 def test_typed_kit(sheet):
@@ -929,6 +1011,45 @@ def test_copied_contact(sheet, db, monkeypatch):
     assert [rows[0][i][0] for i in (7, 10, 13)] == ["앞 담당", "제어 보드", "4"]
 
 
+def glyphs(data):
+    """PDF에 찍힌 글자의 수."""
+    count = 0
+    for stream in re.findall(rb"stream\r?\n(.*?)endstream", data, re.S):
+        try:
+            text = zlib.decompress(stream)
+        except zlib.error:
+            continue
+        if b" Tf" in text and b"BT" in text:
+            count += sum(len(shown) // 4 for shown in re.findall(rb"<([0-9A-Fa-f]+)>", text))
+    return count
+
+
+def test_full_page(sheet, db):
+    """모든 칸을 채운 모델 30개가 맑은 고딕으로 한 장에 들어가고, 머리글과 흔한 값은 낱말 가운데에서 나뉘지 않는다."""
+    if not has_malgun(sheet):
+        pytest.skip("맑은 고딕이 없어 한 장에 들어가는지 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
+    sheet.keyboard.press("Escape")
+    cells = {"name": "PCB-MAIN-REV2 (0412)", "pcs_size": "120.5*80.5", "array": "10*10", "kit_size": "250.5*300", "quantity": "100,000", "kit": "10,000", "cu_outer": "1/3oz",
+             "psr_top": "무광검정", "psr_bottom": "GREEN", "silk_top": "WHITE", "silk_bottom": "BLACK", "finish": "무연납", "due": "2026-12-29"}
+    db.execute("INSERT INTO spec_sheet(number,made,head,rows) VALUES ('W-1','2026-12-29',%s,%s)",
+               (Jsonb({"cells": {}, "manual": []}), Jsonb([{"model": 1, "cells": cells}] * 30)))
+    paper = sheet.context.browser.new_page(device_scale_factor=2)
+    paper.goto(f"{sheet.base}/#specs/1/print")
+    expect(paper.locator(".specModels tbody tr")).to_have_count(30)
+    assert len(re.findall(rb"/Type\s*/Page\b", paper.pdf(prefer_css_page_size=True))) == 1
+    paper.emulate_media(media="print")
+    # 낱말마다 한 줄인지 본다. 머리글은 두 줄까지 쓴다.
+    assert paper.evaluate("""() => [...document.querySelectorAll('.specModels :is(th,tbody tr:first-child td)')].filter(cell => {
+      const node=cell.firstChild
+      return [...node.data.matchAll(/\\S+/g)].some(({index,0:word}) => {
+        const range=document.createRange()
+        range.setStart(node,index)
+        range.setEnd(node,index+word.length)
+        return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size>1
+      })||cell.scrollWidth>cell.clientWidth
+    }).map(cell => cell.textContent)""") == []
+
+
 def test_print(sheet, db):
     """고친 것을 저장한 뒤 새 탭에 A4 세로로 연다. 모델 30개는 한 장이고 더 많으면 잘리지 않고 이어진다."""
     view = sheet.locator(".view")
@@ -960,6 +1081,14 @@ def test_print(sheet, db):
         paper.reload()
         expect(paper.locator(".specModels tbody tr")).to_have_count(count)
         assert pages() == expected
+    # 특이사항이 한 장보다 길어도 글자를 빼지 않고 다음 장으로 이어진다. 글꼴에 따라 글자를 세는 단위가 달라 늘어난 만큼을 견준다.
+    printed = []
+    for lines in (0, 60, 120):
+        db.execute("UPDATE spec_sheet SET head=%s,rows=rows#>'{0}'||'[]'::jsonb", (Jsonb({"cells": {"special": "\n".join("50옴관리" for _ in range(lines))}, "manual": []}),))
+        paper.reload()
+        expect(paper.locator(".specHead")).to_be_visible()
+        printed.append(glyphs(paper.pdf(prefer_css_page_size=True)))
+    assert printed[2] - printed[1] == printed[1] - printed[0] >= 60 * 5 and pages() > 1
     # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
     db.execute("UPDATE spec_sheet SET version=9")
     field(sheet, "panels").fill("3")

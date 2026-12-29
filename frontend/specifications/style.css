@@ -37,6 +37,7 @@
 .recallMark small{display:block;color:inherit;font-size:5mm}
 @media print{.recallMark{position:fixed}}
 /* 종이에서는 모델 30개와 두세 줄인 공정 이름이 한 장에 들어가게 줄을 조금 낮춘다. */
-#papers .specModels :is(td,th){height:18.5px;padding-block:1px}
+#papers .specModels :is(td,th){height:18.2px;padding-block:1px}
+.specPaper .specModels thead th{padding-block:0;line-height:1.1;white-space:normal;word-break:keep-all}
 /* 모델이 많으면 다음 쪽으로 이어진다. 쪽마다 여백을 두고 모델 표의 머리를 되풀이한다. */
 @media print{.specPaper{min-height:0;margin:0;border:0;box-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}.specPaper :is(tr,.specHead,.specSteps){break-inside:avoid}}
