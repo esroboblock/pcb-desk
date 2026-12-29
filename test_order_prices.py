@@ -6,6 +6,7 @@ import pytest
 import app
 from conftest import handoff_data
 from test_estimate import change as estimate_action, finish_reanalysis, save, sheet_of
+from test_reanalysis import act, decide, finish_review, review_payload
 from test_order import brought, change, model, new_order
 from test_quote_requests import client
 
@@ -298,3 +299,64 @@ def test_issued_dimensions_are_required_for_analysis_inheritance(db, quote, desk
         assert actual["analysis_source"] == dict(kind="quote_revision", id=eid, revision=1,
                                                   item=original["quote_item_id"], price=original["price_id"])
     assert [(m["status"], m["analysis_source"]) for m in placed[2:]] == [("분석", None)] * len(changed)
+
+
+@pytest.mark.parametrize("count", [1, 2], ids=["R1", "R1_and_R2"])
+def test_reverse_quote_inherits_orders_from_older_issued_specs(db, quote, desk, count):
+    """제품 기본 사양이 R3으로 바뀌어도 이전 판의 분석 근거로 수주별 견적을 발행한다."""
+    db.execute("DELETE FROM quote_item")
+    app.update_item(db, dict(action="create", quote=quote, name="이전 판 보드", thickness=1.6,
+                             array_cols=1, array_rows=1))
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    sources = {}
+    for revision, thickness in enumerate((1.6, 2.4, 3.2), 1):
+        if revision > 1:
+            estimate_action(db, "revise", eid)
+        rows = sheet_of(db, eid)["rows"]
+        rows[0]["cells"].update(pcs="100", price="100", thickness=str(thickness))
+        save(db, rows, eid)
+        if revision > 1:
+            iid = rows[0]["quote_item"]
+            decide(db, desk, eid, {iid: True})
+            finish_review(db, desk, eid, iid)
+            response = desk.post("/estimates", json=review_payload(db, eid))
+            assert response.status_code == 201, response.data
+            act(db, desk, eid, "confirm_prices", items=[iid])
+        estimate_action(db, "complete", eid)
+        line, = read(desk, eid, revision)
+        assert line["spec"]["thickness"] == thickness
+        if revision <= count:
+            placed = place(desk, imported(line, type="신규"))
+            current = placed[-1]
+            assert current["status"] == "대기"
+            assert current["analysis_source"] == dict(kind="quote_revision", id=eid, revision=revision,
+                                                      item=line["quote_item_id"], price=line["price_id"])
+            sources[current["id"]] = thickness
+
+    pid = line["product_id"]
+
+    def product():
+        return db.execute("SELECT to_jsonb(p) FROM product p WHERE id=%s", (pid,)).fetchone()[0]
+
+    original = orders(desk)
+    master = product()
+    assert master["thickness"] == 3.2
+    response = desk.post("/estimates", json={"order_models": list(sources)})
+    assert response.status_code == 201, response.data
+    reverse, = db.execute("SELECT id FROM estimate WHERE id<>%s", (eid,)).fetchone()
+    pending, = db.execute("SELECT reanalysis FROM quote WHERE id=%s", (reverse,)).fetchone()
+    assert pending == []
+    document = sheet_of(db, reverse)
+    assert len({r["quote_item"] for r in document["rows"]}) == count
+    for row in document["rows"]:
+        row["cells"]["price"] = "200"
+    save(db, document["rows"], reverse)
+    estimate_action(db, "complete", reverse)
+    published, = db.execute("SELECT sheet FROM quote_revision WHERE quote_id=%s AND revision=1", (reverse,)).fetchone()
+    assert {r["order_model"]: r["spec"]["thickness"] for r in published["rows"]} == sources
+    assert [p["sources"] for p in published["prices"]] == [[mid] for mid in sources]
+    for row in published["rows"]:
+        evidence, = db.execute("SELECT analysis_source FROM quote_item WHERE id=%s", (row["quote_item"],)).fetchone()
+        assert evidence == dict(kind="order_model", id=row["order_model"])
+    assert orders(desk) == original
+    assert product() == master
