@@ -28,7 +28,7 @@ def record(db, kind, target, action, *, related=None, attempt=None, actor=None):
             INSERT INTO business_history(area,target_kind,target_id,action,related_id,attempt,
                                          actor_kind,actor_id,display_name)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-        """, (AREAS[kind], kind, str(target), action, related, attempt,
+        """, (AREAS[kind], "quote" if kind == "estimate" else kind, str(target), action, related, attempt,
               actor.kind, actor.actor_id, actor.display_name))
     except psycopg.Error as error:
         # DB 예외 상세에는 실패한 행의 사용자 정보가 포함될 수 있다.

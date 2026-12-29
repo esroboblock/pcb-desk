@@ -2,6 +2,7 @@
 import pytest
 
 import app
+from conftest import handoff_data
 import identity
 from conftest import desk_value, finish_analysis
 
@@ -26,7 +27,7 @@ def desk(page, web, db):  # noqa: F811
     사양서에 든 모델 하나, 발주 3은 모델을 적지 않은 이전 발주다. 물음에는 page.agree대로 답하고 뜬 글과 화면 오류를 모아 둔다.
     """
     db.execute("INSERT INTO mail(sender,sender_company_id,title) VALUES ('담당자',1,'발주서'), ('다른 사람',NULL,'추가 발주')")
-    app.estimates.draft_from_items(db, 1, record=app.record)
+    app.create_estimate(db, handoff_data(db, 1))
     save_sheet(db, [row(model="제어", product=1, pcs=10, kit=10, price=1000), row(model="새 센서", pcs=20, kit=20, price=500, layers=2)])
     change_estimate(db, "complete")
     first = [model("제어", 1, 10, due_date="2027-01-20", estimate=1, revision=1, material="FR-4", layers=4), model("전원", 3, 1200),
@@ -144,7 +145,7 @@ def test_list(desk, db):
     expect(toggle).to_have_attribute("aria-expanded", "true")
     for text in (f"발주 번호{number_of(db)}", "납기2027-01-20", f"견적서견적서 {number_of(db, 'estimate')}"):
         expect(detail).to_contain_text(text)
-    expect(detail.locator('a[href="#estimates/1/1"]')).to_have_count(1)
+    expect(detail.locator('a[href="#quote/1/1"]')).to_have_count(1)
     toggle.click()
     expect(detail).to_have_count(0)
     rows.nth(0).locator(".specToggle").click()
@@ -181,7 +182,7 @@ def test_estimate_from_chosen_models(desk, db):
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (1,)
     desk.agree = True
     button.click()
-    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/2")
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/2")
     expect(desk.locator("#orderLinks a")).to_have_text([f"{number_of(db)} ↗"])
     assert [(line["cells"]["model"], line["order_model"]) for line in sheet_of(db, 2)["rows"]] == [("제어", 1), ("전원", 2)]
 
@@ -196,7 +197,7 @@ def test_estimate_from_an_order(desk, db):
     panel, button = desk.locator(".orderEstimates"), desk.locator("#quoteOrder")
     expect(panel.locator("b span")).to_have_text("1")
     expect(panel.locator("a")).to_have_text([f"{source} →"])
-    expect(panel.locator("em")).to_have_text(["완료"])
+    expect(panel.locator("em")).to_have_text(["발행 완료"])
     # 저장하지 않은 모델이나 메모가 있으면 먼저 저장하라고 한다.
     line(desk, 0).locator("[name=quantity]").fill("12")
     button.click()
@@ -214,7 +215,7 @@ def test_estimate_from_an_order(desk, db):
     assert desk.asked == asking[:1] and db.execute("SELECT count(*) FROM estimate").fetchone() == (1,)
     desk.agree = True
     button.click()
-    expect(desk).to_have_url(base + "#estimates/2")
+    expect(desk).to_have_url(base + "#quote/2")
     assert desk.asked == asking[:1] + asking
     assert [(cell["cells"]["model"], cell["cells"]["pcs"], cell["order_model"]) for cell in sheet_of(db, 2)["rows"]] == [("제어", "12", 1), ("전원", "1200", 2)]
     assert db.execute("SELECT mid FROM estimate_mail WHERE estimate_id=2").fetchall() == [(2,)]
@@ -222,7 +223,7 @@ def test_estimate_from_an_order(desk, db):
         ("대기", ""), ("대기", ""), ("취소", "분석"), ("대기", "분석")]
     desk.visit("orders/1")
     expect(panel.locator("a")).to_have_text([f"{source} →", f"{number_of(db, 'estimate', 2)} →"])
-    expect(panel.locator("em")).to_have_text(["완료", "접수"])
+    expect(panel.locator("em")).to_have_text(["발행 완료", "작성 중"])
 
 
 @both
@@ -356,13 +357,13 @@ def test_mail_already_ordered(desk, db):
 def test_order_from_an_estimate(desk, db):
     """완료한 견적서의 사양과 수량을 불러온다. 적은 것이 없으면 묻지 않고 나가고, 저장한 뒤에도 그 리비전으로 이어진다."""
     number, base = number_of(db, "estimate"), desk.url.split("#")[0]
-    desk.visit("estimates/1")
+    desk.visit("quote/1")
     # 이미 발주에 이어진 견적서라 묻는다. 그만두면 그대로 있는다.
-    add, asked = desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]'), [f"이 견적서는 이미 {number_of(db)}에 이어져 있습니다. 발주를 새로 올릴까요?"]
+    add, asked = desk.locator('.linkedOrders a[href="#orders/new?quote=1"]'), [f"이 견적서는 이미 {number_of(db)}에 이어져 있습니다. 발주를 새로 올릴까요?"]
     desk.agree = False
     add.click()
     assert desk.asked == asked
-    expect(desk).to_have_url(base + "#estimates/1")
+    expect(desk).to_have_url(base + "#quote/1")
     desk.agree = True
     add.click()
     assert desk.asked == asked * 2
@@ -371,9 +372,9 @@ def test_order_from_an_estimate(desk, db):
 
     def brought():
         expect(names(desk)).to_have_text(["제어", "새 센서"])
-        expect(source).to_have_text([f"견적서 {number} 리비전 1 ↗"] * 2)
+        expect(source).to_have_text([f"견적서 {number} R1 ↗"] * 2)
         for link in source.all():
-            expect(link).to_have_attribute("href", "#estimates/1/1")
+            expect(link).to_have_attribute("href", "#quote/1/1")
         expect(desk.locator("#orderForm .specToggle").nth(1)).to_contain_text("2층")
         expect(desk.locator("#orderForm [name=quantity]").nth(0)).to_have_value("10")
         expect(desk.locator("#orderForm [name=quantity]").nth(1)).to_have_value("20")
@@ -384,7 +385,7 @@ def test_order_from_an_estimate(desk, db):
     expect(desk.locator("h1")).to_contain_text("수주 목록")
     assert desk.asked == []
     # 새 리비전을 쓰기 시작해도 불러온 리비전으로 이어진다.
-    desk.visit("orders/new?estimate=1")
+    desk.visit("orders/new?quote=1")
     brought()
     change_estimate(db, "revise")
     submit(desk).click()
@@ -398,7 +399,7 @@ def test_order_from_an_estimate(desk, db):
     assert db.execute("SELECT product_id,estimate_id,revision,type FROM order_model WHERE order_id=4 ORDER BY id").fetchall() == [
         (1, 1, 1, "반복"), (db.execute("SELECT max(id) FROM product").fetchone()[0], 1, 1, "신규")]
     source.first.click()
-    expect(desk).to_have_url(base + "#estimates/1/1")
+    expect(desk).to_have_url(base + "#quote/1/1")
 
 
 def waiting_mail(db, title, company=1, address=None):
@@ -432,7 +433,7 @@ def test_choose_order_mails(desk, db):
     by_company, by_address = waiting_mail(db, "회사로 아는 발주서"), waiting_mail(db, "주소로 아는 발주서", None, " Buyer@First.test ")
     for title, company, address in (("다른 고객사", 2, None), ("도메인만 같음", None, "other@first.test"), ("모르는 메일", None, None)):
         waiting_mail(db, title, company, address)
-    desk.visit("orders/new?estimate=1")
+    desk.visit("orders/new?quote=1")
     expect(names(desk)).to_have_count(2)
     submit(desk).click()
     finder, hits = desk.locator("#finder"), desk.locator("#finder .hit")
@@ -459,10 +460,10 @@ def test_choose_order_mails(desk, db):
         expect(desk.locator(f".mailbox a[href^='#mail/{mid}']")).to_be_visible()
 
 
-@pytest.mark.parametrize("route", ["orders/new?customer=1", "orders/new?estimate=1"])
+@pytest.mark.parametrize("route", ["orders/new?customer=1", "orders/new?quote=1"])
 def test_mail_arrived_while_writing(desk, db, route):
     """적는 동안 온 메일도 올리기 전에 알린다. 메일을 읽는 동안에는 잠겨 두 번 눌러도 한 번이고, 고르기 전에는 올리지 않는다."""
-    new_board(desk, route, brought="estimate" in route)
+    new_board(desk, route, brought="quote" in route)
     mine, held = waiting_mail(db, "적는 동안 온 발주서"), hold(desk, "**/overview", "GET")
     submit(desk).evaluate("button=>{button.click();button.click()}")
     wait_for(desk, held)
@@ -603,11 +604,11 @@ def test_chosen_mail_taken(desk, db):
 def test_choose_a_revision(desk, db):
     """보낸 리비전을 먼저 골라 두고 다른 리비전도 고를 수 있다. 작성하는 중이어도 되고, 앞 리비전을 보다가 누르면 그 리비전이 들어간다."""
     note = desk.locator(".linkedOrders small")
-    desk.visit("estimates/1")
-    expect(note).to_have_text("리비전 1 (보내지 않음)의 내용이 들어갑니다.")
+    desk.visit("quote/1")
+    expect(note).to_have_text("R1 (보내지 않음)의 내용이 들어갑니다.")
     change_estimate(db, "send")
-    desk.visit("estimates/1")
-    expect(desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]')).to_be_visible()
+    desk.visit("quote/1")
+    expect(desk.locator('.linkedOrders a[href="#orders/new?quote=1"]')).to_be_visible()
     expect(note).to_have_count(0)
     for pieces in (777, 9):
         change_estimate(db, "revise")
@@ -616,21 +617,21 @@ def test_choose_a_revision(desk, db):
             change_estimate(db, "complete")
     db.execute("UPDATE product SET min_drill=0.15 WHERE id=1")
     quantity, source = desk.locator("#orderForm [name=quantity]"), desk.locator("#orderForm .name a")
-    desk.visit("estimates/1")
-    expect(desk.locator(".linkedOrders small")).to_have_text("리비전 1의 내용이 들어갑니다.")
-    desk.locator('.linkedOrders a[href="#orders/new?estimate=1"]').click()
+    desk.visit("quote/1")
+    expect(desk.locator(".linkedOrders small")).to_have_text("R1의 내용이 들어갑니다.")
+    desk.locator('.linkedOrders a[href="#orders/new?quote=1"]').click()
     expect(quantity.first).to_have_value("10")
-    expect(source.first).to_contain_text("리비전 1")
+    expect(source.first).to_contain_text("R1")
     expect(desk.locator("#orderNotes")).to_contain_text("제품이 바뀌어 견적할 때의 값을 넣었습니다. 최소드릴 없음 (지금 0.15)")
-    desk.visit("estimates/1/2")
-    expect(desk.locator(".linkedOrders small")).to_have_text("리비전 2 (보내지 않음)의 내용이 들어갑니다.")
-    desk.locator('.linkedOrders a[href="#orders/new?estimate=1&revision=2"]').click()
+    desk.visit("quote/1/2")
+    expect(desk.locator(".linkedOrders small")).to_have_text("R2 (보내지 않음)의 내용이 들어갑니다.")
+    desk.locator('.linkedOrders a[href="#orders/new?quote=1&revision=2"]').click()
     expect(quantity).to_have_count(1)
     expect(quantity).to_have_value("777")
     desk.visit("orders/new?customer=1")
     desk.locator("#findEstimate").click()
     choice = desk.locator("#finder .hit select")
-    expect(choice.locator("option")).to_have_text(["리비전 2 (보내지 않음)", "리비전 1"])
+    expect(choice.locator("option")).to_have_text(["R2 (보내지 않음)", "R1"])
     expect(choice).to_have_value("1")
     choice.select_option("2")
     desk.locator('#finder [data-estimate-id="1"]').click()
@@ -648,8 +649,8 @@ def test_bring_another_estimate(desk, db):
     change_estimate(db, "complete", 2)
     app.create_estimate(db, {"customer": 1})  # 작성하지 않은 견적서는 불러오지 못한다.
     # 아직 발주에 이어지지 않은 견적서는 묻지 않고 연다.
-    desk.visit("estimates/2")
-    desk.locator('.linkedOrders a[href="#orders/new?estimate=2"]').click()
+    desk.visit("quote/2")
+    desk.locator('.linkedOrders a[href="#orders/new?quote=2"]').click()
     expect(names(desk)).to_have_count(1)
     assert desk.asked == []
     desk.visit("orders/new?customer=1")
@@ -657,7 +658,7 @@ def test_bring_another_estimate(desk, db):
     hits = desk.locator("#finder .hit")
     expect(hits).to_have_count(2)
     # 리비전이 하나여도 보내지 않은 것임을 알린다.
-    expect(hits.filter(has_text="리비전 1 (보내지 않음)")).to_have_count(2)
+    expect(hits.filter(has_text="R1 (보내지 않음)")).to_have_count(2)
     expect(hits.filter(has_text=number_of(db, "estimate"))).to_contain_text(f"이어진 발주　{number_of(db)}")
     desk.locator("#finder [type=search]").fill("없는 말")
     expect(desk.locator("#finder .found")).to_have_text("'없는 말'이 든 견적서가 없습니다.")
@@ -758,7 +759,7 @@ def test_models_under_analysis(desk, db):
     expect(desk.locator(".waitingModels tbody b").first).to_be_visible()
     expect(desk.locator(".waitingModels tbody", has_text="새 보드")).to_have_count(0)
     desk.locator("#finder .productActions button").first.click()
-    desk.visit("estimates/2")
+    desk.visit("quote/2")
     desk.locator(".findOrder").click()
     expect(desk.locator("#finder [data-order-model='7']")).to_have_count(1)
     expect(desk.locator("#finder [data-order-model='5']")).to_have_count(0)
@@ -968,7 +969,7 @@ def test_orders_only(desk, db, monkeypatch):
     desk.visit("orders")
     expect(desk.locator("#newOrder")).to_be_enabled()
     expect(desk.locator("#list .pick input:enabled")).to_have_count(0)
-    desk.visit("orders/new?estimate=1")
+    desk.visit("orders/new?quote=1")
     expect(names(desk)).to_have_text(["제어", "새 센서"])
     expect(line(desk, 1).locator(".name")).to_contain_text("제품 미연결")
     expect(line(desk, 0).locator(".name")).not_to_contain_text("제품 미연결")

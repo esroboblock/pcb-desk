@@ -39,7 +39,10 @@ def test_from_a_mail(people, db):
     save = people.locator(".contactSave").get_by_role("checkbox")
     expect(people.locator(".contactPick")).to_be_hidden()
     customer.select_option("1")
-    expect(person.locator("option")).to_have_text(["담당자 선택 안 함", "이담당 · 02-000-2222", "이담당", "<b>김</b> · kim@example.test · 02-000-1111"])
+    # 기호와 한글 사이의 정렬 순서는 DB 로캘에 따른다. 동명이인은 ID 순이다.
+    labels = {1: "<b>김</b> · kim@example.test · 02-000-1111", 2: "이담당 · 02-000-2222", 3: "이담당"}
+    people_ids = db.execute("SELECT id FROM customer_contact WHERE id IN (1,2,3) ORDER BY name,id")
+    expect(person.locator("option")).to_have_text(["담당자 선택 안 함", *(labels[i] for i, in people_ids)])
     expect(chosen).to_have_text("담당자 선택 안 함")
     expect(save).to_be_checked()
     person.select_option("2")
@@ -62,7 +65,7 @@ def test_from_a_mail(people, db):
     expect(chosen).to_have_text("최 <i>부장</i> · 02-000-3333")
     expect(save).to_be_disabled()
     people.locator("#register").click()
-    people.locator('.detail a[href="#quotes/2"]').click()
+    people.locator('.detail a[href="#quote/2"]').click()
     expect(people.locator(".linked")).to_contain_text("담당자　최 <i>부장</i>")
     assert db.execute("SELECT customer_id,contact_id FROM quote WHERE id=2").fetchone() == (1, 5)
     assert db.execute("SELECT count(*) FROM customer_contact").fetchone() == (5,)

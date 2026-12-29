@@ -26,7 +26,7 @@ def test_block_then_retry_handoff(desk, db, monkeypatch):
     monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "분석자", {"quotes"}))
     db.execute("UPDATE quote_item SET type='반복'")
     app.update_item(db, dict(quote=1, action="create", name="분석할 보드"))
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     issue = desk.locator("#issue")
     expect(issue).to_be_disabled()
     confirm(desk, 1, "불필요")
@@ -44,15 +44,15 @@ def test_block_then_retry_handoff(desk, db, monkeypatch):
     expect(desk.locator('[data-update-product="2"]')).to_be_checked()
     expect(issue).to_be_enabled()
     issue.click()
-    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
-    desk.visit("quotes/1")
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/1")
+    desk.visit("quote/1")
     expect(issue).to_have_count(0)
-    expect(desk.locator('a[href="#estimates/1"]')).to_be_visible()
+    expect(desk.locator("#estimateState")).to_contain_text("견적 대기")
 
 
 @both
 def test_review_failure_keeps_choice(desk, db):
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     decision = desk.locator('[data-review="1"]')
     save = desk.locator('[data-save-review="1"]')
     decision.select_option("완료")
@@ -74,7 +74,7 @@ def open_request_with_proof(desk, db):
     finish_analysis(db)
     app.update_item(db, dict(action="update", quote=1, item=1, type="신규",
                              array_cols=1, array_rows=1, kit_width=None, kit_height=None, seen=seen(db, item=1)))
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     return order, original
 
 
@@ -109,7 +109,7 @@ def test_proof_changes_before_first_review(desk, db):
     expect(desk.locator("#issue")).to_be_enabled()
     assert db.execute("SELECT analysis_source FROM quote_item WHERE id=1").fetchone() == ({"kind": "order_model", "id": 2},)
     desk.locator("#issue").click()
-    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/1")
 
 
 @both
@@ -136,4 +136,4 @@ def test_inherited_proof_must_be_reviewed_after_conflict(desk, db, replacement):
         confirm(desk, 1, "완료")
     expect(issue).to_be_enabled()
     issue.click()
-    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/1")

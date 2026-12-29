@@ -23,13 +23,15 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
     lock_incoming(db, mid)
     found = db.execute("SELECT id FROM quote WHERE mid=%s", (mid,)).fetchone()
     if found:
+        if db.execute("SELECT canceled FROM quote WHERE id=%s", found).fetchone()[0]:
+            raise Conflict("이미 접수한 메일입니다. 취소된 견적을 재개해 주세요.")
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
     if person is not None:
         customers.choose_contact(db, customer_id, person)
     qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
-                      (mid, customer_id, next_number(db, "quote_counter", "Q"))).fetchone()[0]
+                      (mid, customer_id, next_number(db, "estimate_counter", "E-"))).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
     if contact:
@@ -59,10 +61,12 @@ def lock_quote(db, qid):
     """상태 변경, 품목 저장, 견적서 생성이 같은 견적요청 행을 차례로 사용하게 한다."""
     if type(qid) is not int:
         raise ValueError
-    quote = db.execute("SELECT customer_id,canceled FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
+    quote = db.execute("SELECT customer_id,canceled,stage FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
     if not quote:
         raise ValueError
-    return quote
+    if quote[2] not in ("접수", "분석 중"):
+        raise Conflict("이미 영업에 인계한 견적입니다. 영업 단계에서 처리해 주세요.")
+    return quote[:2]
 
 
 def lock_open_quote(db, qid):
@@ -82,13 +86,9 @@ def set_canceled(db, data, *, record=None):
     if canceled:
         if before:
             raise Conflict("이미 취소한 견적요청입니다. 새로고침해 확인해 주세요.")
-        if db.execute("""SELECT 1 FROM estimate WHERE quote_id=%s AND NOT canceled
-                         UNION ALL SELECT 1 FROM quote_item WHERE quote_id=%s AND confirmed_at IS NOT NULL""", (qid, qid)).fetchone():
-            raise Conflict("이미 견적서를 만들어 취소할 수 없습니다.")
-        # 사유를 적는 창이 생기기 전에 열어 둔 화면은 사유를 보내지 않는다.
         reason = read_cancel_reason(data.get("reason", ""))
     if before != canceled:
-        db.execute("UPDATE quote SET canceled=%s,cancel_reason=%s WHERE id=%s", (canceled, reason, qid))
+        db.execute("UPDATE quote SET canceled=%s,cancel_reason=%s,version=version+1 WHERE id=%s", (canceled, reason, qid))
         if record is not None:
             record(db, "quote", qid, "cancel" if canceled else "resume")
 
@@ -220,8 +220,6 @@ def save_combo(db, data, *, record=None):
 def lock_review(db, data):
     qid = data["quote"]
     owner = lock_open_quote(db, qid)
-    if db.execute("SELECT 1 FROM estimate WHERE quote_id=%s", (qid,)).fetchone():
-        raise Conflict("이미 견적의뢰한 요청입니다. 연결된 견적서를 확인해 주세요.")
     version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (qid,)).fetchone()
     if type(data.get("version")) is not int or data["version"] != version:
         raise Conflict("다른 화면에서 요청을 먼저 바꿨습니다. 새로고침 후 품목을 확인해 주세요.")
@@ -342,16 +340,13 @@ def deletion_info(db, rid, *, lock=False):
     with db.cursor(row_factory=tuple_row) as cursor:
         if not cursor.execute(f"SELECT 1 FROM quote WHERE id=%s{clause}", (rid,)).fetchone():
             return None
-        links = [{"kind": "estimates", "id": row[0]}
-                 for row in cursor.execute("SELECT id FROM estimate WHERE quote_id=%s", (rid,))]
         count = cursor.execute("SELECT count(*) FROM quote_item WHERE quote_id=%s", (rid,)).fetchone()[0]
-    return {"links": links, "count": count}
-
-
-def _remove(db, rid):
-    db.execute("DELETE FROM quote_item WHERE quote_id=%s", (rid,))
-    db.execute("DELETE FROM quote WHERE id=%s", (rid,))
+        links = [{"kind": "orders", "id": oid} for oid, in cursor.execute("""
+            SELECT id FROM sales_order WHERE estimate_id=%s
+            UNION SELECT order_id FROM order_model WHERE estimate_id=%s ORDER BY 1""", (rid, rid))]
+    return {"links": links, "count": count, "blocked": "견적은 삭제할 수 없습니다. 취소를 이용해 주세요."}
 
 
 def delete_quote(db, rid, count, *, record=None):
-    return documents.delete_document(db, "quote", rid, count, inspect=deletion_info, remove=_remove, record=record)
+    info = deletion_info(db, rid)
+    return (409, info) if info else (404, {})

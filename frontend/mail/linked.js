@@ -114,16 +114,17 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   const panel=app.querySelector('#linkedMails'),list=panel.querySelector('.letters'),status=panel.querySelector('[role=status]')
   const linked=()=>[...list.children].map(el=>Number(el.dataset.mail))
   const count=()=>{panel.querySelector('h3 span').textContent=list.children.length}
-  function add(mid,note='',version=''){
+  function add(mid,note='',version='',original=false){
     const m=getMessages().find(m=>m.id===mid)
     if(!m)return
-    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}" data-version="${version}">${letterEntry(m)}
+    list.insertAdjacentHTML('beforeend',`<div data-mail="${mid}" data-version="${version}">${original?'<b>원본 메일</b>':''}${letterEntry(m)}
       ${editable?`<div class="mailNote"><input maxlength="300" placeholder="메모" aria-label="${safe(m.title)} 메모"><button type="button" hidden class="retry">다시 저장</button><button type="button" class="remove">빼기</button></div>`:
         note?`<small>메모　${safe(note)}</small>`:''}</div>`)
     const entry=list.lastElementChild,input=entry.querySelector('.mailNote input')
     entry.querySelector('details').ontoggle=event=>{if(event.target.open)openLetter(event.target,'target="_blank"')}
     if(input){
       const remove=entry.querySelector('.remove'),retry=entry.querySelector('.retry')
+      if(original)remove.remove()
       let pending
       input.defaultValue=input.value=note
       async function update(){
@@ -187,7 +188,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
         entry.remove()
         count()
       }
-      if(link&&!entry?.isConnected)add(link.mid,link.note,link.version)
+      if(link&&!entry?.isConnected)add(link.mid,link.note,link.version,link.original)
     }
     alert(error)
     return false
@@ -201,7 +202,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     draft.prepend(link?'연결 또는 메모 변경 · 미저장 메모':'연결 해제 · 미저장 메모')
     panel.append(draft)
   }
-  for(const {mid,note,version} of e.mails)add(mid,note,version)
+  for(const {mid,note,version,original} of e.mails)add(mid,note,version,original)
   count()
   if(!editable)return
   for(const draft of previous?.querySelectorAll('.mailNote')||[]){

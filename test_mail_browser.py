@@ -4,6 +4,7 @@ import base64
 import pytest
 
 import app
+from conftest import handoff_data
 import identity
 import mail_sync
 
@@ -31,7 +32,7 @@ def desk(page, web, db):  # noqa: F811
     메일 3은 첨부가 여섯인 바깥 메일이다. 물음에는 page.agree대로 답하고 뜬 글과 화면 오류를 모아 둔다.
     """
     db.execute("INSERT INTO mail(sender,sender_company_id,title,body,type) VALUES ('둘째 담당',1,'<새> 문의','센서 5개','수정')")
-    app.estimates.draft_from_items(db, 1, record=app.record)
+    app.create_estimate(db, handoff_data(db, 1))
     with db.transaction():
         app.create_order(db, new_order(model("제어", 1, 10), mails=[1]))
     assert mail_sync.register(db, **dict(LETTER, title="바깥 문의", files=FILES)) == 3
@@ -125,13 +126,13 @@ def test_to_the_work(desk, db):
     number, = db.execute("SELECT number FROM quote").fetchone()
     desk.visit("mail/1")
     links = desk.locator(".detail footer a")
-    expect(links).to_have_count(3)
-    assert [link.get_attribute("href") for link in links.all()] == ["#quotes/1", "#estimates/1", "#orders/1"]
+    expect(links).to_have_count(2)
+    assert [link.get_attribute("href") for link in links.all()] == ["#quote/1", "#orders/1"]
     expect(links.first).to_contain_text(number)
     expect(desk.locator("#register")).to_have_count(0)
     expect(desk.locator("#receive")).to_have_count(0)
-    links.nth(1).click()
-    expect(desk.locator("#linkedMails summary")).to_contain_text("견적 요청")
+    links.first.click()
+    expect(desk.locator('#linkedMails [data-mail="1"]')).to_contain_text("원본 메일")
 
     desk.visit("mail/2")
     expect(desk.locator(".linkedEstimates")).to_contain_text("아직 없습니다.")
@@ -144,7 +145,7 @@ def test_to_the_work(desk, db):
     desk.go_back()
     desk.locator("#customer").select_option("1")
     desk.locator("#register").click()
-    expect(desk.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    expect(desk.locator('.detail a[href="#quote/2"]')).to_be_visible()
     expect(desk.locator("#customer")).to_have_count(0)
     expect(desk.locator("#receive")).to_be_enabled()
     assert db.execute("SELECT customer_id FROM quote WHERE id=2").fetchone() == (1,)
@@ -222,7 +223,7 @@ def test_attachments(desk):
 def test_attachment_keeps_what_was_typed(desk, db):
     """견적서에서 이은 메일의 첨부를 봐도 적던 메모와 펼친 메일이 그대로다."""
     app.link_mail(db, dict(estimate=1, mail=3, action="link", note=""))
-    desk.visit("estimates/1")
+    desk.visit("quote/1")
     entry = desk.locator('[data-mail="3"]')
     entry.locator("summary").click()
     note = entry.locator(".mailNote input")
@@ -242,7 +243,7 @@ def test_delete(desk, db):
     desk.visit("mail/1")
     desk.locator(".deleteRecord").click()
     expect(dialog.locator("h2")).to_have_text("메일 삭제 불가")
-    expect(dialog.locator(".dependencies a")).to_have_count(3)
+    expect(dialog.locator(".dependencies a")).to_have_count(2)
     expect(dialog.locator(".confirmDelete")).to_have_count(0)
     dialog.locator('.dependencies a[href="#orders/1"]').click()
     expect(desk.locator("h1")).to_have_text("발주 상세")

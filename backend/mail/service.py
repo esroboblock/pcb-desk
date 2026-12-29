@@ -5,7 +5,7 @@ from backend.common import documents
 from backend.common.documents import MAX_TEXT, Conflict, Invalid
 
 # 이력의 종류마다 연결을 두는 테이블과 문서 번호의 열이다.
-LINKS = {"estimate": ("estimate_mail", "estimate_id"), "sales_order": ("order_mail", "order_id")}
+LINKS = {"estimate": ("quote_mail", "quote_id"), "sales_order": ("order_mail", "order_id")}
 
 
 def lock_mail(db, mid, clause="FOR UPDATE"):
@@ -32,6 +32,8 @@ def link_mail(db, kind, rid, data, *, lock, record=None):
         if not isinstance(version, str):
             raise Conflict("메일 연결을 다시 불러오려면 새로고침해 주세요.")
         if action == "remove":
+            if kind == "estimate" and db.execute("SELECT 1 FROM quote WHERE id=%s AND mid=%s", (rid, mid)).fetchone():
+                raise Conflict("최초 접수한 원본 메일은 연결을 해제할 수 없습니다.")
             if not db.execute(f"DELETE FROM {table} WHERE {key}=%s AND mid=%s AND xmin::text=%s", (rid, mid, version)).rowcount:
                 raise Conflict("메일 연결이나 메모가 바뀌어 빼지 않았습니다. 최신 내용을 확인해 주세요.")
             if record is not None:
@@ -60,7 +62,7 @@ def link_mail(db, kind, rid, data, *, lock, record=None):
 # 메일을 쓰고 있어 지울 수 없게 하는 기록. 업무 화면의 주소와 번호로 알린다.
 _USED_BY = (
     ("quotes", "SELECT id FROM quote WHERE mid=%s"),
-    ("estimates", "SELECT estimate_id FROM estimate_mail WHERE mid=%s ORDER BY 1"),
+    ("estimates", "SELECT l.quote_id FROM quote_mail l JOIN quote q ON q.id=l.quote_id WHERE l.mid=%s AND l.mid IS DISTINCT FROM q.mid ORDER BY 1"),
     ("orders", "SELECT order_id FROM order_mail WHERE mid=%s ORDER BY 1"),
     ("sent", "SELECT r.id FROM mail m JOIN mail r ON r.reply_to=m.id WHERE m.id=%s AND m.source='legacy'"),
 )

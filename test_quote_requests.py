@@ -57,10 +57,9 @@ def test_service_without_request(db, quote):
                    lambda: service.save_memo(db, {"quote": qid, "memo": "", "before": "첫 줄\n둘째 줄"})):
         with pytest.raises(Conflict, match="취소한 견적요청"):
             change()
-    assert service.deletion_info(db, qid) == {"links": [], "count": 2}
-    assert service.delete_quote(db, qid, 1) == (409, {"links": [], "count": 2})
-    assert service.delete_quote(db, qid, 2) == (200, {})
-    assert service.delete_quote(db, qid, 2) == (404, {}) and service.deletion_info(db, qid) is None
+    info = service.deletion_info(db, qid)
+    assert info["count"] == 2 and info["blocked"]
+    assert service.delete_quote(db, qid, 1) == service.delete_quote(db, qid, 2) == (409, info)
     assert not db.execute("SELECT * FROM business_history").fetchall()
 
 
@@ -116,7 +115,7 @@ def test_cancel_reason(db, quote, path):
     assert change(True, reason="가" * 301) == (400, "취소 사유는 300자까지 적을 수 있습니다.")
     for reason in (None, 3, ["중복"], "\0"):
         assert change(True, reason=reason)[0] == 400
-    assert snapshot(db) == before and saved() == ("접수", "")
+    assert snapshot(db) == before and saved() == ("분석 중", "")
     first = "첫 줄\n<b>둘째</b> & 줄"
     assert change(True, reason=f" {first.replace(chr(10), chr(13) + chr(10))} ") == (204, "")
     assert saved() == ("취소", first)
@@ -126,7 +125,7 @@ def test_cancel_reason(db, quote, path):
     assert snapshot(db) == before
     # 이미 재개한 요청을 또 재개하면 전처럼 아무 일도 없다.
     for _ in range(2):
-        assert change(False, reason="쓰지 않는 값") == (204, "") and saved() == ("접수", "")
+        assert change(False, reason="쓰지 않는 값") == (204, "") and saved() == ("분석 중", "")
     assert change(True, reason="가" * 300) == (204, "") and saved() == ("취소", "가" * 300)
     # 이력에는 취소와 재개만 남고 사유는 남지 않는다.
     history = db.execute("SELECT to_jsonb(h)::text FROM business_history h ORDER BY id").fetchall()
@@ -181,12 +180,12 @@ def test_history_failure_undoes_everything(db, quote, path):
         assert (response.status_code, response.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."}), (resource, data)
         assert rows() == before
     response = desk.delete(f"{path}records/quotes/{quote}", headers={"X-Item-Count": "3"})
-    assert response.status_code == 500 and rows() == before
+    assert response.status_code == 409 and rows() == before
     db.execute("DROP TRIGGER reject_history ON business_history")
     for resource, data in changes[-2:]:
         assert desk.post(path + resource, json=data).status_code == 204
-    assert desk.delete(f"{path}records/quotes/{quote}", headers={"X-Item-Count": "3"}).status_code == 200
-    assert db.execute("SELECT action FROM business_history ORDER BY id").fetchall() == [("memo",), ("cancel",), ("delete",)]
+    assert desk.delete(f"{path}records/quotes/{quote}", headers={"X-Item-Count": "3"}).status_code == 409
+    assert db.execute("SELECT action FROM business_history ORDER BY id").fetchall() == [("memo",), ("cancel",)]
 
 
 def test_edit_item_without_product_permission(db, quote):
@@ -222,7 +221,7 @@ def test_mail_links_tell_their_version(db, quote):
     desk = client("orders", "estimates")
     for key, target in (("order", 1), ("estimate", eid)):
         def version():
-            return db.execute(f"SELECT xmin::text FROM {key}_mail WHERE mid=%s", (mid,)).fetchone()[0]
+            return db.execute(f"SELECT xmin::text FROM {'quote' if key == 'estimate' else key}_mail WHERE mid=%s", (mid,)).fetchone()[0]
 
         def change(**data):
             return desk.post(f"/{key}-mails", json={key: target, "mail": mid, **data})
@@ -259,7 +258,8 @@ def test_item_specs_are_independent(db, quote):
     assert save(**add, thickness=1.6, via="IVH").status_code == 409
     assert save(**dict(edit, seen=service.list_items(db)[-3]), thickness=1.6, via="IVH").status_code == 409
     eid = app.estimates.draft_from_items(db, first, record=app.record)
-    assert save(**add).status_code == 204
+    assert save(**add).status_code == 409
+    service.update_item(db, dict(add, quote=second))
     assert service.list_items(db)[-1]["thickness"] == 2.4
     rows = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]["rows"]
     assert [row["cells"]["thickness"] for row in rows] == ["2.0", "1.6"]

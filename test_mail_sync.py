@@ -495,8 +495,9 @@ def test_upgrade_legacy_dispatch(empty_database, migrate):
                       VALUES ('sample','staff-1','Inbox','1',1,true,false)""")
         db.execute("INSERT INTO mailbox_entry(mailbox,mid,sent) VALUES('staff',1,false)")
         db.execute("INSERT INTO customer(name) VALUES ('합성')")
-        qid = app.create_quote(db, parent, 1)
-        eid = app.insert_estimate(db, qid, None)
+        qid, = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(1,1,'Q1') RETURNING id").fetchone()
+        eid, = db.execute("INSERT INTO estimate(quote_id,number) VALUES(1,'E1') RETURNING id").fetchone()
+        db.execute("INSERT INTO estimate_mail(estimate_id,mid) VALUES(1,1)")
         letter = dict(LETTER, sent=True, folder="Sent", uid="7", sender_address="sales@example.test",
                       recipients=["buyer@example.test"], original_id=None)
         mid = db.execute("""INSERT INTO mail(source,message_id,sender,sender_address,recipients,cc,title,body,reply_to)
@@ -571,9 +572,9 @@ def test_completed_estimate_requires_manual_send_record(external, web, db, quote
     with claim(*CHANNEL) as job:
         finish(key, 1, "success")
     register(db, **sent_letter(job))
-    assert status(db) == "완료"
+    assert status(db) == "발행 완료"
     change(db, "send")
-    assert status(db) == "발신"
+    assert status(db) == "발송 완료"
 
 
 def test_order_reference_is_read_only(external, web, db, quote):

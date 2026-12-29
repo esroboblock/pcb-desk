@@ -91,7 +91,7 @@ def test_editor_entrypoints_and_returns(web, db, quote):
             expect(dialog).to_be_hidden()
             expect(page.locator('#app h2')).to_have_text('고객 화면 등록')
             assert len(saves) == 1
-            visit(f'quotes/{quote}', '#products [data-open="1"]')
+            visit(f'quote/{quote}', '#products [data-open="1"]')
             page.locator('#products .newProduct').click()
             expect(dialog.locator('[name=type]')).to_have_value('신규')
             cancel()
@@ -121,7 +121,7 @@ def test_editor_entrypoints_and_returns(web, db, quote):
             expect(dialog.locator('[name=type]')).to_have_value('신규')
             cancel()
             db.execute('UPDATE quote SET canceled=true WHERE id=%s', (quote,))
-            visit(f'quotes/{quote}', '#products [data-open="1"]')
+            visit(f'quote/{quote}', '#products [data-open="1"]')
             page.locator('[data-open="1"]').click()
             expect(dialog.locator('[name=name]')).to_be_disabled()
             expect(dialog.locator('[type=submit]')).to_have_count(0)
@@ -140,7 +140,7 @@ def test_product_selection_returns_via_public_callback(web, db, quote):
         browser = driver.chromium.launch(executable_path=os.getenv('CHROMIUM'))
         page = browser.new_page()
         try:
-            page.goto(web + f'/#quotes/{quote}')
+            page.goto(web + f'/#quote/{quote}')
             expect(page.locator('#products .findItem')).to_be_visible()
             desk_wait(page, 'desk=>desk.shownHash === location.hash')
             # 소비자가 정한 복귀 동작을 호출해야 한다. 제품 모듈은 소비자의 DOM을 모른다.
@@ -217,7 +217,7 @@ def test_product_deletion_and_impact_lookup(web, db, deletion_page):
     page.locator('.deleteRecord').click()
     expect(modal).to_be_visible()
     expect(modal.locator('p b')).to_have_text('CTRL · 제어')
-    expect(modal.locator('.dependencies a[href="#quotes/1"]')).to_be_visible()
+    expect(modal.locator('.dependencies a[href="#quote/1"]')).to_be_visible()
     expect(modal.locator('.confirmDelete')).to_have_count(0)
     assert not errors and not alerts
 

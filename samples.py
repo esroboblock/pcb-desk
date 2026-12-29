@@ -199,7 +199,7 @@ def insert_orders(db):
         estimate = app.create_estimate(db, {"quote": quote, "version": version})
         fill_prices(db, estimate, QUOTED)
         for action in ("complete", "send"):
-            app.change_status(db, {"estimate": estimate, "action": action, "version": version_of(db, estimate)})
+            app.change_status(db, {"estimate": estimate, "action": action, "revision": 1, "version": version_of(db, estimate)})
         ordered = add_mail(db, owner, "김지훈", "[발주] 전원 분배 보드와 표시 보드 2종",
                            letter("보내 주신 견적서로 발주합니다. 표시 보드는 수량을 500개로 늘렸습니다.", QUOTED, "납기를 확인해 회신 부탁드립니다."), "16:20")
         place(db, owner, [ordered], [{**read, "quantity": model["quantity"], "due_date": model["due_date"]}

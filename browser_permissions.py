@@ -8,6 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
 
 import app
+from conftest import handoff_data
 import identity
 import mail_sync
 from test_mail_sync import CHANNEL, CONFIG, external, sent_letter
@@ -49,8 +50,8 @@ def test_documents(browser, db, quote, path, monkeypatch):
     rights = {"quotes"}
     with serve(path, "독자", set()) as reader, serve(path, "편집자", rights) as editor:
         first, second = browser.new_page(), browser.new_page()
-        first.goto(reader + "#quotes/1")
-        second.goto(editor + "#quotes/1")
+        first.goto(reader + "#quote/1")
+        second.goto(editor + "#quote/1")
         expect(first.locator("#memoText")).not_to_be_editable()
         expect(first.locator(".findItem")).to_be_disabled()
         expect(first.locator("[data-open='1']")).to_be_enabled()
@@ -82,8 +83,8 @@ def test_documents(browser, db, quote, path, monkeypatch):
         dialog.locator("[type=submit]").click()
         expect(second.locator("[data-open='1']")).to_have_text("제어 변경")
         assert db.execute("SELECT spec->>'name' FROM quote_item WHERE id=1").fetchone() == ("제어 변경",)
-        app.estimates.draft_from_items(db, quote, record=app.record)
-        first.goto(reader + "#estimates/1")
+        app.create_estimate(db, handoff_data(db, quote))
+        first.reload()
         expect(first.locator("#estimateActions")).to_contain_text("조회 전용")
         expect(first.locator("#linkedMails details")).to_have_count(1)
         expect(first.locator("#estimateActions button")).to_have_count(0)
@@ -133,13 +134,13 @@ def test_external_reader(browser, db, external):
 
 
 def test_estimate_denial_keeps_mail_note(browser, db, quote):
-    app.estimates.draft_from_items(db, quote, record=app.record)
+    app.create_estimate(db, handoff_data(db, quote))
     rights = {"estimates"}
     with serve("/next/", "견적 담당", rights) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 2400})
         page.set_default_timeout(5000)
         page.on("dialog", lambda dialog: dialog.accept())
-        page.goto(base + "#estimates/1")
+        page.goto(base + "#quote/1")
         note = page.locator(".mailNote input")
         note.fill("저장 전 메모")
         rights.clear()
@@ -148,9 +149,12 @@ def test_estimate_denial_keeps_mail_note(browser, db, quote):
         assert update.value.status == 403
         expect(page.locator(".mailNote .retry")).to_be_visible()
         page.locator("[data-estimate]").click()
-        with page.expect_response("**/estimate-status") as change, page.expect_event("dialog") as alert:
+        with page.expect_response("**/estimate-status") as change:
             page.get_by_role("menuitem", name="취소").click()
-        assert change.value.status == 403 and "권한" in alert.value.message
+            page.locator("#cancelDialog [name=reason]").fill("중복")
+            page.locator("#cancelDialog button").last.click()
+        assert change.value.status == 403
+        expect(page.locator("#cancelDialog [role=status]")).to_contain_text("권한")
         assert note.input_value() == "저장 전 메모"
-        assert db.execute("SELECT canceled,version FROM estimate").fetchone() == (False, 1)
+        assert db.execute("SELECT canceled,version FROM estimate").fetchone() == (False, 2)
         assert db.execute("SELECT note FROM estimate_mail").fetchone() == ("",)

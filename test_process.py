@@ -441,18 +441,21 @@ def test_rejected_history(db, sheets, action):
 
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter','estimate_unsend','quote_item_spec_review')")]
+    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter','quote_unsend','quote_send','quote_revision','quote_mail','legacy_estimate_map','quote_item_spec_review')")]
     read = lambda: migrations.read(db, names)  # noqa: E731
+    command.downgrade(config, "0035")
     before = read()
     command.downgrade(config, "0017")
     assert db.execute("SELECT to_regclass('process_scan')").fetchone() == (None,) and read() == migrations.without_0022(before)
-    migrate()
+    migrate("0035")
     for row in before["quote"]:
         row["review_version"] = 1
     # 0022를 내리면 분석을 마친 기록은 사라진다.
     for row in before["order_model"]:
         row["analysis"] = ""
     assert read() == before and version(db) == 0
+    migrate()
+    before = read()
     with db.transaction():
         process.scan(db, {"text": sheets[0], "process": "P1"}, record=app.record)
     with pytest.raises(RuntimeError, match="1건"):

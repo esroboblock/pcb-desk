@@ -28,7 +28,7 @@ REFUSED = "다른 곳에서 먼저 바꿨습니다."
 
 @pytest.fixture
 def desk(page, web, db):  # noqa: F811
-    """견적요청 1, 견적서 1과 2, 발주 1(옮겨 갈 곳)과 2, 등록하지 않은 메일 2, 고객사 1의 키트 2가 있다. 제품은 발주의 모델까지 7개다."""
+    """견적요청 1, 견적서 2와 3, 발주 1(옮겨 갈 곳)과 2, 등록하지 않은 메일 2, 고객사 1의 키트 2가 있다. 제품은 발주의 모델까지 7개다."""
     db.execute("INSERT INTO product(customer_id,code,name) VALUES (1,'SENS','센서')")
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','등록할 메일')")
     db.execute("INSERT INTO kit(customer_id,name,cols,rows,width,height) VALUES (1,'고칠 키트',1,1,50,40)")
@@ -233,7 +233,7 @@ def save_kit(page):  # noqa: F811
 
 
 def kit_estimate(db):
-    app.insert_line(db, app.insert_estimate(db, 1, None), 2, 10)
+    app.insert_line(db, app.insert_estimate(db, None, None, 1), 2, 10)
 
 
 def analyzing(db):
@@ -272,17 +272,17 @@ class Save(NamedTuple):
 
 
 SAVES = {
-    "품목 삭제": Save("quotes/1", lambda page: page.locator('[data-remove="2"]').click(), "quote-items",
-                  "SELECT count(*)=1 FROM quote_item", "#quotes/1", "#products [role=status]", "아이템을 삭제했습니다."),
-    "품목 추가": Save("quotes/1", add_item, "quote-items", "SELECT count(*)=3 FROM quote_item",
-                  "#quotes/1", "#finder [role=status]", "‘센서’ 제품을 요청에 넣었습니다."),
-    "품목 저장": Save("quotes/1", edit_product, "quote-items", "SELECT (spec->>'thickness')::float=2 FROM quote_item WHERE id=1",
-                  "#quotes/1", "#products [role=status]", "제품을 저장했습니다."),
-    "품목 등록": Save("quotes/1", create_product, "quote-items", "SELECT count(*)=3 FROM quote_item",
-                  "#quotes/1", "#products [role=status]", "제품을 등록하고 요청에 추가했습니다.",
+    "품목 삭제": Save("quote/1", lambda page: page.locator('[data-remove="2"]').click(), "quote-items",
+                  "SELECT count(*)=1 FROM quote_item", "#quote/1", "#products [role=status]", "아이템을 삭제했습니다."),
+    "품목 추가": Save("quote/1", add_item, "quote-items", "SELECT count(*)=3 FROM quote_item",
+                  "#quote/1", "#finder [role=status]", "‘센서’ 제품을 요청에 넣었습니다."),
+    "품목 저장": Save("quote/1", edit_product, "quote-items", "SELECT (spec->>'thickness')::float=2 FROM quote_item WHERE id=1",
+                  "#quote/1", "#products [role=status]", "제품을 저장했습니다."),
+    "품목 등록": Save("quote/1", create_product, "quote-items", "SELECT count(*)=3 FROM quote_item",
+                  "#quote/1", "#products [role=status]", "제품을 등록하고 요청에 추가했습니다.",
                   lambda db: "‘새 보드’ 제품을 등록하고 요청에 추가했습니다."),
-    "요청 등록": Save("mail/2", register, "quotes", "SELECT count(*)=2 FROM quote",
-                  "#mail/2", '.detail a[href="#quotes/2"]', "Q", new_number("quote", "견적요청", "등록했습니다")),
+    "요청 등록": Save("mail/2", register, "quotes", "SELECT count(*)=4 FROM quote",
+                  "#mail/2", '.detail a[href="#quote/4"]', "E-", new_number("quote", "견적요청", "등록했습니다")),
     "제품 등록": Save("products", create_product, "products", "SELECT count(*)=8 FROM product",
                   "#products/8", "#app h2", "새 보드",
                   lambda db: f"제품 {db.execute('SELECT code FROM product WHERE id=8').fetchone()[0]} · 새 보드를 등록했습니다."),
@@ -291,21 +291,23 @@ SAVES = {
     "새 키트": Save("kits/new/1", save_kit, "kits", "SELECT count(*)=3 FROM kit",
                  "#kits/3", "#app h2", "K-0003", lambda db: "키트 K-0003 · 저장한 키트를 만들었습니다."),
     "키트 고치기": Save("kits/2/edit", save_kit, "kits", "SELECT width=80 FROM kit WHERE id=2", "#kits/2", "#app h2", "저장한 키트"),
-    "견적서 생성": Save("quotes/1", lambda page: page.locator("#issue").click(), "estimates", "SELECT count(*)=3 FROM estimate",
-                   "#estimates/3", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다"), prepare=lambda db: handoff_data(db, 1)),
-    "견적서 복사": Save("estimates/1", lambda page: page.locator("[data-act=copy]").click(), "estimates",
-                   "SELECT count(*)=3 FROM estimate", "#estimates/3", "#app h1", "견적서 상세",
+    "견적서 생성": Save("quote/1", lambda page: page.locator("#issue").click(), "estimates", "SELECT count(*)=3 FROM estimate",
+                   "#quote/1", "#app h1", "견적서 상세",
+                   lambda db: f"견적서 {josa(db.execute('SELECT number FROM quote WHERE id=1').fetchone()[0])} 만들었습니다.",
+                   prepare=lambda db: handoff_data(db, 1)),
+    "견적서 복사": Save("quote/2", lambda page: page.locator("[data-act=copy]").click(), "estimates",
+                   "SELECT count(*)=3 FROM estimate", "#quote/4", "#app h1", "견적서 상세",
                    new_number("estimate", "견적서", "만들었습니다")),
     "신규 견적": Save("estimates", start_estimate, "estimates", "SELECT count(*)=3 FROM estimate",
-                  "#estimates/3", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다")),
+                  "#quote/4", "#app h1", "견적서 상세", new_number("estimate", "견적서", "만들었습니다")),
     "모델로 견적서": Save("orders", quote_models, "estimates", "SELECT count(*)=3 FROM estimate",
-                    "#estimates/3", '.grid [data-r="0"][data-key=model]', "고칠 보드", new_number("estimate", "견적서", "만들었습니다")),
+                    "#quote/4", '.grid [data-r="0"][data-key=model]', "고칠 보드", new_number("estimate", "견적서", "만들었습니다")),
     "발주로 견적서": Save("orders/2", lambda page: page.locator("#quoteOrder").click(), "estimates", "SELECT count(*)=3 FROM estimate",
-                    "#estimates/3", '.grid [data-r="1"][data-key=model]', "다른 보드", new_number("estimate", "견적서", "만들었습니다")),
-    "견적서 표": Save("estimates/1", save_sheet, "estimate-sheet", "SELECT version=2 FROM estimate WHERE id=1",
-                  "#estimates/1", "#sheetForm footer [role=status]", "저장했습니다."),
-    "키트 단가": Save("estimates/3", save_prices, "prices", "SELECT price=1500 FROM estimate_item",
-                  "#estimates/3", "#pricing [role=status]", "저장했습니다.", prepare=kit_estimate),
+                    "#quote/4", '.grid [data-r="1"][data-key=model]', "다른 보드", new_number("estimate", "견적서", "만들었습니다")),
+    "견적서 표": Save("quote/2", save_sheet, "estimate-sheet", "SELECT version=2 FROM estimate WHERE id=2",
+                  "#quote/2", "#sheetForm footer [role=status]", "저장했습니다."),
+    "키트 단가": Save("quote/4", save_prices, "prices", "SELECT price=1500 FROM estimate_item",
+                  "#quote/4", "#pricing [role=status]", "저장했습니다.", prepare=kit_estimate),
     "발주 고치기": Save("orders/2", edit_order, "order-models", "SELECT quantity=77 FROM order_model WHERE id=2",
                    "#orders/2", "#orderForm footer [role=status]", "저장했습니다."),
     "분석 저장": Save("quotes/o3", edit_analysis, "order-analysis", "SELECT spec->'thickness'='2' FROM order_model WHERE id=4",
@@ -315,8 +317,8 @@ SAVES = {
                   "‘분석할 보드’ 모델의 분석을 마쳤습니다. 이제 수주 대기입니다.", prepare=analyzing),
     "새 발주": Save("orders/new?customer=1", create_order, "orders", "SELECT count(*)=3 FROM sales_order",
                  "#orders/3", "#app h1", "발주 상세", new_number("sales_order", "발주", "올렸습니다")),
-    "기록 삭제": Save("estimates/1", delete, "records/estimates/1", "SELECT count(*)=1 FROM estimate",
-                  "#estimates", "#app h1", "견적서 목록 1", method="DELETE"),
+    "기록 삭제": Save("mail/2", delete, "records/mail/2", "SELECT count(*)=1 FROM mail",
+                  "#mail", ".mailbar", "받은 메일", method="DELETE"),
 }
 
 
@@ -381,14 +383,14 @@ def test_same_screen_as_before(desk, db, name):
 
 
 @pytest.mark.parametrize("route,button,menu,url,name", [
-    ("quotes/1", "[data-state]", "취소", "quote-status", "취소"), ("estimates", '[data-estimate="1"]', "취소", "estimate-status", "취소"),
+    ("quote/1", "[data-state]", "취소", "quote-status", "취소"), ("estimates", '[data-estimate="2"]', "취소", "estimate-status", "취소"),
     ("orders/2", '[data-model="2"]', "투입", "order-status", "투입")])
 def test_status_button_gets_focus_back(desk, route, button, menu, url, name):
     """상태를 바꾼 뒤 초점은 누른 자리로 돌아온다."""
     visit(desk, route)
     desk.locator(button).click()
     desk.get_by_role("menuitem", name=menu, exact=True).click()
-    if url == "quote-status":
+    if url in ("quote-status", "estimate-status"):
         give_reason(desk)
     expect(desk.locator(".state", has=desk.locator(button)).locator("em")).to_have_text(name)
     expect(desk.locator(button)).to_be_focused()
@@ -424,7 +426,7 @@ def test_left_during_reread(desk, db):
 @pytest.mark.parametrize("late", ["제품 저장", "상태 변경"])
 def test_later_product_dialog(desk, db, late):
     """답을 기다리는 동안 연 제품 창과 적던 값은 남고, 창을 닫으면 바뀐 것이 보인다."""
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     dialog, thickness = desk.locator("#productDialog"), desk.locator("#productDialog [name=thickness]")
     held = hold(desk, "**/quote-status" if late == "상태 변경" else "**/quote-items")
     if late == "제품 저장":
@@ -466,7 +468,7 @@ def test_someone_saved_first(desk, db):
         expect(note).to_have_value("늦은 특이사항")
 
     saved = "SELECT spec->>'name',spec->'thickness',spec->>'note' FROM quote_item WHERE id=1"
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     dialog, opened = desk.locator("#productDialog"), desk.locator('[data-open="1"]')
     note = dialog.locator("[name=note]")
     opened.click()
@@ -519,13 +521,13 @@ def test_someone_saved_first(desk, db):
 
 @pytest.mark.parametrize("route,form,first,second,done", [
     ("products/1", "#productSpecs", ("thickness", "2"), ("note", "이어 적음"), "SELECT thickness=2 AND note='이어 적음' FROM product WHERE id=1"),
-    ("quotes/1", "#productDialog", ("name", " 바꾼 이름 "), ("array_cols", "3"), "SELECT spec->>'name'='바꾼 이름' AND array_cols=3 FROM quote_item WHERE id=1"),
+    ("quote/1", "#productDialog", ("name", " 바꾼 이름 "), ("array_cols", "3"), "SELECT spec->>'name'='바꾼 이름' AND array_cols=3 FROM quote_item WHERE id=1"),
     ("kits/2/edit", "#kitForm", ("name", " 바꾼 이름 "), ("width", "80"), "SELECT name='바꾼 이름' AND width=80 FROM kit WHERE id=2"),
 ], ids=["product", "item", "kit"])
 def test_own_save_is_not_someone_else(desk, db, route, form, first, second, done):
     """저장한 뒤 자료를 다시 읽지 못해 화면이 그대로여도, 이어서 적고 저장하면 제 저장 때문에 막히지 않는다."""
     visit(desk, route)
-    if route == "quotes/1":
+    if route == "quote/1":
         desk.locator('[data-open="1"]').click()
         desk.locator(form).locator("[name=array_rows]").fill("1")
         desk.locator(form).locator("[name=array_cols]").fill("1")
@@ -577,7 +579,7 @@ def test_typed_kit_size(desk, db):
     """같은 견적요청에서 답을 기다리거나 자료를 다시 읽는 동안 적은 KIT 크기는 남는다. 저장한 칸은 저장한 값이 된다."""
     app.update_item(db, {"action": "create", "quote": 1, "name": "셋째"})
     app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     width, height, status = desk.locator("[name=kit_width]").last, desk.locator("[name=kit_height]").last, desk.locator("#products [role=status]")
     # 품목 삭제의 답을 기다리는 동안 가로를, 다시 읽는 동안 세로를 적는다.
     held, reading = hold(desk, "**/quote-items"), hold(desk, "**/products", "GET")
@@ -608,13 +610,14 @@ def test_typed_kit_size(desk, db):
     assert "먼저 저장" in desk.asked[-1]
     width.fill("190")
     desk.locator("#issue").click()
-    expect(desk).to_have_url(f"{desk.base}/#estimates/3")
+    expect(desk.locator("[data-act=start]")).to_be_visible()
+    expect(desk).to_have_url(f"{desk.base}/#quote/1")
 
 
 def open_combo_size(desk, db, width=100, height=80):
     app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
     app.save_combo(db, {"action": "size", "quote": 1, "combo": 1, "kit_width": width, "kit_height": height})
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     return desk.locator('[data-combo="1"]')
 
 
@@ -671,7 +674,7 @@ def test_combo_size_edited_while_saving(desk, db, initial, method, field, typed)
     if typed is not None:
         issue.click()
         assert desk.asked == ["조합의 KIT 사이즈를 먼저 저장해 주세요."]
-        expect(desk).to_have_url(f"{desk.base}/#quotes/1")
+        expect(desk).to_have_url(f"{desk.base}/#quote/1")
         desk.asked.clear()
         if typed == "":
             # 가로와 세로를 함께 적어야 저장할 수 있다.
@@ -685,7 +688,8 @@ def test_combo_size_edited_while_saving(desk, db, initial, method, field, typed)
     if typed is not None:
         review_items(desk)
     issue.click()
-    expect(desk).to_have_url(f"{desk.base}/#estimates/3")
+    expect(desk.locator("[data-act=start]")).to_be_visible()
+    expect(desk).to_have_url(f"{desk.base}/#quote/1")
     assert not desk.asked
 
 
@@ -696,7 +700,7 @@ def test_combo_size_save_keeps_other_drafts(desk, db):
         app.update_item(db, {"action": "create", "quote": 1, "name": name})
     app.save_combo(db, {"action": "create", "quote": 1, "items": [3, 4]})
     app.save_combo(db, {"action": "size", "quote": 1, "combo": 2, "kit_width": 75, "kit_height": 65})
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     other = desk.locator('[data-combo="2"] [name=kit_width]')
     pick = desk.locator("[data-pick]")
     other.fill("95")
@@ -786,15 +790,19 @@ def test_searching_while_status_changes(desk, db):
     """목록에서 상태를 바꾸고 찾기 칸에 이어 쳐도 바뀐 상태가 보이고, 치던 자리도 그대로다."""
     visit(desk, "estimates")
     held = hold(desk, "**/estimate-status")
-    desk.locator('[data-estimate="1"]').click()
+    desk.locator('[data-estimate="2"]').click()
     desk.get_by_role("menuitem", name="취소").click()
+    give_reason(desk)
     wait_for(desk, held)
+    # 취소 사유 창의 모달 초점을 풀어야 목록에서 찾기 칸을 편집할 수 있다.
+    desk.keyboard.press("Escape")
+    expect(desk.locator("#cancelDialog")).to_be_hidden()
     search = desk.locator(".search input")
     search.type("E- 전자")
     for _ in range(3):
         search.press("ArrowLeft")
     held[0].continue_()
-    expect(desk.locator("tr", has=desk.locator('[data-estimate="1"]')).locator("em")).to_have_text("취소")
+    expect(desk.locator("tr", has=desk.locator('[data-estimate="2"]')).locator("em")).to_have_text("취소")
     expect(search).to_be_focused()
     desk.keyboard.type("2")
     expect(search).to_have_value("E-2 전자")
@@ -803,7 +811,7 @@ def test_searching_while_status_changes(desk, db):
 
 def test_copy_while_typing(desk, db):
     """복사의 답을 기다리는 동안 견적서에 더 적었으면 넘어가지 않고 알린다."""
-    visit(desk, "estimates/1")
+    visit(desk, "quote/2")
     type_cell(desk, "적은 모델")
     desk.locator("#sheetForm [type=submit]").click()
     expect(desk.locator("#sheetForm footer [role=status]")).to_have_text("저장했습니다.")
@@ -815,7 +823,7 @@ def test_copy_while_typing(desk, db):
         held[0].continue_()
     expect(desk.locator("[data-act=copy]")).to_be_enabled()
     expect(desk.locator("#sheetForm [name=notice]")).to_have_value("이어서 적은 문구")
-    assert desk.evaluate("location.hash") == "#estimates/1"
+    assert desk.evaluate("location.hash") == "#quote/2"
     assert desk.asked == [SAVES["견적서 복사"].made(db)]
 
 
@@ -842,7 +850,7 @@ def test_finder_opened_again(desk, db):
 
 def test_finder_opened_after_linking_mail(desk, db):
     """메일을 잇는 동안 다른 찾기 창을 열었으면 그 창을 닫지 않는다."""
-    visit(desk, "estimates/1")
+    visit(desk, "quote/2")
     held = hold(desk, "**/estimate-mails")
     desk.locator("#linkedMails header button").click()
     desk.locator("#finder [name=mail]").first.check()
@@ -896,8 +904,8 @@ def test_other_cancel_dialog(desk, db, answer):
 @pytest.mark.parametrize("way", ["단추", "열린 창", "늦은 답"])
 def test_nothing_is_added_while_completing(desk, db, way, done):
     """견적서를 완료하는 동안에는 제품과 수주 모델을 넣을 수 없다. 열어 둔 창이나 늦게 온 답이 넣으려 하면 알린다. 완료하지 못했으면 다시 넣을 수 있다."""
-    save_rows(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000)])
-    visit(desk, "estimates/1")
+    save_rows(db, [row(model="보드", layers="4", pcs=100, kit=10, price=1000)], eid=2)
+    visit(desk, "quote/2")
     expect(desk.locator("#sheetForm")).to_be_visible()
     refused = "완료를 시작한 뒤라 ‘센서’ 사양을 넣지 않았습니다. 완료되지 않았으면 다시 넣어 주세요."
 
@@ -938,7 +946,7 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
     if done:
         with reads(desk):
             held[0].continue_()
-        expect(desk.locator("#estimateState em")).to_have_text("완료")
+        expect(desk.locator("#estimateState em")).to_have_text("발행 완료")
         assert db.execute("SELECT jsonb_array_length(sheet->'rows') FROM estimate_revision").fetchall() == [(1,)]
         return
     with desk.expect_event("dialog"):
@@ -955,15 +963,15 @@ def test_nothing_is_added_while_completing(desk, db, way, done):
 def test_other_sheet_is_untouched(desk, db):
     """견적서를 저장하고 다른 견적서로 갔으면 그 견적서의 상태와 버튼, 안내를 바꾸지 않는다."""
     late = send(desk, SAVES["견적서 표"])
-    desk.evaluate("location.hash='#estimates/2'")
-    expect(desk.locator("#app h2").first).to_contain_text("0002")
+    desk.evaluate("location.hash='#quote/3'")
+    expect(desk.locator("#app h2").first).to_contain_text("0003")
     type_cell(desk, "둘째 모델")
     note = desk.locator("#completeNote").inner_text()
     desk.asked.clear()
     with reads(desk):
         late.continue_()
     expect(grid_cell(desk)).to_have_text("둘째 모델")
-    expect(desk.locator("#estimateState em")).to_have_text("접수")
+    expect(desk.locator("#estimateState em")).to_have_text("작성 중")
     expect(desk.locator("#completeNote")).to_have_text(note)
     expect(desk.locator("[data-act=complete]")).to_be_disabled()
     assert not desk.asked
@@ -1092,9 +1100,9 @@ def test_searching_while_mail_is_reread(desk, db):
 @pytest.mark.parametrize("route,act,url,saved,prepare", [
     ("orders/2", edit_order, "order-models", "#orderForm footer [role=status]:text-is('저장했습니다.')", None),
     ("orders/new?customer=1", create_order, "orders", "#app h1:text-is('발주 상세')", None),
-    ("estimates/1", save_sheet, "estimate-sheet", "#sheetForm footer [role=status]:text-is('저장했습니다.')", None),
-    ("estimates/3", save_prices, "prices", "#pricing [role=status]:text-is('저장했습니다.')", kit_estimate),
-    ("quotes/1", save_memo, "quote-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
+    ("quote/2", save_sheet, "estimate-sheet", "#sheetForm footer [role=status]:text-is('저장했습니다.')", None),
+    ("quote/4", save_prices, "prices", "#pricing [role=status]:text-is('저장했습니다.')", kit_estimate),
+    ("quote/1", save_memo, "quote-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
     ("orders/2", save_memo, "order-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
     ("specs/new", save_spec, "specs", "h1:has-text('사양서 W-')", None),
 ], ids=["발주", "새 발주", "견적서 표", "키트 단가", "요청 메모", "발주 메모", "사양서"])
@@ -1158,7 +1166,7 @@ def test_leaving_with_other_memo(desk, db, typed):
 
 def test_memo_sent_before_redraw(desk, db):
     """메모를 저장하는 동안 화면을 다시 그려도 저장하는 중으로 본다. 그 뒤에 더 적으면 저장하지 않은 내용이다."""
-    visit(desk, "quotes/1")
+    visit(desk, "quote/1")
     memos, desk.refuse = hold(desk, "**/quote-memo"), False
     save_memo(desk)
     wait_for(desk, memos)
@@ -1170,7 +1178,7 @@ def test_memo_sent_before_redraw(desk, db):
         desk.locator("#memoText").fill(text)
         with desk.expect_event("dialog"):
             desk.evaluate("location.hash='#customers'")
-        expect(desk).to_have_url(f"{desk.base}/#quotes/1")
+        expect(desk).to_have_url(f"{desk.base}/#quote/1")
         assert desk.asked.pop() == question
     memos[0].continue_()
 
@@ -1197,7 +1205,7 @@ def test_delete_cannot_be_dismissed(desk, db):
         expect(dialog).to_be_hidden()
         desk.unroute_all()
     assert desk.asked == [REFUSED, "삭제 결과를 확인하려면 새로고침해 주세요."]
-    assert db.execute("SELECT count(*) FROM estimate").fetchone() == (2,)
+    assert db.execute("SELECT count(*) FROM mail").fetchone() == (2,)
 
 
 def test_delete_without_answer(desk, db):
@@ -1219,25 +1227,26 @@ def test_delete_without_answer(desk, db):
 
 def test_other_delete_dialog(desk, db):
     """삭제를 보내고 뒤로 가서 다른 기록의 삭제 창을 열었으면 늦은 답이 그 창을 닫지 않는다."""
-    visit(desk, "estimates/2")
-    desk.evaluate("location.hash='#estimates/1'")
-    expect(desk.locator("#app h2").first).to_contain_text("0001")
-    held = hold(desk, "**/records/estimates/1", "DELETE")
+    db.execute("INSERT INTO mail(title) VALUES ('다른 기록')")
+    visit(desk, "mail/3")
+    desk.evaluate("location.hash='#mail/2'")
+    expect(desk.locator(".detail h2").first).to_contain_text("등록할 메일")
+    held = hold(desk, "**/records/mail/2", "DELETE")
     delete(desk)
     wait_for(desk, held)
     desk.go_back()
-    expect(desk.locator("#app h2").first).to_contain_text("0002")
+    expect(desk.locator(".detail h2").first).to_contain_text("다른 기록")
     desk.locator(".deleteRecord").click()
     dialog = desk.locator("#deleteDialog")
-    expect(dialog).to_contain_text("0002")
+    expect(dialog).to_contain_text("다른 기록")
     with reads(desk):
         held[0].continue_()
     expect(dialog).to_be_visible()
     expect(dialog.locator(".confirmDelete")).to_be_enabled()
     desk.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    assert desk.evaluate("location.hash") == "#estimates/2"
-    assert db.execute("SELECT id FROM estimate").fetchall() == [(2,)] and not desk.asked
+    assert desk.evaluate("location.hash") == "#mail/3"
+    assert db.execute("SELECT id FROM mail ORDER BY id").fetchall() == [(1,), (3,)] and not desk.asked
 
 
 @pytest.fixture

@@ -38,7 +38,7 @@ function addDeletion(){
   const id=Number(key)
   const section=host.querySelector('section.detail')
   if(!section||!id||mode||!recordNames[kind])return
-  if(kind==='sent')return
+  if(['sent','quotes','estimates','quote'].includes(kind))return
   if(kind==='mail'&&!section.querySelector('article'))return
   const bar=document.createElement('div')
   bar.className='detailActions'
@@ -68,7 +68,7 @@ function addDeletion(){
         '삭제 후에는 되돌릴 수 없습니다.'
       modal.innerHTML=`<h2 id="deleteHeading">${recordNames[kind]} 삭제${!allowed?' 영향 조회':blocked?' 불가':' 확인'}</h2>
         <p><b>${safe(name)}</b></p><p>${message}</p>
-        <div class="dependencies">${info.links.map(r=>`<a href="#${r.kind}/${r.id}">${recordNames[r.kind]} · ${safe(title(r.kind,r.id))} ↗</a>`).join('')}</div>
+        <div class="dependencies">${info.links.map(r=>`<a href="#${['quotes','estimates'].includes(r.kind)?'quote':r.kind}/${r.id}">${recordNames[r.kind]} · ${safe(title(r.kind,r.id))} ↗</a>`).join('')}</div>
         <p role="status"></p><div class="detailActions"><button type="button" autofocus>${blocked?'닫기':'취소'}</button>
         ${blocked?'':'<button type="button" class="confirmDelete">삭제하기</button>'}</div>`
       modal.querySelector('button').onclick=()=>modal.close()
