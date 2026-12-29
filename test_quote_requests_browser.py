@@ -240,3 +240,78 @@ def test_requests_on_other_screens(desk, db, kit_estimate):
     expect(desk.locator("#app")).to_contain_text("연결된 견적요청이 없습니다.")
     desk.visit("quotes/99")
     expect(desk.locator("#app h1")).to_have_text("제품 분석 목록")
+
+
+@both
+def test_item_permissions(desk, db, monkeypatch):
+    """제품 변경 권한 없이 요청 사양을 저장하고, 제품만 고칠 수 있는 사람은 요청 사양을 읽는다."""
+    actor = identity.DEFAULT_USER.actor_id
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "접수자", {"quotes"}))
+    desk.visit("quotes/1")
+    desk.locator('[data-open="1"]').click()
+    dialog = desk.locator("#productDialog")
+    thickness = dialog.locator("[name=thickness]")
+    thickness.fill("2")
+    dialog.locator("[type=submit]").click()
+    expect(dialog).to_be_hidden()
+    assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == (None,)
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "제품 담당", {"products"}))
+    desk.visit("quotes/1")
+    desk.locator('[data-open="1"]').click()
+    expect(thickness).to_have_value("2")
+    expect(dialog.locator("[type=submit]")).to_have_count(0)
+
+
+@both
+def test_item_conflict(desk, db):
+    """같은 품목을 연 두 탭에서 먼저 저장한 두께를 알리고 나중 입력도 확인할 수 있다."""
+    other = desk.context.browser.new_page()
+    other.goto(desk.url)
+    for tab, value in ((desk, "2"), (other, "3")):
+        tab.locator('[data-open="1"]').click()
+        tab.locator("#productDialog [name=thickness]").fill(value)
+    desk.locator("#productDialog [type=submit]").click()
+    expect(desk.locator("#productDialog")).to_be_hidden()
+    dialog = other.locator("#productDialog")
+    with other.expect_response("**/quote-items") as response:
+        dialog.locator("[type=submit]").click()
+    assert response.value.status == 409
+    expect(dialog.locator("[role=status]")).to_contain_text("두께")
+    expect(dialog.locator("[name=thickness]")).to_have_value("3")
+    other.reload()
+    other.locator('[data-open="1"]').click()
+    expect(dialog.locator("[name=thickness]")).to_have_value("2")
+    other.close()
+
+
+@both
+def test_same_product_different_specs(desk, db):
+    """같은 기본 사양은 거절하고, 두께만 바꿔 다시 넣으면 견적서에 두 줄로 옮긴다."""
+    from test_estimate import sheet_of, values
+
+    mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('담당','추가 요청','본문') RETURNING id").fetchone()
+    app.create_quote(db, mid, 1)
+    db.execute("UPDATE product SET thickness=1.6 WHERE id=1")
+    desk.visit("quotes/2")
+    add = desk.locator('#finder [data-add="1"]')
+    desk.locator("#products .findItem").click()
+    add.click()
+    expect(add).to_have_text("다른 사양 추가")
+    add.click()
+    dialog = desk.locator("#productDialog")
+    thickness = dialog.locator("[name=thickness]")
+    save = dialog.locator("[type=submit]")
+    expect(thickness).to_have_value("1.6")
+    thickness.fill("1.60")
+    save.click()
+    expect(dialog.locator("[role=status]")).to_contain_text("같은 제품과 사양의 품목이 이미 있습니다.")
+    expect(thickness).to_have_value("1.60")
+    thickness.fill("2")
+    save.click()
+    expect(dialog).to_be_hidden()
+    expect(items(desk)).to_have_count(2)
+    desk.locator("#issue").click()
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
+    assert values(sheet_of(db)["rows"], "model", "thickness") == [
+        ("제어", "1.6"), ("제어", "2.0")
+    ]

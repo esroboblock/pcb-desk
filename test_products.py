@@ -93,12 +93,12 @@ SPECS = {
 
 def test_request_product(db, quote):
     def row(pid):
-        columns = ",".join(app.PRODUCT_SPECS)
-        return db.execute(
-            f"""SELECT code,name,{columns},array_none,array_cols,array_rows FROM product
-                JOIN quote_item ON product_id=product.id WHERE product.id=%s AND quote_id=%s""",
+        code, spec, *array = db.execute(
+            """SELECT code,spec,array_none,array_cols,array_rows FROM product
+               JOIN quote_item ON product_id=product.id WHERE product.id=%s AND quote_id=%s""",
             (pid, quote),
         ).fetchone()
+        return (code, spec["name"], *(spec[key] for key in app.PRODUCT_SPECS), *array)
 
     saved = tuple(dict(SPECS, cu_inner="1", via=None).values())
     data = dict(SPECS, quote=quote, name=" 제어 보드 ", array_cols=2, array_rows=3)
@@ -167,8 +167,7 @@ def test_quote_single_kit_requires_pcs(db, quote, action):
         data.update(item=1, width=None, height=None, seen=seen(db, item=1))
     elif action == "add":
         db.execute("DELETE FROM quote_item WHERE product_id=1")
-        # 제품 찾기는 요청에 딸려 온 PCS가 아니라 저장된 제품 크기를 확인한다.
-        data.update(product=1, width=50, height=40)
+        data.update(product=1)
 
     def saved():
         return [db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall() for table in ("product", "quote_item")]
@@ -182,7 +181,7 @@ def test_quote_single_kit_requires_pcs(db, quote, action):
     else:
         data.update(width=50, height=40)
     app.update_item(db, data)
-    assert db.execute("""SELECT width,height,kit_width,kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
+    assert db.execute("""SELECT spec->'width',spec->'height',kit_width,kit_height FROM quote_item i
                          WHERE i.array_none""").fetchall() == [(50, 40, 60, 45)]
 
 
@@ -245,7 +244,8 @@ def test_product_note(db, quote):
         with pytest.raises(app.Invalid), db.transaction():
             app.update_item(db, dict(data, action="update", item=item, note=wrong, seen=seen(db, item=item)))
     app.update_item(db, dict(data, action="update", item=item, note=" ", seen=seen(db, item=item)))
-    assert saved() is None
+    assert saved() == "가" * 300
+    assert seen(db, item=item)["note"] is None
     other = app.create_product(db, {"name": "제품 메뉴에서 등록", "note": "주의"}, 1)
     assert db.execute("SELECT note FROM product WHERE id=%s", (other,)).fetchone() == ("주의",)
 
@@ -330,7 +330,7 @@ def later(what, *changes):
 @pytest.fixture
 def screens(db, quote):
     """같은 것을 연 두 화면이 보내는 저장. 화면은 저장할 때 보이는 값을 모두 보낸다."""
-    db.execute("UPDATE product SET thickness=1.6,material='FR-4' WHERE id=1")
+    db.execute("UPDATE product SET thickness=1.6,layers=4,material='FR-4' WHERE id=1")
     kit = {"id": 1, "name": "", "cols": 2, "rows": 1, "width": 100, "height": 30, "items": [{"product": 1, "quantity": 2}]}
     app.save_kit(db, {**kit, "id": None})
     kit["id"], = db.execute("SELECT max(id) FROM kit").fetchone()
@@ -345,13 +345,13 @@ def screens(db, quote):
 
 @pytest.mark.parametrize("url,first,second,why", [
     ("product-specs", {"thickness": 2}, {"note": "무전해"}, later("제품을", "두께: 2")),
-    ("quote-items", {"thickness": 2.5, "material": "High-TG", "type": "수정"}, {"note": "무전해"}, later("제품을", "재질: High-TG", "두께: 2.5", "구분: 수정")),
+    ("quote-items", {"thickness": 2.5, "material": "High-TG", "type": "수정"}, {"note": "무전해"}, later("품목을", "재질: High-TG", "두께: 2.5", "구분: 수정")),
     ("quote-items", {"name": "바꿈", "layers": 2, "array_none": True, "array_cols": None, "array_rows": None, "width": 9, "height": 8, "kit_width": 20, "kit_height": 10.5},
-     {"thickness": 3}, later("제품을", "제품명: 바꿈", "층수: 2", "가로: 9 외 3개")),
+     {"thickness": 3}, later("품목을", "제품명: 바꿈", "층수: 2", "가로: 9 외 3개")),
     # 둘째 화면이 보낸 값의 일부가 이미 들어 있어도 다시 보낸 저장으로 보지 않는다.
-    ("quote-items", {"type": "수정"}, {"thickness": 2, "type": "수정"}, later("제품을", "구분: 수정")),
-    ("quote-items", {"thickness": 2}, {"thickness": 2, "type": "수정"}, later("제품을", "두께: 2")),
-    ("quote-items", {"array_cols": 2, "array_rows": 3, "kit_width": 20, "kit_height": 10.5}, {"type": "수정"}, later("제품을", "ARRAY: 2×3", "KIT 크기: 20×10.5")),
+    ("quote-items", {"type": "수정"}, {"thickness": 2, "type": "수정"}, later("품목을", "구분: 수정")),
+    ("quote-items", {"thickness": 2}, {"thickness": 2, "type": "수정"}, later("품목을", "두께: 2")),
+    ("quote-items", {"array_cols": 2, "array_rows": 3, "kit_width": 20, "kit_height": 10.5}, {"type": "수정"}, later("품목을", "ARRAY: 2×3", "KIT 크기: 20×10.5")),
     ("kits", {"width": 120, "name": "둘째", "items": [{"product": 3, "quantity": 1}, {"product": 1, "quantity": 1}]}, {"rows": 2, "items": [{"product": 1, "quantity": 4}]},
      later("키트를", "키트명: 둘째", "크기: 120×30", "구성: PWR × 1, CTRL × 1")),
 ], ids=["specs", "item-and-product", "many", "same-type", "same-thickness", "item", "kit"])
@@ -381,7 +381,7 @@ def test_simultaneous_saves(db, web, screens, url, changes):
 
 def test_own_saves_continue(db, web, screens):
     """화면을 다시 그리지 못한 채 이어서 저장해도 제 저장과 부딪히지 않는다. 보낸 값은 서버가 정리해 저장하므로 모양이 달라도 같은 값으로 본다."""
-    for url, foreign, changes in (("quote-items", "UPDATE product SET material='CEM-3' WHERE id=1", ({"cu_outer": " 1 oz ", "note": " 줄\r\n둘 "}, {"cu_inner": "H", "layers": 2}, {"array_none": True}, {"name": " 제어 B "}, {"thickness": 2})),
+    for url, foreign, changes in (("quote-items", "UPDATE quote_item SET spec=spec||jsonb_build_object('material','CEM-3') WHERE id=1", ({"cu_outer": " 1 oz ", "note": " 줄\r\n둘 "}, {"cu_inner": "H", "layers": 2}, {"array_none": True}, {"name": " 제어 B "}, {"thickness": 2})),
                                   ("kits", "UPDATE kit SET height=77 WHERE width=90", ({"name": " 이름 "}, {"width": 90}, {"cols": 1, "rows": 2}))):
         sent = screens[url]
         for change in changes:
@@ -391,7 +391,7 @@ def test_own_saves_continue(db, web, screens):
         # 그사이 남이 바꾼 것은 그래도 안다.
         db.execute(foreign)
         assert ("재질: CEM-3" if url == "quote-items" else "크기: 90×77") in refused(f"{web}/{url}", {**sent, "note": "늦음", "name": "늦음"})
-    assert db.execute("SELECT name,layers,cu_inner,cu_outer,note FROM product WHERE id=1").fetchone() == ("제어 B", 2, None, "1", "줄\n둘")
+    assert db.execute("SELECT spec->>'name',spec->'layers',spec->>'cu_inner',spec->>'cu_outer',spec->>'note' FROM quote_item WHERE id=1").fetchone() == ("제어 B", 2, None, "1", "줄\n둘")
 
 
 def test_what_is_compared(db, web, screens):
@@ -404,14 +404,14 @@ def test_what_is_compared(db, web, screens):
     assert post(web + "/quote-items", {**item, "type": "신규", "seen": {**item["seen"], "type": "수정"}}) == 204
     assert db.execute("SELECT type,kit_width,thickness FROM quote_item i JOIN product p ON p.id=product_id WHERE i.id=1").fetchone() == ("신규", 10, 2)
     # 연 뒤에 조합했으면 새로 적은 KIT 크기는 저장할 곳이 없으므로 알린다. 크기를 고치지 않았거나 조합인 것을 보고 연 화면은 그대로 저장한다.
-    opened = {**screens["quote-items"], "thickness": 2, "type": "신규", "seen": seen(db, item=1)}
+    opened = {**screens["quote-items"], "thickness": 1.6, "type": "신규", "seen": seen(db, item=1)}
     combined, unseen = {**opened, "kit_width": 777, "kit_height": 666}, {**opened, "seen": {**opened["seen"], "combo_id": None, "kit_width": None, "kit_height": None}}
     before = db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(), db.execute("SELECT count(*) FROM business_history").fetchone()
-    assert refused(web + "/quote-items", {**combined, "seen": unseen["seen"]}) == later("제품을", "조합: 다른 제품과 묶음")
+    assert refused(web + "/quote-items", {**combined, "seen": unseen["seen"]}) == later("품목을", "조합: 다른 제품과 묶음")
     assert (db.execute("SELECT * FROM quote_item ORDER BY id").fetchall(), db.execute("SELECT count(*) FROM business_history").fetchone()) == before
     for note, sent in enumerate((unseen, {**unseen, "kit_width": 10, "kit_height": 10}, combined)):
         assert post(web + "/quote-items", {**sent, "note": str(note), "seen": {**sent["seen"], "note": str(note - 1) if note else sent["seen"]["note"]}}) == 204
-        assert db.execute("SELECT kit_width,kit_height,note FROM quote_item i JOIN product p ON p.id=product_id WHERE i.id=1").fetchone() == (10, 10, str(note))
+        assert db.execute("SELECT kit_width,kit_height,spec->>'note' FROM quote_item WHERE id=1").fetchone() == (10, 10, str(note))
     for url, sent in screens.items():
         assert post(f"{web}/{url}", {**sent, "seen": []}) == 400
         for given in (None, {}, {"id": 1, "name": "제어"}):

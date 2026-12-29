@@ -7,7 +7,7 @@ from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, r
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
-from backend.products.service import BASIC_SPECS, FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
+from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, lock_open_quote
 
 from . import sheet
@@ -34,7 +34,7 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
     # 견적요청에서 분석해 견적까지 낸 제품. 나중에 요청의 제품을 더하거나 빼도 바뀌지 않는다. 복사하면 원본과 같다.
     # 이전 키트 견적서에는 적지 않는다. 이제 새로 만들 수 없고, 있던 것은 0027이 채운다.
     if document:
-        analyzed, source = (("SELECT array_agg(product_id ORDER BY product_id) FROM quote_item WHERE quote_id=%s", qid) if copied_from is None else
+        analyzed, source = (("SELECT array_agg(DISTINCT product_id ORDER BY product_id) FROM quote_item WHERE quote_id=%s", qid) if copied_from is None else
                             ("SELECT analyzed FROM estimate WHERE id=%s", copied_from))
         db.execute(f"UPDATE estimate SET analyzed=coalesce(({analyzed}),'{{}}') WHERE id=%s", (source, eid))
     # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
@@ -122,6 +122,7 @@ def change_status(db, data, *, record=None):
         if not draft["sheet"]:
             raise ValueError
         check_complete(draft["sheet"]["rows"])
+        draft["sheet"].pop("removed_items", None)
         products = customer_products(db, draft["customer"])
         linked = set()
         for row in draft["sheet"]["rows"]:
@@ -190,6 +191,7 @@ def copy(db, eid, *, record=None):
     if not source or not source[0]:
         raise ValueError
     document = source[0]
+    document.pop("removed_items", None)
     document["head"]["date"] = today(db)
     # 복사한 견적서는 수주 모델과 잇지 않는다.
     for row in document["rows"]:
@@ -221,7 +223,7 @@ def product_row(db, eid, pid):
             JOIN product p ON p.customer_id=coalesce(q.customer_id,e.customer_id)
             LEFT JOIN LATERAL (
                 SELECT l.* FROM quote_item l JOIN quote o ON o.id=l.quote_id WHERE l.product_id=p.id AND NOT o.canceled
-                ORDER BY (o.id=e.quote_id) DESC NULLS LAST,o.id DESC LIMIT 1
+                ORDER BY (o.id=e.quote_id) DESC NULLS LAST,o.id DESC,l.id DESC LIMIT 1
             ) i ON true WHERE e.id=%s AND p.id=%s
         """, (eid, pid)).fetchone()
     if not product:
@@ -365,7 +367,7 @@ def models(db, eid, revision=None):
         pid = link_product(row, products)
         # 견적할 때의 제품 사양에 견적서의 값을 덮어쓴다. 그때의 사양이 없으면 지금 제품의 값이다.
         # 줄에 적힌 제품으로 먼저 찾는다. 그 제품을 지우고 같은 이름으로 다시 만들었으면 지금 이은 제품과 다르다.
-        quoted = (specs or {}).get(str(row.get("product"))) or (specs or {}).get(str(pid))
+        quoted = row.get("spec") or (specs or {}).get(str(row.get("product"))) or (specs or {}).get(str(pid))
         if quoted:
             quoted = {key: quoted.get(key) for key in MODEL_FIELDS}
         kind, spec, quantity, unread = sheet.order_model(rows, i, quoted or products.get(pid) or dict.fromkeys(MODEL_FIELDS))
@@ -414,17 +416,19 @@ def create(db, data, *, record=None):
         return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
     qid = data["quote"]
     lock_open_quote(db, qid)
-    # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 세부 사양은 견적서에 넣지 않는다.
+    # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 표에 보이지 않는 세부 사양도 품목별로 남긴다.
     # 업체명과 담당자는 요청의 고객사와 이은 담당자로 채워 두고 견적서에서 고친다. 이은 담당자가 없으면 보낸 사람(담당자로 저장했으면 그 이름과 전화)이다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
-            SELECT p.id,p.name,p.note,i.type,{",".join("p." + key for key in BASIC_SPECS)},
+            SELECT i.product_id AS id,i.id AS quote_item,i.spec,i.type,
                    i.array_none,i.array_cols,i.array_rows,i.combo_id AS combo,
                    CASE WHEN c.id IS NULL THEN i.kit_width ELSE c.kit_width END AS kit_width,
                    CASE WHEN c.id IS NULL THEN i.kit_height ELSE c.kit_height END AS kit_height
-            FROM quote_item i JOIN product p ON p.id=i.product_id LEFT JOIN quote_combo c ON c.id=i.combo_id
+            FROM quote_item i LEFT JOIN quote_combo c ON c.id=i.combo_id
             WHERE i.quote_id=%s ORDER BY {ITEM_ORDER}
         """, (qid,)).fetchall()
+    for item in items:
+        item.update(item["spec"])
     if not items:
         raise Invalid("견적요청에 제품을 추가해 주세요.")
     company, *sender = db.execute("""
@@ -441,6 +445,22 @@ def save_sheet(db, data, *, record=None):
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
+        # 사양은 최초 복사한 값을 유지한다. 클라이언트가 보낸 사양이나 이후 변경된 요청을 쓰지 않는다.
+        # 이름을 고쳐 연결이 끊긴 줄도 저장 후 실행 취소로 돌아올 수 있다.
+        originals = draft["sheet"].get("removed_items", {})
+        originals.update({str(row["quote_item"]): {"product": row["product"], "spec": row["spec"]}
+                          for row in draft["sheet"]["rows"] if "quote_item" in row})
+        used = set()
+        for row in document["rows"]:
+            if "quote_item" in row:
+                key = str(row["quote_item"])
+                original = originals.get(key)
+                if not original or original["product"] != row.get("product"):
+                    raise ValueError
+                row["spec"] = original["spec"]
+                used.add(key)
+        if removed := {key: value for key, value in originals.items() if key not in used}:
+            document["removed_items"] = removed
         # 그 사이 삭제한 수주 모델과의 연결은 버린다. 견적서의 내용은 그대로다.
         linked = [row["order_model"] for row in document["rows"] if "order_model" in row]
         kept = {row[0] for row in db.execute("""SELECT m.id FROM order_model m JOIN sales_order o ON o.id=m.order_id

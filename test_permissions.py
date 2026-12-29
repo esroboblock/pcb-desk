@@ -191,7 +191,7 @@ def test_shared_targets(db, quote):
 def test_item_normalizes_product_once(db, quote):
     data = dict(quote=quote, action="update", item=1, name="제어", cu_outer="1 oz oz", seen=seen(db, item=1))
     assert client("quotes", "products").post("/quote-items", json=data).status_code == 204
-    assert db.execute("SELECT cu_outer FROM product WHERE id=1").fetchone() == ("1 oz",)
+    assert db.execute("SELECT spec->>'cu_outer' FROM quote_item WHERE id=1").fetchone() == ("1 oz",)
     assert client("quotes").post("/quote-items", json=data).status_code == 204
 
 
@@ -202,9 +202,10 @@ def test_product_writes(db, quote):
         assert quotes.post("/quote-items", json=dict(item, **change, seen=seen(db, item=1))).status_code == 204
     item["seen"] = seen(db, item=1)
     before = snapshot(db)
-    for change in (dict(item, name="수정"), dict(quote=1, action="create", name="신규")):
-        for user in (quotes, client("products")):
-            assert user.post("/quote-items", json=change).status_code == 403
+    assert client("products").post("/quote-items", json=dict(item, name="수정")).status_code == 403
+    change = dict(quote=1, action="create", name="신규")
+    for user in (quotes, client("products")):
+        assert user.post("/quote-items", json=change).status_code == 403
     assert snapshot(db) == before
     assert client("quotes", "products").post("/quote-items", json=change).status_code == 204
     orders = client("orders")

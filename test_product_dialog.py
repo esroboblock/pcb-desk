@@ -4,6 +4,7 @@ import os
 import shutil
 
 import pytest
+from psycopg.types.json import Jsonb
 
 import app
 from conftest import desk_value, finish_analysis
@@ -15,10 +16,16 @@ playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
 
 
+def set_item_specs(db, item=1, **values):
+    db.execute("UPDATE quote_item SET spec=spec || %s WHERE id=COALESCE(%s,id)",
+               (Jsonb(values), item))
+
+
 @pytest.fixture
 def page(web, quote, db):
     db.execute("UPDATE quote_item SET array_cols=2, array_rows=1, kit_width=80, kit_height=40 WHERE id=1")
     db.execute("UPDATE product SET material='FR-4', via='HP' WHERE id=1")
+    set_item_specs(db, material='FR-4', via='HP')
     with playwright.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
         try:
@@ -97,7 +104,7 @@ def test_quote_single_kit_requires_pcs_in_dialog(page, db):
     submit.click()
     expect(dialog).to_be_hidden()
     assert len(sent) == 1
-    assert db.execute("""SELECT width,height,kit_width,kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
+    assert db.execute("""SELECT p.width,p.height,i.kit_width,i.kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
                          WHERE p.name='단품'""").fetchone() == (50, 40, 60, 45)
 
 
@@ -166,7 +173,7 @@ def test_repeat_turns_into_change(page, db, quote):
         return db.execute("SELECT type FROM quote_item WHERE id=1").fetchone()[0]
 
     def edit(expected, *values, array=(2, 1), kit=(80, 40), pick=None):
-        db.execute("UPDATE product SET name='제어', note=NULL, thickness=1.6, layers=NULL, finish='HASL', width=50, height=40 WHERE id=1")
+        set_item_specs(db, name='제어', note=None, thickness=1.6, layers=None, finish='HASL', width=50, height=40)
         db.execute("UPDATE quote_item SET type='반복',array_none=false,array_cols=%s,array_rows=%s,kit_width=%s,kit_height=%s WHERE id=1",
                    (*array, *kit))
         page.reload()
@@ -211,7 +218,7 @@ def open_sheet(page, db, quote):
 def test_repeat_in_sheet(page, db, quote):
     """견적서 표에서 반복 줄의 모델명이나 사양을 바꾸면 구분도 수정으로 바뀌고 함께 되돌아온다."""
     db.execute("UPDATE quote_item SET type='반복', array_cols=2, array_rows=1")
-    db.execute("UPDATE product SET thickness=1.6 WHERE customer_id=1")
+    set_item_specs(db, item=None, thickness=1.6)
     open_sheet(page, db, quote)
     notes = page.locator("#sheetNotes")
 
@@ -300,7 +307,7 @@ def test_mail_note_after_other_screen_removed(page, db, quote):
 
 def test_sheet_dimensions(page, db, quote):
     db.execute("UPDATE quote_item SET type='반복',array_cols=2,array_rows=3,kit_width=200,kit_height=150")
-    db.execute("UPDATE product SET width=100,height=80,thickness=1.6 WHERE id=1")
+    set_item_specs(db, width=100, height=80, thickness=1.6)
     open_sheet(page, db, quote)
 
     def cell(key, row=0):
@@ -427,7 +434,7 @@ def test_memo_save_refresh_and_cancel(page, db):
 
 def test_sheet_dimension_actions(page, db, quote):
     db.execute("UPDATE quote_item SET type='반복',array_cols=2,array_rows=3,kit_width=200,kit_height=150")
-    db.execute("UPDATE product SET width=100,height=80 WHERE customer_id=1")
+    set_item_specs(db, item=None, width=100, height=80)
     open_sheet(page, db, quote)
 
     def cell(key, row=0):
@@ -714,7 +721,7 @@ def visit(page, route):
 
 
 def test_repeat_after_editing_import(page, db, quote):
-    db.execute("UPDATE product SET thickness=1.6,finish='HASL' WHERE id=1")
+    set_item_specs(db, thickness=1.6, finish='HASL')
     eid = app.create_estimate(db, {"quote": quote})
     db.execute("UPDATE estimate SET drafting=false")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")

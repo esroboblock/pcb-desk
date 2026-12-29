@@ -177,7 +177,11 @@ def test_migration(db, mails, migrate):
     new, before = shape(db), snapshot(db)
     rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     command.downgrade(CONFIG, "0030")
-    assert rest(snapshot(db)) == rest(before) and not {"tag", "mail_tag"} & snapshot(db).keys()
+    legacy = {**rest(before), "quote_item": [(dict(item),) for item, in before["quote_item"]]}
+    assert not legacy.pop("quote_item_spec_review")
+    for item, in legacy["quote_item"]:
+        assert item.pop("spec")["name"]
+    assert rest(snapshot(db)) == legacy and not {"tag", "mail_tag"} & snapshot(db).keys()
     migrate()
     app.check_database()
     assert shape(db) == new and shown(mails) == ([], {}) and rest(snapshot(db)) == rest(before)

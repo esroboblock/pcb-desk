@@ -118,6 +118,8 @@ function setCell(row,key,value){
   // 모델명을 바꾸면 그 제품과 수주 모델이 아닐 수 있으므로 연결을 끊는다.
   if(key==='model'&&value!==cellOf(row,'model')){
     delete row.product
+    delete row.quote_item
+    delete row.spec
     delete row.order_model
   }
   if(key==='type')delete row.revised

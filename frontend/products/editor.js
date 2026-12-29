@@ -1,5 +1,5 @@
 // 제품 사양 입력과 공용 편집창. 호출 업무는 저장/복귀 callback을 제공한다.
-export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getQuoteItems,getCombos,
+export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getCombos,
   reason,redrawHere,reread,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
 const productDialog=document.querySelector('#productDialog')
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다. 발주에 적는 새 모델은 빈칸으로 열고 제품 분석에서 넣는다.
@@ -59,16 +59,17 @@ function block(input,blocked,initial){
   input.value=blocked?'':input.dataset.kept||''
   input.disabled=blocked
 }
+const canEditSpecs=form=>form.hasAttribute('data-quote-item')||can('products')
 function syncSpecs(form){
   const {layers,cu_inner,array_none,array_cols,array_rows}=form.elements
-  if(can('products'))block(cu_inner,layers.value!==''&&Number(layers.value)<=2)
+  if(canEditSpecs(form))block(cu_inner,layers.value!==''&&Number(layers.value)<=2)
   if(array_none)for(const input of [array_cols,array_rows])block(input,array_none.checked,'1')
   for(const same of form.querySelectorAll('[data-same]')){
     const bottom=form.elements[same.dataset.same+'_bottom']
     bottom.disabled=same.checked
     if(same.checked)bottom.value=form.elements[same.dataset.same+'_top'].value
   }
-  if(!can('products')){
+  if(!canEditSpecs(form)){
     for(const field of form.querySelectorAll('input,select,textarea')){
       if(!setKeys.includes(field.name)&&field.name!=='type')field.disabled=true
     }
@@ -108,15 +109,15 @@ function bindSpecs(form,values){
 }
 function readSpecs(form){
   const data=Object.fromEntries(new FormData(form))
-  if(can('products'))data.drill_holes=data.drill_holes.replaceAll(',','').trim()
+  if(canEditSpecs(form))data.drill_holes=data.drill_holes.replaceAll(',','').trim()
   for(const key of ['width','height','thickness','layers','customer_id','cols','rows',
     'array_cols','array_rows','kit_width','kit_height','drill_holes','min_drill']){
     if(key in data)data[key]=data[key]===''?null:Number(data[key])
   }
   for(const same of form.querySelectorAll('[data-same]')){
-    if(can('products')&&same.checked)data[same.dataset.same+'_bottom']=data[same.dataset.same+'_top']
+    if(canEditSpecs(form)&&same.checked)data[same.dataset.same+'_bottom']=data[same.dataset.same+'_top']
   }
-  if(can('products')&&form.querySelector('[data-plating]').checked)data.finish=data.finish.trim().replace(/\+단자금$/,'')+plating
+  if(canEditSpecs(form)&&form.querySelector('[data-plating]').checked)data.finish=data.finish.trim().replace(/\+단자금$/,'')+plating
   if(form.elements.array_none)data.array_none=form.elements.array_none.checked
   if((data.width===null)!==(data.height===null))throw Error('PCS 크기는 가로와 세로를 모두 입력해 주세요.')
   if((data.kit_width===null)!==(data.kit_height===null))throw Error('KIT 크기는 가로와 세로를 모두 입력해 주세요.')
@@ -151,7 +152,7 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
     if(await redraw()){
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
       if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
-        extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
+        extra.action==='add'?'품목을 요청에 추가했습니다.':extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
     }else if(extra.action==='create')alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
   }catch(error){tell(notice,error.saved||'새로고침 후 저장 여부를 확인해 주세요.')}
   finally{button.disabled=made}
@@ -191,38 +192,37 @@ function followType(form){
 // request가 있으면 견적요청의 품목을 저장하고, order가 있으면 발주 화면에 모델로 담고, 없으면 제품 목록에 제품을 등록한다.
 // order.analysis가 있으면 제품 분석에서 연 발주 모델이고 바로 저장한다.
 // item과 copy로 수정과 복사를 구분한다.
-function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
+function openProductDialog({customer,request,order,item,variant,copy=false,name=''}={}){
   const dialog=document.querySelector('#productDialog')
-  const product=item&&getProduct(item.product_id)
   const editing=item&&!copy,model=request||order
   const {analysis}=order||{},readOnly=!can(request||analysis?'quotes':order?'orders':'products')
   const locked=readOnly||request?.status==='취소'||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
-  const others=editing&&request?getQuoteItems().filter(i=>i.product_id===product.id&&i.quote_id!==request.qid).length:0
   const combo=item&&getCombos().find(c=>c.id===item.combo_id)
   const kit=combo||item
   const filled=analysis&&!locked&&can('products')?blankSpecs(item.spec):{}
-  const values=!item?{...order?{}:newSpecs,name}:order?{...item.spec,...filled}:{...product,...item,kit_width:kit.kit_width,kit_height:kit.kit_height}
+  const values=variant||(!item?{...order?{}:newSpecs,name}:
+    order?{...item.spec,...filled}:{...item,kit_width:kit.kit_width,kit_height:kit.kit_height})
   const notes=[
     copy?`‘${values.name}’의 값을 복사했습니다. ${order?'올리면':'저장하면'} 새 제품으로 추가되고 원래 제품은 바뀌지 않습니다.`:'',
     readOnly?'조회 전용입니다.':locked?request?'취소한 견적요청이라 고칠 수 없습니다.':analysis&&item.status!=='취소'?'분석을 마친 모델입니다. 사양은 발주 상세에서 고칩니다.':
       `${item.status}한 모델이라 고칠 수 없습니다. ${analysis?'재개하면':'대기로 되돌리면'} 고칠 수 있습니다.`:'',
     Object.keys(filled).length?`빈칸에 처음 값을 넣었습니다: ${[...new Set(Object.keys(filled).map(key=>specNames[key]))].join(', ')}. 확인해 주세요.`:'',
-    !locked&&!can('products')?'제품은 조회 전용입니다. 구분, KIT 크기, ARRAY만 변경할 수 있습니다.':'',
+    !request&&!locked&&!can('products')?'제품은 조회 전용입니다. 구분, KIT 크기, ARRAY만 변경할 수 있습니다.':'',
     can('products')&&order&&editing&&item.product_id&&!locked?`고친 사양은 ${analysis?'저장하면':'발주를 저장할 때'} 제품에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 발주에만 저장됩니다.`:'',
     analysis&&!locked?'구분을 신규가 아닌 것으로 바꾸면 분석하지 않고 바로 수주 대기가 됩니다.':'',
-    can('products')&&others&&!locked?`다른 견적요청 ${others}건에도 반영됩니다. 구분, KIT 크기, ARRAY는 이 요청에만 저장됩니다.`:'',
+    request&&(editing||variant)&&!locked?'변경한 사양은 이 품목에만 저장됩니다.':'',
     editing&&item.type==='반복'&&!locked?'하나라도 바꾸면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
     request?.status==='완료'?'이미 만든 견적서에는 반영되지 않습니다.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
   dialog.innerHTML=`<form class="measure">
-    <h2 id="productHeading">제품 ${locked?'보기':editing?'수정':'등록'}</h2>
+    <h2 id="productHeading">${variant?'다른 사양 추가':'제품 '+(locked?'보기':editing?'수정':'등록')}</h2>
     ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
     ${model?'':`<div class="pickCustomer"><label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
       <option value="">고객사 선택</option>${customers.options(customer)}
     </select></label>${customer?'':customers.addButton()}</div>`}
     <label>제품명 (필수)<input name="name" maxlength="100" required></label>
-    ${model&&!editing?'<div class="sameName" aria-live="polite"></div>':''}
+    ${model&&!editing&&!variant?'<div class="sameName" aria-live="polite"></div>':''}
     ${model?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
     ${specFields(!!model)}
     ${model?`<b>ARRAY</b>
@@ -239,12 +239,13 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     ${detailFields()}
     <div role="status"></div>
     <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
-      ${locked?'':`<button type="submit">${order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
-  const form=dialog.querySelector('form'),read={seen:{...product,...item}}
+      ${locked?'':`<button type="submit">${variant?'요청에 추가':order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
+  const form=dialog.querySelector('form'),read={seen:item}
+  if(request&&(editing||variant)&&!locked)form.dataset.quoteItem=''
   bindSpecs(form,values)
   // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
   if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
-  if(model)form.elements.type.value=editing?item.type:'신규'
+  if(model)form.elements.type.value=editing?item.type:variant?'수정':'신규'
   if(editing&&item.type==='반복')followType(form)
   function previewKit(){
     const {cols,rows,width,height}=form.elements
@@ -269,7 +270,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     form.addEventListener('input',previewKit)
     previewKit()
   }
-  if(model&&!editing)bindSameName(form,order||quoteScreen(request))
+  if(model&&!editing&&!variant)bindSameName(form,order||quoteScreen(request))
   if(locked)form.querySelectorAll('input,select,textarea').forEach(el=>el.disabled=true)
   form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
   form.onsubmit=event=>{
@@ -285,6 +286,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
     }
     submitProduct(form,request?'./quote-items':'./products',
       editing?{action:'update',quote:request.qid,item:item.id}:
+      variant?{action:'add',quote:request.qid,product:variant.id}:
       request?{action:'create',quote:request.qid,copy}:
       customer?{customer_id:customer}:{},
       editing?{read}:{})
@@ -295,7 +297,7 @@ function openProductDialog({customer,request,order,item,copy=false,name=''}={}){
 // 새로 등록하려는 이름의 제품이 이 고객사에 이미 있으면 알린다. 그래도 같은 이름으로 등록할 수 있다.
 function bindSameName(form,screen){
   const {name}=form.elements,notice=form.querySelector('.sameName')
-  const owned=getProducts().filter(p=>p.customer_id===screen.customer_id),used=screen.repeat?new Set():screen.used()
+  const owned=getProducts().filter(p=>p.customer_id===screen.customer_id),used=screen.used()
   let shown=''
   const show=()=>{
     const key=nameKey(name.value)
@@ -303,7 +305,7 @@ function bindSameName(form,screen){
     shown=key
     const same=key?owned.filter(p=>nameKey(p.name)===key):[]
     notice.innerHTML=same.length?`같은 이름의 제품이 있습니다.${same.map(p=>`<div class="hit"><div><b>${safe(p.name)}</b><small>${productFacts(p)}</small></div>
-      ${used.has(p.id)?'<small>이미 이 요청에 들어 있습니다.</small>':`<button type="button" class="quiet" data-same-product="${p.id}">이 제품 넣기</button>`}</div>`).join('')}`:''
+      <button type="button" class="quiet" data-same-product="${p.id}">${used.has(p.id)&&screen.variant?'다른 사양 추가':'이 제품 넣기'}</button></div>`).join('')}`:''
   }
   form.addEventListener('input',show)
   notice.onclick=event=>{

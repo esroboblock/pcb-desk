@@ -189,21 +189,18 @@ def test_history_failure_undoes_everything(db, quote, path):
     assert db.execute("SELECT action FROM business_history ORDER BY id").fetchall() == [("memo",), ("cancel",), ("delete",)]
 
 
-def test_product_permission_only_for_product_values(db, quote):
-    """제품 권한이 없어도 품목의 구분과 ARRAY는 고친다. 제품 값까지 바꾸면 품목도 저장하지 않는다."""
+def test_edit_item_without_product_permission(db, quote):
+    """제품 권한 없이 품목의 사양을 고쳐도 제품과 제품 이력은 그대로다."""
     desk = client("quotes")
     item = dict(quote=quote, action="update", item=1, name="제어", array_cols=2, array_rows=3)
     assert desk.post("/quote-items", json=dict(item, type="수정", seen=seen(db, item=1))).status_code == 204
     item["seen"] = seen(db, item=1)
     assert db.execute("SELECT type,array_cols,array_rows FROM quote_item WHERE id=1").fetchone() == ("수정", 2, 3)
-    before = snapshot(db)
-    for change in (dict(item, name="제어 변경", type="반복"), dict(item, layers=4, array_cols=1)):
-        assert desk.post("/quote-items", json=change).status_code == 403
-    assert snapshot(db) == before
-    assert client("quotes", "products").post("/quote-items", json=dict(item, name="제어 변경", type="반복")).status_code == 204
+    assert desk.post("/quote-items", json=dict(item, name="제어 변경", type="반복", layers=4)).status_code == 204
+    assert seen(db, item=1)["layers"] == 4
+    assert db.execute("SELECT name,layers FROM product WHERE id=1").fetchone() == ("제어", None)
     history = db.execute("SELECT target_kind,action FROM business_history ORDER BY id").fetchall()
-    # 이력은 제품, 품목의 차례로 남는다.
-    assert history == [("quote", "item_edit"), ("product", "edit"), ("quote", "item_edit")]
+    assert history == [("quote", "item_edit"), ("quote", "item_edit")]
 
 
 def test_memo_takes_only_its_document(db, quote):
@@ -236,3 +233,58 @@ def test_mail_links_tell_their_version(db, quote):
         assert changed.headers["Mail-Version"] == version() != linked.headers["Mail-Version"]
         assert "Mail-Version" not in change(action="remove", version=version()).headers
         assert "Mail-Version" not in desk.post(f"/{key}-memo", json={}).headers
+
+
+def test_item_specs_are_independent(db, quote):
+    first, second = [service.receive(db, mid, 1) for mid in mails(db, 2)]
+    db.execute("UPDATE product SET thickness=1.6,via='IVH' WHERE id=1")
+    add = dict(action="add", product=1)
+    for qid in (first, second):
+        service.update_item(db, dict(add, quote=qid))
+    a, b = service.list_items(db)[-2:]
+    assert a["thickness"] == b["thickness"] == 1.6
+    db.execute("UPDATE product SET thickness=2.4,via='BVH' WHERE id=1")
+    desk = client("quotes")
+
+    def save(**data):
+        return desk.post("/quote-items", json=dict(quote=first, **data))
+
+    edit = dict(action="update", item=a["id"], array_cols=1, array_rows=1, seen=a)
+    assert save(**edit, thickness=2, via="Laser").status_code == 204
+    late = save(**edit, thickness=3)
+    assert late.status_code == 409 and "두께: 2" in late.json["message"]
+    assert service.list_items(db)[-1] == b
+    assert db.execute("SELECT thickness,via FROM product WHERE id=1").fetchone() == (2.4, "BVH")
+    assert save(**add, thickness=1.6, via="IVH").status_code == 204
+    assert save(**add, thickness=1.6, via="IVH").status_code == 409
+    assert save(**dict(edit, seen=service.list_items(db)[-3]), thickness=1.6, via="IVH").status_code == 409
+    eid = app.create_estimate(db, {"quote": first})
+    assert save(**add).status_code == 204
+    assert service.list_items(db)[-1]["thickness"] == 2.4
+    rows = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()[0]["rows"]
+    assert [row["cells"]["thickness"] for row in rows] == ["2.0", "1.6"]
+    assert [row["spec"]["via"] for row in rows] == ["Laser", "IVH"]
+
+
+def test_same_spec_is_added_once(db, quote, web):
+    qid = service.receive(db, mails(db, 1)[0], 1)
+    data = dict(quote=qid, action="add", product=1, thickness=1.6)
+    assert simultaneous(web + "/quote-items", data, data) == [204, 409]
+    assert db.execute("SELECT count(*) FROM quote_item WHERE quote_id=%s", (qid,)).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("kind", ["신규", "반복", "수정"])
+@pytest.mark.parametrize("selected", [True, False])
+def test_defaults_only_on_analysis_confirmation(db, quote, kind, selected):
+    service.update_item(db, dict(quote=quote, action="update", item=1, type=kind,
+                                 seen=seen(db, item=1), thickness=2, via="IVH", name="현장명"))
+    def master():
+        return db.execute("SELECT name, thickness, via FROM product WHERE id=1").fetchone()
+
+    assert master() == ("제어", None, None)
+    spec = seen(db, item=1)
+    with db.transaction():
+        service.apply_analysis_defaults(db, 1, kind, spec, selected=selected)
+    expected = ("제어", 2, "IVH") if kind == "신규" or selected else ("제어", None, None)
+    assert master() == expected
+    assert seen(db, item=1) == spec

@@ -276,7 +276,7 @@ SAVES = {
                   "SELECT count(*)=1 FROM quote_item", "#quotes/1", "#products [role=status]", "아이템을 삭제했습니다."),
     "품목 추가": Save("quotes/1", add_item, "quote-items", "SELECT count(*)=3 FROM quote_item",
                   "#quotes/1", "#finder [role=status]", "‘센서’ 제품을 요청에 넣었습니다."),
-    "품목 저장": Save("quotes/1", edit_product, "quote-items", "SELECT thickness=2 FROM product WHERE id=1",
+    "품목 저장": Save("quotes/1", edit_product, "quote-items", "SELECT (spec->>'thickness')::float=2 FROM quote_item WHERE id=1",
                   "#quotes/1", "#products [role=status]", "제품을 저장했습니다."),
     "품목 등록": Save("quotes/1", create_product, "quote-items", "SELECT count(*)=3 FROM quote_item",
                   "#quotes/1", "#products [role=status]", "제품을 등록하고 요청에 추가했습니다.",
@@ -465,12 +465,12 @@ def test_someone_saved_first(desk, db):
         expect(form.locator("[role=status]")).to_contain_text(reason)
         expect(note).to_have_value("늦은 특이사항")
 
-    saved = "SELECT name,thickness,note FROM product WHERE id=1"
+    saved = "SELECT spec->>'name',spec->'thickness',spec->>'note' FROM quote_item WHERE id=1"
     visit(desk, "quotes/1")
     dialog, opened = desk.locator("#productDialog"), desk.locator('[data-open="1"]')
     note = dialog.locator("[name=note]")
     opened.click()
-    db.execute("UPDATE product SET name='먼저 바꾼 이름',thickness=2 WHERE id=1")
+    db.execute("UPDATE quote_item SET spec=spec||jsonb_build_object('name','먼저 바꾼 이름','thickness',2) WHERE id=1")
     note.fill("늦은 특이사항")
     # 자료를 새로 읽은 뒤에 그대로 다시 눌러도 덮어쓰지 않는다.
     for _ in range(2):
@@ -519,7 +519,7 @@ def test_someone_saved_first(desk, db):
 
 @pytest.mark.parametrize("route,form,first,second,done", [
     ("products/1", "#productSpecs", ("thickness", "2"), ("note", "이어 적음"), "SELECT thickness=2 AND note='이어 적음' FROM product WHERE id=1"),
-    ("quotes/1", "#productDialog", ("name", " 바꾼 이름 "), ("array_cols", "3"), "SELECT name='바꾼 이름' AND array_cols=3 FROM product p JOIN quote_item i ON product_id=p.id WHERE i.id=1"),
+    ("quotes/1", "#productDialog", ("name", " 바꾼 이름 "), ("array_cols", "3"), "SELECT spec->>'name'='바꾼 이름' AND array_cols=3 FROM quote_item WHERE id=1"),
     ("kits/2/edit", "#kitForm", ("name", " 바꾼 이름 "), ("width", "80"), "SELECT name='바꾼 이름' AND width=80 FROM kit WHERE id=2"),
 ], ids=["product", "item", "kit"])
 def test_own_save_is_not_someone_else(desk, db, route, form, first, second, done):

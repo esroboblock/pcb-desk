@@ -155,14 +155,14 @@ def read_row(raw):
         raise ValueError
     row = {"cells": {key: value for key in COLUMNS
                      if (value := read_text(raw["cells"].get(key, ""), MAX_TEXT, "한 칸에는"))}}
-    for key in ("combo", "product", "order_model"):
+    for key in ("combo", "product", "order_model", "quote_item"):
         if raw.get(key) is not None:
             if type(raw[key]) is not int or raw[key] < 1:
                 raise ValueError
             row[key] = raw[key]
     if raw.get("fee"):
         row["fee"] = True
-        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or row.keys() & {"combo", "product", "order_model"}:
+        if row["cells"].keys() - set(FEE_COLUMNS) or raw.get("merged") or row.keys() & {"combo", "product", "order_model", "quote_item"}:
             raise ValueError
     row["merged"] = read_keys(raw.get("merged", []), COLUMNS[1:])
     row["manual"] = read_keys(raw.get("manual", []), ("array", "kit", "amount"))
@@ -265,6 +265,8 @@ def product_rows(items):
             if item["combo"] == above:
                 row["merged"] = list(COMBO_COLUMNS)
                 row["cells"].pop("kit_size", None)
+        if item.get("quote_item"):
+            row["quote_item"] = item["quote_item"]
         if item.get("order_model"):
             row["order_model"] = item["order_model"]
         if item.get("quantity"):
@@ -273,7 +275,11 @@ def product_rows(items):
             row["manual"] = ["kit"] if single else []
         above = item["combo"]
         rows.append(row)
-    return read_rows(rows)
+    rows = read_rows(rows)
+    for row, item in zip(rows, items, strict=True):
+        if "quote_item" in row:
+            row["spec"] = item["spec"]
+    return rows
 
 
 def order_model(rows, r, product):

@@ -112,7 +112,7 @@ def test_products_and_quotes(db, quote):
     post("quote-items", quote=1, item=3, action="remove")
     post("quote-items", quote=1, action="add", product=5)
     assert actions(db) == ["create", "save", "edit", "save", "combo_create", "combo_size", "combo_release",
-                           "create", "item_add", "edit", "item_edit", "item_remove", "item_add"]
+                           "create", "item_add", "item_edit", "item_remove", "item_add"]
     assert db.execute("SELECT DISTINCT actor_id,display_name FROM business_history").fetchall() == [
         ("standalone", "기본 사용자")]
 
@@ -321,6 +321,7 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     assert {row.pop("version") for row, in after["customer"]} == {1}
     assert {row.pop("contact_id") for name in ("quote", "sales_order") for row, in after[name]} == {None}
+    assert all(row.pop("spec")["name"] for row, in after["quote_item"])
     assert {row.pop("specs") for row, in after["estimate_revision"]} == {None}
     assert all(bool(row.pop("analyzed")) == bool(row["quote_id"]) for row, in after["estimate"])
     for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:

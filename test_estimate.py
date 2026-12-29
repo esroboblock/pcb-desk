@@ -123,7 +123,7 @@ def test_estimate_copies_products(db, request_items):
     assert values(rows, "material", "layers", "thickness", "cu_inner", "cu_outer", "silk", "finish") == [
         ("FR-4", "4", "2.0", "1oz", "", "흰색/x", "HASL")
     ] * 3
-    assert "98765" not in json.dumps(document)
+    assert all(line["spec"]["drill_holes"] == 98765 and "98765" not in json.dumps(line["cells"]) for line in rows)
     # 만든 뒤 제품과 요청을 고쳐도 그대로다.
     db.execute("UPDATE product SET thickness=1, name='바뀜'")
     db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9")
@@ -791,3 +791,21 @@ def test_existing_estimates_become_sheets(empty_database, migrate):
         assert db.execute("SELECT estimate_id, kit_id, quantity, price FROM estimate_item").fetchall() == [(2, 1, 10, 3)]
         assert db.execute("SELECT count(*) FROM sales_order_item").fetchone() == (0,)
         assert db.execute("SELECT version FROM estimate ORDER BY id").fetchall() == [(4,), (4,), (6,), (1,)]
+
+
+def test_item_details_survive_undo_and_issue(db, quote):
+    db.execute("DELETE FROM quote_item")
+    for thickness, via in [(1.6, "IVH"), (2, "Laser")]:
+        app.update_item(db, dict(quote=quote, action="add", product=1, thickness=thickness, via=via))
+    eid = app.create_estimate(db, {"quote": quote})
+    rows = sheet_of(db, eid)["rows"]
+    save(db, rows[1:], eid)
+    db.execute("UPDATE product SET via='BVH',thickness=3 WHERE id=1")
+    db.execute("DELETE FROM quote_item")
+    for line in rows:
+        line["spec"]["via"] = "위조"
+        line["cells"].update(pcs="100", price="5000")
+    save(db, rows, eid)
+    change(db, "complete", eid)
+    models = app.estimate_models(db, eid)["models"]
+    assert [(m["spec"]["thickness"], m["spec"]["via"]) for m in models] == [(1.6, "IVH"), (2, "Laser")]
