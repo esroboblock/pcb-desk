@@ -21,7 +21,7 @@ def test_mounted_routes(web, quote, db):
     with urlopen(web + "data", timeout=3) as response:
         assert json.load(response)[0]["qid"] == quote
     with urlopen(web + "estimates", data=json.dumps(handoff_data(db, quote)).encode(), timeout=3) as response:
-        assert response.headers["Location"] == urlsplit(web).path + "#estimates/1"
+        assert response.headers["Location"] == urlsplit(web).path + "#quote/1"
     with urlopen(web + "products", timeout=3) as response:
         assert len(json.load(response)["estimates"][0]["sheet"]["rows"]) == 2
     with urlopen(web + "frontend/estimates/sheet.js", timeout=3) as response:
@@ -31,9 +31,10 @@ def test_mounted_routes(web, quote, db):
     copy = app.copy_estimate(db, 1)
     url = web + f"records/estimates/{copy}"
     with urlopen(url, timeout=3) as response:
-        assert json.load(response) == {"links": [], "count": 2, "revisions": 0}
-    with urlopen(Request(url, method="DELETE", headers={"X-Item-Count": "2"}), timeout=3) as response:
-        assert response.status == 200
+        assert "blocked" in json.load(response)
+    with pytest.raises(HTTPError) as denied:
+        urlopen(Request(url, method="DELETE", headers={"X-Item-Count": "2"}), timeout=3)
+    assert denied.value.code == 409
     for wrong in (web + "next/data", urljoin(web, "/data")):
         with pytest.raises(HTTPError) as error:
             urlopen(wrong, timeout=3)

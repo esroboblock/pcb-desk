@@ -191,8 +191,9 @@ def test_nothing_else_changes(db, quote, monkeypatch, migrate):
         assert rest() == before
     # 독립 실행은 모두 같은 기본 사용자다.
     assert db.execute("SELECT owner_id,name FROM saved_filter").fetchall() == [(identity.DEFAULT_USER.actor_id, "남김")]
+    command.downgrade(CONFIG, "0035")
+    legacy = legacy_quote_snapshot(rest())
     command.downgrade(CONFIG, "0031")
-    legacy = legacy_quote_snapshot(before)
     assert not legacy.pop("quote_item_spec_review")
     for item, in legacy["quote_item"]:
         assert item.pop("spec")["name"]

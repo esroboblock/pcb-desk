@@ -34,7 +34,8 @@ const appTitle=document.title
 let unsaved=()=>false
 let rows=[]
 const number=r=>r.number
-const stateBadge=r=>`<em class="${{작성중:'working',투입:'working',진행:'working',분석:'drafting',완료:'done',발신:'sent',취소:'canceled',회수:'canceled'}[r.status]||''}">${r.status}</em>`
+let oldEstimates=new Map()
+const stateBadge=r=>`<em class="${{'분석 중':'drafting','견적 대기':'waiting','작성 중':'working','발행 완료':'done','발송 완료':'sent',작성중:'working',투입:'working',진행:'working',분석:'drafting',완료:'done',발신:'sent',취소:'canceled',회수:'canceled'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{
   const why=event.target.closest('[data-why]')
   if(why){
@@ -85,7 +86,7 @@ function redrawHere(){
     const opened=later()
     if(opened){
       // 견적요청은 다시 그려도 적던 값이 모두 남는다.
-      opened.addEventListener('close',()=>{if(still()&&(!unsaved()||route()[0]==='quotes'))show()},{once:true})
+      opened.addEventListener('close',()=>{if(still()&&(!unsaved()||['quote','quotes'].includes(route()[0])))show()},{once:true})
       return false
     }
     const now=++lastDraw
@@ -107,12 +108,13 @@ function tell(el,message){
 function madeNote(kind,id){
   const [name,done,list,title]={
     quotes:['견적요청','등록했습니다',rows,number],
+    quote:['견적서','만들었습니다',estimates.all(),estimates.number],
     estimates:['견적서','만들었습니다',estimates.all(),estimates.number],
     orders:['발주','올렸습니다',orders.all(),orders.number],
     products:['제품','등록했습니다',products.all(),p=>p.code+' · '+p.name],
     kits:['키트','만들었습니다',kits.all(),k=>kits.no(k)+' · '+kits.title(k)]}[kind]
   const text=list.filter(r=>r.id===id).map(title)[0]
-  return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${listNames[kind]} 목록을 새로고침해 확인해 주세요.`
+  return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${listNames[kind==='quote'?'estimates':kind]} 목록을 새로고침해 확인해 주세요.`
 }
 // 저장한 문서로 넘어간다. 그사이 떠났거나 창을 열었거나 더 적었으면 화면은 그대로 두고, 새로 만든 것이면 알린다.
 // 자료를 다시 읽지 못했으면 부른 쪽이 알리고, 만든 단추를 잠가 하나 더 만들지 않게 한다.
@@ -180,11 +182,12 @@ async function readData(){
   customers.replace(catalog.customers,catalog.contacts)
   specs.replace(catalog.specs,catalog.holds)
   processes.replace(catalog.processes)
+  oldEstimates=new Map(catalog.estimate_map.map(({estimate_id,quote_id})=>[estimate_id,quote_id]))
   estimates.replace(catalog)
   orders.replace(catalog)
   return true
 }
-const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${listNames[kind]} 목록</a>`
+const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${listNames[kind==='quote'?'estimates':kind]} 목록</a>`
 // 같은 화면을 다시 그릴 때 찾기 칸이나 업무 메모에 적고 있었으면 초점과 커서를 돌려준다.
 function keepFocus(){
   const el=document.activeElement,{selectionStart,selectionEnd}=el
@@ -196,7 +199,30 @@ function keepFocus(){
     now.setSelectionRange(selectionStart,selectionEnd)
   }
 }
+// 전환 전 견적서와 견적요청의 번호가 겹친다. 옛 견적서 번호는 대응표로만 찾는다.
+function canonicalAddress(){
+  const [page,id,revision]=route()
+  if(page==='orders'&&id==='new'){
+    const params=new URLSearchParams(location.hash.split('?')[1])
+    if(!params.has('estimate'))return
+    const actual=oldEstimates.get(Number(params.get('estimate')))
+    params.delete('estimate')
+    if(actual)params.set('quote',actual)
+    return '#orders/new?'+params
+  }
+  if(!/^\d+$/.test(id))return
+  const query=location.hash.includes('?')?location.hash.slice(location.hash.indexOf('?')):''
+  if(page==='quotes')return '#quote/'+id+query
+  const suffix=revision?'/'+revision:''
+  if(page==='estimates'||page==='print'){
+    const mapped=oldEstimates.get(Number(id))
+    if(!mapped)return '#estimates'
+    return (page==='print'?'#quote-print/':'#quote/')+mapped+suffix+query
+  }
+}
 async function render(){
+  const target=canonicalAddress()
+  if(target)history.replaceState(null,'',target)
   const same=location.hash===shownHash,restoreFocus=same?keepFocus():()=>{}
   setShown(location.hash)
   document.title=appTitle
@@ -216,17 +242,18 @@ async function render(){
 function renderPage(){
   specs.leave()
   const [page,id,mode]=route()
-  const inbox=!['quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
+  const inbox=!['quote','quote-print','quotes','products','customers','estimates','orders','specs','process','kits'].includes(page)
   const list=quoteRequests.list()
+  const sales=page==='quote'&&mode!=='analysis'&&estimates.all().some(e=>e.id===Number(id))
   count.textContent=quoteRequests.lines().length
   waiting.textContent=orders.all().flatMap(o=>o.models).filter(m=>m.status==='대기').length
   waiting.hidden=waiting.textContent==='0'
   mailNav.className=inbox?'on':''
-  quotesNav.className=page==='quotes'?'on':''
+  quotesNav.className=page==='quotes'||page==='quote'&&!sales?'on':''
   // 키트는 메뉴가 없고 제품과 고객사 상세에서 연다.
   catalogNav.className=['products','kits'].includes(page)?'on':''
   customerNav.className=page==='customers'?'on':''
-  estimateNav.className=page==='estimates'?'on':''
+  estimateNav.className=page==='estimates'||sales?'on':''
   orderNav.className=page==='orders'?'on':''
   specNav.className=page==='specs'?'on':''
   processNav.className=page==='process'?'on':''
@@ -234,8 +261,8 @@ function renderPage(){
   if(page==='orders')return orders.render(id)
   if(page==='process')return processes.render()
   if(page==='specs')return specs.render(id,mode)
-  if(page==='print')return estimates.print(id,mode)
-  if(page==='estimates')return estimates.render(id,mode)
+  if(page==='quote-print')return estimates.print(id,mode)
+  if(page==='estimates'||sales)return estimates.render(id,mode)
   if(page==='customers')return customers.render(id,list)
   if(page==='products')return products.render(id,list)
   if(page==='tags')return mailTags.render()
@@ -246,10 +273,10 @@ function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
   if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
   if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customers.link(m.sender_company_id,m.company))
-  const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===id)),received=orders.all().filter(o=>o.mails.some(l=>l.mid===id))
-  panel.insertAdjacentHTML('beforeend',`${m.qid?`<footer><b>견적요청</b><div>
-      <a href="#quotes/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
-    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#estimates/${e.id}">${estimates.number(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
+  const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===id&&!l.original)),received=orders.all().filter(o=>o.mails.some(l=>l.mid===id))
+  panel.insertAdjacentHTML('beforeend',`${m.qid?`<footer><b>원본 메일로 접수한 견적</b><div>
+      <a href="#quote/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
+    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#quote/${e.id}">${estimates.number(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
     ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orders.line(o)).join('')}</div></footer>`:''}`)
   if(received.length)return
   // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.

@@ -7,7 +7,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 import app
-from backend.estimates.service import draft_from_items
+from conftest import handoff_data
 from conftest import desk_value, finish_analysis
 
 pytestmark = pytest.mark.browser
@@ -31,7 +31,7 @@ def page(web, quote, db):
         browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
         try:
             tab = browser.new_page()
-            tab.goto(f"{web}/#quotes/{quote}")
+            tab.goto(f"{web}/#quote/{quote}")
             yield tab
         finally:
             browser.close()
@@ -173,6 +173,7 @@ def test_copy_combo(page, db):
     cancel.click()
     review_items(page)
     page.locator("#issue").click()
+    page.locator("[data-act=start]").click()
     assert db.execute("SELECT target_kind FROM business_history WHERE action='copy'").fetchall() == [("product",)]
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
     expect(copy_row.locator("[data-key=kit_size]")).to_have_text("210*60")
@@ -224,11 +225,14 @@ def test_repeat_turns_into_change(page, db, quote):
 
 
 def open_sheet(page, db, quote):
-    eid = draft_from_items(db, quote)
+    from test_estimate import change
+
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    change(db, "start", eid)
     # 생성 전 자료로 해시 이동을 처리하지 않도록 새 문서에서 연다.
     base = page.url.split("#")[0]
     page.goto("about:blank")
-    page.goto(f"{base}#estimates/{eid}")
+    page.goto(f"{base}#quote/{eid}")
     expect(page.locator("#linkedMails")).to_be_visible()
 
 
@@ -303,8 +307,16 @@ def test_memo_after_product_refresh(page, db):
     assert "저장하지 않은" in alerts[-1]
 
 
-def test_mail_note_after_other_screen_removed(page, db, quote):
-    open_sheet(page, db, quote)
+def open_linked_sheet(page, db):
+    """요청 원본은 뺄 수 없으므로 직접 작성 건에 관련 메일을 연결한다."""
+    with db.transaction():
+        eid = app.create_estimate(db, {"customer": 1})
+        db.execute("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,1)", (eid,))
+    visit(page, f"quote/{eid}")
+
+
+def test_mail_note_after_other_screen_removed(page, db):
+    open_linked_sheet(page, db)
     other = page.context.browser.new_page()
     other.goto(page.url)
     page.on("dialog", lambda dialog: dialog.accept())
@@ -358,8 +370,8 @@ def test_sheet_dimensions(page, db, quote):
         expect(cell("type", row)).to_have_text("반복")
 
 
-def test_remove_waits_for_mail_note(page, db, quote):
-    open_sheet(page, db, quote)
+def test_remove_waits_for_mail_note(page, db):
+    open_linked_sheet(page, db)
     page.on("dialog", lambda dialog: dialog.accept())
     calls = []
 
@@ -387,8 +399,8 @@ def test_remove_waits_for_mail_note(page, db, quote):
     assert db.execute("SELECT note FROM estimate_mail").fetchall() == [("다시 연결",)]
 
 
-def test_mail_failures_preserve_note(page, db, quote):
-    open_sheet(page, db, quote)
+def test_mail_failures_preserve_note(page, db):
+    open_linked_sheet(page, db)
     page.on("dialog", lambda dialog: dialog.accept())
     note = page.locator(".mailNote input")
     remove = page.locator(".mailNote .remove")
@@ -501,8 +513,8 @@ def test_sheet_dimension_actions(page, db, quote):
             expect(cell("type", row)).to_have_text("반복")
 
 
-def test_mail_note_after_other_screen_reconnected(page, db, quote):
-    open_sheet(page, db, quote)
+def test_mail_note_after_other_screen_reconnected(page, db):
+    open_linked_sheet(page, db)
     other = page.context.browser.new_page()
     other.goto(page.url)
     draft = page.locator(".mailNote input")
@@ -739,11 +751,11 @@ def visit(page, route):
 
 def test_repeat_after_editing_import(page, db, quote):
     set_item_specs(db, thickness=1.6, finish='HASL')
-    eid = draft_from_items(db, quote)
-    db.execute("UPDATE estimate SET drafting=false")
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    db.execute("UPDATE quote SET drafting=false,stage='발행 완료'")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
     db.execute("UPDATE product SET thickness=2 WHERE id=1")
-    visit(page, f"orders/new?estimate={eid}")
+    visit(page, f"orders/new?quote={eid}")
     first = page.locator('#orderForm [data-act=open]').first
     dialog = page.locator("#productDialog")
     for thickness, finish in [("3", "HASL"), ("1.6", "ENIG")]:
@@ -790,17 +802,17 @@ def test_confirm_order_model_once(page, db, web):
     with db.transaction():
         source = app.create_estimate(db, {"customer": 1})
         canceled = app.create_estimate(db, {"customer": 1})
-        db.execute("UPDATE estimate SET drafting=false WHERE id=%s", (source,))
+        db.execute("UPDATE quote SET drafting=false,stage='발행 완료' WHERE id=%s", (source,))
         app.create_order(db, new_order(
             model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
             model("취소만", estimate=canceled), model("기존")))
         finish_analysis(db)
         made = quote_models(db, 1)
         discarded = quote_models(db, 1, 2)
-        db.execute("UPDATE estimate SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
+        db.execute("UPDATE quote SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
         current = quote_models(db, 3)
     numbers = dict(db.execute("SELECT id,number FROM estimate"))
-    visit(page, f"estimates/{current}")
+    visit(page, f"quote/{current}")
     notice = page.locator("#sheetForm [name=notice]")
     notice.fill("저장 전 입력")
     page.locator(".findOrder").click()
@@ -845,7 +857,7 @@ def test_confirm_order_model_once(page, db, web):
     document = sheet_of(db, current)
     assert document["head"]["notice"] == "저장 전 입력"
     assert [row.get("order_model") for row in document["rows"]] == [3, 1, 2, None]
-    visit(page, f"print/{current}")
+    visit(page, f"quote-print/{current}")
     for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
         expect(page.locator(f'#papers [data-key={key}]').nth(1)).to_have_text(text)
 
@@ -856,7 +868,7 @@ def test_current_estimate_alone_needs_no_confirmation(page, db):
     with db.transaction():
         app.create_order(db, new_order(model("제어", 1)))
     current = quote_models(db, 1)
-    visit(page, f"estimates/{current}")
+    visit(page, f"quote/{current}")
     cell = page.locator('.grid [data-r="0"][data-key=model]')
     cell.click()
     page.keyboard.type("temp")

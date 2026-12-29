@@ -15,13 +15,13 @@ def test_deletion(db, quote, kit_estimate):
         return info.get("links", [])
 
     eid = kit_estimate
-    assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}, {"kind": "estimates", "id": eid}]
+    assert remove("mail", 1, expected=409) == [{"kind": "quotes", "id": quote}]
     assert remove("customers", 1, expected=409)
     kid = db.execute("SELECT kit_id FROM estimate_item").fetchone()[0]
     oid = order_from(db, eid, model("제어", product=1), model("전원", product=3))
     db.execute("""INSERT INTO sales_order_item(order_id,kit_id,code,name,composition,quantity,price)
                   VALUES (%s,%s,'K','키트','1×1',1,0)""", (oid, kid))
-    assert remove("quotes", quote, 2, 409) == [{"kind": "estimates", "id": eid}]
+    assert remove("quotes", quote, 2, 409) == [{"kind": "orders", "id": oid}]
     assert remove("estimates", eid, 2, 409) == [{"kind": "orders", "id": oid}]
     assert len(remove("kits", kid, 1, 409)) == 2
     assert {"kind": "estimates", "id": eid} in remove("products", 1, expected=409)
@@ -33,18 +33,13 @@ def test_deletion(db, quote, kit_estimate):
     remove("orders", oid, 1, 409)
     remove("orders", oid, 2)
     remove("orders", oid, expected=404)
-    remove("estimates", eid, 2)
-    remove("quotes", quote, 2)
-    for table in ("quote_item", "estimate_item", "sales_order_item", "order_model"):
+    remove("estimates", eid, 2, 409)
+    remove("quotes", quote, 2, 409)
+    for table in ("sales_order_item", "order_model"):
         assert not db.execute(f"SELECT * FROM {table}").fetchall()
-    new_id = app.create_quote(db, 1, 1)
-    assert new_id > quote
-    remove("quotes", new_id)
-    for kind, table in (("kits", "kit"), ("products", "product"), ("mail", "mail"), ("customers", "customer")):
-        for (rid,) in db.execute(f"SELECT id FROM {table}").fetchall():
-            remove(kind, rid, int(kind == "kits"))
-        assert not db.execute(f"SELECT * FROM {table}").fetchall()
-    assert not db.execute("SELECT * FROM kit_product").fetchall()
+    assert app.create_quote(db, 1, 1) == quote
+    for table in ("quote_item", "estimate_item"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (2,)
 
 
 def test_snapshot_alone_blocks_deletion(db, quote, kit_estimate):
@@ -63,9 +58,9 @@ def test_snapshot_alone_blocks_deletion(db, quote, kit_estimate):
                 "seen": seen(db, kit=kid),
             },
         )
-        app.update_item(db, {"quote": quote, "item": 1, "action": "remove"})
+        db.execute("DELETE FROM quote_item WHERE id=1")  # 요청 품목이 남지 않은 구형 KIT
     status, info = app.delete_record(db, "products", 1, 0)
     assert status == 409
     assert info["links"] == [{"kind": "estimates", "id": eid}]
-    assert app.delete_record(db, "estimates", eid, 2)[0] == 200
-    assert app.delete_record(db, "products", 1, 0)[0] == 200
+    assert app.delete_record(db, "estimates", eid, 2)[0] == 409
+    assert app.delete_record(db, "products", 1, 0)[0] == 409

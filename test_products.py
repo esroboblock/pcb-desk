@@ -240,6 +240,10 @@ def test_product_note(db, quote):
     app.update_specs(db, dict(SPECS, product=pid, note="가" * 300, seen=seen(db, product=pid)))
     assert saved() == "가" * 300
     assert db.execute(rows, (eid,)).fetchone() == ("첫 줄\n둘째 줄 <b>",)
+    quote = app.create_quote(db, db.execute("INSERT INTO mail(title) VALUES ('추가') RETURNING id").fetchone()[0], 1)
+    data["quote"] = quote
+    app.update_item(db, dict(quote=quote, action="add", product=pid))
+    item, = db.execute("SELECT id FROM quote_item WHERE quote_id=%s", (quote,)).fetchone()
     for wrong in ("가" * 301, 3):
         with pytest.raises(app.Invalid), db.transaction():
             app.update_item(db, dict(data, action="update", item=item, note=wrong, seen=seen(db, item=item)))

@@ -216,7 +216,7 @@ def refusal(client, path, data):
     return answer.status_code, answer.json["message"]
 
 
-def test_new_models_wait_for_analysis(db, quote, web):
+def test_new_models_wait_for_analysis(db, registered_products, web):
     """발주에 올린 신규 모델은 분석을 마쳐야 대기가 된다. 그 전에는 투입, 사양서, 견적서를 서버가 막는다."""
     from test_permissions import client, new_sheet  # 그 파일이 이 파일을 부른다.
 
@@ -224,7 +224,7 @@ def test_new_models_wait_for_analysis(db, quote, web):
     assert post(web + "/orders", new_order(*lines)) == 201
     assert shown(web) == ["분석", "대기", "대기"] and analyses(db) == ["분석", "", ""]
     assert db.execute("SELECT DISTINCT status FROM order_model").fetchall() == [("대기",)]
-    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (1,'E-1','{\"rows\": []}')")
+    app.create_estimate(db, {"customer": 1})
     user = client("orders", "specifications", "estimates")
     refused = [("/order-status", {"model": 1, "status": "투입", "version": 2}, "제품 분석이 끝나지 않은 모델입니다. 제품 분석을 마친 뒤 투입해 주세요."),
                ("/specs", new_sheet(db, 1), "‘제품명 없음’ 모델은 제품 분석이 끝나지 않았습니다.\n줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."),
@@ -258,10 +258,10 @@ def test_analyzed_products_are_not_taken_again(db, quote):
     assert add(1, 3, 3) == ["분석", "분석", "분석"]
     estimate = app.create_estimate(db, handoff_data(db, quote))
     assert add(1, 3) == ["", ""]
-    app.change_status(db, {"estimate": estimate, "version": 1, "action": "cancel"})
+    app.change_status(db, {"estimate": estimate, "version": 2, "action": "cancel", "reason": "중복"})
     # 의뢰 이후 취소해도 실제 분석을 마친 품목의 근거는 남는다.
     assert add(1) == [""]
-    app.change_status(db, {"estimate": estimate, "version": 1, "action": "resume"})
+    app.change_status(db, {"estimate": estimate, "version": 3, "action": "resume"})
     assert add(1) == [""]
     finish_analysis(db, 2)
     change(db, 2, "취소", "중복")
@@ -464,6 +464,7 @@ def test_history_failure_undoes_everything(db, mails, path):
     finish_analysis(db, 1)
     actor = identity.Actor("tester", "검사자", {"orders", "products", "quotes"})
     desk = app.create_app(path, user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
 
     def rows():
         kept = snapshot(db)
@@ -538,7 +539,7 @@ def sheet_estimate(db, quote):
     db.execute("""INSERT INTO product(customer_id,code,name,finish) VALUES
                   (1,'P-4','라','OSP'), (2,'P-5','나','다른 고객사'), (1,'P-6','다',NULL), (1,'P-7','다',NULL)""")
     document = json.dumps({"head": {}, "rows": ROWS})
-    db.execute("INSERT INTO estimate(quote_id,number,sheet,drafting,version) VALUES (1,'E-1',%s,false,3)", (document,))
+    db.execute("UPDATE quote SET stage='발행 완료',sheet=%s,drafting=false,version=3,estimate_created=now() WHERE id=1", (document,))
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,1,%s), (1,2,%s)", (document, document))
     return 1
 
@@ -578,7 +579,7 @@ def brought(model):
     return {**model, "product": model["product_id"], "estimate": model["estimate_id"], "initial": model["spec"], "due_date": None}
 
 
-def test_quoted_specs(db, quote):
+def test_quoted_specs(db, registered_products):
     """완료한 뒤에 제품을 고쳐도 견적할 때의 사양이 들어가고 무엇이 바뀌었는지 알린다. 제품은 옛 값으로 돌아가지 않는다."""
     db.execute("UPDATE product SET min_drill=0.3,vcut='1',layers=4,thickness=1.6,note='견적 메모' WHERE id=1")
     rows = [{"product": 1, "cells": {"model": "제어", "layers": "6", "pcs": "5", "price": "1", "amount": "1"}},
@@ -607,7 +608,7 @@ def test_quoted_specs(db, quote):
 
 
 @pytest.mark.parametrize("earlier", ["완료", "삭제"])
-def test_complete_while_deleting_the_product(db, quote, earlier):
+def test_complete_while_deleting_the_product(db, registered_products, earlier):
     """이름으로 이은 제품은 완료할 때 잠근다. 완료가 먼저면 제품을 지울 수 없고, 삭제가 먼저면 없는 번호로 완료하지 않는다."""
     from test_permissions import client  # 그 파일이 이 파일을 부른다.
 
@@ -652,7 +653,7 @@ def test_complete_while_deleting_the_product(db, quote, earlier):
 
 
 @pytest.mark.parametrize("change", ["이름 변경", "같은 이름", "다시 만듦"])
-def test_product_linked_by_name(db, quote, change):
+def test_product_linked_by_name(db, registered_products, change):
     """이름으로 이은 제품은 완료할 때 줄에 적어 둔다. 뒤에 제품이 어떻게 바뀌어도 견적할 때의 사양이 들어가고 다음 리비전도 이어받는다."""
     def act(action):
         with db.transaction():
@@ -683,13 +684,13 @@ def test_product_linked_by_name(db, quote, change):
         assert app.estimate_models(db, 1, 2)["models"][0]["product_id"] == 1
 
 
-def test_chosen_revision(db, quote, web):
+def test_chosen_revision(db, registered_products, web):
     """정하지 않으면 마지막으로 보낸 리비전, 보낸 것이 없으면 마지막으로 완료한 리비전이다. 작성 중이어도 불러온다."""
     def change(action, pcs=None):
         if pcs:
             db.execute("UPDATE estimate SET sheet=jsonb_set(sheet,'{rows}',%s)", (json.dumps([{"cells": {"model": "가", "pcs": str(pcs), "price": "1", "amount": "1"}}]),))
         with db.transaction():
-            app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action})
+            app.change_status(db, {"estimate": 1, "version": db.execute("SELECT version FROM estimate").fetchone()[0], "action": action, "revision": 2})
 
     def read(query=""):
         with urlopen(f"{web}/estimate-models/1{query}", timeout=5) as response:
@@ -721,7 +722,7 @@ def test_chosen_revision(db, quote, web):
 
 
 def test_only_finished_estimates_of_the_customer(db, sheet_estimate, web):
-    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (2,'E-2','{\"rows\": []}')")
+    app.create_estimate(db, {"customer": 2})
     for eid, code in ((2, 409), (9, 404)):
         with pytest.raises(HTTPError) as error:
             urlopen(f"{web}/estimate-models/{eid}", timeout=5)
@@ -807,7 +808,7 @@ def test_estimate_from_orders_refused(db, ordered, web):
 
 
 def test_order_model_row(db, ordered, web):
-    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (1,'E-1','{\"rows\": []}')")
+    app.estimates.draft_from_items(db, 1)
     with urlopen(web + "/estimate-rows/1/orders/2", timeout=5) as response:
         assert json.load(response) == app.order_model_row(db, 1, 2)
     assert app.order_model_row(db, 1, 2)["order_model"] == 2
@@ -943,6 +944,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
         assert read() == before
         migrate()
         after = read()
+        assert after[2][0][0].pop("stage") == "작성 중"
         assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.

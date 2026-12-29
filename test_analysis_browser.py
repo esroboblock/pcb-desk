@@ -117,7 +117,7 @@ def test_list(desk, db):
     search.fill("발주")
     expect(desk.locator("#list td:nth-child(4)")).to_have_text(["발주"])
     desk.visit("customers/1")
-    table = desk.locator("table", has=desk.locator('a[href="#quotes/1"]'))
+    table = desk.locator("table", has=desk.locator('a[href="#quote/1"]'))
     expect(table.locator("th")).to_have_text(["요청 번호", "고객사", "제목", "제품 종류", "업무 메모", "등록 일시", "상태"])
     expect(desk.locator('a[href="#quotes/o1"]')).to_have_count(0)
 
@@ -237,7 +237,7 @@ def test_new_model_opens_blank(desk, db):
     expect(desk.locator("h1")).to_have_text("발주 상세")
     spec, = db.execute("SELECT spec FROM order_model ORDER BY id DESC LIMIT 1").fetchone()
     assert {key: value for key, value in spec.items() if value not in (None, False)} == {"name": "새 보드"}
-    for route, button in (("quotes/1", "#products .newProduct"), ("products", "#app .newProduct")):
+    for route, button in (("quote/1", "#products .newProduct"), ("products", "#app .newProduct")):
         desk.visit(route)
         desk.locator(button).click()
         expect(box.locator("[name=layers]")).to_have_value("2")
@@ -366,7 +366,7 @@ def test_estimate(desk, db):
     expect(button).to_be_disabled()
     finish(desk, 2).click()
     expect(button).to_be_enabled()
-    save(db, 1, model("빈 보드", 4, id=1, type="신규", quantity=1200), model("<i>적은</i> 보드", 5, id=2, type="신규", **FULL), model("제어", 1, 7))
+    save(db, 1, model("빈 보드", 4, id=1, type="신규", quantity=1200), model("<i>적은</i> 보드", 5, id=2, type="신규", array_cols=2, array_rows=3, **FULL), model("제어", 1, 7))
     desk.visit("quotes/o1")
     desk.locator("#memoText").fill("적던 메모")
     button.click()
@@ -378,13 +378,13 @@ def test_estimate(desk, db):
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (0,)
     desk.agree = True
     button.click()
-    expect(desk).to_have_url(re.compile("#estimates/1$"))
-    sheet, = db.execute("SELECT sheet FROM estimate WHERE id=1").fetchone()
+    expect(desk).to_have_url(re.compile("#quote/2$"))
+    sheet, = db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()
     assert [cell["cells"]["model"] for cell in sheet["rows"]] == ["<i>적은</i> 보드", "제어"]
     assert db.execute("SELECT mid FROM estimate_mail").fetchall() == [(2,)]
     desk.visit("quotes/o1")
-    expect(panel.locator("a")).to_have_attribute("href", "#estimates/1")
-    expect(panel.locator("em")).to_have_text("접수")
+    expect(panel.locator("a")).to_have_attribute("href", "#quote/2")
+    expect(panel.locator("em")).to_have_text("작성 중")
 
 
 @pytest.mark.parametrize("allowed", ["quotes", "orders", ""])

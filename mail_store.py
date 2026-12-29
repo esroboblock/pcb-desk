@@ -103,10 +103,7 @@ class PostgresMailbox:
                 EXISTS(SELECT 1 FROM order_mail o WHERE o.mid=m.id) AS ordered,
                 coalesce(l.customers,'[]') AS order_customers,
                 q.id AS qid,q.customer_id,q.contact_id,c.name AS customer,q.created,q.number,q.memo,q.cancel_reason,
-                CASE WHEN q.canceled THEN '취소'
-                     WHEN EXISTS(SELECT 1 FROM estimate e WHERE e.quote_id=q.id AND NOT e.canceled) THEN '완료'
-                     WHEN EXISTS(SELECT 1 FROM quote_item i WHERE i.quote_id=q.id AND i.confirmed_at IS NOT NULL) THEN '완료'
-                     WHEN q.id IS NOT NULL THEN '접수' END AS status"""
+                q.stage,q.legacy_number,CASE WHEN q.canceled THEN '취소' ELSE q.stage END AS status"""
             joins = """LEFT JOIN customer s ON s.id=m.sender_company_id
                 LEFT JOIN quote q ON q.mid=m.id LEFT JOIN customer c ON c.id=q.customer_id
                 LEFT JOIN (SELECT mid,jsonb_agg(DISTINCT jsonb_build_object('id',k.id,'name',k.name)) AS customers

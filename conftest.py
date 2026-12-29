@@ -41,20 +41,26 @@ def db(empty_database, migrate):
 
 
 @pytest.fixture
-def quote(db):
-    import app
+def registered_products(db):
+    """거래처·메일·제품만 등록하고 견적번호는 발급하지 않는다."""
 
     with db.transaction():
         db.execute("INSERT INTO customer(name) VALUES ('테스트 전자'), ('다른 고객')")
         db.execute("""INSERT INTO mail(sender, sender_company_id, title, body, time)
                       VALUES ('담당자', 1, '견적 요청', '제어 120개, 전원 30개', '10:30')""")
-        app.create_quote(db, 1, 1)
         db.execute("""INSERT INTO product(customer_id, code, name) VALUES
                       (1, 'CTRL', '제어'), (2, 'OTHER', '타사 제품'), (1, 'PWR', '전원')""")
-        db.execute("INSERT INTO quote_item(quote_id, product_id) VALUES (1, 1), (1, 3)")
         db.execute("INSERT INTO kit(customer_id, name, cols, rows) VALUES (2, '타사 키트', 1, 1)")
         db.execute("INSERT INTO kit_product(customer_id, kit_id, product_id, quantity) VALUES (2, 1, 2, 1)")
-    return 1
+
+
+@pytest.fixture
+def quote(db, registered_products):
+    import app
+    with db.transaction():
+        qid = app.create_quote(db, 1, 1)
+        db.execute("INSERT INTO quote_item(quote_id, product_id) VALUES (1, 1), (1, 3)")
+    return qid
 
 
 @pytest.fixture

@@ -152,6 +152,11 @@ def write_models(db, order, models, removed, edits, *, authorize=None, record=No
             mid, = db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,analysis,order_id,estimate_id,revision)
                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                               (*values, analysis, oid, model["estimate"], model["revision"])).fetchone()
+            # 발행본 표가 없던 키트 견적에서 발주를 받으면 기존 완료 상태를 유지한다.
+            if model["estimate"] and model["revision"] is None:
+                db.execute("""UPDATE quote SET stage='발행 완료',drafting=false,version=version+1
+                              WHERE id=%s AND sheet IS NULL AND NOT canceled
+                                AND stage IN ('견적 대기','작성 중')""", (model["estimate"],))
             if record is not None:
                 record(db, "sales_order", oid, "model_add", related=mid)
         else:

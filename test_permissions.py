@@ -15,7 +15,9 @@ pytestmark = pytest.mark.common
 
 def client(*areas):
     actor = identity.Actor("tester", "검사", set(areas))
-    return app.create_app(user_provider=lambda: actor).test_client()
+    desk = app.create_app(user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
+    return desk
 
 
 def snapshot(db):
@@ -64,7 +66,7 @@ def test_registered_actions(db, kit_estimate):
             "quotes": dict(id=2, customer="테스트 전자"),
             "quote-items": dict(quote=2, action="add", product=4),
             "quote-review": dict(quote=2, item=3, version=2, decision="완료"),
-            "quote-combos": dict(quote=1, action="create", items=[1, 2]),
+            "quote-combos": dict(quote=2, action="create", items=[3, 4]),
             "quote-memo": dict(quote=2, before="", memo="참고"),
             "quote-status": dict(quote=2, canceled=True, reason="중복"),
             "order-analysis": None,
@@ -72,9 +74,9 @@ def test_registered_actions(db, kit_estimate):
         "estimates": {
             "estimates": dict(customer=1),
             "estimate-sheet": None,
-            "estimate-mails": dict(estimate=2, action="link", mail=3),
-            "estimate-status": dict(estimate=2, version=2, action="cancel"),
-            "prices": dict(estimate=kit_estimate, version=1, lines=[dict(kit_id=2, quantity=1, price=20)]),
+            "estimate-mails": dict(estimate=3, action="link", mail=3),
+            "estimate-status": dict(estimate=3, version=2, action="cancel", reason="중복"),
+            "prices": dict(estimate=kit_estimate, version=2, lines=[dict(kit_id=2, quantity=1, price=20)]),
         },
         "orders": {
             "orders": new_order(model("제어", 1)),
@@ -108,8 +110,10 @@ def test_registered_actions(db, kit_estimate):
         "/saved-filters"}
     for area, group in actions.items():
         for key, data in group.items():
+            if key == "quote-combos":
+                app.update_item(db, dict(quote=2, action="add", product=1))
             if key == "estimate-sheet":
-                data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
+                data = dict(estimate=3, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=3").fetchone()[0])
             if key == "product-specs":
                 data["seen"] = seen(db, product=4)
             if key == "order-analysis":
@@ -131,7 +135,7 @@ def test_registered_actions(db, kit_estimate):
             ("products", "create edit resize save"),
             ("quotes", "receive item_add item_review combo_create memo cancel"),
             ("orders", "model_analyze"),
-            ("estimates", "create sheet mail_link cancel prices"),
+            ("estimates", "create mail_link cancel prices"),
             ("orders", "create model_add model_edit memo mail_link contact model_release"),
             ("specifications", "create"),
             ("orders", "model_release"),
@@ -155,9 +159,12 @@ def test_delete(db, quote):
     areas = {"kits": "products", "specs": "specifications"}
     assert {*kinds} == app.RECORDS.keys()
     db.execute("INSERT INTO customer(name) VALUES ('미사용')")
+    db.execute("INSERT INTO mail(title) VALUES ('삭제 가능')")
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES(1,'DEL','삭제 가능')")
     for kind in kinds:
         area = areas.get(kind, kind)
-        path = f"/records/{kind}/{3 if kind == 'customers' else 1}"
+        rid = {"customers": 3, "mail": 2, "products": 4}.get(kind, 1)
+        path = f"/records/{kind}/{rid}"
         info = client().get(path)
         assert info.status_code == 200
         headers = {"X-Item-Count": str(info.json["count"])}
@@ -165,6 +172,10 @@ def test_delete(db, quote):
         for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area}))):
             assert user.delete(path, headers=headers).status_code == 403
         assert snapshot(db) == before
+        if kind in ("quotes", "estimates"):
+            assert client(area).delete(path, headers=headers).status_code == 409
+            assert snapshot(db) == before
+            continue
         assert client(area).delete(path, headers=headers).status_code == 200
         assert client(area).delete(path, headers=headers).status_code == 404
         assert db.execute("""SELECT area,target_kind,target_id,actor_id FROM business_history
@@ -172,7 +183,7 @@ def test_delete(db, quote):
             area, app.RECORDS[kind][0], path.split("/")[-1], "tester")
     # 사양서를 삭제하면 넣은 모델이 대기로 돌아간다.
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
-        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds)]
+        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds if kind not in ("quotes", "estimates"))]
 
 
 def test_shared_targets(db, quote):

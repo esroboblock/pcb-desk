@@ -1,3 +1,4 @@
+import {quoteRequest} from '../common/api.js'
 // 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
 import {hashQuery} from '../common/navigation.js'
 
@@ -97,7 +98,7 @@ const quotable=m=>!['분석','취소'].includes(m.status)
 function estimatePanel(o){
   const linked=[...new Set(o.models.flatMap(m=>estimatesOf(m)))],ready=o.models.some(quotable)
   return `<footer class="orderEstimates"><b>견적서 <span>${linked.length}</span></b>
-    ${linked.map(e=>`<span class="state"><a href="#estimates/${e.id}">${estimates.number(e)} →</a>${stateBadge(e)}</span>`).join('')}
+    ${linked.map(e=>`<span class="state"><a href="#quote/${e.id}">${estimates.number(e)} →</a>${stateBadge(e)}</span>`).join('')}
     ${!can('estimates')?'':`${ready?'':`<small>${o.models.some(m=>m.status==='분석')?'제품 분석을 마치면 견적서를 만들 수 있습니다.':'견적서에 넣을 모델이 없습니다.'}</small>`}
       <button type="button" id="quoteOrder" ${ready?'':'disabled'}>견적서 작성</button>`}</footer>`
 }
@@ -116,7 +117,7 @@ const ordersOf=e=>orders.flatMap(o=>{
 })
 const sourceLink=m=>estimatesOf(m).map(e=>{
   const revision=e.id===m.estimate_id?m.revision:null
-  return `<a href="#estimates/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimates.number(e))}${estimates.revisionName(revision)} ↗</a>`
+  return `<a href="#quote/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimates.number(e))}${estimates.revisionName(revision)} ↗</a>`
 }).join('　')
 const modelTexts=({spec,order,...m})=>[spec.name,order.number,getSpecs().get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
   spec.finish,spec.width&&products.sizeText(spec),spec.note,order.memo]
@@ -192,7 +193,7 @@ function renderOrders(id){
 // o가 없으면 새 발주다. 올리거나 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderOrder(o){
   const query=hashQuery(),from=o?null:getRows().find(r=>r.id===Number(query.get('mail')))
-  const first=o?null:estimates.all().find(e=>e.id===Number(query.get('estimate')))
+  const first=o?null:estimates.all().find(e=>e.id===Number(query.get('quote')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
   let owner=o?o.customer_id:customers.get(first?.customer_id||Number(query.get('customer'))||from?.customer_id)?.id
   let lines=(o?.models||[]).map(m=>({...m}))
@@ -405,7 +406,7 @@ function renderOrder(o){
     lock(true)
     sent=content()
     try{
-      const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
+      const result=await quoteRequest(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
       if(!result.ok){
         tell(status,await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.'))
         return

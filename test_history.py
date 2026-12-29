@@ -59,14 +59,14 @@ def test_acceptance(db, quote):
     user = identity.Actor("A", "변경", identity.ALL_PERMISSIONS)
     for canceled, code in ((True, 204), (True, 409), (False, 204)):
         assert client.post("/quote-status", json=dict(quote=1, canceled=canceled, reason="중복")).status_code == code
-    assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 200
-    assert not db.execute("SELECT 1 FROM quote").fetchone()
+    assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 409
+    assert db.execute("SELECT 1 FROM quote").fetchone()
     assert len(calls) == 13
     assert db.execute("""SELECT actor_id,display_name,action FROM business_history
                          WHERE target_kind='quote' AND target_id='1' AND actor_kind='user' ORDER BY id""").fetchall() == [
         ("A", "처음", "memo"), ("B", "작성자", "memo"), ("A", "변경", "cancel"),
-        ("A", "변경", "resume"), ("A", "변경", "delete")]
-    assert len(actions(db)) == 5
+        ("A", "변경", "resume")]
+    assert len(actions(db)) == 4
 
 
 def test_concurrent_users(db, quote):
@@ -142,7 +142,8 @@ def test_model_status_actions(db, quote):
 
 def test_estimate_workflow(db, kit_estimate):
     client = app.create_app().test_client()
-    for version in (1, 2):
+    client.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
+    for version in (2, 3):
         data = dict(estimate=1, version=version, lines=[dict(kit_id=2, quantity=5, price=3)])
         assert client.post("/prices", json=data).status_code == 204
     assert client.post("/estimates", json=dict(customer=1)).status_code == 201
@@ -158,8 +159,8 @@ def test_estimate_workflow(db, kit_estimate):
         assert client.post("/estimate-sheet", json=data).status_code == 409
     for action in ("cancel", "resume", "complete", "send", "revise", "discard", "revise", "complete"):
         version, = db.execute("SELECT version FROM estimate WHERE id=2").fetchone()
-        assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version)).status_code == 204
-    undo = dict(estimate=2, action="unsend", revision=1, undone=0, orders=[], reason="잘못 누름")
+        assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version, reason="중복", revision=1)).status_code == 204
+    undo = dict(estimate=2, action="unsend", revision=1, send_id=1, orders=[], reason="잘못 누름")
     assert [client.post("/estimate-status", json=undo).status_code for _ in range(2)] == [204, 409]
     assert client.post("/estimates", json=dict(copy=2)).status_code == 201
     assert actions(db) == ["prices", "create", "mail_link", "mail_note", "mail_remove", "sheet", "cancel",
@@ -210,6 +211,7 @@ def stored():
 
 @pytest.mark.parametrize("action", ["create", "memo", "delete", "item_add", "model_add", "send", "collect"])
 def test_rejected_insert(db, quote, external, action, caplog):
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES(1,'DEL','삭제 대상')")
     reject(db, action)
     before = stored()
     client = app.create_app().test_client()
@@ -218,7 +220,7 @@ def test_rejected_insert(db, quote, external, action, caplog):
         with pytest.raises(psycopg.errors.CheckViolation):
             mail_sync.register(db, **LETTER)
     elif action == "delete":
-        response = client.delete("/records/quotes/1", headers={"X-Item-Count": "2"})
+        response = client.delete("/records/products/4", headers={"X-Item-Count": "0"})
     else:
         path, payload = {
             "create": ("products", dict(customer_id=1, name="신규")),
@@ -310,8 +312,7 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
         command.downgrade(Config("alembic.ini"), "0016")
     with pytest.raises(SystemExit, match="버전"):
         database.check_database()
-    migrate()
-    database.check_database()
+    migrate("0035")
     after = stored()
     assert not after.pop("business_history")
     for state in (before, after):
@@ -330,6 +331,8 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:
         row.pop("silk_method", None)
     assert {name: after[name] for name in before} == before
+    migrate()
+    database.check_database()
     client = app.create_app().test_client()
     assert client.post("/products", json=dict(customer_id=1, name="신규")).status_code == 201
     saved = stored()

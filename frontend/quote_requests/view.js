@@ -52,7 +52,8 @@ function sentDrafts(panel,key){
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
 const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick])')].some(changed)
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
-const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||r.status==='완료'?'':
+const editableStage=r=>['접수','분석 중'].includes(r.stage||r.status)
+const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||!editableStage(r)?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
 const unsure='새로고침해 견적요청 상태를 확인해 주세요.'
 const sendState=data=>fetch('./quote-status',{method:'POST',body:JSON.stringify(data)})
@@ -94,7 +95,7 @@ const table=list=>drawTable(list.map(line))
 // 요청 칸은 견적요청과 발주가 함께 있는 목록에서만 보인다.
 function drawTable(list,both=false){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th>${both?'<th>요청</th>':''}<th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
-    ${list.map(r=>`<tr><td><a href="#quotes/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
+    ${list.map(r=>`<tr><td><a href="#${r.qid?'quote':'quotes'}/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#${r.qid?'quote':'quotes'}/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
 }
 // 사양이 바뀌어 기존 근거가 사라지거나 같은 사양의 다른 근거가 잡히면 새 선택을 저장해야 한다.
 function proofChanged(item){
@@ -137,7 +138,7 @@ function reviewCell(item,editable){
 }
 function itemPanel(request){
   const items=itemsOf(request.qid)
-  const editable=can('quotes')&&request.status==='접수'
+  const editable=can('quotes')&&['접수','분석 중'].includes(request.status)
   const {combined,pickCell,kitCell}=kits.comboCells(items)
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${editable&&items.length?'<small class="note">제품명을 눌러 사양을 확인하세요. 검토 결과를 저장한 뒤 견적의뢰를 하면 사양이 확정됩니다.</small>':''}
@@ -156,7 +157,7 @@ function bindItems(request){
   const quote=request.qid
   const panel=host.querySelector('#products')
   if(!can('products'))panel.querySelectorAll('.newProduct,.copy').forEach(el=>el.disabled=true)
-  if(!can('quotes')||request.status!=='접수')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
+  if(!can('quotes')||!['접수','분석 중'].includes(request.status))panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
   async function save(data,message,{url='./quote-items',saved}={}){
     const redraw=redrawHere(),keepSent=saved&&sentDrafts(panel,saved)
     const buttons=[...panel.querySelectorAll('button:enabled, .review select, .review input')]
@@ -253,7 +254,7 @@ async function register(mid,customerId,contact,person){
 function renderList(){
   host.innerHTML='<h1>제품 분석 목록</h1><div id="list"></div>'
   searchList(host.querySelector('#list'),{page:'quotes',name:'견적요청이나 발주',hint:'요청 번호, 고객사, 제목, 견적·발주, 제품명, 업무 메모',list:lines(),
-    texts:r=>[number(r),r.customer,r.title,r.source,r.memo,...r.names],states:['접수','완료','취소'],stateOf:r=>r.status,
+    texts:r=>[number(r),r.legacy_number,r.customer,r.title,r.source,r.memo,...r.names],states:['접수','분석 중','견적 대기','작성 중','발행 완료','발송 완료','취소'],stateOf:r=>r.status,
     draw:found=>`<section>${drawTable(found,true)}</section>`,
     none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
 }
@@ -263,7 +264,7 @@ function render(id){
   const m=requests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(itemsOf(m.qid)))}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(itemsOf(m.qid)))}<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
   keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)

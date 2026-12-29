@@ -35,7 +35,7 @@ def test_next_mail_is_linked(letters, db):
     expect(save).to_have_text("이 주소(kim@example.test)를 테스트 전자의 담당자로 저장")
     expect(save.get_by_role("checkbox")).to_be_checked()
     letters.locator("#register").click()
-    expect(letters.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    expect(letters.locator('.detail a[href="#quote/2"]')).to_be_visible()
     first = (1, "<b>김</b> 담당", "kim@example.test")
     assert saved(db) == [first]
 
@@ -61,8 +61,9 @@ def test_next_mail_is_linked(letters, db):
     assert saved(db) == [first, (2, "다른 이름", "kim@example.test")]
 
     # 둘 이상에 저장된 주소와 도메인만 같은 주소는 고르지 않고 후보만 알린다.
-    for mid, text in ((6, "여러 고객사의 담당자로 저장된 주소입니다. 고객사를 골라 주세요: 테스트 전자, 다른 고객"),
-                      (7, "메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: 테스트 전자, 다른 고객")):
+    names = ", ".join(name for name, in db.execute("SELECT name FROM customer WHERE id IN (1,2) ORDER BY name"))
+    for mid, text in ((6, f"여러 고객사의 담당자로 저장된 주소입니다. 고객사를 골라 주세요: {names}"),
+                      (7, f"메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: {names}")):
         letters.visit(f"mail/{mid}")
         expect(note).to_have_text(text)
         expect(customer).to_have_value("")
@@ -100,7 +101,7 @@ def test_do_not_save(letters, db):
     letters.locator("#customer").select_option("1")
     save.get_by_role("checkbox").uncheck()
     letters.locator("#register").click()
-    expect(letters.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    expect(letters.locator('.detail a[href="#quote/2"]')).to_be_visible()
     letters.visit("mail/3")
     letters.locator("#customer").select_option("1")
     expect(save).to_be_hidden()

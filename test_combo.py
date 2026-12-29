@@ -109,7 +109,8 @@ def test_combo_after_removing_items(db, items):
     assert combos(db) == [(3, None), (4, None)]
     assert db.execute("SELECT count(*) FROM quote_combo").fetchone() == (0,)
     combine(db, items, 3, 4)
-    assert app.delete_record(db, "quotes", items, 2)[0] == 200
+    assert app.delete_record(db, "quotes", items, 2)[0] == 409
+    app.update_item(db, dict(remove, item=3))
     assert db.execute("SELECT count(*) FROM quote_combo").fetchone() == (0,)
 
 
@@ -129,5 +130,6 @@ def test_combo_estimate(db, items):
     ]
     assert [(row.get("combo"), row.get("own")) for row in rows] == [(cid, "2*1"), (cid, "1*1"), (None, None), (None, None)]
     assert rows[1]["merged"] == ["array", "kit_size", "kit"]
-    app.save_combo(db, {"quote": items, "action": "release", "combo": cid})
+    with pytest.raises(app.Conflict):
+        app.save_combo(db, {"quote": items, "action": "release", "combo": cid})
     assert db.execute(document).fetchone()[0] == rows

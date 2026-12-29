@@ -117,7 +117,7 @@ def test_attach(db, mails, send):
     # 가상 고객과 메일 목록에는 태그를 싣지 않는다.
     for path in ("/messages/a@example.test", "/messages/staff", "/data"):
         answer = mails.get(path)
-        assert "발주요청" not in answer.text and not any("tag" in key for row in answer.json for key in row)
+        assert "발주요청" not in answer.text and not any(key.startswith("tag") for row in answer.json for key in row)
 
 
 def test_together(db, mails, web):
@@ -177,7 +177,9 @@ def test_migration(db, mails, migrate):
     # 기존 초안의 분석 근거를 이관한 상태에서 비교한다.
     command.downgrade(CONFIG, "0034")
     migrate()
-    new, before = shape(db), snapshot(db)
+    new = shape(db)
+    command.downgrade(CONFIG, "0035")
+    before = snapshot(db)
     rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     command.downgrade(CONFIG, "0030")
     legacy = legacy_quote_snapshot(rest(before))
@@ -185,6 +187,8 @@ def test_migration(db, mails, migrate):
     for item, in legacy["quote_item"]:
         assert item.pop("spec")["name"]
     assert rest(snapshot(db)) == legacy and not {"tag", "mail_tag"} & snapshot(db).keys()
+    migrate("0035")
+    assert rest(snapshot(db)) == rest(before)
     migrate()
     app.check_database()
-    assert shape(db) == new and shown(mails) == ([], {}) and rest(snapshot(db)) == rest(before)
+    assert shape(db) == new and shown(mails) == ([], {})

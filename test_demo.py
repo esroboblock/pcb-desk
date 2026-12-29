@@ -23,7 +23,7 @@ def test_seed_once_and_reset(demo_db):
     count = db.execute("SELECT count(*) FROM mail").fetchone()[0]
     assert db.execute("SELECT count(*) FROM mail WHERE body LIKE '%제품 크기%배열%요청 수량%'").fetchone() == (6,)
     assert db.execute("SELECT count(*) FROM mail WHERE title LIKE '[혼합 키트]%'").fetchone() == (1,)
-    assert db.execute("SELECT count(*) FROM quote").fetchone() == (2,)
+    assert db.execute("SELECT count(*) FROM quote").fetchone() == (3,)
     assert db.execute("SELECT sum(quantity) FROM kit_product GROUP BY kit_id HAVING count(*)=2").fetchall() == [
         (3,)
     ]

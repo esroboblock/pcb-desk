@@ -1,7 +1,7 @@
 import base64
 import json
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import psycopg
@@ -24,7 +24,8 @@ def draft(to=STAFF, **changes):
 
 
 def read(url, data=None):
-    with urlopen(url, data=None if data is None else json.dumps(data).encode(), timeout=5) as res:
+    req = Request(url, data=None if data is None else json.dumps(data).encode(), headers={"X-Quote-Identity": "unified-v1"})
+    with urlopen(req, timeout=5) as res:
         return json.load(res)
 
 
@@ -107,10 +108,10 @@ def test_request_removal_keeps_mail(enabled, web, db, quote, kit_estimate):
     mids = [read(guest, draft()) for _ in range(2)]
     assert app.delete_record(db, "mail", 1, 0)[0] == 409
     assert db.execute("SELECT mid,canceled FROM quote").fetchall() == [(1, False)]
-    assert read(web + "/data")[-1]["status"] == "완료"
+    assert read(web + "/data")[-1]["status"] == "견적 대기"
     assert len(read(guest + f"/{mids[0]}", {})["files"]) == 2
-    assert app.delete_record(db, "estimates", kit_estimate, 2)[0] == 200
-    assert app.delete_record(db, "quotes", quote, 2)[0] == 200
+    assert app.delete_record(db, "estimates", kit_estimate, 2)[0] == 409
+    assert app.delete_record(db, "quotes", quote, 2)[0] == 409
     assert len(read(guest)) == 2
 
 
@@ -127,11 +128,12 @@ def test_upgrade_drops_supplements(empty_database, migrate):
         tables = ("mail", "mailbox_entry", "quote", "estimate")
         kept = lambda: [db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall() for table in tables]
         before = kept()
-        migrate()
+        migrate("0035")
         # 견적요청에는 취소 사유와 담당자, 검토 버전, 견적서에는 견적요청에서 분석한 제품의 빈 칸만 더해진다.
         before[2] = [(*quote, "", None, 1) for quote in before[2]]
         before[3] = [(*estimate, []) for estimate in before[3]]
         assert kept() == before
+        migrate()
         assert db.execute("SELECT * FROM estimate_mail ORDER BY mid").fetchall() == [(1, 1, ""), (1, 2, "도면")]
         assert db.execute("SELECT to_regclass('quote_extra')").fetchone() == (None,)
         assert [m["qid"] for m in PostgresMailbox(db, "staff").messages()] == [None, None, None, 1]

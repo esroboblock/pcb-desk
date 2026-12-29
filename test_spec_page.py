@@ -933,7 +933,7 @@ def test_late_status_change(sheet, db, page_of, button, address, changed):
     else:
         sheet.locator(button).first.click()
     sheet.get_by_role("menuitem", name=changed).click()
-    if page_of == "#quotes":
+    if page_of != "#orders":
         give_reason(sheet)
     wait_for(sheet, held)
     sheet.evaluate("location.hash='#specs/new'")
@@ -1200,12 +1200,12 @@ def test_copy_rows(sheet, db):
 
 def test_copied_contact(sheet, db, monkeypatch):
     """이은 메일이 없으면 모델을 불러온 견적서 리비전의 담당자다. 조회만 하는 사람도 복사한다."""
-    app.create_estimate(db, {"customer": 1})
-    head = db.execute("SELECT sheet FROM estimate WHERE id=1").fetchone()[0]
+    eid = app.create_estimate(db, {"customer": 1})
+    head = db.execute("SELECT sheet FROM quote WHERE id=%s", (eid,)).fetchone()[0]
     for revision, person in ((1, "앞 담당"), (2, "뒤 담당")):
         head["head"]["person"] = person
-        db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,%s,%s)", (revision, Jsonb(head)))
-    db.execute("UPDATE order_model SET estimate_id=1,revision=1 WHERE id=1")
+        db.execute("INSERT INTO quote_revision(quote_id,revision,sheet) VALUES (%s,%s,%s)", (eid, revision, Jsonb(head)))
+    db.execute("UPDATE order_model SET estimate_id=%s,revision=1 WHERE id=1", (eid,))
     spec, quantity, due = db.execute("SELECT spec,quantity,due_date::text FROM order_model WHERE id=1").fetchone()
     with db.transaction():
         app.save_spec(db, {"head": {"cells": {"layers": "4"}, "manual": []}, "rows": [

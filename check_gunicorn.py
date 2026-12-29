@@ -41,7 +41,7 @@ def test_worker_transactions(db, kit_estimate, tmp_path):
             return json.load(response)
 
     def prices(price, quantity=30):
-        return {"estimate": kit_estimate, "version": 1, "lines": [
+        return {"estimate": kit_estimate, "version": 2, "lines": [
             {"kit_id": 2, "quantity": 120, "price": price},
             {"kit_id": 3, "quantity": quantity, "price": price},
         ]}
@@ -56,15 +56,15 @@ def test_worker_transactions(db, kit_estimate, tmp_path):
         # 두 워커가 같은 행을 기다리게 한 뒤 한꺼번에 잠금을 푼다.
         with ThreadPoolExecutor(2) as pool:
             with db.transaction():
-                db.execute("SELECT id FROM estimate WHERE id=%s FOR UPDATE", (kit_estimate,))
+                db.execute("SELECT id FROM quote WHERE id=%s FOR UPDATE", (kit_estimate,))
                 saves = [pool.submit(post, base + "prices", prices(p)) for p in (100, 200)]
                 wait_until(lambda: db.execute("""
                     SELECT count(*) FROM pg_locks
-                    WHERE relation = 'estimate'::regclass AND mode = 'RowShareLock' AND pid <> pg_backend_pid()
+                    WHERE relation = 'quote'::regclass AND mode = 'RowShareLock' AND pid <> pg_backend_pid()
                 """).fetchone()[0] == 2)
             assert sorted(job.result() for job in saves) == [204, 409]
         saved = catalog()
-        assert saved["estimates"][0]["version"] == 2
+        assert saved["estimates"][0]["version"] == 3
         assert [row["price"] for row in saved["lines"]] in ([100, 100], [200, 200])
         original = workers("prices")
         assert len(original) == 2

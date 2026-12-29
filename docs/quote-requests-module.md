@@ -1,6 +1,6 @@
 # 견적요청 모듈
 
-견적요청의 접수, 품목, 업무 메모, 상태, 삭제를 `backend/quote_requests`와
+견적요청의 접수, 품목, 업무 메모, 상태를 `backend/quote_requests`와
 `frontend/quote_requests`로 나눈 기록이다(#67). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
 DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-validation.md)에 있다.
 
@@ -8,7 +8,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 | 자료와 일 | 주인 |
 |---|---|
-| quote, quote_item, quote_counter의 접수·품목·메모·상태·삭제, `/quote-combos` 경로 | quote_requests |
+| quote, quote_item, estimate_counter의 접수·품목·메모·상태, `/quote-combos` 경로 | quote_requests |
 | quote_combo의 저장과 KIT 크기 계산 | kits |
 | 품목별 사양 | quote_requests가 제품의 입력 검사를 공유하고 품목에 저장한다 |
 | 발주에 올린 신규 모델의 분석 | 화면은 이 모듈의 `analysis.js`, 저장과 상태는 [수주](orders-module.md)의 `/order-analysis` |
@@ -30,7 +30,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 | POST /quote-combos | `save_combo` | 204 |
 | POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
 | POST /quote-status | `set_canceled` | 204. 취소에는 `reason`이 있어야 하고(없으면 400), 이미 취소했으면 409로 먼저 적은 사유를 남긴다. 재개하면 사유를 지운다 |
-| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(desk.py)가 부른다 |
+| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 삭제 요청은 발행 전에도 409로 거절한다 |
 
 다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 새 제품을 등록할 때만 `authorize("products")`로 제품 권한을 한 번 더 본다.
 

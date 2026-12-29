@@ -30,9 +30,9 @@ def contact(db):
 
 def sent_estimate(*later):
     def prepare(db):
-        save_rows(db, [row(model="보드", pcs=100, price=1000)])
+        save_rows(db, [row(model="보드", pcs=100, price=1000)], eid=2)
         for action in ("complete", "send", *later):
-            change(db, action)
+            change(db, action, 2)
     return prepare
 
 
@@ -42,10 +42,10 @@ def undo(desk):  # noqa: F811
 
 
 CHANGES = {
-    "견적서 취소": Save("estimates", menu('[data-estimate="1"]', "취소"), "estimate-status", "SELECT canceled FROM estimate WHERE id=1", "", "", ""),
-    "견적요청 취소": Save("quotes/1", menu("[data-state]", "취소"), "quote-status", "SELECT canceled FROM quote WHERE id=1", "", "", ""),
-    "발신 되돌리기": Save("estimates/1", undo, "estimate-status", "SELECT count(*)=1 FROM estimate_unsend", "", "", "", prepare=sent_estimate()),
-    "적는 중 되돌리기": Save("estimates/1", undo, "estimate-status", "SELECT count(*)=1 FROM estimate_unsend", "", "", "", prepare=sent_estimate("revise")),
+    "견적서 취소": Save("estimates", menu('[data-estimate="2"]', "취소"), "estimate-status", "SELECT canceled FROM estimate WHERE id=2", "", "", ""),
+    "견적요청 취소": Save("quote/1", menu("[data-state]", "취소"), "quote-status", "SELECT canceled FROM quote WHERE id=1", "", "", ""),
+    "발신 되돌리기": Save("quote/2", undo, "estimate-status", "SELECT count(*)=1 FROM estimate_unsend", "", "", "", prepare=sent_estimate()),
+    "적는 중 되돌리기": Save("quote/2", undo, "estimate-status", "SELECT count(*)=1 FROM estimate_unsend", "", "", "", prepare=sent_estimate("revise")),
     "모델 투입": Save("orders/2", menu('[data-model="2"]', "투입"), "order-status", "SELECT status='투입' FROM order_model WHERE id=2", "", "", ""),
     "모델 취소": Save("orders/2", menu('[data-model="2"]', "취소"), "order-status", "SELECT status='취소' FROM order_model WHERE id=2", "", "", ""),
     "발주 담당자": Save("orders/2", lambda desk: desk.locator(".contactPick select").select_option(label="김담당 · kim@example.com"), "order-contacts",
@@ -164,8 +164,8 @@ def test_contact_is_added_once(desk, db):  # noqa: F811
 
 def test_copy_stays_locked(desk, db):  # noqa: F811
     """복사했는데 열지 못해 잠긴 단추는 이어서 저장하고 완료하다 거절돼도 다시 켜지지 않는다."""
-    save_rows(db, [row(model="보드", pcs=100, price=1000)])
-    visit(desk, "estimates/1")
+    save_rows(db, [row(model="보드", pcs=100, price=1000)], eid=2)
+    visit(desk, "quote/2")
     desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]))
     copy = desk.locator("[data-act=copy]")
     copy.click()
@@ -191,7 +191,9 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
     desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]) if route.request.method == "GET" and sent else route.fallback())
     save.act(desk)
     made = {"요청 등록": "견적요청을 등록했습니다. 제품 분석", "제품 등록": "제품을 등록했습니다. 제품", "새 키트": "키트를 만들었습니다. 키트", "새 발주": "발주를 올렸습니다. 수주"}
-    if name in ("견적서 표", "기록 삭제"):
+    if name == "견적서 생성":
+        told(desk, "견적의뢰를 저장했습니다. 새로고침해 확인해 주세요.")
+    elif name in ("견적서 표", "기록 삭제"):
         told(desk, "저장했습니다." if name == "견적서 표" else "삭제했습니다. 새로고침해 목록을 확인해 주세요.")
     elif save.made and name != "품목 등록":
         told(desk, made.get(name, "견적서를 만들었습니다. 견적서") + " 목록을 새로고침해 확인해 주세요.")
@@ -214,7 +216,7 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
     desk.reload()
     expect(desk.locator("#app h1, .mailbar").first).to_be_visible()
     if save.after.startswith("#") and not save.made:
-        visit(desk, save.route if name != "기록 삭제" else "estimates")
+        visit(desk, save.route if name != "기록 삭제" else "mail")
     assert db.execute(save.done).fetchone()[0]
 
 
@@ -258,11 +260,11 @@ def test_other_changes(desk, db, name):  # noqa: F811
 
 def test_stored_but_not_completed(desk, db):  # noqa: F811
     """[저장하고 완료]에서 저장은 되고 완료의 답이 503이면 저장한 것만 알리고, 완료하지 못했다고 단정하지 않는다."""
-    save_rows(db, [row(model="보드", pcs=100, kit=10, price=1000)])
-    visit(desk, "estimates/1")
+    save_rows(db, [row(model="보드", pcs=100, kit=10, price=1000)], eid=2)
+    visit(desk, "quote/2")
     type_cell(desk, "고친 보드")
     desk.route("**/estimate-status", lambda route: route.fulfill(**ANSWERS["글"]))
     desk.locator("[data-act=complete]").click()
     told(desk, "저장했습니다. " + STOPPED)
-    assert db.execute("SELECT sheet#>>'{rows,0,cells,model}' FROM estimate WHERE id=1").fetchone() == ("고친 보드",)
+    assert db.execute("SELECT sheet#>>'{rows,0,cells,model}' FROM estimate WHERE id=2").fetchone() == ("고친 보드",)
     assert not db.execute("SELECT 1 FROM estimate_revision").fetchone()

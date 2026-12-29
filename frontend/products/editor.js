@@ -196,7 +196,7 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
   const dialog=document.querySelector('#productDialog')
   const editing=item&&!copy,model=request||order
   const {analysis}=order||{},readOnly=!can(request||analysis?'quotes':order?'orders':'products')
-  const locked=readOnly||!!request&&request.status!=='접수'||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
+  const locked=readOnly||!!request&&!['접수','분석 중'].includes(request.status)||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
   const combo=item&&getCombos().find(c=>c.id===item.combo_id)
   const kit=combo||item
   const filled=analysis&&!locked&&can('products')?blankSpecs(item.spec):{}
