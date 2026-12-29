@@ -4,7 +4,7 @@ import pytest
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_estimate import change, row, save as save_rows  # noqa: E402
-from test_late_reply import REFUSED, SAVES, Save, desk, page, settle, type_cell, visit  # noqa: E402,F401
+from test_late_reply import REFUSED, SAVES, Save, desk, page, send, settle, type_cell, visit  # noqa: E402,F401
 from test_product_dialog import give_reason  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -108,6 +108,78 @@ def press(desk):  # noqa: F811
         desk.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
+def retype(desk):  # noqa: F811
+    """키트명을 한 글자 적었다 지우고 다시 저장한다."""
+    name = desk.locator("#kitForm [name=name]")
+    name.press("End")
+    name.press("a")
+    name.press("Backspace")
+    desk.locator("#kitForm [type=submit]").click(force=True)
+
+
+def rechoose(desk):  # noqa: F811
+    """고른 모델을 풀었다가 다시 골라 견적서를 만든다."""
+    box = desk.locator("#list .pick input[value]:checked")
+    box.click()
+    desk.locator(f"#list .pick input[value='{desk.locator('#list tr', has_text='고칠 보드').get_attribute('data-id')}']").click()
+    desk.locator("#quoteModels").click(force=True)
+
+
+# 단추를 다시 계산하는 화면에서 이어서 하는 일
+GOING_ON = {"새 키트": retype, "모델로 견적서": rechoose}
+
+
+@pytest.mark.parametrize("name", GOING_ON)
+def test_locked_while_waiting(desk, db, name):  # noqa: F811
+    """답을 기다리는 동안 값을 고치거나 다시 골라도 또 보내지 않는다. 거절되면 다시 보낼 수 있다."""
+    save = SAVES[name]
+    sent = []
+    desk.on("request", lambda request: request.method == "POST" and request.url.endswith(f"/{save.url}") and sent.append(request.url))
+    late = send(desk, save)
+    GOING_ON[name](desk)
+    settle(desk)
+    assert len(sent) == 1
+    late.fulfill(status=400, json={"message": REFUSED})
+    told(desk, REFUSED)
+    GOING_ON[name](desk)
+    expect(desk).to_have_url(f"{desk.base}/{save.after}")
+    assert len(sent) == 2 and db.execute(save.done).fetchone()[0]
+
+
+def test_contact_is_added_once(desk, db):  # noqa: F811
+    """주소가 없는 담당자는 서버가 같은 사람인지 모른다. 추가는 됐고 다시 읽지 못했으면 다시 눌러도 하나다."""
+    visit(desk, "customers/1")
+    desk.locator("#newContact").click()
+    dialog = desk.locator("#customerDialog")
+    dialog.locator("[name=name]").fill("김담당")
+    desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]))
+    dialog.locator("[type=submit]").click()
+    told(desk, UNREAD)
+    desk.unroute_all()
+    expect(dialog.locator("[type=submit]")).to_be_disabled()
+    dialog.locator("[name=name]").press("Enter")
+    settle(desk)
+    assert db.execute("SELECT name FROM customer_contact").fetchall() == [("김담당",)]
+
+
+def test_copy_stays_locked(desk, db):  # noqa: F811
+    """복사했는데 열지 못해 잠긴 단추는 이어서 저장하고 완료하다 거절돼도 다시 켜지지 않는다."""
+    save_rows(db, [row(model="보드", pcs=100, price=1000)])
+    visit(desk, "estimates/1")
+    desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]))
+    copy = desk.locator("[data-act=copy]")
+    copy.click()
+    expect(copy).to_be_disabled()
+    told(desk, "견적서를 만들었습니다. 견적서 목록을 새로고침해 확인해 주세요.")
+    desk.unroute_all()
+    desk.route("**/estimate-sheet", lambda route: route.fulfill(status=400, json={"message": REFUSED}))
+    type_cell(desk, "바꾼 보드")
+    desk.locator("[data-act=complete]").click()
+    told(desk, REFUSED)
+    expect(desk.locator("[data-act=complete]")).to_be_enabled()
+    expect(copy).to_be_disabled()
+
+
 @pytest.mark.parametrize("name", SAVES)
 def test_saved_but_unread(desk, db, name):  # noqa: F811
     """저장은 됐고 자료를 다시 읽지 못했으면 저장된 것을 알린다. 새로 만든 것은 다시 눌러도 하나이고, 복구된 뒤 새로고침하면 보인다."""
@@ -133,6 +205,11 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
     if name == "새 발주":
         expect(desk.locator("#orderForm footer button")).to_be_disabled()
     desk.unroute_all()
+    # 복구된 뒤 새로고침하지 않고 이어서 해도 하나다.
+    if name in GOING_ON:
+        GOING_ON[name](desk)
+        settle(desk)
+        assert len(sent) == 1
     desk.reload()
     expect(desk.locator("#app h1, .mailbar").first).to_be_visible()
     if save.after.startswith("#") and not save.made:

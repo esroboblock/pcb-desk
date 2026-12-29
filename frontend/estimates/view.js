@@ -338,7 +338,8 @@ function renderSheet(e){
     grid.commit()
     if(held||!form.reportValidity()||!checkComplete())return
     if(!confirm(`완료하면 이 내용이 리비전 ${(e.revisions[0]?.revision||0)+1}로 남고 고칠 수 없습니다. 완료할까요?`))return
-    const copy=host.querySelector('#estimateActions [data-act=copy]'),first=e.status==='접수'&&version===e.version
+    // 복사했는데 열지 못해 잠긴 단추는 완료하지 못했어도 다시 켜지 않는다.
+    const copy=host.querySelector('#estimateActions [data-act=copy]'),copied=copy.disabled,first=e.status==='접수'&&version===e.version
     const stored=dirty()||first
     copy.disabled=true
     hold(true)
@@ -349,7 +350,7 @@ function renderSheet(e){
       lock(true)
       await changeEstimate(e,'complete',version,stored)
     }finally{
-      copy.disabled=false
+      copy.disabled=copied
       // 완료되어 다시 그렸으면 이 표에는 끝까지 넣지 않는다.
       if(form.isConnected)lock(false)
       hold(false)
