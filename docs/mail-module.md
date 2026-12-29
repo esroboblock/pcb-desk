@@ -100,7 +100,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `common/search.js`, `common/search.css` | 목록의 찾기와 거르기, 낱말과 사양을 견주는 규칙, 조사 |
 | `common/finder.js` | 제품, 견적서, 메일 찾기가 함께 쓰는 찾기 창 |
 | `common/page.js` | 권한(`can`)과 글자 바꾸기(`safe`) |
-| `common/navigation.js` | 지금 그린 화면의 주소(`shownHash`)와 주소 읽기(`route`)를 더 맡는다 |
+| `common/navigation.js` | 지금 그린 화면의 주소(`shownHash`)와 주소 읽기(`route`, 끝에 남긴 조건은 `hashQuery`)를 더 맡는다 |
 | `app.js` | 자료 읽기, 화면 그리기, 상태 메뉴, 저장한 뒤 다시 그리기, 메일에서 업무로 가는 단추 |
 
 메일 화면이 다른 업무에서 읽는 것(관련 업무를 고르는 목록과 번호, 저장한 뒤 다시 그리기)은 app.js가

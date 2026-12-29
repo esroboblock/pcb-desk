@@ -1,4 +1,6 @@
 // 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
+import {hashQuery} from '../common/navigation.js'
+
 const productKeys=['name','note','material','layers','thickness','cu_inner','cu_outer','psr_top','psr_bottom','silk_top','silk_bottom','finish','width','height',
   'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
@@ -180,7 +182,7 @@ function renderOrders(id){
 
 // o가 없으면 새 발주다. 올리거나 저장하기 전에는 적은 값을 이 화면에만 둔다.
 function renderOrder(o){
-  const query=new URLSearchParams(location.hash.split('?')[1]),from=o?null:getRows().find(r=>r.id===Number(query.get('mail')))
+  const query=hashQuery(),from=o?null:getRows().find(r=>r.id===Number(query.get('mail')))
   const first=o?null:estimates.all().find(e=>e.id===Number(query.get('estimate')))
   const received=from?orders.filter(o=>o.mails.some(l=>l.mid===from.id)):[]
   let owner=o?o.customer_id:customers.get(first?.customer_id||Number(query.get('customer'))||from?.customer_id)?.id

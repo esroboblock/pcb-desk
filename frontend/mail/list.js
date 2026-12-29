@@ -1,13 +1,12 @@
 // 직원 메일함의 목록과 조회 조건. 어느 메일이 맞는지는 서버가 정하고, 여기서는 조건을 주소에 남기고 맞는 메일을 나누어 보인다.
 import {requestJSON} from '../common/api.js'
-import {setShown,shownHash} from '../common/navigation.js'
+import {hashQuery,setShown,shownHash} from '../common/navigation.js'
 import {safe} from '../common/page.js'
 import {hasWords,having,josa,searched} from '../common/search.js'
 
 const pageSize=50,typingDelay=150
 // 조건 창에서 고르는 것의 주소 이름. 받은 메일에만 쓰는 것은 보낸 메일로 옮길 때 뺀다.
 const chosenNames=['period','from','to','receipt','replied','tags','match','without','untagged'],receivedOnly=['receipt','replied']
-const query=()=>new URLSearchParams(location.hash.split('?')[1])
 const ids=(next,name)=>next.get(name)?.split(',').map(Number)||[]
 const dayText=text=>{
   const [year,month,day]=text.slice(0,10).split('-').map(Number)
@@ -41,7 +40,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
       opened=id
       follow=!!id
     }
-    const words=query().get('q')||'',input=at('input')
+    const words=hashQuery().get('q')||'',input=at('input')
     if(input.value!==words)input.value=words
     return update()
   }
@@ -95,7 +94,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
   // 조건을 바꿔 주소에 남기고 첫 쪽부터 보인다. 다른 화면으로 옮기는 중이면 그 주소를 건드리지 않는다.
   function change(edit,delay=0){
     if(location.hash!==shownHash)return
-    const next=query()
+    const next=hashQuery()
     edit(next)
     first=0
     follow=false
@@ -105,7 +104,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
   }
 
   function update(delay=0){
-    const next=query(),current=++turn,place=host
+    const next=hashQuery(),current=++turn,place=host
     clearTimeout(timer)
     searched[kind]=next.size?'?'+next:''
     if(!next.size){
@@ -144,7 +143,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
 
   // answered는 지금 주소의 답이 왔다는 뜻이다. 아니면 앞의 목록에서 고른 메일과 태그, 링크만 새로 맞춘다.
   function show(answered=!searched[kind]){
-    const all=own(),known=new Map(all.map(m=>[m.id,m])),next=query(),state=next.get('state')
+    const all=own(),known=new Map(all.map(m=>[m.id,m])),next=hashQuery(),state=next.get('state')
     if(!searched[kind])view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!m.qid&&!m.ordered).length,'등록 완료':all.filter(m=>m.qid||m.ordered).length}}
     const refused=failure?.status===400,shown=failure?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]
     if(answered&&follow&&shown){
@@ -203,7 +202,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
   // 받은 메일과 보낸 메일을 오가도 조건을 가져간다. 받은 메일에만 쓰는 조건은 빼고, 돌아와도 되살리지 않는다.
   function carry(){
     for(const box of ['mail','sent']){
-      const next=query()
+      const next=hashQuery()
       if(box==='sent')for(const name of receivedOnly)next.delete(name)
       document.querySelector(`.mailbar a[href^="#${box}"]`)?.setAttribute('href','#'+box+(next.size?'?'+next:''))
     }
@@ -211,7 +210,7 @@ export function createMailList({dialog,getTags,getMessages,readMessages}){
 
   // 조건을 한꺼번에 고르는 창. [적용]을 눌러야 바뀐다.
   function openConditions(){
-    const now=query(),sent=kind==='sent',choice=new Map([...ids(now,'tags').map(id=>[id,'in']),...ids(now,'without').map(id=>[id,'out'])])
+    const now=hashQuery(),sent=kind==='sent',choice=new Map([...ids(now,'tags').map(id=>[id,'in']),...ids(now,'without').map(id=>[id,'out'])])
     const radios=(name,value,options)=>options.map(([option,text])=>`<label><input type="radio" name="${name}" value="${option}" ${option===value?'checked':''}>${text}</label>`).join('')
     const tags=getTags().filter(t=>t.active||t.count||choice.has(t.id))
     dialog.innerHTML=`<form><h2 id="filterHeading">${sent?'보낸 메일':'받은 메일'} 조건</h2>

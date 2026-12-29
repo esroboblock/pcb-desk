@@ -153,6 +153,54 @@ def test_sent(tagged, db):  # noqa: F811
     expect(chips(tagged)).to_have_count(0)
 
 
+@pytest.mark.parametrize("mark", ["?", "%3F"])
+def test_question_mark(tagged, db, mark):  # noqa: F811
+    """찾는 말에 물음표가 있어도 뒤의 조건이 남는다. 그대로 쓴 주소와 %3F로 쓴 주소가 같고, 다른 목록도 같다."""
+    for title, tag in (("견적? A", 3), ("견적? B", 3), ("견적? C", 1), ("견적 D", 3), ("왜?? #1 견적?", 3)):
+        change_mail_tag(db, {"action": "add", "mail": letter(db, title), "tag": tag})
+    db.execute("UPDATE mail SET reply_to=(SELECT id FROM mail WHERE title='견적? B') WHERE id=%s", (letter(db, "답장", sent=True),))
+    search_box, wanted = tagged.locator(".search input"), {"q": "견적?", "tags": "3", "replied": "no"}
+
+    def kept(words, found):
+        expect(titles(tagged)).to_have_text(found)
+        expect(search_box).to_have_value(words)
+        expect(chips(tagged)).to_have_text(["회신 미확인×", "#납기문의×"])
+        assert conditions(tagged) == {**wanted, "q": words}
+
+    tagged.visit(f"mail?q=견적{mark}&tags=3&replied=no")
+    kept("견적?", ["왜?? #1 견적?", "견적? A"])
+    tagged.reload()
+    kept("견적?", ["왜?? #1 견적?", "견적? A"])
+    items(tagged).last.click()
+    expect(tagged.locator(".detail h2")).to_have_text("견적? A")
+    kept("견적?", ["왜?? #1 견적?", "견적? A"])
+    tagged.go_back()
+    expect(tagged.locator(".detail")).to_have_text("메일을 선택하세요.")
+    kept("견적?", ["왜?? #1 견적?", "견적? A"])
+    # 물음표가 여럿이거나 끝에 있고 '#'이 든 말도 같다.
+    tagged.visit(f"mail?q=왜{mark}{mark} %231 견적{mark}&tags=3&replied=no")
+    kept("왜?? #1 견적?", ["왜?? #1 견적?"])
+    search_box.fill("#1 견적??")
+    expect(tagged.locator(".results")).to_have_text("고른 조건에 맞는 메일이 없습니다.")
+    tagged.reload()
+    kept("#1 견적??", [])
+    search_box.fill("견적?")
+    tagged.get_by_role("button", name="회신 미확인 조건 빼기").click()
+    expect(titles(tagged)).to_have_text(["왜?? #1 견적?", "견적? B", "견적? A"])
+    assert conditions(tagged) == {"q": "견적?", "tags": "3"}
+
+    # 발주 1에 이은 메일의 제목으로 찾는다. 모델은 대기 하나다.
+    db.execute("UPDATE mail SET title='견적? 요청' WHERE id=1")
+    for state, count in (("대기", 1), ("취소", 0)):
+        tagged.visit(f"orders?q=견적{mark}&state={state}")
+        for again in (False, True):
+            if again:
+                tagged.reload()
+            expect(search_box).to_have_value("견적?")
+            expect(tagged.locator(f'.filter[value="{state}"]')).to_have_attribute("aria-pressed", "true")
+            expect(tagged.locator(".results td.name")).to_have_count(count)
+
+
 def test_not_answered(tagged, db):  # noqa: F811
     """해석할 수 없는 조건은 까닭과 [모두 보기]만, 연결이나 서버의 문제는 까닭과 [다시 시도]를 보인다. 메일이나 0통으로 보이지 않는다."""
     results, alert = tagged.locator(".results"), tagged.locator(".results [role=alert]")
