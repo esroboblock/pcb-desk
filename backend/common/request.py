@@ -49,9 +49,11 @@ def save(action, resource, area, *, created=False, duplicate="이미 저장된 �
          target=None, header=None):
     """업무 함수 action(db, data)로 JSON 요청 한 건을 저장하고 응답을 만든다.
 
+    area는 필요한 변경 권한이다. None이면 권한을 보지 않으며, 자기만 쓰는 저장 필터에만 쓴다.
     created면 돌려받은 번호의 주소를 201로 알린다. duplicate는 이미 있는 값을 다시 넣었을 때의 안내다.
     target은 고칠 문서로, 이 이름의 번호만 받는다. header는 돌려받은 값을 담을 응답 헤더의 이름이다."""
-    require_change(area)
+    if area is not None:
+        require_change(area)
     try:
         data = read_json()
         if not isinstance(data, dict):

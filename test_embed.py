@@ -30,7 +30,7 @@ def test_refused_connection_stops_every_request(db, quote, monkeypatch, refusal)
     for owner in (psycopg, database):
         monkeypatch.setattr(owner, "connect", lambda *_, **__: pytest.fail("넘긴 함수를 거치지 않았습니다."))
     client = client_app.test_client()
-    values = {"kind": "orders", "raw_id": "1", "box": "staff", "number": "W-1", "section": "overview"}
+    values = {"kind": "orders", "raw_id": "1", "box": "staff", "number": "W-1", "section": "overview", "target": "mail"}
     seen = 0
     for rule in client_app.url_map.iter_rules():
         if rule.rule in SCREENS:

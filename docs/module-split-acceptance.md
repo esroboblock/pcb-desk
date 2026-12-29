@@ -55,6 +55,7 @@ HTML의 스크립트, 화면끼리의 import를 넣은 사본 넷에서 떨어�
 | quote_requests | customers, kits, products |
 | estimates | customers, kits, mail, products, quote_requests |
 | orders | customers, kits, mail, products |
+| saved_filters | mail |
 
 여러 업무를 함께 다루는 것은 `backend/desk.py`와 `frontend/app.js`다. 둘은 업무를 부르지만 업무는 둘을
 부르지 않는다.
