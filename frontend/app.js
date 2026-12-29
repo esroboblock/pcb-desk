@@ -38,8 +38,8 @@ const stateBadge=r=>`<em class="${{작성중:'working',투입:'working',진행:'
 app.addEventListener('click',event=>{
   const why=event.target.closest('[data-why]')
   if(why){
-    const [kind,id]=why.dataset.why.split('/')
-    return {quote:quoteRequests,model:orders,spec:specs}[kind].showReason(Number(id))
+    const [kind,...ids]=why.dataset.why.split('/')
+    return {quote:quoteRequests,estimate:estimates,model:orders,spec:specs}[kind].showReason(...ids.map(Number))
   }
   const button=event.target.closest('[data-state],[data-estimate],[data-model],[data-spec]')
   if(!button)return
@@ -311,7 +311,7 @@ const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
 const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
   ...memo,estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,getOrders:()=>orders,getMessages:()=>messages,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
-const estimates=createEstimatesView({host:app,finder,memoDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
+const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:cancelReason,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf:e=>orders.ordersOf(e),orderLine:(...args)=>orders.line(...args),orderable:e=>orders.orderable(e),orderNo:o=>orders.number(o),estimatesOf:(...args)=>orders.estimatesOf(...args),
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),

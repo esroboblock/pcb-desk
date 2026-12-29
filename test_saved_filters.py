@@ -180,7 +180,7 @@ def test_nothing_else_changes(db, quote, monkeypatch, migrate):
     app.create_estimate(db, {"quote": 1})
     tag = tags.add_tag(db, {"name": "긴급", "description": ""})
     tags.change_mail_tag(db, dict(action="add", mail=1, tag=tag))
-    rest = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("saved_filter", "alembic_version", "sequences")}  # noqa: E731
+    rest = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     before, new = rest(), shape(db)
     for data in (add(action="add", name="긴급", conditions={"direction": "received", "tags": {"all": [tag]}}), dict(action="rename", filter=1, version=1, name="급함"),
                  dict(action="update", filter=1, version=2, conditions=SENT), dict(action="delete", filter=1, version=3), add(action="add", name="남김", conditions=SENT)):

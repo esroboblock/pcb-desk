@@ -18,7 +18,7 @@ def populate(db, *, reset=False):
             raise SystemExit("데모 상태를 확인할 수 없습니다.")
         if reset:
             db.execute("""
-                TRUNCATE business_history, saved_filter, mail_tag, tag, process_removal, process_place, process_scan, sales_order_item, order_model_hold, order_model, spec_sheet, spec_number, spec_counter, order_mail, sales_order, order_counter, estimate_revision, estimate_mail,
+                TRUNCATE business_history, saved_filter, mail_tag, tag, process_removal, process_place, process_scan, sales_order_item, order_model_hold, order_model, spec_sheet, spec_number, spec_counter, order_mail, sales_order, order_counter, estimate_unsend, estimate_revision, estimate_mail,
                          estimate_item, estimate, quote_item, quote_combo, quote, dispatch_key, mail_dispatch, external_mail, mailbox_entry, mail_file, quote_counter, estimate_counter,
                          kit_product, kit, product, mail, customer_contact, customer RESTART IDENTITY
             """)

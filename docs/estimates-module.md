@@ -8,7 +8,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 
 | 자료와 일 | 주인 |
 |---|---|
-| estimate, estimate_revision, estimate_item, estimate_counter의 작성·저장·상태·삭제 | estimates |
+| estimate, estimate_revision, estimate_unsend, estimate_item, estimate_counter의 작성·저장·상태·삭제 | estimates |
 | estimate_mail과 order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 제품을 견적서의 줄로 바꾸기 | estimates. 제품은 읽기만 한다 |
 | 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다 |
@@ -28,7 +28,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 | POST /estimates | `create` | 201과 주소. 견적요청, 고객사, 복사, 발주 모델 가운데 하나로 만든다. 취소했거나 분석 중인 모델이 있으면 409 |
 | POST /estimate-sheet | `save_sheet` | 204. 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
-| POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록, 새 리비전, 새 리비전 취소 |
+| POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |
 | POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404, 분석 중인 모델이면 409 |
@@ -43,7 +43,7 @@ POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그�
 넣어 서비스를 부르기만 한다. 이력을 남기지 않는 `insert_line`, `product_row`, `order_model_row`,
 `estimate_models`, `ESTIMATE_STATUS`, `LATEST_REVISION`은 app에서 그대로 다시 내보낸다.
 
-그 밖의 공개 함수는 `catalog(db)`(통합 조회에 담는 견적서, 리비전, 이은 메일, 키트 견적서의 품목),
+그 밖의 공개 함수는 `catalog(db)`(통합 조회에 담는 견적서, 리비전, 되돌린 발신 기록, 이은 메일, 키트 견적서의 품목),
 `lock_estimate`, `lock_editable`, `lock_draft`이다.
 
 지켜야 하는 차례
@@ -51,7 +51,9 @@ POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그�
 - 발주 모델로 만들기: 고른 모델의 발주를 번호 순서로 잠근 뒤 모델을 읽는다.
 - 메일 연결: 문서 잠금 → 연결의 버전 확인 → 저장 → 이력. 새로 이을 때만 메일도 FOR SHARE로 잠근다.
   연결은 견적서의 내용이 아니므로 견적서의 버전을 올리지 않는다.
-- 삭제: 견적서 잠금 → 발주와의 연결 → 줄과 리비전의 수, 발신한 기록 → 삭제 → 이력.
+- 발신 기록 되돌리기: 견적서 잠금 → 화면에서 본 발신 시각과 같은지 확인 → 되돌린 기록 저장 → 발신 시각 비우기
+  → 이력. 견적서의 내용이 아니므로 버전을 보지도 올리지도 않는다.
+- 삭제: 견적서 잠금 → 발주와의 연결 → 줄과 리비전의 수, 발신한 기록과 되돌린 기록 → 삭제 → 이력.
 
 ## 계산이 두 곳에 있는 까닭
 

@@ -400,6 +400,81 @@ def test_simultaneous_status_changes(db, request_items, web):
     assert post(url, {"estimate": 9, "action": "complete", "version": 1}) == 409
 
 
+def undo(db, revision=1, reason="잘못 누름", eid=1):
+    """화면이 본 발신 시각과 함께 되돌린다."""
+    with db.transaction():
+        app.change_status(db, {"estimate": eid, "action": "unsend", "revision": revision, "sent": sent_at(db, revision, eid), "reason": reason})
+
+
+def sent_at(db, revision=1, eid=1):
+    found = db.execute("SELECT to_char(sent,'YYYY-MM-DD HH24:MI:SS') FROM estimate_revision WHERE estimate_id=%s AND revision=%s", (eid, revision)).fetchone()
+    return found[0] or "2026-12-29 10:00:00"
+
+
+def undone(db):
+    return db.execute("SELECT revision,reason FROM estimate_unsend ORDER BY id").fetchall()
+
+
+def test_undo_send(db, request_items):
+    """되돌리면 상태와 발주로 불러올 리비전이 남은 기록을 따른다. 내용, 리비전 번호, 완료 시각, 버전은 그대로다."""
+    app.create_estimate(db, {"quote": request_items})
+    save(db, priced(note="첫 번째"))
+    for action in ("complete", "send", "revise"):
+        change(db, action)
+    save(db, priced(note="두 번째"))
+    change(db, "complete")
+    chosen = lambda: {line["revision"] for line in app.estimate_models(db, 1)["models"]}  # noqa: E731
+    kept = lambda: (db.execute("SELECT * FROM estimate").fetchall(), db.execute("SELECT revision,sheet,specs,completed FROM estimate_revision ORDER BY 1").fetchall())  # noqa: E731
+    before = kept()
+    assert chosen() == {1}
+    undo(db)
+    assert (chosen(), status(db), kept(), undone(db)) == ({2}, "완료", before, [(1, "잘못 누름")])
+    # 다시 보내고 또 되돌려도 앞의 사유가 남는다.
+    change(db, "send")
+    db.execute("UPDATE estimate_revision SET sent='2026-12-29 09:00' WHERE revision=2")
+    assert (chosen(), status(db)) == ({2}, "발신")
+    for wrong, error, why in (({"reason": " "}, app.Invalid, "되돌리는 사유를 적어"), ({"reason": "가" * 301}, app.Invalid, "300자"), ({"revision": 1}, app.Conflict, "먼저 바꿨습니다"),
+                              ({"revision": 3}, app.Conflict, "먼저 바꿨습니다"), ({"sent": "2026-12-29 09:00:01"}, app.Conflict, "먼저 바꿨습니다"),
+                              ({"revision": "2"}, ValueError, ""), ({"revision": True}, ValueError, ""), ({"sent": None}, ValueError, ""), ({"estimate": 9}, app.Conflict, "삭제한 견적서")):
+        with pytest.raises(error, match=why):
+            app.change_status(db, {"estimate": 1, "action": "unsend", "revision": 2, "sent": "2026-12-29 09:00:00", "reason": "중복", **wrong})
+    assert undone(db) == [(1, "잘못 누름")] and status(db) == "발신"
+    undo(db, 2, " 다른 곳에 보냄 ")
+    change(db, "send")
+    undo(db, 2, "또 잘못 누름")
+    assert undone(db) == [(1, "잘못 누름"), (2, "다른 곳에 보냄"), (2, "또 잘못 누름")] and status(db) == "완료"
+    assert db.execute("SELECT to_char(sent,'HH24:MI'),undone>sent FROM estimate_unsend WHERE id=2").fetchone() == ("09:00", True)
+    # 모두 되돌려도 보냈던 견적서는 삭제하지 못한다.
+    info = app.deletion_info(db, "estimates", 1)
+    assert "되돌린 견적서" in info["blocked"] and app.delete_record(db, "estimates", 1, info["count"])[0] == 409
+    # 다른 리비전의 발신 기록은 그대로다.
+    db.execute("UPDATE estimate_revision SET sent='2026-12-29 09:00'")
+    undo(db, 1)
+    assert db.execute("SELECT revision FROM estimate_revision WHERE sent IS NOT NULL").fetchall() == [(2,)] and status(db) == "발신"
+
+
+def test_undo_with_others(db, request_items, web):
+    """둘이 함께 되돌리면 하나만 되고 이력도 하나다. 새 리비전을 적던 다른 화면의 저장은 막지 않고, 올린 발주는 그대로다."""
+    app.create_estimate(db, {"quote": request_items})
+    save(db, priced())
+    for action in ("complete", "send"):
+        change(db, action)
+    line, *_ = app.estimate_models(db, 1)["models"]
+    order_from(db, 1, {**line, "product": line["product_id"], "initial": line["spec"], "due_date": None})
+    models = db.execute("SELECT * FROM order_model").fetchall()
+    change(db, "revise")
+    version, document = db.execute("SELECT version,sheet FROM estimate").fetchone()
+    ask = {"estimate": 1, "action": "unsend", "revision": 1, "sent": sent_at(db), "reason": "잘못 누름"}
+    assert simultaneous(web + "/estimate-status", ask, ask) == [204, 409]
+    assert undone(db) == [(1, "잘못 누름")] and db.execute("SELECT * FROM order_model").fetchall() == models
+    assert db.execute("SELECT related_id::int FROM business_history WHERE action='unsend'").fetchall() == db.execute("SELECT id FROM estimate_unsend").fetchall()
+    assert post(web + "/estimate-sheet", {"estimate": 1, "version": version, "head": document["head"], "rows": priced(note="적던 값")}) == 204
+    assert post(web + "/estimate-status", {**ask, "reason": None}) == 400
+    with urlopen(web + "/products", timeout=5) as response:
+        line, = json.load(response)["unsends"]
+    assert (line["revision"], line["sent"], line["reason"]) == (1, ask["sent"], "잘못 누름")
+
+
 def test_revisions_keep_sheets(db, request_items, web):
     app.create_estimate(db, {"quote": request_items})
     ids = dict(db.execute("SELECT name,id FROM product"))
@@ -462,7 +537,7 @@ def test_service_without_request(db, request_items):
         db.row_factory = factory
         found, info = service.catalog(db), service.deletion_info(db, eid)
         db.row_factory = tuple_row
-        assert list(found) == ["estimates", "revisions", "mails", "lines"]
+        assert list(found) == ["estimates", "revisions", "unsends", "mails", "lines"]
         assert [(item["id"], item["status"]) for item in found["estimates"]] == [(eid + 1, "접수"), (eid, "완료")]
         assert [(item["mid"], item["note"], item["version"]) for item in found["mails"] if item["mid"] == mid] == [(mid, "참고", version)]
         assert info == {"links": [], "count": 2, "revisions": 1}

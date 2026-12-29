@@ -3,7 +3,8 @@ from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from backend.common import documents
-from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number
+from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_reason
+from backend.common.serialization import json_date
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
@@ -83,9 +84,30 @@ def check_complete(rows):
         raise Invalid("빠진 값을 입력해 주세요: " + ", ".join(missing))
 
 
+def unsend(db, data, *, record=None):
+    """잘못 누른 발신 기록을 사유를 남기고 지운다. 새 리비전을 작성하는 중에 앞 리비전의 것도 지울 수 있다.
+
+    견적서의 내용이 아니므로 버전을 보지도 올리지도 않는다. 그사이 새 리비전을 적던 다른 화면의 저장을 막지 않는다."""
+    eid, revision, seen, reason = data["estimate"], data["revision"], data["sent"], read_reason(data["reason"], "되돌리는 사유")
+    if type(revision) is not int or not isinstance(seen, str):
+        raise ValueError
+    lock_estimate(db, eid, None)
+    found = db.execute("SELECT sent FROM estimate_revision WHERE estimate_id=%s AND revision=%s", (eid, revision)).fetchone()
+    # 화면에 보낸 것과 같은 모양(초까지)으로 견준다.
+    if not found or not found[0] or json_date(found[0]) != seen:
+        raise Conflict("다른 화면에서 이 발신 기록을 먼저 바꿨습니다. 새로고침해 확인해 주세요.")
+    undone, = db.execute("""INSERT INTO estimate_unsend(estimate_id,revision,sent,reason) VALUES(%s,%s,%s,%s) RETURNING id""",
+                         (eid, revision, found[0], reason)).fetchone()
+    db.execute("UPDATE estimate_revision SET sent=NULL WHERE estimate_id=%s AND revision=%s", (eid, revision))
+    if record is not None:
+        record(db, "estimate", eid, "unsend", related=undone)
+
+
 def change_status(db, data, *, record=None):
-    """견적서를 취소·재개하거나 완료하고, 발신을 기록하고, 새 리비전을 시작하거나 버린다."""
+    """견적서를 취소·재개하거나 완료하고, 발신을 기록하거나 되돌리고, 새 리비전을 시작하거나 버린다."""
     eid, action = data["estimate"], data["action"]
+    if action == "unsend":
+        return unsend(db, data, record=record)
     if action == "complete":
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
@@ -487,6 +509,7 @@ def catalog(db):
                                             ORDER BY e.id DESC""").fetchall(),
             "revisions": cursor.execute("""SELECT estimate_id,revision,sheet,completed,sent FROM estimate_revision
                                            ORDER BY estimate_id,revision DESC""").fetchall(),
+            "unsends": cursor.execute("SELECT * FROM estimate_unsend ORDER BY id").fetchall(),
             "mails": cursor.execute("SELECT *, xmin::text AS version FROM estimate_mail ORDER BY estimate_id,mid").fetchall(),
             "lines": cursor.execute("SELECT * FROM estimate_item ORDER BY id").fetchall(),
         }
@@ -503,9 +526,12 @@ def deletion_info(db, rid, *, lock=False):
         count = cursor.execute("SELECT count(*) FROM estimate_item WHERE estimate_id=%s", (rid,)).fetchone()[0]
         count += cursor.execute("SELECT coalesce(jsonb_array_length(sheet->'rows'),0) FROM estimate WHERE id=%s", (rid,)).fetchone()[0]
         revisions, sent = cursor.execute("SELECT count(*),count(sent) FROM estimate_revision WHERE estimate_id=%s", (rid,)).fetchone()
+        undone = cursor.execute("SELECT 1 FROM estimate_unsend WHERE estimate_id=%s LIMIT 1", (rid,)).fetchone()
     info = {"links": links, "count": count + revisions, "revisions": revisions}
     if sent:
         info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
+    elif undone:
+        info["blocked"] = "발신을 기록했다가 되돌린 견적서는 삭제할 수 없습니다."
     return info
 
 

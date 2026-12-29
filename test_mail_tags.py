@@ -175,7 +175,7 @@ def test_migration(db, mails, migrate):
     """0031을 내리면 태그와 연결만 지워지고, 다시 올리면 빈 표가 생긴다."""
     assert mails.post("/mail-tags", json=dict(action="add", mail=1, tag=1)).status_code == 204
     new, before = shape(db), snapshot(db)
-    rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "alembic_version", "sequences")}  # noqa: E731
+    rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     command.downgrade(CONFIG, "0030")
     assert rest(snapshot(db)) == rest(before) and not {"tag", "mail_tag"} & snapshot(db).keys()
     migrate()
