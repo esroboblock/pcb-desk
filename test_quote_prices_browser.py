@@ -203,3 +203,20 @@ def test_sales_cannot_resume_quote_canceled_during_analysis(desk, db):
     expect(desk.locator('#list [data-estimate="1"]')).to_have_count(0)
     desk.visit("quote/1/analysis")
     expect(desk.locator("[data-state='1']")).to_be_visible()
+
+
+@both
+def test_review_preserves_large_supply_amount_after_save_and_reload(desk, db):
+    """JS 안전 정수 범위를 넘는 가격도 저장 직후와 재조회에서 일원까지 일치한다."""
+    desk.visit("quote/1")
+    type_cell(desk, "1.8", "thickness")
+    type_cell(desk, "100000001", "pcs")
+    type_cell(desk, "100000001", "price")
+    desk.locator("#sheetForm [type=submit]").click()
+    expect(said(desk)).to_contain_text("저장했습니다")
+    assert sheet_of(db)["prices"][0]["amount"] == 10_000_000_200_000_001
+    price = desk.locator("#reanalysis .specPrices li").first
+    expect(price).to_contain_text("100,000,001 PCS × 100,000,001원")
+    expect(price).to_contain_text("공급가액 10,000,000,200,000,001원")
+    desk.reload()
+    expect(price).to_contain_text("공급가액 10,000,000,200,000,001원")

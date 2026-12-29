@@ -246,7 +246,8 @@ function renderRevision(e,n){
   showSheet(host,r.sheet)
 }
 // 영업의 판단과 재인계 후 확인에는 저장한 가격을 공통으로 보여 준다.
-const money=value=>value===null?'미입력':value.toLocaleString('ko-KR')+'원'
+// 안전 정수 범위를 넘은 수량과 가격은 서버가 십진 문자열로 보낸다.
+const priceNumber=(value,suffix='')=>value===null?'미입력':BigInt(value).toLocaleString('ko-KR')+suffix
 const dimensions=(a,b)=>a&&b?a+' × '+b:''
 function previous(item){
   if(!item.before)return '최초 등록'
@@ -285,8 +286,8 @@ function reanalysisPanel(e,rows,dirty=()=>false){
     const id=rows[start].price_id,price=stored.get(id)
     if(!price||prices.has(id)||!rows.slice(start,end).some(row=>changed.has(row.quote_item)))continue
     prices.set(id,`<li>${safe(specs.model.slice(start,end).join(' + '))}${end-start>1?' 공통':''}
-     　${price.quantity?.toLocaleString('ko-KR')??'미입력'} ${price.unit} × ${money(price.price)}　
-      공급가액 ${money(price.amount)}</li>`)
+     　${priceNumber(price.quantity)} ${price.unit} × ${priceNumber(price.price,'원')}　
+      공급가액 ${priceNumber(price.amount,'원')}</li>`)
   }
   const choice=item=>`<label>${spec(item)}
     <select data-decision="${item.item}" aria-label="${item.item}번 품목 재분석" ${item.mandatory?'disabled':''}>
