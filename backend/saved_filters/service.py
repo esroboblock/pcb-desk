@@ -34,14 +34,14 @@ def list_filters(db, owner, target):
     """소유자의 필터를 이름순으로 돌려준다. address는 그 조건으로 보는 화면의 주소다.
 
     조건을 읽을 수 없는 필터는 conditions와 address 대신 까닭(problem)을 싣고 나머지는 그대로 보인다."""
-    read, address = TARGETS[target]
+    _, address = TARGETS[target]
     with db.cursor(row_factory=dict_row) as cursor:
         filters = cursor.execute("SELECT id,name,version,conditions FROM saved_filter WHERE owner_id=%s AND target_kind=%s ORDER BY name,id",
                                  (owner, target)).fetchall()
     for saved in filters:
         # jsonb는 항목의 차례를 지키지 않는다. 다시 정리해야 화면이 지금 조건과 그대로 견줄 수 있다.
         try:
-            saved["conditions"] = read(db, saved["conditions"])
+            saved["conditions"] = _read(db, target, saved["conditions"])
             saved["address"] = address(saved["conditions"])
         except Invalid as error:
             del saved["conditions"]
@@ -50,7 +50,7 @@ def list_filters(db, owner, target):
 
 
 def _read(db, target, data):
-    """저장할 조건. 쉬는 날을 고른 보고일은 달력이 바뀔 수 있으므로 여기서 막지 않고 조회할 때 알린다."""
+    """저장하거나 열 수 있는 조건. 메일함뿐인 조건은 전체 조회가 되므로 두 때 모두 거절한다. 쉬는 날을 고른 보고일은 달력이 바뀔 수 있으므로 여기서 막지 않고 조회할 때 알린다."""
     conditions = TARGETS[target][0](db, data)
     if not conditions.keys() - {"direction"}:
         raise Invalid("조건을 하나 이상 골라 주세요.")

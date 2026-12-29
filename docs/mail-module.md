@@ -91,6 +91,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 
 조회 조건에 이름을 붙여 저장하는 개인 필터는 `backend/saved_filters/`가 맡는다. 여러 업무가 함께 쓸 수 있도록 메일과 나누었고
 지금의 조회 대상은 `mail` 하나다. 조건은 위의 구조 그대로 저장하며 저장할 때와 읽을 때 모두 `read_conditions`와 `check_tags`로 확인한다.
+메일함뿐이고 다른 조건이 없는 것도 전체 조회가 되므로 두 때 모두 거절한다.
 
 | HTTP | 하는 일 |
 |---|---|

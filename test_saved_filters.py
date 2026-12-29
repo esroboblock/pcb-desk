@@ -116,6 +116,20 @@ def test_unreadable(db, mine):
     assert [saved.get("conditions") for saved in shown()] == [RECEIVED, fixed]
 
 
+def test_no_condition(db, mine):
+    """메일함뿐이거나 찾는 말이 빈칸뿐인 조건이 저장되어 있으면 전체 메일을 뜻하는 필터로 보이지 않고 까닭을 싣는다. 같은 목록의 나머지는 그대로 쓴다."""
+    send, shown = mine
+    for name in ("가", "나", "다"):
+        assert send("add", **add(name=name, conditions=RECEIVED))[0] == 204
+    db.execute("""UPDATE saved_filter SET conditions='{"direction":"received"}' WHERE id=1""")
+    db.execute("""UPDATE saved_filter SET conditions='{"direction":"sent","words":"   "}' WHERE id=2""")
+    why = "조건을 하나 이상 골라 주세요."
+    assert [(saved["name"], saved.get("problem"), saved.get("conditions")) for saved in shown()] == [("가", why, None), ("나", why, None), ("다", None, RECEIVED)]
+    assert send("update", filter=1, version=1, conditions=RECEIVED) == (204, "1-2") and send("delete", filter=2, version=1) == (204, None)
+    assert send("update", filter=3, version=1, conditions=SENT) == (204, "3-2")
+    assert [(saved.get("problem"), saved.get("conditions")) for saved in shown()] == [(None, RECEIVED), (None, SENT)]
+
+
 def test_owner(db, mine):
     """남의 필터는 읽을 수도 바꿀 수도 없고, 응답이 없는 필터와 글자까지 같다. 모든 업무 권한이 있어도, 요청에 소유자를 적어도 같다."""
     send, shown = mine
