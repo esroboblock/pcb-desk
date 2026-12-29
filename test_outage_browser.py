@@ -187,7 +187,8 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
     save.prepare(db)
     visit(desk, save.route)
     sent = watch(desk, save)
-    desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]) if route.request.method == "GET" else route.fallback())
+    # 새 발주는 올리기 전에도 자료를 읽으므로 저장을 보낸 뒤의 읽기만 막는다.
+    desk.route("**/products", lambda route: route.fulfill(**ANSWERS["글"]) if route.request.method == "GET" and sent else route.fallback())
     save.act(desk)
     made = {"요청 등록": "견적요청을 등록했습니다. 제품 분석", "제품 등록": "제품을 등록했습니다. 제품", "새 키트": "키트를 만들었습니다. 키트", "새 발주": "발주를 올렸습니다. 수주"}
     if name in ("견적서 표", "기록 삭제"):

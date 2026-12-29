@@ -5,7 +5,7 @@ const productKeys=['name','note','material','layers','thickness','cu_inner','cu_
   'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
 export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,openSaved,tell,unsaved,setUnsaved}){
+  memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
 let orders=[]
 function replace(catalog){
   // 견적서의 줄이 기억하는 수주 모델 번호로 연결을 찾는다. 취소한 견적서는 세지 않는다.
@@ -371,7 +371,7 @@ function renderOrder(o){
   }
   form.onsubmit=async event=>{
     event.preventDefault()
-    if(submit.disabled)return
+    if(submit.disabled||form.inert)return
     const models=open().map(toModel),nameless=lines.findIndex(line=>editable(line)&&!line.spec.name)
     if(nameless>=0){
       status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
@@ -379,17 +379,30 @@ function renderOrder(o){
     }
     // 담당자로 저장할지는 화면에 보이던 대로 한다. 아래에서 고른 메일로 바뀌지 않는다.
     const known=contact?.value()?from.id:null
+    // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
+    const parts=o?[form]:[form,host,pick,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')],lock=on=>parts.forEach(el=>{el.inert=on})
     // 이은 메일 없이 새로 올릴 때 이 고객사에서 온 미등록 메일이 있으면 먼저 고르게 한다. 메일을 보낸 고객사를 모르면 묻지 못한다.
-    const waiting=o||mails.size?[]:getRows().filter(m=>!m.qid&&!m.ordered&&customers.sentBy(owner,m))
-    if(waiting.length){
-      const chosen=await pickMails(waiting)
+    if(!o&&!mails.size){
+      const {here}=redrawHere()
+      let chosen
+      do{
+        // 적는 동안 온 메일도 보이게 자료를 새로 읽는다. 다시 그리지 않으므로 적은 값은 남는다.
+        let read=true
+        lock(true)
+        status.textContent='새로 온 메일을 확인하는 중입니다.'
+        await reread().catch(()=>{read=false})
+        lock(false)
+        if(!here())return
+        status.textContent=''
+        const waiting=getRows().filter(m=>!m.qid&&!m.ordered&&customers.sentBy(owner,m))
+        chosen=!read?await askUnread():waiting.length?await pickMails(waiting):[]
+      }while(chosen==='again')
       if(!chosen)return submit.focus()
       for(const mid of chosen)await linkMail(mid)
     }
     const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models,contact:known,contact_id:person.value()}
-    // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
-    const redraw=redrawHere(),locked=o?[form]:[form,host,pick,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')]
-    locked.forEach(el=>{el.inert=true})
+    const redraw=redrawHere()
+    lock(true)
     sent=content()
     try{
       const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
@@ -404,7 +417,7 @@ function renderOrder(o){
     }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.')}
     finally{
       // 올린 발주를 열지 못했으면 잠근 채로 두어 같은 발주를 하나 더 올리지 않게 한다.
-      locked.forEach(el=>{el.inert=made})
+      lock(made)
       if(made)submit.disabled=true
       sent=undefined
     }

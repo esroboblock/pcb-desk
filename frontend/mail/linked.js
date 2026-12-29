@@ -87,6 +87,25 @@ const pickMails=list=>new Promise(done=>{
   finder.onclose=()=>done(null)
   searchBodies(form)
 })
+// 새로 온 메일을 읽지 못했을 때 어떻게 할지 묻는다. 돌려주는 값은 pickMails와 같고, 다시 확인하려면 'again'이다.
+const askUnread=()=>new Promise(done=>{
+  const form=openFinder('연결할 발주 메일','',()=>'','<div class="productActions"><button type="button">취소</button><button type="button">메일 없이 올리기</button><button>다시 확인</button></div>')
+  const [,without,again]=form.querySelectorAll('.productActions button')
+  form.querySelector('label').remove()
+  form.querySelector('.found').remove()
+  form.querySelector('h2').insertAdjacentHTML('afterend','<small>새로 온 메일을 확인하지 못했습니다. 다시 확인하거나 메일 없이 올려 주세요.</small>')
+  const answer=value=>{
+    done(value)
+    finder.close()
+  }
+  without.onclick=()=>answer([])
+  form.onsubmit=event=>{
+    event.preventDefault()
+    answer('again')
+  }
+  finder.onclose=()=>done(null)
+  again.focus()
+})
 
 // e는 견적서나 수주(kind)다. keep이 있으면 서버에 저장하지 않고 그 함수에 넘긴다. previous는 다시 그리기 전의 같은 칸이다.
 // 메일을 하나 잇는 함수를 돌려준다.
@@ -229,5 +248,5 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   return link
 }
 
-return {letterEntry,keepLetters,mailPanel,bindMails,pickMails}
+return {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}
 }
