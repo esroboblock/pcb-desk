@@ -325,6 +325,9 @@ def test_acceptance_without_uid(external, web, db, quote, reply):
     url = web + "/messages/staff"
     parent = register(db, **LETTER)
     eid = app.estimates.draft_from_items(db, quote, record=app.record)
+    stale = draft("visitor@example.test", mode="external", channel=CONFIG, estimate_id=eid)
+    assert app.create_app().test_client().post("/messages/staff", json=stale).status_code == 409
+    assert db.execute("SELECT count(*) FROM mail_dispatch").fetchone() == (0,)
     key = submit(web, estimate_id=eid, **({"reply_to": parent} if reply else {}))
     with claim(*CHANNEL) as job:
         assert finish(key, 1, "success") is None

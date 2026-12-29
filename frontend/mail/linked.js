@@ -1,5 +1,5 @@
 // 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 제품 분석에 펼쳐 두는 메일.
-import {reason} from '../common/api.js'
+import {reason,quoteRequest} from '../common/api.js'
 import {foundLimit,moreFound,openFinder} from '../common/finder.js'
 import {safe} from '../common/page.js'
 import {having,hasWords} from '../common/search.js'
@@ -165,7 +165,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     }
     let error,savedVersion
     try{
-      const result=await fetch(`./${kind}-mails`,{method:'POST',body:JSON.stringify({[kind]:e.id,...data})})
+      const result=await quoteRequest(`./${kind}-mails`,{method:'POST',body:JSON.stringify({[kind]:e.id,...data})})
       if(!result.ok)error=await reason(result,'메일 연결을 저장하지 못했습니다. 새로고침해 확인해 주세요.')
       else if(data.action!=='remove'){
         savedVersion=result.headers.get('Mail-Version')

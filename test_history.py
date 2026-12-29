@@ -142,6 +142,7 @@ def test_model_status_actions(db, quote):
 
 def test_estimate_workflow(db, kit_estimate):
     client = app.create_app().test_client()
+    client.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
     for version in (2, 3):
         data = dict(estimate=1, version=version, lines=[dict(kit_id=2, quantity=5, price=3)])
         assert client.post("/prices", json=data).status_code == 204

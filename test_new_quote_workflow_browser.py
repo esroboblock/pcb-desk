@@ -92,3 +92,35 @@ def test_correcting_older_send_preserves_current_revision(desk, db):
     expect(desk.locator('[data-unsend^="1/2/"]')).to_have_count(1)
     expect(desk.locator("#estimateState")).to_contain_text("발송 완료")
     assert db.execute("SELECT send_id,revision,reason FROM quote_unsend").fetchall() == [(1, 1, "이전 발행본 입력 오류")]
+
+
+@both
+def test_old_tab_must_reload_before_saving(desk, db):
+    from test_late_reply import type_cell
+
+    app.create_estimate(db, handoff_data(db, 1))
+    change(db, "start")
+    other = app.create_estimate(db, {"customer": 2})
+    db.execute("INSERT INTO legacy_estimate_map(estimate_id,quote_id) VALUES (1,%s),(2,1)", (other,))
+    before = db.execute("SELECT sheet,version FROM quote ORDER BY id").fetchall()
+    desk.visit("quote/1")
+
+    def old_tab(route):
+        headers = dict(route.request.headers)
+        headers.pop("x-quote-identity", None)
+        route.continue_(headers=headers)
+
+    desk.route("**/estimate-sheet", old_tab, times=1)
+    type_cell(desk, "이전 화면 입력")
+    with desk.expect_response("**/estimate-sheet") as rejected:
+        desk.locator("#sheetForm [type=submit]").click()
+    assert rejected.value.status == 409
+    expect(desk.locator("#sheetForm footer [role=status]")).to_contain_text("새로고침")
+    assert db.execute("SELECT sheet,version FROM quote ORDER BY id").fetchall() == before
+    desk.visit("estimates/1")
+    expect(desk).to_have_url(desk.url.split("#")[0] + f"#quote/{other}")
+    type_cell(desk, "새로 확인한 보드")
+    with desk.expect_response("**/estimate-sheet") as saved:
+        desk.locator("#sheetForm [type=submit]").click()
+    assert saved.value.status == 204
+    assert saved.value.request.headers["x-quote-identity"] == "unified-v1"

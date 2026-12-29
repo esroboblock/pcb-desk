@@ -34,6 +34,12 @@ def require_change(area):
         abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
 
 
+def require_quote_identity():
+    """전환 전 열린 탭은 같은 ID와 버전으로도 다른 고객의 견적을 가리킬 수 있다."""
+    if request.headers.get("X-Quote-Identity") != "unified-v1":
+        abort(fail(409, "견적 번호 체계가 변경되었습니다. 새로고침한 뒤 견적을 다시 선택해 주세요."))
+
+
 def current_actor():
     """바꾸는 사람. 요청 밖 샘플 생성에는 없다."""
     return identity.current_user() if has_request_context() else None

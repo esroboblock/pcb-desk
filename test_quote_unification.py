@@ -229,3 +229,49 @@ def test_late_send_requires_target_after_reload(db, quote):
     assert sent["revision"] == 1
     assert [(line["revision"], bool(line["sent"])) for line in fresh["revisions"]] == [(2, False), (1, True)]
     assert sales()[quote]["status"] == "발행 완료"
+
+
+def test_pre_unification_tab_cannot_overwrite_another_customer(db, quote, migrate):
+    """0035의 견적서 1과 0036의 견적 1은 번호와 버전이 같아도 고객사가 다르다."""
+    from alembic import command
+    from psycopg.types.json import Jsonb
+
+    from backend.estimates.service import new_document
+    from test_migrations import CONFIG
+    from test_order import model, new_order
+
+    command.downgrade(CONFIG, "0035")
+    # 이미 쓴 요청 번호 2는 새 견적에 다시 쓰지 않는다.
+    db.execute("SELECT nextval(pg_get_serial_sequence('quote','id'))")
+    old = new_document(db, "다른 고객", "", "", priced(note="이전 창"))
+    current = new_document(db, "테스트 전자", "", "", priced(note="인계 원본"))
+    db.execute("INSERT INTO estimate(customer_id,number,sheet) VALUES (2,'E-2610010001',%s)", (Jsonb(old),))
+    db.execute("INSERT INTO estimate(quote_id,number,sheet) VALUES (1,'E-2610010002',%s)", (Jsonb(current),))
+    payload = dict(estimate=1, version=1, head=old["head"], rows=priced(note="다른 고객의 수정"))
+    migrate()
+    assert db.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall() == [(1, 3), (2, 1)]
+    assert db.execute("SELECT id,customer_id,version FROM quote ORDER BY id").fetchall() == [(1, 1, 1), (3, 2, 1)]
+    server = app.create_app()
+    server.config.update(DELIVER=True, MAIL_MODE="external")
+    tab = server.test_client()
+    mid, = mails(db, 1)
+    line = model("다른 고객의 수정", estimate=1, revision=1)
+    writes = [
+        ("/estimate-sheet", payload),
+        ("/estimate-status", dict(estimate=1, version=1, action="cancel", reason="중복")),
+        ("/estimates", {"copy": 1}),
+        ("/estimate-mails", dict(estimate=1, action="link", mail=mid, note="예전 창")),
+        ("/prices", dict(estimate=1, version=1, lines=[dict(kit_id=1, quantity=2, price=10)])),
+        ("/orders", new_order(line, customer=2)),
+        ("/order-models", dict(order=1, version=1, models=[line])),
+        ("/messages/staff", {"estimate_id": 1, "mode": "external"}),
+    ]
+    for url, body in writes:
+        response = tab.post(url, json=body)
+        assert response.status_code == 409 and "새로고침" in response.json["message"], (url, response.data)
+    assert tab.post("/estimate-sheet", json=payload, headers={"X-Quote-Identity": "old"}).status_code == 409
+    assert db.execute("SELECT sheet FROM quote ORDER BY id").fetchall() == [(current,), (old,)]
+    assert not db.execute("SELECT id FROM business_history").fetchall()
+    assert client("estimates").post("/estimate-sheet", json=dict(payload, estimate=3)).status_code == 204
+    assert db.execute("SELECT sheet FROM quote WHERE id=1").fetchone() == (current,)
+    assert db.execute("SELECT sheet->'head'->>'company',version FROM quote WHERE id=3").fetchone() == ("다른 고객", 2)

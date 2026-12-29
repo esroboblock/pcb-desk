@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 
 def post(url, data):
     try:
-        with urlopen(Request(url, data=json.dumps(data).encode()), timeout=5) as response:
+        with urlopen(Request(url, data=json.dumps(data).encode(), headers={"X-Quote-Identity": "unified-v1"}), timeout=5) as response:
             return response.status
     except HTTPError as error:
         return error.code

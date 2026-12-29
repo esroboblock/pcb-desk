@@ -118,3 +118,41 @@ def test_legacy_canceled_revision_and_new_cancellation(db, migrate):
     assert db.execute("SELECT stage,canceled FROM quote WHERE id=3").fetchone() == ("작성 중", True)
     change(3, "resume")
     assert db.execute("SELECT stage,canceled FROM quote WHERE id=3").fetchone() == ("작성 중", False)
+
+
+def test_swap_estimates_with_same_kit(db, migrate):
+    """통합 전후에 두 견적서의 번호가 맞바뀌어도 KIT 수량과 단가는 해당 문서에 남는다."""
+    command.downgrade(CONFIG, "0035")
+    db.execute("INSERT INTO customer(name) VALUES ('조립')")
+    db.execute("INSERT INTO mail(title) VALUES ('첫 요청'),('둘째 요청')")
+    db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (1,1,'Q1'),(2,1,'Q2')")
+    db.execute("INSERT INTO estimate(quote_id,number) VALUES (2,'E-2'),(1,'E-1')")
+    db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES (1,'제어 KIT',1,1)")
+    db.execute("""INSERT INTO estimate_item(estimate_id,kit_id,quantity,price,code,name,composition,parts)
+                  SELECT id,1,id*10,id*500,'K1','제어 KIT','1×1','[{"product":1,"quantity":1}]' FROM estimate""")
+    original = read(db, ["estimate_item", "estimate"])
+    migrate()
+    assert db.execute("""SELECT q.id,q.number,i.kit_id,i.quantity,i.price FROM estimate_item i
+                         JOIN quote q ON q.id=i.estimate_id ORDER BY q.id""").fetchall() == [
+        (1, "E-1", 1, 20, 1000), (2, "E-2", 1, 10, 500)]
+    command.downgrade(CONFIG, "0035")
+    assert read(db, original) == original
+
+
+@pytest.mark.parametrize("number", ["E-direct", "E-split"])
+def test_customer_mismatch_keeps_original_estimate(db, migrate, number):
+    command.downgrade(CONFIG, "0035")
+    db.execute("INSERT INTO customer(name) VALUES ('제어'),('다른 고객')")
+    db.execute("INSERT INTO mail(title) VALUES ('접수')")
+    db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (1,1,'Q1')")
+    db.execute("""INSERT INTO estimate(quote_id,customer_id,number)
+                  VALUES (1,NULL,'E-first'),(1,NULL,'E-split'),(NULL,1,'E-direct')""")
+    original = read(db, ["estimate"])["estimate"]
+    migrate("0036")
+    db.execute("UPDATE quote SET customer_id=2 WHERE number=%s", (number,))
+    with pytest.raises(RuntimeError, match="고객사"):
+        migrate()
+    assert read(db, ["legacy_estimate"])["legacy_estimate"] == original
+    db.execute("UPDATE quote SET customer_id=1 WHERE number=%s", (number,))
+    migrate()
+    assert db.execute("SELECT to_regclass('legacy_estimate')").fetchone() == (None,)

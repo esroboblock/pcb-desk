@@ -11,7 +11,7 @@ import preview
 import virtual_mail
 from backend.common import workdays
 from backend.common.documents import Invalid
-from backend.common.request import connect, read_json, record, require_change, save
+from backend.common.request import connect, read_json, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 from backend.mail import search, tags
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
@@ -174,6 +174,8 @@ def mail_send(db, box, service):
         raise ValueError
     if "compare" not in draft:
         require_change("mail")
+    if draft.get("estimate_id") is not None:
+        require_quote_identity()
     if draft.get("mode", "virtual") != config["MAIL_MODE"] or draft.get("channel") != config["CHANNEL_ID"]:
         return fail(400, "발송 설정이 변경되었습니다. 새로고침하세요.")
     if "link" in draft or "compare" in draft:

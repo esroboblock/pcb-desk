@@ -646,6 +646,7 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
     mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('합성','이을 메일') RETURNING id").fetchone()
     actor = identity.Actor("tester", "검사자", {"estimates"})
     desk = app.create_app(path, user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
 
     def rows():
         kept = snapshot(db)

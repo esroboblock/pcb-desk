@@ -20,6 +20,11 @@ def upgrade():
             IS DISTINCT FROM
             (q.number,q.estimate_created,q.version,q.sheet,q.drafting,q.canceled,q.analyzed,m.source_quote_id)
         """,
+        "고객사": """
+            SELECT e.id FROM legacy_estimate e JOIN legacy_estimate_map m ON m.estimate_id=e.id
+            JOIN quote q ON q.id=m.quote_id LEFT JOIN quote original ON original.id=e.quote_id
+            WHERE q.customer_id IS DISTINCT FROM coalesce(e.customer_id,original.customer_id)
+        """,
         "이전 요청": """
             SELECT q.id FROM quote q LEFT JOIN legacy_estimate_map m ON q.id=m.quote_id
             WHERE q.mid IS NOT NULL AND (q.legacy_number IS NULL OR q.number=q.legacy_number

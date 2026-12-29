@@ -15,7 +15,9 @@ pytestmark = pytest.mark.common
 
 def client(*areas):
     actor = identity.Actor("tester", "검사", set(areas))
-    return app.create_app(user_provider=lambda: actor).test_client()
+    desk = app.create_app(user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
+    return desk
 
 
 def snapshot(db):

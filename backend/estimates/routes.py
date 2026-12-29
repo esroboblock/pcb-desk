@@ -5,7 +5,7 @@ from functools import partial
 from flask import Blueprint, request
 
 from backend.common.documents import Conflict, Invalid
-from backend.common.request import connect, current_actor, record, require_change, save
+from backend.common.request import connect, current_actor, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 
 from . import service
@@ -15,7 +15,11 @@ def create_blueprint():
     web = Blueprint("estimates", __name__)
 
     def add(resource, action, **options):
-        change = partial(save, partial(action, record=record), resource, "estimates", **options)
+        def write(db, data):
+            require_quote_identity()
+            return action(db, data, record=record)
+
+        change = partial(save, write, resource, "estimates", **options)
         web.add_url_rule("/" + resource, resource, change, methods=["POST"])
 
     def create(db, data):
@@ -25,6 +29,8 @@ def create_blueprint():
                 raise ValueError
         else:
             require_change("estimates")
+            if "copy" in data:
+                require_quote_identity()
         return service.create(db, data, record=record)
 
     web.add_url_rule("/estimates", "estimates", partial(save, create, "quote", None, created=True), methods=["POST"])

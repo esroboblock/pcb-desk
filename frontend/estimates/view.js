@@ -1,3 +1,4 @@
+import {quoteRequest} from '../common/api.js'
 // 견적서의 목록과 상세, 표를 적는 화면, 상태와 리비전, 인쇄. 표의 규칙은 sheet.js에 있다.
 // 이전에 만든 키트 견적서는 표(sheet) 대신 품목(lines)을 갖고 단가만 고친다.
 import {sheetColumns,numberKeys,sheetLimit,leastRows,toNumber,cellOf,isManual,blocksOf,spreadOf,sheetSums,missingOf,
@@ -35,7 +36,7 @@ const estimateControl=e=>`<span class="state">${e.status==='취소'?cancelDialog
 async function changeEstimate(e,action,version,stored,revision){
   const redraw=redrawHere()
   try{
-    const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version,revision})})
+    const result=await quoteRequest('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version,revision})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     // 거부되면 입력하던 값을 화면에 남긴다.
     const drawn=(result.ok||result.status!==403&&!unsaved())&&await redraw().catch(error=>{if(result.ok)throw error})
@@ -62,7 +63,7 @@ function askUnsend(e,r,send){
 // 되돌리지 못했으면 그 까닭(message)과, 못 본 발주가 있을 때는 지금의 발주(orders)를 돌려준다.
 async function unsend(e,r,send,why,seen){
   const redraw=redrawHere(),form=host.querySelector('#sheetForm'),shown=`[data-why="estimate/${e.id}/${r.revision}"]`
-  const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action:'unsend',revision:r.revision,send_id:send.id,version:e.version,orders:seen,reason:why})})
+  const result=await quoteRequest('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action:'unsend',revision:r.revision,send_id:send.id,version:e.version,orders:seen,reason:why})})
   if(!result.ok){
     const {orders}=await result.clone().json().catch(()=>({}))
     return {orders,message:await reason(result,'발신 기록을 되돌리지 못했습니다. 새로고침해 확인해 주세요.')}
@@ -110,7 +111,7 @@ function menu(id){
       if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 취소할까요?'))return
       return cancelDialog.ask({title:'견적 취소',name:estimateNo(e),unsure:'새로고침해 상태를 확인해 주세요.',send:async reasonText=>{
         const redraw=redrawHere()
-        const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:id,action,version:e.version,reason:reasonText})})
+        const result=await quoteRequest('./estimate-status',{method:'POST',body:JSON.stringify({estimate:id,action,version:e.version,reason:reasonText})})
         if(!result.ok)return reason(result,'취소하지 못했습니다.')
         const searching=document.activeElement.matches('.search input')
         if(await redraw()&&!searching)refocus(`[data-estimate="${id}"]`)
@@ -134,7 +135,7 @@ async function issueEstimate(qid,version,button){
   const redraw=redrawHere()
   let made=false
   try{
-    const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid,version})})
+    const result=await quoteRequest('./estimates',{method:'POST',body:JSON.stringify({quote:qid,version})})
     if(!result.ok){
       const message=await reason(result,'저장된 제품을 확인해 주세요.')
       if(result.status===409)await redraw().catch(()=>{})
@@ -178,7 +179,7 @@ async function submitPrices(form,e,lines){
   const controls=[...form.elements],redraw=redrawHere()
   controls.forEach(c=>c.disabled=true)
   try{
-    const result=await fetch('./prices',{method:'POST',body:JSON.stringify({estimate:e.id,version:e.version,lines})})
+    const result=await quoteRequest('./prices',{method:'POST',body:JSON.stringify({estimate:e.id,version:e.version,lines})})
     if(result.status===409){
       tell(status,'다른 요청이 견적서를 변경했습니다. 새로고침 후 변경 내용을 확인해 주세요.')
       return
@@ -269,7 +270,7 @@ function bindActions(e,version=()=>e.version,hold=()=>{}){
     hold(true)
     try{
       if(action!=='copy')return await changeEstimate(e,action,version())
-      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({copy:e.id})})
+      const result=await quoteRequest('./estimates',{method:'POST',body:JSON.stringify({copy:e.id})})
       if(!result.ok)return alert(await reason(result,'견적서를 복사하지 못했습니다. 새로고침해 확인해 주세요.'))
       await openSaved(result,redraw)
     }catch(error){
@@ -397,7 +398,7 @@ function renderSheet(e){
     form.inert=true
     sent=content()
     try{
-      const result=await fetch('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:grid.rows()})})
+      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:grid.rows()})})
       if(result.status===409){
         const message=await reason(result,'다른 화면에서 이 견적서를 먼저 저장했습니다.')
         if(!form.isConnected||location.hash!==shownHash())return alert(message)
@@ -493,7 +494,7 @@ function startEstimate(){
     const redraw=redrawHere()
     let made=false
     try{
-      const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({customer:hitOf(button),contact_id:people.get(hitOf(button))??null})})
+      const result=await quoteRequest('./estimates',{method:'POST',body:JSON.stringify({customer:hitOf(button),contact_id:people.get(hitOf(button))??null})})
       if(!result.ok){
         tell(status,await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
         return

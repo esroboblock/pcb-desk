@@ -1,3 +1,4 @@
+import {quoteRequest} from '../common/api.js'
 // 수주 목록과 발주 모델을 적는 화면. 모델의 사양(spec)은 제품과 같은 이름의 값이라 제품 창과 사양 표를 그대로 쓴다.
 import {hashQuery} from '../common/navigation.js'
 
@@ -405,7 +406,7 @@ function renderOrder(o){
     lock(true)
     sent=content()
     try{
-      const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
+      const result=await quoteRequest(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
       if(!result.ok){
         tell(status,await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.'))
         return

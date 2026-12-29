@@ -8,8 +8,15 @@ export async function reason(response, fallback, reading=false){
   return message||(fallback&&response.status>=500?stopped(reading):fallback)
 }
 
+// 이관 전 탭이 같은 번호로 다른 고객의 견적을 변경하지 않도록 서버가 이 헤더를 확인한다.
+export function quoteRequest(url, options){
+  const headers=new Headers(options.headers)
+  headers.set('X-Quote-Identity','unified-v1')
+  return fetch(url,{...options,headers})
+}
+
 export async function requestJSON(url, options, fallback='메일을 확인할 수 없습니다.'){
-  const response=await fetch(url, options)
+  const response=await (options?.method==='POST'?quoteRequest(url,options):fetch(url,options))
   if(!response.ok){
     // 까닭 말고 함께 알려 준 것은 answer에서 읽는다.
     const answer=await response.json().catch(()=>null)

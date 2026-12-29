@@ -26,6 +26,10 @@ def reconnect(forward):
                 SELECT to_jsonb(t)-'estimate_id' AS saved,m.quote_id FROM {table} t
                 JOIN legacy_estimate_map m ON t.estimate_id=m.estimate_id
             """)
+        if table == "estimate_item":
+            # 같은 KIT를 쓴 두 문서의 번호를 맞바꾸면 갱신 도중에만 키가 겹친다.
+            # ALTER TABLE의 배타 잠금 아래에서 변환을 마친 뒤 최종 키 전체를 검증한다.
+            op.execute("ALTER TABLE estimate_item DROP CONSTRAINT estimate_item_estimate_id_kit_id_key")
         op.execute(f"ALTER TABLE {table} DROP CONSTRAINT {table}_estimate_id_fkey")
         if revision_key:
             op.execute(f"ALTER TABLE {table} DROP CONSTRAINT {table}_estimate_id_revision_fkey")
@@ -34,6 +38,8 @@ def reconnect(forward):
             FROM legacy_estimate_map m WHERE t.estimate_id=m.{source};
             ALTER TABLE {table} ADD FOREIGN KEY (estimate_id) REFERENCES {target}(id){action};
         """)
+        if table == "estimate_item":
+            op.execute("ALTER TABLE estimate_item ADD UNIQUE (estimate_id,kit_id)")
         if revision_key:
             op.execute(f"""ALTER TABLE {table} ADD FOREIGN KEY (estimate_id,revision)
                            REFERENCES {target}_revision({document},revision)""")

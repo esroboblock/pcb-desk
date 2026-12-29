@@ -464,6 +464,7 @@ def test_history_failure_undoes_everything(db, mails, path):
     finish_analysis(db, 1)
     actor = identity.Actor("tester", "검사자", {"orders", "products", "quotes"})
     desk = app.create_app(path, user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
 
     def rows():
         kept = snapshot(db)

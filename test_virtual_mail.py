@@ -1,7 +1,7 @@
 import base64
 import json
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import psycopg
@@ -24,7 +24,8 @@ def draft(to=STAFF, **changes):
 
 
 def read(url, data=None):
-    with urlopen(url, data=None if data is None else json.dumps(data).encode(), timeout=5) as res:
+    req = Request(url, data=None if data is None else json.dumps(data).encode(), headers={"X-Quote-Identity": "unified-v1"})
+    with urlopen(req, timeout=5) as res:
         return json.load(res)
 
 
