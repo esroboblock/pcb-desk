@@ -1,13 +1,15 @@
 """견적 발행본과 수주에 공통으로 표시하는 가격 행."""
 from psycopg.rows import dict_row
 
+from .analysis import ISSUED_PROOF
+
 
 def load(db, ids):
     if not ids:
         return {}
     with db.cursor(row_factory=dict_row) as cursor:
         return {(p["quote_id"], p["revision"], p["item_id"], p["price_id"]): p
-                for p in cursor.execute("""SELECT p.*,r.sheet->'analysis'->(p.item_id::text) AS proof
+                for p in cursor.execute(f"""SELECT p.*,{ISSUED_PROOF} AS proof
                     FROM quote_revision_price p JOIN quote_revision r USING(quote_id,revision)
                     WHERE p.quote_id=ANY(%s)""", (list(ids),))}
 
