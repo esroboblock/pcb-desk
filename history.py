@@ -10,7 +10,7 @@ import identity
 AREAS = {
     "customer": "customers", "product": "products", "kit": "products",
     "quote": "quotes", "estimate": "estimates", "sales_order": "orders",
-    "mail": "mail", "mail_dispatch": "mail",
+    "mail": "mail", "mail_dispatch": "mail", "tag": "mail",
     "spec_sheet": "specifications", "process_place": "processes",
 }
 

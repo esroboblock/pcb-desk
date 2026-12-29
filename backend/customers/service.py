@@ -1,16 +1,14 @@
 """고객사와 담당자의 조회·추가·고치기·삭제. 연결과 트랜잭션은 호출자가 소유한다."""
 import re
-import unicodedata
 
 from psycopg.rows import dict_row, tuple_row
 
 from backend.common import documents
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, read_text
+from backend.common.names import SAME_NAME, read_name
 
 MAX_NAME = 100
 MAX_PHONE = 50
-# 대소문자와 띄어쓰기 개수만 다른 이름은 같은 고객사다. 유일 색인 customer_same_name과 같은 식이다.
-SAME_NAME = r"lower(regexp_replace(normalize(btrim({}),NFC),'\s+',' ','g'))"
 
 
 def list_customers(db):
@@ -41,19 +39,6 @@ def find_or_create_customer(db, name):
     return found if found is not None else create_customer(db, name)
 
 
-def read_name(value):
-    """저장할 고객사 이름. 자모를 합치고 앞뒤 빈칸을 없애고 가운데 빈칸은 하나로 줄인다."""
-    if type(value) is not str:
-        raise ValueError
-    name = value.strip()
-    if any(unicodedata.category(letter) in ("Cc", "Cf") for letter in name):
-        raise Invalid("고객사 이름에 보이지 않는 글자가 있습니다. 지우고 다시 적어 주세요.")
-    name = " ".join(unicodedata.normalize("NFC", name).split())
-    if not name:
-        raise Invalid("고객사 이름을 적어 주세요.")
-    return read_text(name, MAX_NAME, "고객사 이름은")
-
-
 def same_customer(db, name, *, other_than=None):
     """이름이 같은 고객사가 이미 있다는 알림. 없으면 None이다. 번호를 함께 돌려주어 화면에서 바로 고르게 한다."""
     with db.cursor(row_factory=tuple_row) as cursor:
@@ -64,7 +49,7 @@ def same_customer(db, name, *, other_than=None):
 
 def add_customer(db, data, *, record=None):
     """화면에서 적은 이름으로 고객사를 추가하고 번호를 돌려준다. 같은 이름이 있으면 새로 만들지 않고 그 고객사를 알린다."""
-    name = read_name(data["name"])
+    name = read_name(data["name"], MAX_NAME, "고객사")
     with db.cursor(row_factory=tuple_row) as cursor:
         # 같은 이름을 추가하는 중인 요청이 있으면 끝나기를 기다린다.
         added = cursor.execute("INSERT INTO customer(name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING id", (name,)).fetchone()
@@ -77,7 +62,7 @@ def add_customer(db, data, *, record=None):
 
 def rename_customer(db, data, *, record=None):
     """고객사의 이름을 고친다. 화면이 읽은 버전일 때만 바꾼다. 견적서와 사양서에 저장한 글자는 그대로다."""
-    cid, version, name = data["customer"], data["version"], read_name(data["name"])
+    cid, version, name = data["customer"], data["version"], read_name(data["name"], MAX_NAME, "고객사")
     if type(cid) is not int or type(version) is not int:
         raise ValueError
     with db.cursor(row_factory=tuple_row) as cursor:
