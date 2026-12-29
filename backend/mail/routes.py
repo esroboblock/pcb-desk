@@ -9,9 +9,11 @@ import identity
 import mail_sync
 import preview
 import virtual_mail
+from backend.common import workdays
+from backend.common.documents import Invalid
 from backend.common.request import connect, read_json, record, require_change, save
 from backend.common.responses import fail, json_response
-from backend.mail import tags
+from backend.mail import search, tags
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
 
 RECENT_REQUESTS = 25
@@ -126,6 +128,31 @@ def mail_requests(db, box, service, section):
         result["messages"] = service.messages()
         result.update(tags.overview(db))
     return result
+
+
+def is_workday(day):
+    """앱을 띄우는 쪽이 넘긴 함수가 있으면 그것만 쓴다. 그 함수가 고장 나면 휴일을 짐작하지 않고 조회를 멈춘다."""
+    given = current_app.config["WORKDAY"]
+    if given is None:
+        return workdays.is_workday(day)
+    try:
+        answer = given(day)
+        if type(answer) is not bool:
+            raise TypeError("근무일이면 True, 아니면 False를 돌려주어야 합니다.")
+        return answer
+    except Exception:
+        current_app.logger.exception("넘겨받은 함수가 근무일을 알려 주지 못했습니다.")
+        abort(fail(503, "근무일을 확인할 수 없습니다. 관리자에게 알려 주세요."))
+
+
+@web.get("/messages/staff/search", defaults={"box": "staff"})
+@mailbox
+def mail_search(db, box, service):
+    try:
+        conditions = search.from_address(request.args.items(multi=True))
+        return search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+    except Invalid as error:
+        return fail(400, str(error))
 
 
 @web.post(MAILBOX_PATH)

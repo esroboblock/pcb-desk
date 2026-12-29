@@ -1,0 +1,203 @@
+"""직원 메일함의 조회 조건: 주소와 구조의 해석과 거절, 조건마다의 판정, 보고 업무일의 구간, 조회 주소."""
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
+
+import psycopg
+import pytest
+
+import app
+from backend.common import workdays
+from backend.common.documents import Invalid
+from backend.common.workdays import KST
+from backend.mail import tags
+from backend.mail.search import from_address, read_conditions, search
+from mail_sync import enqueue, register
+from test_mail_sync import LETTER
+from test_permissions import client
+from test_virtual_mail import draft
+
+pytestmark = pytest.mark.module
+OURS = "sales@example.test"
+NOW = datetime(2026, 12, 22, 9, tzinfo=KST)
+
+
+def letter(db, title, **changes):
+    """바깥에서 가져온 메일 한 통의 번호. 적지 않으면 우리 주소로 지금 받은 메일이다."""
+    return register(db, **{**LETTER, "uid": title, "original_id": f"<{title}>", "title": title, "cc": (), "files": (), "in_reply_to": None, "refs": (),
+                           "sent_at": None if not changes.get("sent") else NOW, "received_at": NOW, **changes})
+
+
+def find(db, *, direction="received", **conditions):
+    """조건에 맞는 메일의 제목."""
+    found = search(db, {"direction": direction, **conditions}, addresses=[OURS.upper()], now=NOW)
+    titles = dict(db.execute("SELECT id,title FROM mail").fetchall())
+    assert found["ids"] == sorted(set(found["ids"]), reverse=True)
+    return "".join(sorted(titles[mid] for mid in found["ids"]))
+
+
+def test_tags(db):
+    """모두 포함, 하나 이상 포함, 제외, 태그 없음. 이름을 바꾸거나 사용하지 않게 해도 같은 번호로 찾는다."""
+    a, b, c, d = (letter(db, title) for title in "ABCD")
+    request, urgent, old = (tags.add_tag(db, {"name": name, "description": ""}) for name in ("견적요청", "긴급", "옛 분류"))
+    for mail, tag in ((a, request), (a, urgent), (b, request), (d, old)):
+        tags.change_mail_tag(db, dict(action="add", mail=mail, tag=tag))
+    tags.change_tag(db, dict(action="deactivate", tag=old, version=1))
+    tags.change_tag(db, dict(action="edit", tag=urgent, version=1, name="급함", description=""))
+    assert [find(db, tags=chosen) for chosen in ({"all": [urgent, request]}, {"any": [request, urgent]}, {"all": [request], "exclude": [urgent]}, {"none": True})] == ["A", "AB", "B", "C"]
+    assert [find(db, tags=chosen) for chosen in ({"exclude": [request, old]}, {"all": [old]}, {"any": [urgent, old], "exclude": [request]})] == ["C", "D", "D"]
+    assert (find(db), find(db, words="#급함"), find(db, words="긴급"), find(db, words="견적요청", tags={"exclude": [urgent]})) == ("ABCD", "A", "", "B")
+    with pytest.raises(Invalid, match="없는 태그"):
+        find(db, tags={"all": [request], "exclude": [10**30]})
+
+
+def test_words_and_registration(db, quote):
+    """화면의 찾기와 같은 칸에서 낱말이 모두 든 메일을 찾는다. 등록 여부의 수는 등록 여부만 빼고 센다."""
+    letter(db, "A", body="할인 50%_이내\n" + unicodedata.normalize("NFD", "납기 문의"), sender="Kim")
+    letter(db, "B", body="할인 500 이내", recipients=["Buyer@example.test"])
+    letter(db, "C", body="납기는 다음 주")
+    db.execute("INSERT INTO sales_order(customer_id,number) VALUES (1,'S-1')")
+    db.execute("INSERT INTO order_mail(order_id,mid) SELECT 1,id FROM mail WHERE title='C'")
+    assert [find(db, words=words) for words in ("50%", "%_", "납기", "문의 KIM", "buyer@EXAMPLE", "\\", " \n ")] == ["A", "A", "AC", "A", "B", "", "ABC견적 요청"]
+    # 메일 1은 견적요청이 있고 고객사가 '테스트 전자'다.
+    assert find(db, words="테스트 전자") == "견적 요청"
+    found = search(db, {"direction": "received", "words": "이내"}, addresses=[], now=NOW)
+    assert found["counts"] == {"미등록": 2, "등록 완료": 0} and found["conditions"] == {"direction": "received", "words": "이내"}
+    assert (find(db, registered=True), find(db, registered=False)) == ("C견적 요청", "AB")
+    assert search(db, {"direction": "received", "registered": True}, addresses=[], now=NOW)["counts"] == {"미등록": 2, "등록 완료": 2}
+
+
+def test_period(db, quote):
+    """받은 메일은 수신 시각, 보낸 메일은 발신 시각으로 본다. 시작은 들고 끝은 들지 않는다. 시각을 모르는 메일은 빠지고 수로 알린다."""
+    second = timedelta(seconds=1)
+    for title, moment in (("a", datetime(2026, 12, 21, 17, tzinfo=KST) - second), ("b", datetime(2026, 12, 21, 17, tzinfo=KST)),
+                          ("c", datetime(2026, 12, 22, tzinfo=KST) - second), ("d", datetime(2026, 12, 22, tzinfo=KST)),
+                          ("e", datetime(2026, 12, 22, 17, tzinfo=KST) - second), ("f", datetime(2026, 12, 22, 17, tzinfo=KST)),
+                          ("g", datetime(2026, 12, 23, tzinfo=KST) - second), ("h", datetime(2026, 12, 23, tzinfo=KST))):
+        letter(db, title, received_at=moment, sent_at=moment - timedelta(days=9))
+        letter(db, title.upper(), sent=True, sent_at=moment, received_at=None)
+    for zone in ("Asia/Seoul", "America/New_York"):
+        db.execute(f"SET TIME ZONE '{zone}'")
+        for direction, change in (("received", str), ("sent", str.upper)):
+            expected = (({"kind": "today"}, "defg"), ({"kind": "report"}, "bcde"), ({"from": "2026-12-21", "to": "2026-12-21"}, "abc"), ({"from": "2026-12-21", "to": "2026-12-22"}, "abcdefg"))
+            assert [find(db, direction=direction, period=period) for period, _ in expected] == [change(titles) for _, titles in expected]
+    found = search(db, {"direction": "received", "period": {"kind": "report"}}, addresses=[], now=NOW)
+    assert (found["period"], found["undated"]) == ({"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}, 1)
+    assert found["counts"] == {"미등록": 4, "등록 완료": 0}
+    for conditions, undated in (({}, 0), ({"period": {"kind": "today"}, "registered": False}, 0), ({"period": {"kind": "today"}, "words": "제어"}, 1)):
+        assert search(db, {"direction": "received", **conditions}, addresses=[], now=NOW)["undated"] == undated
+
+
+def test_receipt(db, quote):
+    """우리 주소가 참조에만 있을 때만 참조다. 가져온 계정이 주소면 그것도 우리 주소이고, 나머지는 모두 직접 받은 것이다."""
+    letter(db, "A", recipients=["Sales@Example.test"], cc=["other@example.test"])
+    letter(db, "B", recipients=["other@example.test"], cc=["SALES@example.test"])
+    letter(db, "C", recipients=[OURS], cc=[OURS])
+    letter(db, "D", recipients=["other@example.test"])
+    letter(db, "E", recipients=["other@example.test"], cc=["Team@example.test"], account="team@example.test")
+    letter(db, "F", recipients=["team@example.test"], cc=[OURS], account="team@example.test")
+    assert (find(db, receipt="cc"), find(db, receipt="direct")) == ("BE", "ACDF견적 요청")
+
+
+def test_replied(db):
+    """직원 메일함에 원문과 이어진 보낸 메일이 하나라도 있으면 회신한 것이다. 조회 기간 뒤에 보낸 답장도 센다."""
+    ids = {title: letter(db, title) for title in "ABCDE"}
+    for title, parent, sent in (("답1", "A", True), ("답2", "B", True), ("답3", "C", False), ("답4", "A", True)):
+        answer = letter(db, title, sent=sent, sent_at=NOW + timedelta(days=30), received_at=NOW + timedelta(days=30))
+        db.execute("UPDATE mail SET reply_to=%s WHERE id=%s", (ids[parent], answer))
+        if title == "답2":
+            db.execute("DELETE FROM mailbox_entry WHERE mid=%s", (answer,))
+    # 보내 달라고만 한 답장은 아직 회신이 아니다.
+    enqueue(db, "staff", draft("d@example.test", files=[]), ids["D"], source="sample", account="staff-1", sender_address=OURS)
+    today = {"kind": "today"}
+    assert (find(db, replied=True, period=today), find(db, replied=False, period=today)) == ("A", "BCDE")
+
+
+@pytest.mark.parametrize("moment,day,since", [
+    ("2026-12-22T09:00+09:00", "2026-12-22", "2026-12-21"),
+    ("2026-12-22T23:59+09:00", "2026-12-22", "2026-12-21"),  # 마감이 지나도 그날이다.
+    ("2026-12-21T15:00+00:00", "2026-12-22", "2026-12-21"),  # 한국 시간으로는 다음 날이다.
+    ("2026-12-21T09:00+09:00", "2026-12-21", "2026-12-18"),  # 금요일 마감부터 월요일까지
+    ("2026-12-19T09:00+09:00", "2026-12-21", "2026-12-18"),  # 토요일에는 다음 근무일
+    ("2026-02-16T09:00+09:00", "2026-02-19", "2026-02-13"),  # 설
+    ("2026-09-28T09:00+09:00", "2026-09-28", "2026-09-23"),  # 추석
+    ("2026-08-17T09:00+09:00", "2026-08-18", "2026-08-14"),  # 대체공휴일
+    ("2027-01-01T09:00+09:00", "2027-01-04", "2026-12-31"),
+])
+def test_report_day(moment, day, since):
+    found = workdays.report_day(datetime.fromisoformat(moment))
+    assert found.isoformat() == day
+    assert [end.isoformat() for end in workdays.report_range(found)] == [f"{since}T17:00:00+09:00", f"{day}T17:00:00+09:00"]
+
+
+def test_unknown_workdays():
+    """공휴일을 모르는 해의 평일이 구간에 들면 셈하지 않고 알린다. 넘긴 함수가 있으면 표를 보지 않는다."""
+    for moment in ("2028-01-01T09:00+09:00", "2028-03-02T09:00+09:00"):
+        with pytest.raises(Invalid, match="2028년의 공휴일을 몰라"):
+            workdays.report_day(datetime.fromisoformat(moment))
+    with pytest.raises(Invalid, match="2025년"):
+        workdays.report_range(date(2026, 1, 2))
+    assert workdays.report_day(datetime(2028, 1, 1, tzinfo=timezone.utc), lambda day: day.day == 9) == date(2028, 1, 9)
+    with pytest.raises(Invalid, match="근무일을 찾지 못해"):
+        workdays.report_day(NOW, lambda day: False)
+
+
+def test_address():
+    """주소의 글은 저장할 수 있는 구조로 바뀐다. 읽을 수 없는 것은 빼지 않고 거절한다."""
+    assert read_conditions(from_address({
+        "box": "mail", "q": "도면 ", "state": "등록 완료", "tags": "4,1,4", "without": "3", "from": "2026-12-01", "to": "2026-12-28", "receipt": "cc", "replied": "no"}.items())) == {
+        "direction": "received", "words": "도면 ", "registered": True, "tags": {"all": [1, 4], "exclude": [3]},
+        "period": {"from": "2026-12-01", "to": "2026-12-28"}, "receipt": "cc", "replied": False}
+    for query, expected in (({"tags": "1,4", "match": "any"}, {"tags": {"any": [1, 4]}}), ({"untagged": "1"}, {"tags": {"none": True}}),
+                            ({"period": "report"}, {"period": {"kind": "report"}}), ({"q": " "}, {}), ({"state": "미등록"}, {"registered": False})):
+        assert read_conditions(from_address({"box": "sent", **query}.items())) == {"direction": "sent", **expected}
+    for query in ({"box": "all"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
+                  {"tags": "1", "match": "all"}, {"untagged": "0"}, {"untagged": "1", "tags": "1"}, {"tags": "1", "without": "1"}, {"period": "week"}, {"period": "today", "from": "2026-12-01"},
+                  {"from": "2026-12-01"}, {"to": "2026-12-01"}, {"from": "2026-12-02", "to": "2026-12-01"}, {"from": "2026-02-29", "to": "2026-03-01"}, {"from": "0202-12-01", "to": "2026-12-01"},
+                  {"from": "20261201", "to": "2026-12-01"}, {"receipt": "bcc"}, {"replied": "true"}, {"q": "가\0나"}, {"box": "sent", "receipt": "cc"}, {"box": "sent", "replied": "yes"}):
+        with pytest.raises(Invalid):
+            read_conditions(from_address({"box": "mail", **query}.items()))
+    with pytest.raises(Invalid, match="두 번"):
+        from_address([("q", "가"), ("q", "나")])
+
+
+@pytest.mark.parametrize("wrong", [
+    None, [], {}, {"words": "가"}, {"direction": "all"}, {"direction": ["sent"]}, {"color": "red"}, {"words": None}, {"words": 1}, {"words": "\ud800"}, {"registered": 1}, {"registered": "미등록"},
+    {"tags": {}}, {"tags": [1]}, {"tags": {"all": []}}, {"tags": {"all": [True]}}, {"tags": {"all": ["1"]}}, {"tags": {"all": [1], "any": [2]}}, {"tags": {"any": [1], "exclude": [1]}},
+    {"tags": {"none": False}}, {"tags": {"none": True, "exclude": [1]}}, {"tags": {"some": [1]}}, {"period": {}}, {"period": "today"}, {"period": {"kind": "week"}}, {"period": {"kind": "today", "to": "2026-12-01"}},
+    {"period": {"from": "2026-12-01", "to": None}}, {"receipt": None}, {"replied": None}], ids=repr)
+def test_unreadable(wrong):
+    """저장한 구조도 같은 규칙으로 거절한다."""
+    with pytest.raises(Invalid):
+        read_conditions({"direction": "received", **wrong} if wrong and "direction" not in wrong and "words" not in wrong else wrong)
+
+
+def test_route(db, quote, monkeypatch):
+    """조회만 되는 직원도 쓴다. 잘못된 조건은 까닭과 함께 400이고, 가상 고객의 메일은 나오지 않으며 가상 고객에게는 이 주소가 없다."""
+    monkeypatch.setenv("MAIL_DEMO", "1")
+    user = app.create_app().test_client()
+    assert user.post("/messages/a@example.test", json=draft(cc="b@example.test")).json == 2
+    assert user.post("/messages/staff", json=draft("a@example.test", reply_to=2)).json == 3
+    monkeypatch.setattr(workdays, "now", lambda: NOW)
+    ask = lambda query, who=client(): (lambda answer: (answer.status_code, answer.json))(who.get("/messages/staff/search?" + query))  # noqa: E731
+    assert ask("box=mail&replied=yes&receipt=direct") == (200, {"ids": [2], "counts": {"미등록": 1, "등록 완료": 0}, "period": None, "undated": 0,
+                                                               "conditions": {"direction": "received", "receipt": "direct", "replied": True}})
+    assert (ask("box=mail")[1]["ids"], ask("box=sent")[1]["ids"]) == ([2, 1], [3])
+    assert ask("box=mail&period=report")[1]["period"] == {"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}
+    assert ask("box=mail&color=red") == (400, {"message": "알 수 없는 조회 조건입니다: color"})
+    assert ask("q=%EA%B0%80") == (400, {"message": "메일함 조건을 읽을 수 없습니다."})
+    assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})
+    assert ask("box=mail&q=%00")[0] == 400
+    assert user.get("/messages/a@example.test/search?box=mail").status_code == 404
+
+
+def test_given_workdays(db, quote, caplog):
+    """앱을 띄우는 쪽이 넘긴 달력만 쓴다. 그 함수가 고장 나거나 근무일인지 답하지 않으면 짐작하지 않고 멈춘다."""
+    ask = lambda workday: app.create_app(workday=workday).test_client().get("/messages/staff/search?box=mail&period=report")  # noqa: E731
+    assert ask(lambda day: True).json["period"]["to"][:10] == workdays.now().date().isoformat()
+    for broken in (lambda day: 1 / 0, lambda day: None):
+        answer = ask(broken)
+        assert (answer.status_code, answer.json) == (503, {"message": "근무일을 확인할 수 없습니다. 관리자에게 알려 주세요."})
+    assert "근무일을 알려 주지 못했습니다" in caplog.text
+    assert ask(lambda day: False).status_code == 400
+    with pytest.raises(app.StartupError, match="근무일"):
+        app.create_app(workday="월~금")
