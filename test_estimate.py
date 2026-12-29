@@ -408,7 +408,7 @@ def undo(db, revision=1, reason="잘못 누름", eid=1):
 
 def sent_at(db, revision=1, eid=1):
     found = db.execute("SELECT to_char(sent,'YYYY-MM-DD HH24:MI:SS') FROM estimate_revision WHERE estimate_id=%s AND revision=%s", (eid, revision)).fetchone()
-    return found[0] or "2026-12-29 10:00:00"
+    return found[0] or "2026-01-02 10:00:00"
 
 
 def undone(db):
@@ -431,13 +431,13 @@ def test_undo_send(db, request_items):
     assert (chosen(), status(db), kept(), undone(db)) == ({2}, "완료", before, [(1, "잘못 누름")])
     # 다시 보내고 또 되돌려도 앞의 사유가 남는다.
     change(db, "send")
-    db.execute("UPDATE estimate_revision SET sent='2026-12-29 09:00' WHERE revision=2")
+    db.execute("UPDATE estimate_revision SET sent='2026-01-02 09:00' WHERE revision=2")
     assert (chosen(), status(db)) == ({2}, "발신")
     for wrong, error, why in (({"reason": " "}, app.Invalid, "되돌리는 사유를 적어"), ({"reason": "가" * 301}, app.Invalid, "300자"), ({"revision": 1}, app.Conflict, "먼저 바꿨습니다"),
-                              ({"revision": 3}, app.Conflict, "먼저 바꿨습니다"), ({"sent": "2026-12-29 09:00:01"}, app.Conflict, "먼저 바꿨습니다"),
+                              ({"revision": 3}, app.Conflict, "먼저 바꿨습니다"), ({"sent": "2026-01-02 09:00:01"}, app.Conflict, "먼저 바꿨습니다"),
                               ({"revision": "2"}, ValueError, ""), ({"revision": True}, ValueError, ""), ({"sent": None}, ValueError, ""), ({"estimate": 9}, app.Conflict, "삭제한 견적서")):
         with pytest.raises(error, match=why):
-            app.change_status(db, {"estimate": 1, "action": "unsend", "revision": 2, "sent": "2026-12-29 09:00:00", "reason": "중복", **wrong})
+            app.change_status(db, {"estimate": 1, "action": "unsend", "revision": 2, "sent": "2026-01-02 09:00:00", "reason": "중복", **wrong})
     assert undone(db) == [(1, "잘못 누름")] and status(db) == "발신"
     undo(db, 2, " 다른 곳에 보냄 ")
     change(db, "send")
@@ -448,7 +448,7 @@ def test_undo_send(db, request_items):
     info = app.deletion_info(db, "estimates", 1)
     assert "되돌린 견적서" in info["blocked"] and app.delete_record(db, "estimates", 1, info["count"])[0] == 409
     # 다른 리비전의 발신 기록은 그대로다.
-    db.execute("UPDATE estimate_revision SET sent='2026-12-29 09:00'")
+    db.execute("UPDATE estimate_revision SET sent='2026-01-02 09:00'")
     undo(db, 1)
     assert db.execute("SELECT revision FROM estimate_revision WHERE sent IS NOT NULL").fetchall() == [(2,)] and status(db) == "발신"
 
