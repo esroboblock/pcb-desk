@@ -7,6 +7,7 @@ import pytest
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from app import create_order, link_mail  # noqa: E402
 from backend.common import workdays  # noqa: E402
 from backend.common.workdays import KST  # noqa: E402
 from backend.mail.search import search  # noqa: E402
@@ -15,6 +16,7 @@ from test_late_reply import hold, settle  # noqa: E402
 from test_mail_browser import desk, heard, items, listen, new_tab  # noqa: E402,F401
 from test_mail_search import NOW, letter  # noqa: E402
 from test_mail_tags_browser import tagged  # noqa: E402,F401
+from test_order import model, new_order  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -44,8 +46,13 @@ def test_same_words(tagged, db):  # noqa: F811
     letter(db, "PCB 제작 문의", sender="홍길동", recipients=["Sales@example.test", "team@example.test"], body="4층 100%_주문\n납기는 1/5")
     letter(db, unicodedata.normalize("NFD", "견적 요청드립니다"), sender="Lee", body="ÀÉ Straße\t탭\\역슬래시")
     letter(db, "빈 본문", sender_address="a+b@example.test", body="")
+    # 발주로만 등록해 보낸 회사가 없는 메일. 고객사가 다른 두 수주에 이었다.
+    ordered = letter(db, "발주서 송부", sender="이순신")
+    with db.transaction():
+        for customer in (1, 2):
+            link_mail(db, {"order": create_order(db, new_order(model("보드"), customer=customer)), "mail": ordered, "action": "link"})
     tagged.visit("mail")
-    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛"]
+    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛", "다른 고객", "고객 송부", "전자 다른"]
     seen = tagged.evaluate("""async words=>{
       const [{mailTexts,readBodies},{hasWords}]=await Promise.all(['mail/view.js','common/search.js'].map(file=>import(new URL('./frontend/'+file,document.baseURI))))
       const list=(await (await fetch('messages/staff/overview')).json()).messages.filter(m=>!m.sent)
@@ -53,6 +60,7 @@ def test_same_words(tagged, db):  # noqa: F811
       return words.map(text=>list.filter(m=>hasWords(text.trim(),mailTexts(m))).map(m=>m.id))
     }""", words)
     assert [search(db, {"direction": "received", "words": text}, addresses=[], now=NOW)["ids"] for text in words] == seen
+    assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른")] == [[ordered]] * 3
     assert seen[words.index("견적 요청")] and seen[words.index("발주 옛")] == [1] and not seen[words.index("없는말")]
     # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 같은 차례로 보인다.
     asked = []

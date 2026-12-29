@@ -1,5 +1,6 @@
 // 가상 고객의 메일함. 합성 메일만 쓰고, 적은 고객은 이 브라우저에 남긴다.
-import {mailRequest,showMailbox} from './view.js'
+import {setShown,startNavigation} from '../common/navigation.js'
+import {mailRequest,reportUnsaved,showMailbox} from './view.js'
 
 const form=document.querySelector('form'), pick=form.querySelector('select')
 const storageKey=location.pathname+'/people'
@@ -24,16 +25,19 @@ if(identity){
   pick.value=box
   pick.onchange()
   const url='./messages/'+encodeURIComponent(box)
-  let version=0
-  const refresh=async()=>{
+  let version=0,unsaved=()=>false
+  const load=async()=>{
     const current=++version
     try{
       const messages=await mailRequest(url)
-      if(current===version)await showMailbox(messages,url,identity)
+      if(current!==version)return
+      // 그린 주소를 남겨야 옮기지 않겠다고 했을 때 제자리로 돌아온다.
+      setShown(location.hash)
+      await showMailbox(messages,url,identity)
     }catch(error){
       if(current===version)document.getElementById('app').textContent=error.message
     }
   }
-  window.onhashchange=refresh
-  refresh()
+  reportUnsaved(check=>{unsaved=check})
+  startNavigation({load,unsaved:()=>unsaved()})
 }

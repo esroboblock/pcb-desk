@@ -10,9 +10,10 @@ let started=false
 export function startNavigation({load,unsaved}){
   if(started)return
   started=true
-  // unsaved는 남은 것이 보내고 답을 기다리는 값뿐이면 'saving'을 돌려준다.
-  const question=()=>unsaved()==='saving'?'저장하는 중입니다. 나가도 저장은 계속됩니다. 나갈까요?':'저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?'
-  // 메일 화면은 다른 탭의 알림을 받으면 이것을 부른다. 가상 고객 화면은 제 것을 넣는다.
+  // unsaved는 남은 것이 보내고 답을 기다리는 값뿐이면 'saving'을, 메일을 보내는 중이면 'sending'을 돌려준다.
+  const waiting={saving:'저장하는 중입니다. 나가도 저장은 계속됩니다. 나갈까요?',sending:'보내는 중입니다. 나가도 발송은 계속됩니다. 나갈까요?'}
+  const question=()=>waiting[unsaved()]||'저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?'
+  // 메일 화면은 다른 탭의 알림을 받으면 이것을 부른다.
   window.onhashchange=()=>{
     if(location.hash!==shownHash&&unsaved()&&!confirm(question())){
       history.replaceState(null,'',shownHash||'#')

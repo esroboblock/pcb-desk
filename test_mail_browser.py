@@ -368,6 +368,7 @@ def test_virtual_customer(virtual, desk):
     desk.locator(".draft button").click()
     heard(guest)
     expect(guest.locator(".draft textarea")).to_have_value("적던 글")
+    guest.once("dialog", lambda dialog: dialog.accept())
     guest.locator('a[href="#mail"]').click()
     expect(items(guest)).to_have_count(1)
     items(guest).click()
@@ -378,6 +379,150 @@ def test_virtual_customer(virtual, desk):
     expect(guest.get_by_label("가상 고객 선택").locator("option")).to_have_text(
         ["합성 고객 선택", "새 고객 · new@example.test", "가상 고객 A · a@example.test", "가상 고객 B · b@example.test"])
     assert guest.errors == []
+
+
+def test_ordered_customer(external, desk, db):  # noqa: F811
+    """발주로만 등록한 메일을 수주의 고객사 이름으로 찾고, 고객사 목록의 수와 상세의 연결된 메일에서도 본다."""
+    count = desk.locator('#list tr:has(a[href="#customers/2"]) td').nth(1)
+    desk.visit("customers")
+    expect(count).to_have_text("0건")
+    with db.transaction():
+        for name in ("가", "나"):
+            app.link_mail(db, {"order": app.create_order(db, new_order(model(name), customer=2)), "mail": 3, "action": "link"})
+    desk.visit("customers")
+    expect(count).to_have_text("1건")
+    desk.locator('#list a[href="#customers/2"]').click()
+    expect(desk.locator("#app h3").nth(1)).to_have_text("연결된 메일 1")
+    desk.locator('#app a[href="#mail/3"]').click()
+    expect(desk.locator(".detail h2")).to_have_text("바깥 문의")
+    desk.visit("mail")
+    desk.locator(".search input").fill("다른 고객")
+    expect(items(desk)).to_have_count(1)
+    expect(items(desk)).to_contain_text("바깥 문의")
+
+
+def write(page):  # noqa: F811
+    """메일 쓰기의 고칠 수 있는 칸을 모두 채우고 첨부를 고른다."""
+    form = page.locator(".draft")
+    for field, value in (("to", "buyer@example.test"), ("cc", "other@example.test"), ("title", "적던 제목"), ("body", "적던 글")):
+        if form.locator(f"[name={field}]").is_editable():
+            form.locator(f"[name={field}]").fill(value)
+    if form.locator("[name=work]").count():
+        form.locator("[name=work]").select_option("order_id/1")
+    form.locator("[name=files]").set_input_files({"name": "도면.txt", "mimeType": "text/plain", "buffer": b"1"})
+
+
+def written(page):  # noqa: F811
+    return page.locator(".draft").evaluate("""form => [location.hash, ...['to','cc','title','body','work'].map(name => form.elements[name]?.value),
+        ...Array.from(form.elements.files.files, file => file.name)]""")
+
+
+UNLOAD = "!dispatchEvent(new Event('beforeunload',{cancelable:true}))"
+LEAVE = "저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?"
+SENDING = "보내는 중입니다. 나가도 발송은 계속됩니다. 나갈까요?"
+
+
+def refuse(page, link):  # noqa: F811
+    """링크를 누르고 물음에 나가지 않겠다고 답한다. 물은 말을 돌려준다."""
+    before, page.agree = written(page), False
+    with page.expect_event("dialog") as asked:
+        link.click()
+    settle(page)
+    page.agree = True
+    assert written(page) == before
+    return asked.value.message
+
+
+@both
+def test_leave_a_draft(external, desk):  # noqa: F811
+    """메일을 적다가 옮기거나 새로고침하면 먼저 묻는다. 나가지 않으면 적은 것과 첨부가 모두 남고, 적은 것이 없으면 묻지 않는다."""
+    for route in ("reply/3", "write"):
+        desk.visit(route)
+        opened = written(desk)
+        write(desk)
+        assert len(written(desk)) == 7 and written(desk)[5] == "order_id/1"
+        for link in (items(desk).first, desk.locator("#orderNav"), desk.locator('.mailbar a[href^="#sent"]')):
+            assert refuse(desk, link) == LEAVE
+        assert desk.evaluate(UNLOAD)
+        desk.locator("#orderNav").click()
+        expect(desk.locator("#app h1")).to_contain_text("수주")
+        assert desk.asked[-1] == LEAVE and not desk.evaluate(UNLOAD)
+        desk.go_back()
+        expect(desk.locator(".draft")).to_be_visible()
+        assert written(desk) == opened
+        # 적지 않았거나 다시 지웠으면 묻지 않는다. 고른 첨부만 있어도 적은 것이다.
+        desk.asked.clear()
+        body, files = desk.locator(".draft textarea"), desk.locator(".draft [name=files]")
+        body.fill("적던 글")
+        body.fill("")
+        files.set_input_files({"name": "도면.txt", "mimeType": "text/plain", "buffer": b"1"})
+        assert desk.evaluate(UNLOAD)
+        files.set_input_files([])
+        assert not desk.evaluate(UNLOAD)
+        desk.locator("#orderNav").click()
+        expect(desk.locator("#app h1")).to_contain_text("수주")
+        assert desk.asked == []
+
+
+def test_leave_while_sending(external, desk, db):  # noqa: F811
+    """보내는 중이면 발송은 계속된다고 알리고 묻는다. 보내지 못하면 다시 적은 것이 있는 화면이고, 보냈으면 묻지 않고 보낸 메일로 간다."""
+    desk.visit("write")
+    write(desk)
+    button = desk.locator(".draft button")
+    held = hold(desk, "**/messages/staff")
+    button.click()
+    expect(button).to_be_disabled()
+    assert refuse(desk, desk.locator("#orderNav")) == SENDING
+    held[0].fulfill(status=500, json={"message": "보내지 못했습니다."})
+    expect(button).to_be_enabled()
+    assert refuse(desk, desk.locator("#orderNav")) == LEAVE
+    desk.asked.clear()
+    button.click()
+    expect(desk.locator(".dispatch")).to_contain_text("적던 제목")
+    assert desk.asked == [] and db.execute("SELECT count(*) FROM mail_dispatch").fetchone() == (1,)
+    # 보내는 중에 옮기기로 하면 옮겨 간 화면에 그대로 있다.
+    desk.visit("write")
+    write(desk)
+    held = hold(desk, "**/messages/staff")
+    button.click()
+    expect(button).to_be_disabled()
+    desk.locator("#orderNav").click()
+    expect(desk.locator("#app h1")).to_contain_text("수주")
+    with desk.expect_response("**/messages/staff"):
+        held[0].continue_()
+    settle(desk)
+    assert desk.asked == [SENDING] and desk.url.endswith("#orders")
+
+
+def test_guest_leaves_a_draft(virtual, desk):
+    """가상 고객이 메일을 적다가 옮겨도 먼저 묻는다. 적지 않았거나 보냈으면 묻지 않는다."""
+    guest = new_tab(desk)
+    guest.agree, guest.asked = True, []
+
+    def answer(dialog):
+        guest.asked.append(dialog.message)
+        dialog.accept() if guest.agree else dialog.dismiss()
+
+    guest.on("dialog", answer)
+    guest.goto(f"{desk.base}/guest?box=a@example.test#write")
+    box = guest.locator('.mailbar a[href="#mail"]')
+    write(guest)
+    assert refuse(guest, box) == LEAVE and guest.evaluate(UNLOAD)
+    box.click()
+    expect(guest.locator(".draft")).to_have_count(0)
+    assert guest.url.endswith("#mail") and not guest.evaluate(UNLOAD)
+    guest.asked.clear()
+    guest.go_back()
+    expect(guest.locator(".draft textarea")).to_have_value("")
+    box.click()
+    expect(guest.locator(".draft")).to_have_count(0)
+    guest.locator('a[href="#write"]').click()
+    write(guest)
+    guest.locator(".draft button").click()
+    expect(guest.locator("article")).to_have_text("적던 글")
+    box.click()
+    expect(guest.locator(".results")).to_have_text("메일이 없습니다.")
+    assert guest.asked == [] and guest.errors == []
 
 
 def test_guest_finds(virtual, desk):

@@ -230,6 +230,24 @@ def test_draft_stays(virtual, tagged, db):  # noqa: F811
     expect(name(tagged)).to_have_text("저장 필터")
     expect(draft).to_have_value("적던 글")
     assert len(stored(db)) == 1 and "#write?" in tagged.url
+    # 필터를 새로 여는 것은 옮기는 것이므로 먼저 묻는다. 옮기지 않으면 창만 닫히고, 뒤에 목록을 다시 그려도 초점을 가져가지 않는다.
+    tagged.asked.clear()
+    tagged.agree, url = False, tagged.url
+    name(tagged).click()
+    with tagged.expect_event("dialog"):
+        window(tagged).get_by_role("link", name="새 이름").click()
+    settle(tagged)
+    expect(window(tagged)).to_be_hidden()
+    expect(name(tagged)).to_have_text("저장 필터")
+    expect(draft).to_have_value("적던 글")
+    assert tagged.url == url and len(tagged.asked) == 1
+    tagged.evaluate("document.activeElement.blur()")
+    tagged.locator(".filter[value='미등록']").evaluate("button => button.click()")
+    expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
+    assert tagged.evaluate("document.activeElement === document.body")
+    tagged.agree = True
+    open_filter(tagged, "새 이름")
+    expect(draft).to_have_count(0)
 
 
 def test_two_tabs(tagged, db):  # noqa: F811
