@@ -123,6 +123,49 @@ with connect() as db:
 - 출처·계정·메일함·UIDVALIDITY·UID가 등록 키입니다. IMAP은 세대 문자열 `uidvalidity`를 함께 전달하세요. 영구 UID와 기존 복합 UID는 기본값인 빈 문자열을 사용합니다. 원본 Message-ID와 대화 참조는 선택 사항이며 자동 병합하지 않습니다. 시각은 시간대가 있는 값이나 `None`을 사용하세요. 재수집 때 현재 시각으로 바꾸지 마세요.
 - 같은 키와 내용은 동시 호출도 같은 내부 정수 ID를 반환합니다. 발신자, 주소 목록, 방향, 제목·본문, 시각·헤더, 순서가 있는 파일명과 바이트가 달라지면 `mail_store.RetryConflict`가 발생합니다. 원문을 확인한 뒤 처리하세요. 파일명과 10 MiB 제한은 가상 메일과 같습니다. 잘못된 키·파일명은 `ValueError`, 크기 초과는 `OverflowError`, DB 오류는 psycopg 예외입니다. 등록 단위로 롤백하며 상위 트랜잭션이 있으면 그 커밋 후 동기화 위치를 전진시키세요.
 
+### 분류 프로그램에서 태그 붙이기
+
+메일을 분류하는 외부 프로그램은 [태그](#메일-태그)를 직원과 같은 규칙으로 붙이고 뗍니다. 수집 프로그램처럼 DB 연결을 넘겨 부르며 웹 주소는 없습니다. 아래는 위에서 등록한 `mid`를 분류하는 합성 예제입니다. 무엇을 붙일지 판단하는 일과 그 근거, 다시 분류할 때는 분류 프로그램이 정합니다.
+
+```python
+from database import connect
+from mail_tags import Refused, active_tags, change_tags, mail_tags
+
+
+def classify(text, tags):
+    """분류 프로그램이 정합니다. 이 예제는 태그 이름이 글에 있는지만 봅니다."""
+    return [tag["id"] for tag in tags if tag["name"] in text]
+
+
+with connect() as db:
+    tags = active_tags(db)
+# 판단하는 동안에는 연결을 닫아 둡니다.
+chosen = classify("도면 문의 견적 부탁드립니다.", tags)
+try:
+    with connect() as db:
+        removed = mail_tags(db, mid)["removed"]
+        change_tags(db, mid, add=[tag for tag in chosen if tag not in removed])
+except Refused as error:
+    print(error.reason, error.id)
+```
+
+- `active_tags(db)`는 새로 붙일 수 있는 태그를 `id`, `name`, `description`(적용 기준)으로 돌려줍니다. 이름은 바뀔 수 있으므로 태그는 ID로 다룹니다.
+- `mail_tags(db, mid)`의 `attached`는 지금 붙은 태그, `removed`는 직원이 마지막으로 뗀 태그의 ID입니다. 누가 다시 붙이면 `removed`에서 빠지고, 프로그램이 뗀 태그는 들어가지 않습니다.
+- `change_tags(db, mid, add=[...], remove=[...])`는 여러 태그를 한꺼번에 바꿉니다. 하나라도 실패하면 모두 취소합니다. 이미 붙은 태그를 붙이거나 붙어 있지 않은 태그를 떼면 아무 일도 하지 않습니다. `register`처럼 연결에 열린 트랜잭션이 있으면 그 커밋 때, 없으면 함수가 끝날 때 저장됩니다.
+- 직원이 뗀 태그를 다시 붙이는 것을 막지는 않습니다. 예제처럼 판단을 마친 뒤, 바꾸기 직전에 `removed`를 읽어 빼세요. 읽은 뒤 바꾸기 전에 직원이 뗀 태그는 걸러지지 않습니다.
+- 바꾼 것은 `system:mail-classifier`(메일 분류기)로 [업무 이력](#업무-이력)에 남습니다. 열려 있는 직원 화면에는 메일을 새로 읽을 때 보입니다.
+
+| 오류 | 뜻 | 처리 |
+|---|---|---|
+| `Refused` · `no_mail` | 메일이 없거나 원문까지 지웠습니다. `id`는 메일 | 이 메일의 분류를 끝냅니다 |
+| `Refused` · `deleted_mail` | 직원이 메일함에서 삭제했습니다. `id`는 메일 | 이 메일의 분류를 끝냅니다 |
+| `Refused` · `no_tag` | 없는 태그를 붙이려 했습니다. `id`는 태그 | `active_tags`를 다시 읽고 판단합니다 |
+| `Refused` · `inactive_tag` | 사용하지 않는 태그를 새로 붙이려 했습니다. `id`는 태그 | `active_tags`를 다시 읽고 판단합니다 |
+| `ValueError` | ID가 정수가 아니거나, 목록이 아니거나, 같은 태그를 붙이면서 떼려 했습니다 | 부르는 코드를 고칩니다. 바뀐 것은 없습니다 |
+| psycopg 예외 | DB나 이력 저장 오류 | 트랜잭션을 되돌리고 나중에 다시 부릅니다. 되풀이해도 연결과 이력은 늘지 않습니다 |
+
+`Refused`의 메시지는 직원 화면의 안내이므로 `reason`과 `id`로 구분하세요.
+
 ### 발송 프로그램 연결하기
 
 직원은 새 메일 또는 답장을 작성할 때 [관련 업무]에서 견적요청, 견적서, 수주 중 하나를 선택할 수 있습니다. 답장 대상의 견적요청이 있으면 기본 선택합니다. [외부 발송 요청]을 누르면 요청 UUID를 받습니다. [보낸 메일] 목록 위에 요청과 결과가 표시됩니다. 최근 25건에 대기·처리 중인 요청이 있으면 목록 화면에서 2초마다 변경 여부를 확인하고 바뀐 경우에만 요청 목록을 갱신합니다. 이전 요청을 확인하거나 수동 연결하려면 [전체 요청 보기]를 누르세요. 전체 목록에서는 자동 갱신을 멈춥니다. 나중에 [결과 새로고침]으로 원본 연결 여부를 확인하고 [원본 열기]와 업무 번호로 이동하세요. 원본은 수집해야 보낸 메일 목록에 나타납니다.
@@ -236,6 +279,7 @@ MAIL_DEMO=1 docker compose up --build
 - 이름을 바꾸면 그 태그가 붙은 모든 메일에 새 이름이 보입니다. 저장하기 전에 몇 통인지 알립니다.
 - 태그는 지우지 않고 [사용 안 함]으로 바꿉니다. 새로 붙일 수 없게 되고, 이미 붙은 메일에는 ‘사용 안 함’ 표시와 함께 남습니다. [다시 사용]을 누르면 다시 붙일 수 있습니다. 그사이 뗀 태그는 돌아오지 않습니다.
 - 메일 권한이 없으면 태그를 보기만 합니다. 가상 고객 화면에는 태그가 보이지 않습니다.
+- 외부의 [분류 프로그램](#분류-프로그램에서-태그-붙이기)도 같은 규칙으로 태그를 붙이고 뗄 수 있습니다. 직원이 붙인 것과 섞여 보이고, 직원이 뗄 수 있습니다.
 - 메일을 삭제하면 태그의 메일 수에서 빠집니다. 추가하고 고치고 붙이고 뗀 것은 [업무 이력](#업무-이력)에 남습니다.
 
 ## 별도 PostgreSQL DB로 실행하기
@@ -359,7 +403,7 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 - `Actor(actor_id, display_name, permissions)`의 ID는 외부에서 변경하거나 재사용하지 않는 문자열입니다. 표시 이름은 변경할 수 있습니다. 두 값 모두 비어 있거나 앞뒤 공백·제어 문자가 있으면 거부합니다. 외부 사용자와 후보는 독립 실행 전용 ID인 `standalone`과 자동 작업 전용인 `system:` 접두사를 쓸 수 없습니다.
 - 권한은 고객사 `customers`, 제품·KIT `products`, 견적요청 `quotes`, 견적서 `estimates`, 수주 `orders`, 사양서 `specifications`, 공정 `processes`, 메일 `mail`의 부분집합입니다. `set` 또는 `frozenset`을 전달하며 요청에서는 불변 집합으로 읽습니다. 빈 집합은 정상적인 조회 전용 사용자입니다. 기존 메일함 접근 규칙은 그대로 적용됩니다.
 - 요청 중 `identity.assignee_candidates()`를 호출할 때만 동기 함수 `candidate_provider(current_user())`가 실행됩니다. `Candidate(user_id, display_name)`의 리스트를 반환하세요. 후보가 없거나 제공 함수를 생략하면 `[]`입니다. 예외나 잘못된 반환은 `identity.CandidateError`로 전달되며 현재 사용자 식별에 영향을 주지 않습니다.
-- 업무 이력에는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`)와 `identity.MAIL_SENDER`(`system:mail-sender`)를 각각 수집과 발송 결과 처리에 사용합니다. 두 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다.
+- 업무 이력에는 요청 내 `identity.current_user()`의 `kind`(`user`), `actor_id`, 당시 `display_name`을 사용합니다. 요청 밖에서는 같은 구조의 `identity.MAIL_COLLECTOR`(`system:mail-collector`), `identity.MAIL_SENDER`(`system:mail-sender`), `identity.MAIL_CLASSIFIER`(`system:mail-classifier`)를 각각 수집, 발송 결과 처리, 태그 분류에 사용합니다. 세 주체의 `kind`는 `system`이며 사용자 제공 함수에서 반환할 수 없습니다.
 
 ### 다른 앱에 넣어 실행
 

@@ -48,6 +48,7 @@ class Candidate:
 DEFAULT_USER = Actor("standalone", "기본 사용자", ALL_PERMISSIONS)
 MAIL_COLLECTOR = Actor("system:mail-collector", "메일 수집기", frozenset(), "system")
 MAIL_SENDER = Actor("system:mail-sender", "메일 발송기", frozenset(), "system")
+MAIL_CLASSIFIER = Actor("system:mail-classifier", "메일 분류기", frozenset(), "system")
 
 
 def current_user() -> Actor:

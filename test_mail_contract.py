@@ -10,6 +10,7 @@ import pytest
 import app
 import mail_store
 import mail_sync
+import mail_tags
 import virtual_mail
 from backend.mail import routes
 from test_mail_sync import external, submit  # noqa: F401
@@ -37,6 +38,9 @@ def test_arguments():
     assert shape(mail_sync.requests) == [("db", NONE), ("*limit", None)]
     assert shape(mail_sync.claim) == [("source", NONE), ("account", NONE)]
     assert shape(mail_sync.finish) == [("request_id", NONE), ("attempt", NONE), ("state", NONE), ("*result", "")]
+    assert shape(mail_tags.active_tags) == [("db", NONE)]
+    assert shape(mail_tags.mail_tags) == [("db", NONE), ("mid", NONE)]
+    assert shape(mail_tags.change_tags) == [("db", NONE), ("mid", NONE), ("*add", ()), ("*remove", ())]
 
 
 def test_one_conflict_class():
