@@ -12,6 +12,8 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   // 저장한 담당자는 메일 주소 전체가 같을 때만 같은 사람이다. 서버는 주소를 소문자로 저장한다.
   const addressOf=m=>(m?.sender_address||'').trim().toLowerCase()
   const contactsOf=m=>addressOf(m)?contacts.filter(c=>c.address===addressOf(m)):[]
+  // 이 고객사에서 온 메일인지. 보낸 회사이거나 이 고객사에 저장한 담당자의 주소다. 도메인만 같은 것은 넣지 않는다.
+  const sentBy=(id,m)=>m.sender_company_id===id||contactsOf(m).some(c=>c.customer_id===id)
   // 메일을 보낸 고객사 담당자의 이름. 그 고객사에 저장한 이름이 먼저다.
   const senderName=(id,m)=>contactsOf(m).find(c=>c.customer_id===id)?.name||m?.sender||''
   function namesOf(list){
@@ -265,5 +267,5 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     if(people.length)bindContacts(host.querySelector('.contacts'),c.id)
     host.querySelector('.newProduct').onclick=()=>openProductDialog({customer:c.id})
   }
-  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,senderName,suggest,contact,contactChoice,contactPicker,contactSelect,addContactButton,openContact,addButton,bindAdd,render}
+  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,sentBy,senderName,suggest,contact,contactChoice,contactPicker,contactSelect,addContactButton,openContact,addButton,bindAdd,render}
 }

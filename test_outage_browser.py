@@ -130,6 +130,8 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
         press(desk)
         settle(desk)
         assert len(sent) == 1
+    if name == "새 발주":
+        expect(desk.locator("#orderForm footer button")).to_be_disabled()
     desk.unroute_all()
     desk.reload()
     expect(desk.locator("#app h1, .mailbar").first).to_be_visible()
