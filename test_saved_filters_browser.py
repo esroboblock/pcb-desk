@@ -433,7 +433,7 @@ def test_failure(tagged, db):  # noqa: F811
     tagged.route("**/saved-filters", lambda route: answers.pop(0)(route) if answers else route.fallback())
     alert = tagged.locator(".saved [role=alert]")
     save(tagged).click()
-    expect(alert).to_have_text("저장하지 못했습니다. 잠시 뒤 다시 해 주세요.")
+    expect(alert).to_have_text("서비스가 일시 중단되었습니다. 복구된 뒤 처리 결과를 확인하고 다시 시도해 주세요.")
     expect(save(tagged)).to_be_focused()
     save(tagged).click()
     expect(alert).to_contain_text("저장 결과를 확인하지 못했습니다.")

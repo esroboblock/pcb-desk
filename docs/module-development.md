@@ -130,6 +130,14 @@ index.html                    # 골격과 여러 화면이 함께 쓰는 스타�
 그사이 적은 값이 사라진다. 찾기와 삭제처럼 hashchange 없이 주소만 바꿀 때는 `setShown()`도 불러야 새 자료를 그린다.
 이 동작은 test_late_reply가 화면으로 확인한다.
 
+저장이 실패하면 다음 셋을 구분해 알린다. 자동으로 다시 보내지 않고 적은 값을 남긴다. test_outage_browser가 확인한다.
+
+- 서버가 까닭을 적었으면 `reason()`이 그 글을 준다. 거절한 뒤 자료를 다시 읽지 못해도 이 까닭을 보인다.
+- 까닭 없는 5xx는 중간에서 막힌 답일 수 있어 처리됐는지 모른다. `reason()`과 `requestJSON()`이 업무의 안내 대신
+  서비스가 중단됐다는 글을 준다. 빈 글을 넘긴 곳은 스스로 모른다고 알리므로 빈 글을 그대로 받는다.
+- 저장은 됐고 자료를 다시 읽지 못했으면 오류의 `saved`에 알릴 글이 있다. 새 문서를 만든 단추는 잠근 채로 두어
+  한 번 더 눌러 둘이 되지 않게 한다.
+
 공용 CSS는 기존 style보다 앞에 링크하여 cascade를 유지한다. 새 업무 전용 규칙은 그 업무의 style.css에
 적는다. index.html의 스타일은 규칙의 차례가 모양에 영향을 주므로, 옮기려면 화면을 앞뒤로 견준다.
 디자인 변경은 별도 작업이다.
@@ -154,7 +162,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_add_customer, test_contacts, test_contact_links, test_mail_tags, test_mail_classifier, test_mail_search, test_saved_filters, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_contact_links_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_mail_search_browser, test_mail_tags_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_contact_links_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_mail_search_browser, test_mail_tags_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply, test_outage_browser |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),

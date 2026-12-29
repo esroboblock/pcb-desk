@@ -73,6 +73,7 @@ async function saveDimensions(form,url,extra,read){
   if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
   const button=form.querySelector('[type=submit]')
   const redraw=redrawHere()
+  let made=false
   button.disabled=true
   try{
     const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height,...read})})
@@ -83,9 +84,10 @@ async function saveDimensions(form,url,extra,read){
       return
     }
     if(read)read.seen={...read.seen,...extra,width,height}
-    await openSaved(res,redraw,!extra.id)
-  }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
-  finally{button.disabled=false}
+    made=!extra.id
+    await openSaved(res,redraw,made)
+  }catch(error){alert(error.saved||'저장 결과를 확인하려면 새로고침해 주세요.')}
+  finally{button.disabled=made}
 }
 function renderKits(id,mode){
   if(!id){

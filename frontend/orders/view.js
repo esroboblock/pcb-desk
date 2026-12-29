@@ -28,7 +28,7 @@ function menu(id){
   return modelMenu[m.status].map(([label,status])=>[label,()=>{
     if(unsaved()&&!confirm('저장하지 않은 내용은 사라집니다. 계속할까요?'))return
     if(status==='취소')cancelDialog.ask({title:'모델 취소',name:m.spec.name,send:why=>changeModel(m,status,why),unsure:'새로고침해 모델의 상태를 확인해 주세요.'})
-    else changeModel(m,status).then(message=>message&&alert(message),()=>alert('새로고침해 모델의 상태를 확인해 주세요.'))
+    else changeModel(m,status).then(message=>message&&alert(message),error=>alert(error.saved||'새로고침해 모델의 상태를 확인해 주세요.'))
   }])
 }
 // 바꾸지 못했으면 그 까닭을 돌려준다.
@@ -73,6 +73,7 @@ function confirmQuoted(models,current){
   return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
 }
 // 넘긴 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델과 취소한 모델은 빼고, 먼저 알린다.
+// 만들었는데 열지 못했으면 단추를 잠근 채 참을 돌려준다.
 async function makeEstimate(models,button){
   const ready=models.filter(quotable)
   const left=[['분석 중','분석'],['취소','취소']].map(([name,state])=>[name,models.filter(m=>m.status===state).length]).filter(([,count])=>count).map(([name,count])=>`${name} ${count}개`).join(', ')
@@ -80,13 +81,17 @@ async function makeEstimate(models,button){
   if(left&&!confirm(`모델 ${ready.length}개로 견적서를 만듭니다.\n빠지는 모델: ${left}\n\n만들까요?`))return
   if(!confirmQuoted(ready))return
   const redraw=redrawHere()
+  let made=false
   button.disabled=true
   try{
     const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:ready.map(m=>m.id)})})
     if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
     await openSaved(result,redraw)
-  }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
-  finally{button.disabled=false}
+  }catch(error){
+    made=!!error.saved
+    alert(error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
+  }finally{button.disabled=made}
+  return made
 }
 // 발주와 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석 상세 아래에 둔다.
 const quotable=m=>!['분석','취소'].includes(m.status)
@@ -166,8 +171,8 @@ function renderOrders(id){
     choose()
   }
   quoteModels.onclick=async()=>{
-    await makeEstimate([...chosen].map(findModel).filter(Boolean),quoteModels)
-    if(host.isConnected)choose()
+    const made=await makeEstimate([...chosen].map(findModel).filter(Boolean),quoteModels)
+    if(!made&&host.isConnected)choose()
   }
   host.onclick=event=>{
     const button=event.target.closest('.specToggle')
@@ -248,7 +253,7 @@ function renderOrder(o){
   // 견적서의 모델을 그대로 넣는다. 리비전이 없으면 서버가 고른다. 넣지 못하면 그 까닭을 돌려준다.
   async function bring(e,revision){
     const result=await fetch(`./estimate-models/${e.id}${revision?'?revision='+revision:''}`)
-    if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.')
+    if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.',true)
     const read=await result.json()
     if(!form.isConnected||owner!==e.customer_id)return
     // 저장을 보낸 뒤에 넣은 줄은 화면을 다시 그리면서 사라진다.
@@ -372,6 +377,7 @@ function renderOrder(o){
     // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
     const redraw=redrawHere(),locked=o?[form]:[form,host,pick,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')]
     locked.forEach(el=>{el.inert=true})
+    let made=false
     sent=content()
     try{
       const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
@@ -380,11 +386,13 @@ function renderOrder(o){
         return
       }
       saved=sent
+      made=!o
       if(!o)return await openSaved(result,redraw)
       if(await redraw())app.querySelector('#orderForm [role=status]').textContent='저장했습니다.'
-    }catch{tell(status,'저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.')}
+    }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.')}
     finally{
-      locked.forEach(el=>{el.inert=false})
+      // 올린 발주를 열지 못했으면 잠근 채로 두어 같은 발주를 하나 더 올리지 않게 한다.
+      locked.forEach(el=>{el.inert=made})
       sent=undefined
     }
   }
@@ -412,7 +420,7 @@ function renderOrder(o){
       const result=await fetch('./order-contacts',{method:'POST',body:JSON.stringify({order:o.id,version:o.version,contact_id:person.value()})})
       if(!result.ok)return failed(await reason(result,'담당자를 바꾸지 못했습니다. 새로고침해 확인해 주세요.'))
       if(await redraw())refocus('.contactPick select')
-    }catch{failed('저장 결과를 확인하려면 새로고침해 주세요.')}
+    }catch(error){error.saved?alert(error.saved):failed('저장 결과를 확인하려면 새로고침해 주세요.')}
     finally{form.inert=pick.inert=false}
   }
   bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{

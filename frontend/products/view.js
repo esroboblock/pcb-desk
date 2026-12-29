@@ -114,7 +114,7 @@ function findItem(screen,words=''){
       status.textContent=`‘${getProduct(pid).name}’ 제품을 ${screen.place}에 넣었습니다.`
       search.focus()
       search.select()
-    }catch{tell(status,'추가 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
+    }catch(error){tell(status,error.saved||'추가 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
     finally{
       adding=found.inert=false
       if(button.isConnected)button.focus()
