@@ -41,11 +41,11 @@ async function finish(m,button){
     const result=await fetch('./order-analysis',{method:'POST',body:JSON.stringify(request(m,m.spec,m.type,true))})
     if(!result.ok){
       const message=await reason(result,'분석을 마치지 못했습니다. 새로고침해 확인해 주세요.')
-      if(result.status===409)await redraw()
+      if(result.status===409)await redraw().catch(()=>{})
       return alert(message)
     }
     if(await redraw())host.querySelector('#products>[role=status]').textContent=`‘${m.spec.name}’ 모델의 분석을 마쳤습니다. 이제 수주 대기입니다.`
-  }catch{alert('새로고침해 모델의 상태를 확인해 주세요.')}
+  }catch(error){alert(error.saved||'새로고침해 모델의 상태를 확인해 주세요.')}
   finally{button.disabled=false}
 }
 // 제품 창이 사양을 저장할 곳이다. 제품을 고칠 수 없으면 구분과 이 발주에만 있는 값만 바꾼다.

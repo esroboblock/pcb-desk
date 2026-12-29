@@ -67,25 +67,26 @@ function kitTable(list){
     ${list.map(k=>`<tr><td><a href="#kits/${k.id}">${kitNo(k)}</a></td>
       <td><a href="#kits/${k.id}">${kitName(k)}</a></td><td>${ownerLink(k)}</td><td>${k.cols} × ${k.rows}개</td><td>${sizeText(k)}</td></tr>`).join('')}</table></section>`
 }
+// 새 키트를 만들었으면 참을 돌려준다. 열지 못했어도 하나 더 만들지 않게 부른 쪽이 단추를 잠가 둔다.
 async function saveDimensions(form,url,extra,read){
   const fields=Object.fromEntries(new FormData(form))
   const width=Number(fields.width),height=Number(fields.height)
   if(!(width>0&&height>0))return alert('가로와 세로 크기를 0보다 크게 입력해 주세요.')
-  const button=form.querySelector('[type=submit]')
   const redraw=redrawHere()
-  button.disabled=true
+  let made=false
   try{
     const res=await fetch(url,{method:'POST',body:JSON.stringify({...extra,width,height,...read})})
     if(!res.ok){
       alert(await reason(res,'입력한 크기와 수량을 확인해 주세요.'))
       // 먼저 바뀐 것이 있으면 자료만 새로 읽고 적은 값은 그대로 둔다.
       if(res.status===409)await reread().catch(()=>{})
-      return
+      return false
     }
     if(read)read.seen={...read.seen,...extra,width,height}
-    await openSaved(res,redraw,!extra.id)
-  }catch{alert('저장 결과를 확인하려면 새로고침해 주세요.')}
-  finally{button.disabled=false}
+    made=!extra.id
+    await openSaved(res,redraw,made)
+  }catch(error){alert(error.saved||'저장 결과를 확인하려면 새로고침해 주세요.')}
+  return made
 }
 function renderKits(id,mode){
   if(!id){
@@ -135,11 +136,13 @@ function renderKits(id,mode){
   const add=form.querySelector('button[type=button]')
   const area=form.querySelector('#composition')
   const counts=()=>({cols:Number(input('cols').value),rows:Number(input('rows').value)})
+  // 저장하는 중이거나 만든 뒤다. 그동안 값을 고쳐도 단추를 다시 켜지 않는다.
+  let locked=false
   function remaining(){
     const {cols,rows}=counts()
     const left=cols*rows-extra.reduce((s,i)=>s+i.quantity,0)
     area.querySelector('b').textContent=cols*rows<1?'최소 1개가 필요합니다.':left>0?first.code+' × '+left+'개':'가로·세로 개수를 늘리거나 추가 제품 수량을 줄여 주세요.'
-    form.querySelector('[type=submit]').disabled=left<1||cols*rows<1
+    form.querySelector('[type=submit]').disabled=locked||left<1||cols*rows<1
     return left
   }
   function paint(){
@@ -164,11 +167,16 @@ function renderKits(id,mode){
   }
   // 화면이 읽은 값을 함께 보내 그사이 다른 사람이 바꾼 키트를 덮어쓰지 않는다.
   const read=k&&{seen:k}
-  form.onsubmit=e=>{
+  form.onsubmit=async e=>{
     e.preventDefault()
+    if(locked)return
     // 저장하면 이 값이 다음에 견줄 기준이 된다. 그사이 수량을 더 고쳐도 바뀌지 않게 복사한다.
     const items=[{product:first.id,quantity:remaining()},...extra.map(i=>({...i}))]
-    saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items},read)
+    locked=true
+    const sending=saveDimensions(form,'./kits',{id:k?.id,name:input('name').value,...counts(),items},read)
+    remaining()
+    locked=await sending
+    remaining()
   }
   paint()
 }

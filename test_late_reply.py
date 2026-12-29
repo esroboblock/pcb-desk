@@ -1001,6 +1001,8 @@ def save_new_spec(page):  # noqa: F811
     visit(page, "specs/new")
     with reads(page):
         bring_model(page, "고칠 보드")
+    # 모델은 서버가 답한 뒤에 들어간다. 그 전에 저장하면 같은 모델을 또 불러오려 한다.
+    expect(page.locator(".specModels [data-line]")).to_have_count(1)
     hold_reads(page)
     save_spec(page)
 

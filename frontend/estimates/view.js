@@ -33,11 +33,12 @@ async function changeEstimate(e,action,version,stored){
     const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action,version})})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
     // 거부되면 입력하던 값을 화면에 남긴다.
-    const drawn=(result.ok||result.status!==403&&!unsaved())&&await redraw()
-    if(message)alert((stored?'저장했지만 완료하지 못했습니다. ':'')+message)
+    const drawn=(result.ok||result.status!==403&&!unsaved())&&await redraw().catch(error=>{if(result.ok)throw error})
+    // 5xx는 완료됐는지 모를 수 있어 저장한 것만 알린다.
+    if(message)alert((!stored?'':result.status<500?'저장했지만 완료하지 못했습니다. ':'저장했습니다. ')+message)
     else if(drawn)refocus(`[data-estimate="${e.id}"]`)
     return result.ok
-  }catch{alert((stored?'저장했습니다. ':'')+'새로고침해 견적서 상태를 확인해 주세요.')}
+  }catch(error){alert(error.saved||(stored?'저장했습니다. ':'')+'새로고침해 견적서 상태를 확인해 주세요.')}
 }
 // 잘못 누른 발신 기록을 사유를 적고 되돌린다. 앞 리비전의 것도 되돌릴 수 있고 발주와 견적서의 내용은 그대로다.
 function askUnsend(e,r){
@@ -106,16 +107,19 @@ async function issueEstimate(qid,button){
   if(data.some(e=>e.quote_id===qid&&e.status!=='취소')&&!confirm('이미 견적서가 있습니다. 하나 더 만들까요?'))return
   button.disabled=true
   const redraw=redrawHere()
+  let made=false
   try{
     const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({quote:qid})})
     if(!result.ok){
       const message=await reason(result,'저장된 제품을 확인해 주세요.')
-      if(result.status===409)await redraw()
+      if(result.status===409)await redraw().catch(()=>{})
       return alert(message)
     }
     await openSaved(result,redraw)
-  }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
-  finally{button.disabled=false}
+  }catch(error){
+    made=!!error.saved
+    alert(error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
+  }finally{button.disabled=made}
 }
 // 제품 견적서는 표(sheet)를, 이전에 만든 키트 견적서는 품목(lines)을 갖는다.
 const revisionName=n=>n?` 리비전 ${n}`:''
@@ -154,7 +158,7 @@ async function submitPrices(form,e,lines){
     if(!result.ok)return tell(status,await reason(result,'저장하지 못했습니다. 견적 품목과 수량을 확인해 주세요.'))
     const notice=await redraw()&&host.querySelector('#pricing [role=status]')
     if(notice)notice.textContent='저장했습니다.'
-  }catch{tell(status,'저장하지 못했습니다. 견적 품목과 수량을 확인해 주세요.')}
+  }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
   finally{controls.forEach(c=>c.disabled=false)}
 }
 function estimateHead(e){
@@ -224,6 +228,7 @@ function bindActions(e,version=()=>e.version,hold=()=>{}){
     if(action==='copy'&&unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
     if(questions[action]&&!confirm(questions[action]()))return
     const buttons=[...panel.querySelectorAll('button:enabled')],redraw=redrawHere()
+    let made=false
     buttons.forEach(b=>b.disabled=true)
     hold(true)
     try{
@@ -231,9 +236,11 @@ function bindActions(e,version=()=>e.version,hold=()=>{}){
       const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({copy:e.id})})
       if(!result.ok)return alert(await reason(result,'견적서를 복사하지 못했습니다. 새로고침해 확인해 주세요.'))
       await openSaved(result,redraw)
-    }catch{alert('견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
-    finally{
-      buttons.forEach(b=>b.disabled=false)
+    }catch(error){
+      made=!!error.saved
+      alert(error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
+    }finally{
+      buttons.forEach(b=>b.disabled=made&&b.dataset.act==='copy')
       hold(false)
     }
   }
@@ -331,7 +338,8 @@ function renderSheet(e){
     grid.commit()
     if(held||!form.reportValidity()||!checkComplete())return
     if(!confirm(`완료하면 이 내용이 리비전 ${(e.revisions[0]?.revision||0)+1}로 남고 고칠 수 없습니다. 완료할까요?`))return
-    const copy=host.querySelector('#estimateActions [data-act=copy]'),first=e.status==='접수'&&version===e.version
+    // 복사했는데 열지 못해 잠긴 단추는 완료하지 못했어도 다시 켜지 않는다.
+    const copy=host.querySelector('#estimateActions [data-act=copy]'),copied=copy.disabled,first=e.status==='접수'&&version===e.version
     const stored=dirty()||first
     copy.disabled=true
     hold(true)
@@ -342,7 +350,7 @@ function renderSheet(e){
       lock(true)
       await changeEstimate(e,'complete',version,stored)
     }finally{
-      copy.disabled=false
+      copy.disabled=copied
       // 완료되어 다시 그렸으면 이 표에는 끝까지 넣지 않는다.
       if(form.isConnected)lock(false)
       hold(false)
@@ -446,6 +454,7 @@ function startEstimate(){
     if(!button||found.inert)return
     found.inert=true
     const redraw=redrawHere()
+    let made=false
     try{
       const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({customer:hitOf(button),contact_id:people.get(hitOf(button))??null})})
       if(!result.ok){
@@ -453,8 +462,10 @@ function startEstimate(){
         return
       }
       await openSaved(result,redraw)
-    }catch{tell(status,'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')}
-    finally{found.inert=false}
+    }catch(error){
+      made=!!error.saved
+      tell(status,error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
+    }finally{found.inert=made}
   }
 }
 function renderEstimates(id,revision){
@@ -647,7 +658,7 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
     try{
       const result=await fetch(`./estimate-rows/${e.id}/${path}${id}`)
       if(!result.ok){
-        status.textContent=await reason(result,'넣지 못했습니다. 새로고침해 확인해 주세요.')
+        status.textContent=await reason(result,'넣지 못했습니다. 새로고침해 확인해 주세요.',true)
         return
       }
       const row=await result.json()

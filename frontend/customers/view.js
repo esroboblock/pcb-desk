@@ -121,6 +121,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       event.preventDefault()
       if(submit.disabled)return
       const redraw=redrawHere(),written=Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))
+      let stored=false
       lock(true)
       status.textContent=''
       try{
@@ -128,9 +129,10 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
         if(!result.ok){
           const answer=await result.json().catch(()=>({})),id=answer[same]
           if(id&&done&&dialog.contains(form)&&dialog.open)return offer(answer.message,id)
-          return tell(status,answer.message||'저장하지 못했습니다. 적은 값을 확인해 주세요.')
+          return tell(status,answer.message||(result.status<500?'저장하지 못했습니다. 적은 값을 확인해 주세요.':unsure))
         }
         if(!done){
+          stored=true
           await redraw()
           return
         }
@@ -140,8 +142,12 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
         if(!has(id))keep(id,written)
         if(dialog.contains(form)&&dialog.open)choose(id)
         else alert(added(written))
-      }catch{tell(status,unsure)}
-      finally{lock(false)}
+      }catch(error){tell(status,error.saved||unsure)}
+      finally{
+        lock(false)
+        // 저장했는데 다시 읽지 못했으면 한 번 더 눌러 둘이 되지 않게 한다.
+        submit.disabled=stored
+      }
     }
     dialog.showModal()
     inputs[0].select()
@@ -192,7 +198,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
         const result=await fetch('./customer-contacts',{method:'POST',body:JSON.stringify(data)})
         if(!result.ok)return tell(status,await reason(result,'저장하지 못했습니다. 새로고침해 확인해 주세요.'))
         await redraw()
-      }catch{tell(status,'저장 결과를 확인하려면 새로고침해 주세요.')}
+      }catch(error){tell(status,error.saved||'저장 결과를 확인하려면 새로고침해 주세요.')}
       finally{form.inert=saving=false}
     }
     form.onsubmit=event=>{

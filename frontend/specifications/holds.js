@@ -22,7 +22,7 @@ export function createHolds(reason){
       return asked=asked.then(async()=>{
         try{
           const answer=await fetch('./spec-holds',{method:'POST',body:body(ids),signal:AbortSignal.timeout(10000)})
-          return answer.ok?{lost:(await answer.json()).lost}:{failed:await reason(answer,unsure)}
+          return answer.ok?{lost:(await answer.json()).lost}:{failed:await reason(answer,'')||unsure}
         }catch{return {failed:unsure}}
       })
     }

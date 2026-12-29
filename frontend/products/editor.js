@@ -135,6 +135,7 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
   let data
   try{data=readSpecs(form)}catch(error){notice.textContent=error.message;return}
   const redraw=redrawHere()
+  let made=false
   button.disabled=true
   try{
     const result=await fetch(url,{method:'POST',body:JSON.stringify(body(data))})
@@ -145,14 +146,15 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
     }
     productDialog.onclose=null
     if(read)read.seen={...read.seen,...data}
+    made=extra.action==='create'||!!result.headers.get('Location')
     if(result.headers.get('Location'))return await openSaved(result,redraw)
     if(await redraw()){
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
       if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
         extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
     }else if(extra.action==='create')alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
-  }catch{tell(notice,'새로고침 후 저장 여부를 확인해 주세요.')}
-  finally{button.disabled=false}
+  }catch(error){tell(notice,error.saved||'새로고침 후 저장 여부를 확인해 주세요.')}
+  finally{button.disabled=made}
 }
 // 먼저 바뀐 것이 있어 저장하지 못했으면 자료만 새로 읽는다. 적은 값은 그대로 두고, 창이면 닫을 때 뒤의 화면을 다시 그린다.
 // 제품 분석에서는 부르지 않는다. 마칠 때 화면이 읽은 사양과 견주므로, 몰래 새로 읽으면 보지 않은 값으로 마칠 수 있다.

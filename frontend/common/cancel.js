@@ -28,7 +28,7 @@ function ask({title,name,send,unsure,reason='취소 사유',warn=''}){
       const failed=await send(form.elements.reason.value),{message=failed,warn}=failed||{}
       if(warn!==undefined&&dialog.closings===closings)warning.textContent=warn
       if(message)answer(message)
-    }catch{answer(unsure)}
+    }catch(error){answer(error.saved||unsure)}
     finally{submit.disabled=false}
   }
   dialog.showModal()

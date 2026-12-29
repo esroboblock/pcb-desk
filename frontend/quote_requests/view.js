@@ -64,10 +64,10 @@ async function resume(qid){
   try{
     const result=await sendState({quote:qid,canceled:false})
     const message=result.ok?'':await reason(result,'상태를 바꾸지 못했습니다.')
-    const drawn=result.status!==403&&await redraw()
+    const drawn=result.status!==403&&await redraw().catch(error=>{if(result.ok)throw error})
     if(message)alert(message)
     else if(drawn)refocus(`[data-state="${qid}"]`)
-  }catch{alert(unsure)}
+  }catch(error){alert(error.saved||unsure)}
 }
 const requestOf=qid=>getRows().find(r=>r.qid===qid)
 function showReason(qid){
@@ -125,8 +125,8 @@ function bindItems(request){
       if(!await redraw())return
       const status=host.querySelector('#products [role="status"]')
       if(status)status.textContent=message
-    }catch{
-      alert('서버 연결을 확인하고 새로고침해 주세요.')
+    }catch(error){
+      alert(error.saved||'서버 연결을 확인하고 새로고침해 주세요.')
     }finally{buttons.forEach(b=>b.disabled=false)}
   }
   const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
@@ -159,7 +159,7 @@ async function register(mid,customerId,contact,person){
     const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact,contact_id:person})})
     if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
     if(!await redraw())alert(madeNote('quotes',mid))
-  }catch{alert('제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
+  }catch(error){alert(error.saved?madeNote('quotes',mid):'제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
 }
 function renderList(){
   host.innerHTML='<h1>제품 분석 목록</h1><div id="list"></div>'

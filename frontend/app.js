@@ -115,16 +115,17 @@ function madeNote(kind,id){
   return text?`${name} ${josa(text,'을','를')} ${done}.`:`${josa(name,'을','를')} ${done}. ${listNames[kind]} 목록을 새로고침해 확인해 주세요.`
 }
 // 저장한 문서로 넘어간다. 그사이 떠났거나 창을 열었거나 더 적었으면 화면은 그대로 두고, 새로 만든 것이면 알린다.
+// 자료를 다시 읽지 못했으면 부른 쪽이 알리고, 만든 단추를 잠가 하나 더 만들지 않게 한다.
 async function openSaved(result,redraw,made=true){
   const {hash}=new URL(result.headers.get('Location'),location.href),[kind,id]=hash.slice(1).split('/')
   let failed
   await reread().catch(error=>{failed=error})
   const typed=unsaved()===true||quoteRequests.typed()
-  if(!redraw.here()||typed){
+  if(!redraw.here()||typed&&!failed){
     if(made)alert(madeNote(kind,Number(id)))
     return
   }
-  if(failed)throw failed
+  if(failed)throw made?Object.assign(failed,{saved:madeNote(kind,Number(id))}):failed
   redraw.close()
   unsaved=()=>false
   location.hash=hash
@@ -143,7 +144,10 @@ async function load(){
   if(draw===lastDraw&&(location.hash===at||renamed))await render()
 }
 // 다른 갱신이 나중에 시작됐으면 늦게 온 응답을 버리고 false를 돌려준다.
-const refresh=()=>lastRead=readData()
+// 읽지 못한 오류에는 저장한 뒤에 부른 쪽이 알릴 글(saved)을 담는다. 저장 결과를 모르는 것과 구분하게 한다.
+const refresh=()=>lastRead=readData().catch(error=>{
+  throw Object.assign(error,{saved:'저장했습니다. 최신 내용을 불러오지 못했으니 새로고침해 확인해 주세요.'})
+})
 // 다른 갱신에 밀리면 그 갱신이 끝나기를 기다린다.
 async function reread(){
   let read=refresh()
