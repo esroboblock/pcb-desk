@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import app
+from conftest import has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
@@ -58,7 +59,7 @@ def check_pages(paper, rows):
     assert all(shown["titles"] == shown["items"] == bool(shown["lines"]) for shown in pages) or not rows
     assert [shown["no"] for shown in pages] == ([None] if count == 1 else [f"{n} / {count}" for n in range(1, count + 1)])
     # 넘친 쪽은 종이보다 길어진다. 아래 여백까지 표가 내려가지 않는다.
-    assert len({round(shown["tall"]) for shown in pages}) == 1 and all(shown["wide"] <= 0 and shown["below"] > 20 for shown in pages)
+    assert max(shown["tall"] for shown in pages) - min(shown["tall"] for shown in pages) < 1 and all(shown["wide"] <= 0 and shown["below"] > 20 for shown in pages)
     where = {line: n for n, shown in enumerate(pages) for line in shown["lines"]}
     for r, line in enumerate(rows):
         if line["merged"]:
@@ -165,7 +166,7 @@ def test_where_values_break(paper, db):
 
 def test_values_fit(paper, db):
     """맑은 고딕으로 인쇄하면 고를 수 있는 값, 1억 원대의 금액, 조합의 ARRAY, 표의 머리글이 낱말 가운데에서 나뉘지 않는다."""
-    if not paper.evaluate("""() => new FontFace('probe','local("Malgun Gothic")').load().then(() => true, () => false)"""):
+    if not has_malgun(paper):
         pytest.skip("맑은 고딕이 없어 칸의 너비를 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
     save(db, [*value_rows(), *(row(COMBO if n else (), model=f"조합 {n}", pcs=10, price=1, combo=1, own="무") for n in range(12))])
     address = paper.url.split("#")[0]
@@ -225,7 +226,8 @@ def most_rows(paper, db):
 
 
 def narrowed_values(paper, db):
-    """좁힌 칸마다 전의 너비에는 들어가고 지금 너비에는 들어가지 않는 값. 글꼴이 달라도 같은 것을 보게 화면에서 재어 만든다."""
+    """좁힌 칸마다 전의 너비에는 들어가고 지금 너비에는 들어가지 않는 값. 글꼴이 달라도 같은 것을 보게 화면에서 재어 만든다.
+    1화소 남짓만 좁힌 칸은 그런 값이 없는 글꼴이 있어 만들 수 있을 때만 넣는다."""
     rooms = []
     for widths in ("printWidths", "formerWidths"):
         with drawn_with(paper, widths):
@@ -234,22 +236,29 @@ def narrowed_values(paper, db):
               cell.innerHTML='<div></div>'
               return [cell.dataset.key,cell.firstChild.getBoundingClientRect().width]
             })"""))
-    values = paper.evaluate("""rooms => {
+    values = dict(paper.evaluate("""rooms => {
       const probe=document.createElement('i')
       probe.style='font:12px '+getComputedStyle(document.querySelector('.paper')).fontFamily+';position:absolute;white-space:nowrap'
       document.body.append(probe)
       const wide=text=>(probe.textContent=text,probe.getBoundingClientRect().width)
-      return rooms.map(([key,now,before])=>{
-        for(let m=0;m<4;m++)for(let i=0;i<8;i++){
-          let text='M'.repeat(m)+'i'.repeat(i)
-          while(wide(text)<=now)text+='1'
-          if(wide(text)<=before)return [key,text]
+      // 줄이 바뀔 자리가 없는 글자만 쓴다. 글자마다 재어 합이 두 너비 사이에 드는 것을 찾고, 고른 글을 다시 재어 확인한다. 경계에 붙은 것은 브라우저가 어림해 줄이 달라질 수 있어 쓰지 않는다.
+      const letters=[...'MA1ri'].map(letter=>[letter,wide(letter.repeat(20))/20])
+      function find(now,before,text,sum,[[letter,size],...rest]){
+        for(let n=Math.floor((before-sum)/size);n>=0;n--){
+          const longer=text+letter.repeat(n),total=sum+size*n
+          if(total>now&&wide(longer)>now&&wide(longer)<=before)return longer
+          const found=rest.length?find(now,before,longer,total,rest):''
+          if(found)return found
         }
-        return [key,'']
-      })
-    }""", [[key, now, before] for (key, now), (_, before) in zip(*rooms) if key and now < before])
-    assert {"model", "type", "layers", "cu_inner", "finish", "pcs_size", "kit_size"} <= {key for key, _ in values} and all(value for _, value in values), values
-    return dict(values)
+        return ''
+      }
+      const found=rooms.map(([key,now,before])=>[key,find(now+.1,before-.1,'',0,letters)])
+      probe.remove()
+      return found
+    }""", [[key, now, before] for (key, now), (_, before) in zip(*rooms) if key and now < before]))
+    needed = {"model", "type", "layers", "cu_inner", "finish", "pcs_size", "kit_size"}
+    assert needed <= {key for key, value in values.items() if value}, values
+    return {key: value for key, value in values.items() if value}
 
 
 def test_narrow_columns_stay_on_one_page(paper, db):
@@ -258,16 +267,21 @@ def test_narrow_columns_stay_on_one_page(paper, db):
         rows = [row(model=f"PCB-{n}", pcs=n, price=1000, **{key: "120.5*80.5"}) for n in range(1, count + 1)]
         pages, widths = shown(paper, db, rows)
         assert pages == 1 and widths != FORMER, (key, count)
-    most = most_rows(paper, db)
+    most, revealed = most_rows(paper, db), []
     for key, value in narrowed_values(paper, db).items():
         rows = [row(**{"model": "보드", key: value}, pcs=1, price=1)] * most
         cells = f".paper [data-key={key}]:not(:empty)"
         with drawn_with(paper, "formerWidths"):
             assert shown(paper, db, rows)[0] == 1 and set(lines(paper, cells)) == {1}, key
         with drawn_with(paper, "printWidths"):
-            assert shown(paper, db, rows)[0] == 2 and set(lines(paper, cells)) == {2}, key
+            first, base = shown(paper, db, rows)
+            assert set(lines(paper, cells)) == {2}, key
         pages, widths = shown(paper, db, rows)
-        assert pages == 1 and widths != FORMER and set(lines(paper, cells)) == {1}, key
+        assert pages == 1 and widths != FORMER, key
+        # 두 줄이어도 한 장에 들어가는 글꼴이면 너비를 바꾸지 않는다.
+        assert widths == base if first == 1 else set(lines(paper, cells)) == {1}, key
+        revealed += [key] if first > 1 else []
+    assert revealed
 
 
 def test_room_goes_to_long_values(paper, db):
@@ -320,11 +334,16 @@ def test_never_more_pages(paper, db):
                 drawn.append(paper.locator(".paper").count())
         counts.append((pages, *drawn))
     assert all(pages == min(drawn) for pages, *drawn in counts), counts
-    assert any(pages < min(first, former) for pages, first, former, *_ in counts) and any(pages < short for pages, _, _, short, _ in counts), counts
+    # 어느 너비가 나은지는 글꼴에 달렸다. 맑은 고딕에서는 다시 나눈 것과 모델명부터 준 것이 나은 자료가 하나씩은 있다.
+    if has_malgun(paper):
+        assert any(pages < min(first, former) for pages, first, former, *_ in counts) and any(pages < short for pages, _, _, short, _ in counts), counts
     # 다시 나누어도 쪽이 줄지 않으면 전의 너비로 그린다. 쪽 수가 같으면 처음 너비를 쓴다.
-    size, most = narrowed_values(paper, db)["pcs_size"], most_rows(paper, db)
+    most = most_rows(paper, db)
+    crowded = [[row(**{"model": "보드", key: value}, pcs=1, price=1)] * most for key, value in narrowed_values(paper, db).items()]
+    with drawn_with(paper, "printWidths"):
+        crowded = next(rows for rows in crowded if shown(paper, db, rows)[0] > 1)
     with drawn_with(paper, None):
-        assert shown(paper, db, [row(model="보드", pcs=1, price=1, pcs_size=size)] * most) == (1, FORMER)
+        assert shown(paper, db, crowded) == (1, FORMER)
         pages, widths = shown(paper, db, [row(model="보드", pcs=1, price=1)] * (most + 1))
         assert pages == 2 and widths != FORMER
 
