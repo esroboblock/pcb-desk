@@ -17,6 +17,7 @@ def create_blueprint():
 
     add("quotes", service.register)
     add("quote-items", partial(service.update_item, authorize=require_change), duplicate="같은 제품과 사양의 품목이 이미 있습니다.")
+    add("quote-review", service.review_item)
     add("quote-combos", service.save_combo)
     add("quote-memo", service.save_memo, target="quote")
     add("quote-status", service.set_canceled)

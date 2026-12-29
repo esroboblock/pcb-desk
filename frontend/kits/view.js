@@ -204,7 +204,7 @@ function comboCells(items){
 function bindCombos(panel,request,saveCombo){
   const picked=()=>[...panel.querySelectorAll('[data-pick]:checked')].map(box=>Number(box.value))
   const combine=panel.querySelector('.combine')
-  panel.onchange=()=>{combine.disabled=!can('quotes')||request.status==='취소'||picked().length<2}
+  panel.onchange=()=>{combine.disabled=!can('quotes')||request.status!=='접수'||picked().length<2}
   combine.onclick=()=>saveCombo({action:'create',items:picked()},'제품을 조합했습니다. KIT 사이즈를 확인해 주세요.')
   // 표 안의 폼은 조합의 KIT 사이즈뿐이다.
   panel.onsubmit=e=>{

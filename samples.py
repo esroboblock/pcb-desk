@@ -192,7 +192,11 @@ def insert_orders(db):
         quote = app.create_quote(db, asked, owner)
         for model, product in zip(QUOTED, register(db, owner, QUOTED)):
             app.update_item(db, {"quote": quote, "action": "add" if product else "create", "product": product, "type": model["type"], **model["spec"]})
-        estimate = app.create_estimate(db, {"quote": quote})
+        for item in app.quote_requests.review_items(db, quote):
+            version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (quote,)).fetchone()
+            app.quote_requests.review_item(db, dict(quote=quote, version=version, item=item["id"], decision="완료"), record=app.record)
+        version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (quote,)).fetchone()
+        estimate = app.create_estimate(db, {"quote": quote, "version": version})
         fill_prices(db, estimate, QUOTED)
         for action in ("complete", "send"):
             app.change_status(db, {"estimate": estimate, "action": action, "version": version_of(db, estimate)})

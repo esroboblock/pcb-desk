@@ -5,6 +5,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from backend.common import documents
+from backend.common.analysis import EVIDENCE
 from backend.common.documents import Conflict, Invalid, next_number, read_cancel_reason, read_memo
 from backend.customers import service as customers
 from backend.kits.service import check_single_size, item_array, kit_size
@@ -128,10 +129,9 @@ def first_analysis(db, model, pid):
     """새로 올리거나 신규로 바꾼 모델의 분석. 견적요청에서 분석해 견적서까지 만든 제품과 다른 발주에서 분석을 마친 제품은 다시 받지 않는다."""
     if model["type"] != "신규":
         return ""
-    # 요청의 제품은 견적서를 만든 뒤에도 더하고 뺄 수 있으므로 견적서를 만들 때 있던 제품(analyzed)으로 본다.
-    done, = db.execute("""SELECT EXISTS(SELECT 1 FROM estimate e JOIN quote q ON q.id=e.quote_id
-                                        WHERE %s=ANY(e.analyzed) AND NOT q.canceled AND NOT e.canceled)
-                              OR EXISTS(SELECT 1 FROM order_model WHERE product_id=%s AND analysis='완료')""", (pid, pid)).fetchone()
+    done, = db.execute(f"""SELECT EXISTS(SELECT 1 FROM ({EVIDENCE}) proof WHERE product_id=%s
+                                         AND (specs IS NULL OR specs=%s::jsonb-'name'-'note'))""",
+                       (pid, Jsonb(model["spec"]))).fetchone()
     return "" if done else "분석"
 
 
@@ -155,11 +155,13 @@ def write_models(db, order, models, removed, edits, *, authorize=None, record=No
             if record is not None:
                 record(db, "sales_order", oid, "model_add", related=mid)
         else:
-            # 분석이 필요한지는 신규로 바꿀 때만 정한다. 전부터 신규인 모델은 그대로 두고, 신규가 아니게 바꾸면 분석을 푼다.
+            # 기존 분석 결과는 같은 제작 사양에만 유효하다. 수량·납기·이름·비고 변경은 제외한다.
             changed, = db.execute("""UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s,
-                                         analysis=CASE WHEN analysis='완료' OR type='신규' AND %s THEN analysis ELSE %s END
+                                         analysis=CASE WHEN spec-'name'-'note' = %s::jsonb-'name'-'note'
+                                                       AND (analysis='완료' OR type='신규' AND %s)
+                                                       THEN analysis ELSE %s END
                                      WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
-                                  (*values, model["type"] == "신규", analysis, model["id"])).fetchone()
+                                  (*values, Jsonb(spec), model["type"] == "신규", analysis, model["id"])).fetchone()
             if changed and record is not None:
                 record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():

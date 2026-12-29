@@ -12,14 +12,16 @@ const requests=()=>getRows().filter(r=>r.qid).sort((a,b)=>b.qid-a.qid)
 const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 그리기 직전에 불러야 자료를 읽는 동안 적은 값까지 남는다.
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
+const changed=el=>el.type==='checkbox'?el.checked!==el.defaultChecked:el.value!==savedValue(el)
 function keepDrafts(){
   const focused=document.activeElement
-  const drafts=[...host.querySelectorAll('[data-draft]')].filter(el=>el.type==='checkbox'?el.checked:el.value!==savedValue(el))
+  const drafts=[...host.querySelectorAll('[data-draft]')].filter(changed)
   return ()=>{
     for(const old of drafts){
       const el=host.querySelector(`[data-draft="${old.dataset.draft}"]`)
       if(!el||el.disabled)continue
       el.checked=old.checked
+      if(el.options&&![...el.options].some(option=>option.value===old.value))continue
       el.value=old.value
       el.dispatchEvent(new Event('change',{bubbles:true}))
       if(old===focused)el.focus({preventScroll:true})
@@ -31,8 +33,12 @@ function sentDrafts(panel,key){
   const sent=[...panel.querySelectorAll(`[data-draft^="${key}"]`)].map(el=>({el,checked:el.checked,value:el.value}))
   return ()=>{
     for(const {el,checked,value} of sent){
-      if(el.type==='checkbox')el.checked=el.checked&&!checked
-      else{
+      if(el.type==='checkbox')el.defaultChecked=checked
+      else if(el.options){
+        const current=el.value
+        for(const option of el.options)option.defaultSelected=option.value===value
+        el.value=current
+      }else{
         const current=el.value
         el.defaultValue=value
         // 기본값을 바꾸면 현재값도 바뀔 수 있으므로 답을 기다리던 동안의 입력을 유지한다.
@@ -42,7 +48,7 @@ function sentDrafts(panel,key){
   }
 }
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
-const typed=()=>[...host.querySelectorAll('[data-draft]:not([type=checkbox])')].some(el=>el.value!==savedValue(el))
+const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick])')].some(changed)
 // 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
 const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||r.status==='완료'?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
@@ -88,18 +94,42 @@ function drawTable(list,both=false){
   return `<table><tr><th>요청 번호</th><th>고객사</th><th>제목</th>${both?'<th>요청</th>':''}<th>제품 종류</th><th>업무 메모</th><th>등록 일시</th><th>상태</th></tr>
     ${list.map(r=>`<tr><td><a href="#quotes/${r.key}">${number(r)}</a></td><td>${customers.link(r.customer_id,r.customer)}</td><td><a href="#quotes/${r.key}">${safe(r.title)}</a></td>${both?`<td>${r.source}</td>`:''}<td>${r.names.length}개</td><td class="memoLine">${safe(r.memo.split('\n')[0])}</td><td>${r.created.slice(0,16)}</td><td>${both&&r.qid?stateControl(r):stateBadge(r)}</td></tr>`).join('')}</table>`
 }
+function reviewCell(item,editable){
+  const {id,name,type,analysis_result:result,available_source:source}=item
+  const required=type==='신규'
+  const evidence=item.confirmed_at?item.analysis_source:source
+  const sourceName={order_model:'발주 모델',quote_item:'견적요청 품목',estimate:'견적서'}[evidence?.kind]
+  if(!editable||item.confirmed_at){
+    const label={분석:'분석 중',불필요:'재분석 불필요',승계:'기존 분석 승계',기존:'기존 견적서'}[result]||result
+    const defaults=item.confirmed_at&&result==='완료'&&(required||item.update_product)
+    const proof=result==='승계'&&sourceName?`<br><small>${sourceName} #${safe(evidence.id)}</small>`:''
+    return `<td>${label}${proof}${defaults?'<br><small>제품 기본 사양 갱신</small>':''}${item.confirmed_at?`<br><small>확정　${safe(item.confirmed_at.slice(0,16))}</small>`:''}</td>`
+  }
+  const options=[['미검토','미검토'],['분석',required?'분석 중':'재분석 중'],['완료','분석 완료']]
+  if(!required)options.push(['불필요','재분석 불필요'])
+  if(source||result==='승계')options.push(['승계',source?'기존 분석 승계':'승계 근거 없음'])
+  return `<td class="review">
+    <div><select data-review="${id}" data-draft="review/${id}/decision" aria-label="${safe(name)} 분석 검토">
+      ${options.map(([value,label])=>`<option value="${value}" ${value===result?'selected':''} ${value==='미검토'?'disabled':''}>${label}</option>`).join('')}
+    </select><button type="button" data-save-review="${id}" disabled>검토 저장</button></div>
+    ${source?`<small>${sourceName} #${safe(source.id)}의 분석 결과를 이어 쓸 수 있습니다.</small>`:''}
+    ${required?'<small data-auto-update>신규는 견적의뢰 시 제품 기본 사양을 자동 갱신합니다.</small>':
+      `<label hidden><input type="checkbox" data-update-product="${id}" data-draft="review/${id}/update" ${item.update_product?'checked':''}> 제품 기본 사양 갱신</label>`}
+  </td>`
+}
 function itemPanel(request){
   const items=itemsOf(request.qid)
+  const editable=can('quotes')&&request.status==='접수'
   const {combined,pickCell,kitCell}=kits.comboCells(items)
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
-    ${request.status==='완료'?'<small class="note">여기서 고친 내용은 이미 만든 견적서에 반영되지 않습니다.</small>':''}
-    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>관리</th></tr></thead>
+    ${editable&&items.length?'<small class="note">제품명을 눌러 사양을 확인하세요. 검토 결과를 저장한 뒤 견적의뢰를 하면 사양이 확정됩니다.</small>':''}
+    <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>분석 검토</th><th>관리</th></tr></thead>
     <tbody>${items.map(i=>{
       return `<tr>${pickCell(i)}<td class="name"><button type="button" class="textButton" data-open="${i.id}">${safe(i.name)}</button></td>
-        <td>${i.type}</td><td>${products.sizeText(i)}${i.thickness?` · 두께 ${safe(i.thickness)} mm`:''}</td><td>${kits.arrayText(i)}</td>${kitCell(i)}
+        <td>${i.type}</td><td>${products.sizeText(i)}${i.thickness?` · 두께 ${safe(i.thickness)} mm`:''}</td><td>${kits.arrayText(i)}</td>${kitCell(i)}${reviewCell(i,editable)}
         <td><button type="button" class="copy" data-copy="${i.id}">복사</button>
           <button type="button" class="remove" data-remove="${i.id}">삭제</button></td></tr>`
-    }).join('')||'<tr><td colspan="6">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
+    }).join('')||'<tr><td colspan="7">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
     <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="newProduct">＋ 제품 등록</button>
       <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
     <small role="status"></small></div>`
@@ -108,23 +138,65 @@ function bindItems(request){
   const quote=request.qid
   const panel=host.querySelector('#products')
   if(!can('products'))panel.querySelectorAll('.newProduct,.copy').forEach(el=>el.disabled=true)
-  if(!can('quotes')||request.status==='취소')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
+  if(!can('quotes')||request.status!=='접수')panel.querySelectorAll('input,select,button:not([data-open])').forEach(el=>el.disabled=true)
   async function save(data,message,{url='./quote-items',saved}={}){
     const redraw=redrawHere(),keepSent=saved&&sentDrafts(panel,saved)
-    const buttons=[...panel.querySelectorAll('button:enabled')]
+    const buttons=[...panel.querySelectorAll('button:enabled, .review select, .review input')]
+    if(issue&&!issue.disabled)buttons.push(issue)
     buttons.forEach(b=>b.disabled=true)
     try{
       const result=await fetch(url,{method:'POST',body:JSON.stringify({quote,...data})})
-      if(!result.ok)return alert(await reason(result,'제품 정보를 확인해 주세요.'))
+      if(!result.ok){
+        const why=await reason(result,'제품 정보를 확인해 주세요.')
+        if(result.status===409&&url==='./quote-review')await redraw().catch(()=>{})
+        return alert(why)
+      }
       if(panel.isConnected&&location.hash===shownHash())keepSent?.()
       if(!await redraw())return
       const status=host.querySelector('#products [role="status"]')
       if(status)status.textContent=message
     }catch(error){
-      alert(error.saved||'서버 연결을 확인하고 새로고침해 주세요.')
-    }finally{buttons.forEach(b=>b.disabled=false)}
+      if(error.saved&&panel.isConnected&&url==='./quote-review'){
+        const status=panel.querySelector('[role=status]')
+        const retry=document.createElement('button')
+        retry.type='button'
+        retry.textContent='다시 불러오기'
+        retry.onclick=async()=>{
+          retry.disabled=true
+          try{await redrawHere()()}catch{retry.disabled=false}
+        }
+        status.textContent=error.saved
+        status.after(retry)
+      }else alert(error.saved||'서버 연결을 확인하고 새로고침해 주세요.')
+    }finally{
+      buttons.forEach(b=>b.disabled=false)
+      if(panel.isConnected)syncIssue()
+    }
   }
   const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
+  const issue=host.querySelector('#issue')
+  function syncIssue(){
+    if(issue)issue.disabled=!!host.querySelector('#remainingReview')||!!panel.querySelector('.review button:enabled')
+  }
+  for(const item of itemsOf(quote)){
+    const select=panel.querySelector(`[data-review="${item.id}"]`)
+    if(!select)continue
+    const cell=select.closest('td'),update=cell.querySelector('[data-update-product]'),button=cell.querySelector('button')
+    function sync(){
+      if(update){
+        update.parentElement.hidden=select.value!=='완료'
+        if(select.value!=='완료')update.checked=false
+      }else cell.querySelector('[data-auto-update]').hidden=select.value==='승계'
+      const source=item.available_source,proof=item.analysis_source
+      const newProof=select.value==='승계'&&source&&(source.kind!==proof?.kind||source.id!==proof?.id)
+      button.disabled=!(changed(select)||update&&changed(update)||newProof)
+      syncIssue()
+    }
+    cell.onchange=sync
+    sync()
+    button.onclick=()=>save({item:item.id,version:item.review_version,decision:select.value,update_product:!!update?.checked},
+      '검토 결과를 저장했습니다.',{url:'./quote-review',saved:`review/${item.id}/`})
+  }
   kits.bindCombos(panel,request,saveCombo)
   panel.querySelector('.findItem').onclick=()=>products.find(screen(request))
   panel.querySelector('.newProduct').onclick=()=>products.openEditor({request})
@@ -170,16 +242,17 @@ function render(id){
   const m=requests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
   const previous=memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid).length>0)}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2><small>등록　${m.created}</small>${memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,itemsOf(m.qid))}<div class="linked letters"><div>${letterEntry(m,'연결 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div></section>`
   keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)
   restore()
-  const issue=host.querySelector('#issue')
+  const issue=host.querySelector('#issue'),version=itemsOf(m.qid)[0]?.review_version
   if(issue)issue.onclick=()=>{
+    if(host.querySelector('.review button:enabled'))return alert('품목 검토를 먼저 저장해 주세요.')
     if(typed())return alert('조합의 KIT 사이즈를 먼저 저장해 주세요.')
     if(unsaved())return alert('업무 메모를 먼저 저장해 주세요.')
-    issueEstimate(m.qid,issue)
+    issueEstimate(m.qid,version,issue)
   }
 }
 return {replace:items=>{data=items},items:()=>data,list:requests,lines,table,render,menu,showReason,register,screen,typed}

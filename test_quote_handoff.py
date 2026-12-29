@@ -1,0 +1,258 @@
+"""견적의뢰의 권한, 품목별 분석 근거, 제품 반영과 동시 저장."""
+import pytest
+
+import app
+from backend.quote_requests import service
+from conftest import finish_analysis, seen
+from test_estimate import change, save, sheet_of
+from test_order import model, new_order
+from test_quote_requests import client, mails
+from test_transactions import simultaneous
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def repeat_items(db, quote):
+    db.execute("UPDATE quote_item SET type='반복'")
+
+
+def items(db, quote=1):
+    return {line["id"]: line for line in service.list_items(db) if line["quote_id"] == quote}
+
+
+def handoff(db, quote=1):
+    return {"quote": quote, "version": next(iter(items(db, quote).values()))["review_version"]}
+
+
+def review(db, item, decision, update=False):
+    data = dict(handoff(db), item=item, decision=decision, update_product=update)
+    response = client("quotes").post("/quote-review", json=data)
+    assert response.status_code == 204, response.data
+
+
+def issue(db):
+    response = client("quotes").post("/estimates", json=handoff(db))
+    assert response.status_code == 201, response.data
+    return db.execute("SELECT id FROM estimate WHERE quote_id=1").fetchone()[0]
+
+
+def test_unreviewed_and_permissions(db, quote):
+    app.update_item(db, dict(action="create", quote=quote, name="미분석 보드"))
+    desk = client("quotes")
+    review(db, 1, "불필요")
+    review(db, 2, "불필요")
+    payload = handoff(db)
+    data = dict(payload, item=3, decision="완료", update_product=False)
+    for path, body in (("/quote-review", data), ("/estimates", payload)):
+        assert client("estimates", "products").post(path, json=body).status_code == 403
+    refused = desk.post("/estimates", json=payload)
+    assert refused.status_code == 409 and "미분석 보드" in refused.json["message"]
+    for decision in ("불필요", "승계"):
+        assert desk.post("/quote-review", json=dict(data, decision=decision)).status_code in (400, 409)
+    assert items(db)[3]["analysis_result"] == "미검토"
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    review(db, 3, "분석")
+    assert desk.post("/estimates", json=handoff(db)).status_code == 409
+    review(db, 3, "완료")
+    issue(db)
+    assert all(line["confirmed_at"] for line in items(db).values())
+    assert desk.post("/estimates", json=handoff(db)).status_code == 409
+
+
+@pytest.mark.parametrize("kind", ["반복", "수정"])
+@pytest.mark.parametrize("decision,update", [("불필요", False), ("완료", False), ("완료", True)])
+def test_product_defaults_only_at_handoff(db, quote, kind, decision, update):
+    other = app.create_quote(db, mails(db, 1)[0], 1)
+    app.update_item(db, dict(action="add", quote=other, product=1))
+    app.update_item(db, dict(action="update", quote=quote, item=1, seen=seen(db, item=1),
+                             type=kind, thickness=2, array_cols=1, array_rows=1))
+    assert not items(db)[1]["update_product"]
+    if decision == "완료":
+        review(db, 1, "분석")
+    review(db, 1, decision, update)
+    review(db, 2, "불필요")
+    assert seen(db, product=1)["thickness"] is None
+    eid = issue(db)
+    assert sheet_of(db, eid)["rows"][0]["cells"]["thickness"] == "2.0"
+    assert seen(db, product=1)["thickness"] == (2 if update else None)
+    assert items(db, other)[3]["thickness"] is None
+    later = app.create_quote(db, mails(db, 1)[0], 1)
+    app.update_item(db, dict(action="add", quote=later, product=1))
+    assert items(db, later)[4]["thickness"] == (2 if update else None)
+
+
+def test_same_product_does_not_confirm_another_spec(db, quote):
+    app.update_item(db, dict(action="add", quote=quote, product=1, thickness=2, type="신규"))
+    review(db, 1, "완료")
+    review(db, 2, "불필요")
+    assert items(db)[3]["available_source"] is None
+    assert client("quotes").post("/estimates", json=handoff(db)).status_code == 409
+    review(db, 3, "완료")
+    issue(db)
+    assert seen(db, product=1)["thickness"] == 2
+
+
+def test_stale_review_and_double_handoff(db, quote, web):
+    old = handoff(db)
+    review(db, 1, "불필요")
+    desk = client("quotes")
+    assert desk.post("/quote-review", json=dict(old, item=2, decision="불필요", update_product=False)).status_code == 409
+    review(db, 2, "불필요")
+    payload = handoff(db)
+    assert desk.post("/estimates", json=old).status_code == 409
+    assert simultaneous(web + "/estimates", payload, payload) == [201, 409]
+    assert db.execute("SELECT count(*) FROM estimate WHERE quote_id=1").fetchone() == (1,)
+    assert db.execute("SELECT target_kind FROM business_history WHERE action='handoff'").fetchall() == [("quote",)]
+
+
+def test_handoff_failure_rolls_back(db, quote):
+    app.update_item(db, dict(action="create", quote=quote, name="신규 보드", thickness=1.6))
+    app.update_item(db, dict(action="update", quote=quote, item=3, seen=seen(db, item=3),
+                             type="신규", thickness=2, array_cols=1, array_rows=1))
+    for item in (1, 2):
+        review(db, item, "불필요")
+    review(db, 3, "완료")
+    payload = handoff(db)
+    before = items(db)
+    history = db.execute("SELECT id FROM business_history ORDER BY id").fetchall()
+    db.execute("CREATE FUNCTION reject_handoff() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '합성'; END $$")
+    db.execute("""CREATE TRIGGER reject_handoff BEFORE INSERT ON business_history
+                  FOR EACH ROW WHEN (NEW.action='handoff') EXECUTE FUNCTION reject_handoff()""")
+    assert client("quotes").post("/estimates", json=payload).status_code == 500
+    assert items(db) == before
+    assert seen(db, product=4)["thickness"] == 1.6
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    assert db.execute("SELECT id FROM business_history ORDER BY id").fetchall() == history
+    db.execute("DROP TRIGGER reject_handoff ON business_history")
+    issue(db)
+    assert seen(db, product=4)["thickness"] == 2
+
+
+@pytest.mark.parametrize("thickness", [None, 1.6])
+def test_order_evidence_survives_master_change(db, quote, thickness):
+    app.create_order(db, new_order(model("제어", product=1, type="신규", array_cols=1, array_rows=1)))
+    finish_analysis(db)
+    db.execute("UPDATE product SET thickness=2 WHERE id=1")
+    app.update_item(db, dict(action="update", quote=quote, item=1, type="신규",
+                             array_cols=1, array_rows=1, seen=seen(db, item=1)))
+    if thickness:
+        app.update_item(db, dict(action="update", quote=quote, item=1, type="신규", thickness=thickness,
+                                 array_cols=1, array_rows=1, seen=seen(db, item=1)))
+        assert items(db)[1]["available_source"] is None
+        payload = dict(handoff(db), item=1, decision="승계", update_product=False)
+        assert client("quotes").post("/quote-review", json=payload).status_code == 409
+        return
+    assert items(db)[1]["available_source"] == {"kind": "order_model", "id": 1}
+    review(db, 1, "승계")
+    review(db, 2, "불필요")
+    issue(db)
+    assert items(db)[1]["analysis_source"] == {"kind": "order_model", "id": 1}
+    assert seen(db, product=1)["thickness"] == 2
+
+
+@pytest.mark.parametrize("thickness,expected", [(1.6, ""), (2, "분석")])
+def test_issued_analysis_follows_order(db, quote, thickness, expected):
+    app.update_item(db, dict(action="create", quote=quote, name="신규 보드", thickness=1.6, array_cols=1, array_rows=1))
+    review(db, 1, "불필요")
+    review(db, 2, "불필요")
+    review(db, 3, "완료")
+    eid = issue(db)
+    rows = sheet_of(db, eid)["rows"]
+    for row in rows:
+        row["cells"].update(pcs="10", price="100")
+    save(db, rows, eid)
+    change(db, "complete", eid)
+    app.create_order(db, new_order(model("신규 보드", product=4, type="신규", estimate=eid, revision=1,
+                                         thickness=thickness, array_cols=1, array_rows=1)))
+    assert db.execute("SELECT analysis FROM order_model").fetchone() == (expected,)
+
+
+def test_edit_resets_review_and_master_choice(db, quote):
+    review(db, 1, "완료", True)
+    review(db, 2, "불필요")
+    old = handoff(db)
+    app.update_item(db, dict(quote=quote, item=1, action="update", type="수정", thickness=2,
+                             seen=seen(db, item=1), array_cols=1, array_rows=1))
+    line = items(db)[1]
+    assert line["analysis_result"] == "미검토" and not line["update_product"]
+    desk = client("quotes")
+    assert desk.post("/estimates", json=old).status_code == 409
+    assert desk.post("/estimates", json=handoff(db)).status_code == 409
+    assert desk.post("/quote-review", json=dict(handoff(db), item=1, decision="불필요", update_product=True)).status_code == 409
+    review(db, 1, "불필요")
+    issue(db)
+    assert seen(db, product=1)["thickness"] is None
+
+
+def test_copy_does_not_supply_missing_evidence(db, quote):
+    review(db, 1, "불필요")
+    review(db, 2, "불필요")
+    eid = issue(db)
+    app.create_estimate(db, {"copy": eid})
+    other = app.create_quote(db, mails(db, 1)[0], 1)
+    app.update_item(db, dict(action="add", quote=other, product=1, type="신규"))
+    line, = items(db, other).values()
+    assert line["available_source"] is None
+    assert line["analysis_result"] == "미검토"
+    assert client("quotes").post("/estimates", json=handoff(db, other)).status_code == 409
+
+
+def test_conflicting_master_choices_are_atomic(db, quote):
+    app.update_item(db, dict(action="add", quote=quote, product=1, thickness=2, type="수정"))
+    review(db, 1, "완료", True)
+    review(db, 2, "불필요")
+    review(db, 3, "완료", True)
+    assert client("quotes").post("/estimates", json=handoff(db)).status_code == 409
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    assert not any(item["confirmed_at"] for item in items(db).values())
+    review(db, 1, "완료")
+    issue(db)
+    assert seen(db, product=1)["thickness"] == 2
+
+
+def test_empty_request_and_mismatched_customer(db, quote):
+    desk = client("quotes")
+    other = app.create_quote(db, mails(db, 1)[0], 1)
+    version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (other,)).fetchone()
+    assert desk.post("/estimates", json={"quote": other, "version": version}).status_code == 400
+    db.execute("UPDATE quote_item SET product_id=2 WHERE id=1")
+    review(db, 1, "완료", True)
+    review(db, 2, "불필요")
+    assert desk.post("/estimates", json=handoff(db)).status_code == 409
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+
+
+def test_handoff_draft_cannot_be_deleted(db, quote):
+    from backend.estimates import service as estimates
+
+    review(db, 1, "완료")
+    review(db, 2, "불필요")
+    eid = issue(db)
+    info = estimates.deletion_info(db, eid)
+    assert estimates.delete_estimate(db, eid, info["count"])[0] == 409
+    assert db.execute("SELECT id FROM estimate WHERE quote_id=1").fetchall() == [(eid,)]
+    assert client("quotes").post("/estimates", json=handoff(db)).status_code == 409
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_saved_new_model_rechecks_changed_spec(db, quote, inherited):
+    from test_order import save as save_order
+
+    if inherited:
+        review(db, 1, "완료")
+        review(db, 2, "불필요")
+        issue(db)
+    order = app.create_order(db, new_order(model("제어", product=1, type="신규")))
+    if not inherited:
+        finish_analysis(db)
+
+    def state():
+        return db.execute("SELECT analysis FROM order_model WHERE id=1").fetchone()[0]
+
+    expected = "" if inherited else "완료"
+    assert state() == expected
+    save_order(db, order, model("제어", product=1, type="신규", id=1, quantity=20))
+    assert state() == expected
+    save_order(db, order, model("제어", product=1, type="신규", id=1, quantity=20, thickness=2))
+    assert state() == "분석"

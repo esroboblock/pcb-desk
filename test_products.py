@@ -218,7 +218,7 @@ def test_sizes_keep_the_entered_order(db, quote):
     app.update_item(db, dict(data, action="create", array_cols=2, array_rows=3, kit_width=170, kit_height=320))
     kid = app.save_kit(db, {"cols": 2, "rows": 1, "width": 20, "height": 30, "items": [{"product": 1, "quantity": 2}]})
     assert db.execute("SELECT cols,rows,width,height FROM kit WHERE id=%s", (kid,)).fetchone() == (2, 1, 20, 30)
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     cells = db.execute("SELECT sheet->'rows'->-1->'cells' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert (cells["pcs_size"], cells["kit_size"], cells["array"]) == ("80*100.5", "170*320", "2*3")
 
@@ -233,7 +233,7 @@ def test_product_note(db, quote):
         return db.execute("SELECT note FROM product WHERE id=%s", (pid,)).fetchone()[0]
 
     assert saved() == "첫 줄\n둘째 줄 <b>"
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = "SELECT sheet->'rows'->-1->'cells'->>'note' FROM estimate WHERE id=%s"
     assert db.execute(rows, (eid,)).fetchone() == ("첫 줄\n둘째 줄 <b>",)
     # 제품을 고쳐도 이미 만든 견적서는 바뀌지 않는다.
@@ -281,7 +281,7 @@ def test_item_types(db, quote):
     app.update_item(db, {"quote": quote, "action": "create", "name": "새 제품"})
     pid = db.execute("SELECT max(id) FROM product").fetchone()[0]
     assert kind(pid) == "신규"
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert [row["cells"]["type"] for row in rows] == ["신규", "반복", "신규", "신규"]
 

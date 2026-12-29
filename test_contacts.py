@@ -75,7 +75,7 @@ def test_person_of_the_estimate(db, quote):
     """견적서의 담당자는 그 고객사에 저장한 이름이고, 없으면 보낸 사람이다. 이미 만든 견적서는 바꾸지 않는다."""
     def person(data):
         with db.transaction():
-            eid = app.create_estimate(db, data)
+            eid = app.estimates.draft_from_items(db, data["quote"]) if "quote" in data else app.create_estimate(db, data)
         return db.execute("SELECT sheet->'head'->>'person' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
 
     db.execute("UPDATE mail SET sender_address='Kim@example.test'")

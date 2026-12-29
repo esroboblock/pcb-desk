@@ -8,7 +8,7 @@ from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
 from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
-from backend.quote_requests.service import ITEM_ORDER, lock_open_quote
+from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_quote
 
 from . import sheet
 
@@ -31,12 +31,6 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
     """document가 없으면 이전 방식의 키트 견적서다. customer는 견적요청 없이 만들 때만 받는다."""
     eid = db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES(%s,%s,%s,%s) RETURNING id",
                      (qid, customer, next_number(db, "estimate_counter", "E-"), document and Jsonb(document))).fetchone()[0]
-    # 견적요청에서 분석해 견적까지 낸 제품. 나중에 요청의 제품을 더하거나 빼도 바뀌지 않는다. 복사하면 원본과 같다.
-    # 이전 키트 견적서에는 적지 않는다. 이제 새로 만들 수 없고, 있던 것은 0027이 채운다.
-    if document:
-        analyzed, source = (("SELECT array_agg(DISTINCT product_id ORDER BY product_id) FROM quote_item WHERE quote_id=%s", qid) if copied_from is None else
-                            ("SELECT analyzed FROM estimate WHERE id=%s", copied_from))
-        db.execute(f"UPDATE estimate SET analyzed=coalesce(({analyzed}),'{{}}') WHERE id=%s", (source, eid))
     # 견적요청의 메일을 이어 둔다. 그 뒤로는 다른 메일과 똑같이 메모를 적고 뺄 수 있다.
     db.execute("INSERT INTO estimate_mail(estimate_id,mid) SELECT %s,mid FROM quote WHERE id=%s", (eid, qid))
     if record is not None:
@@ -414,7 +408,16 @@ def create(db, data, *, record=None):
         person = data.get("contact_id")
         named = ("", "") if person is None else customers.choose_contact(db, customer, person)
         return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
-    qid = data["quote"]
+    with db.transaction():
+        confirm_items(db, data, record=record)
+        eid = draft_from_items(db, data["quote"], record=record)
+        if record is not None:
+            record(db, "quote", data["quote"], "handoff", related=eid)
+        return eid
+
+
+def draft_from_items(db, qid, *, record=None):
+    """확정한 요청의 품목을 영업 양식에 복사한다. 의뢰와 권한 검사는 호출자가 맡는다."""
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 표에 보이지 않는 세부 사양도 품목별로 남긴다.
     # 업체명과 담당자는 요청의 고객사와 이은 담당자로 채워 두고 견적서에서 고친다. 이은 담당자가 없으면 보낸 사람(담당자로 저장했으면 그 이름과 전화)이다.
@@ -555,12 +558,17 @@ def deletion_info(db, rid, *, lock=False):
         count = cursor.execute("SELECT count(*) FROM estimate_item WHERE estimate_id=%s", (rid,)).fetchone()[0]
         count += cursor.execute("SELECT coalesce(jsonb_array_length(sheet->'rows'),0) FROM estimate WHERE id=%s", (rid,)).fetchone()[0]
         revisions, sent = cursor.execute("SELECT count(*),count(sent) FROM estimate_revision WHERE estimate_id=%s", (rid,)).fetchone()
+        handed_off = cursor.execute("""SELECT 1 FROM estimate e JOIN quote_item i ON i.quote_id=e.quote_id
+                                       WHERE e.id=%s AND i.confirmed_at IS NOT NULL
+                                       AND e.id=(SELECT min(id) FROM estimate WHERE quote_id=e.quote_id) LIMIT 1""", (rid,)).fetchone()
         undone = cursor.execute("SELECT 1 FROM estimate_unsend WHERE estimate_id=%s LIMIT 1", (rid,)).fetchone()
     info = {"links": links, "count": count + revisions, "revisions": revisions}
     if sent:
         info["blocked"] = "고객에게 보낸 기록이 있는 견적서는 삭제할 수 없습니다."
     elif undone:
         info["blocked"] = "발신을 기록했다가 되돌린 견적서는 삭제할 수 없습니다."
+    elif handed_off:
+        info["blocked"] = "견적의뢰로 인계한 견적서는 삭제할 수 없습니다. 취소를 이용해 주세요."
     return info
 
 

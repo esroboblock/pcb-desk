@@ -5,6 +5,7 @@ import pytest
 
 import app
 import identity
+from backend.estimates.service import draft_from_items
 from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -23,7 +24,7 @@ both = pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
 @pytest.fixture
 def desk(page, web, db):  # noqa: F811
     """견적서 1은 견적요청 1로 만들었고 제품 1과 3이 두 줄에 있다. 물음에는 page.agree대로 답하고, 뜬 글과 화면 오류를 모아 둔다."""
-    app.create_estimate(db, {"quote": 1})
+    draft_from_items(db, 1)
     page.agree, page.asked, page.errors = True, [], []
 
     def answer(dialog):
@@ -593,7 +594,7 @@ def test_old_kit_estimate(desk, db, kit_estimate):
 
 @both
 def test_new_estimate_from_the_list(desk, db):
-    """목록에서 고객사만 골라 빈 견적서를 만든다. 견적요청의 견적서는 이미 있으면 물어보고 만든다."""
+    """목록에서 고객사만 골라 빈 견적서를 만든다. 이미 의뢰한 요청에서는 연결된 견적서를 연다."""
     desk.visit("estimates")
     expect(desk.locator("#app h1")).to_have_text("견적서 목록 1")
     desk.locator("#newEstimate").click()
@@ -601,16 +602,13 @@ def test_new_estimate_from_the_list(desk, db):
     expect(desk.locator("#app h2")).to_contain_text("다른 고객")
     expect(desk.locator(".detail")).to_contain_text("견적요청 없이 작성한 견적서")
     desk.visit("quotes/1")
-    desk.agree = False
-    desk.locator("#issue").click()
-    assert desk.asked == ["이미 견적서가 있습니다. 하나 더 만들까요?"]
-    desk.agree = True
-    desk.locator("#issue").click()
+    expect(desk.locator("#issue")).to_have_count(0)
+    desk.locator('.detail footer a[href="#estimates/1"]').click()
     expect(grid_cell(desk)).to_have_text("제어")
-    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/3")
-    assert db.execute("SELECT customer_id,quote_id FROM estimate ORDER BY id").fetchall() == [(None, 1), (2, None), (None, 1)]
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
+    assert db.execute("SELECT customer_id,quote_id FROM estimate ORDER BY id").fetchall() == [(None, 1), (2, None)]
     desk.locator('.detail > .detailActions a[href="#estimates"]').click()
-    expect(desk.locator("#app h1")).to_have_text("견적서 목록 3")
+    expect(desk.locator("#app h1")).to_have_text("견적서 목록 2")
     desk.locator(".search input").fill("다른 고객")
     expect(desk.locator('#list td a[href="#estimates/2"]')).to_be_visible()
     expect(desk.locator('#list td a[href="#estimates/1"]')).to_have_count(0)

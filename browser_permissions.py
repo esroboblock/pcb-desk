@@ -45,7 +45,6 @@ def browser():
 @pytest.mark.parametrize("path", ["/", "/next/"])
 def test_documents(browser, db, quote, path, monkeypatch):
     monkeypatch.setenv("MAIL_DEMO", "1")
-    app.create_estimate(db, {"quote": quote})
     app.create_order(db, new_order(model("제어", 1)))
     rights = {"quotes"}
     with serve(path, "독자", set()) as reader, serve(path, "편집자", rights) as editor:
@@ -83,6 +82,7 @@ def test_documents(browser, db, quote, path, monkeypatch):
         dialog.locator("[type=submit]").click()
         expect(second.locator("[data-open='1']")).to_have_text("제어 변경")
         assert db.execute("SELECT spec->>'name' FROM quote_item WHERE id=1").fetchone() == ("제어 변경",)
+        app.estimates.draft_from_items(db, quote, record=app.record)
         first.goto(reader + "#estimates/1")
         expect(first.locator("#estimateActions")).to_contain_text("조회 전용")
         expect(first.locator("#linkedMails details")).to_have_count(1)
@@ -133,7 +133,7 @@ def test_external_reader(browser, db, external):
 
 
 def test_estimate_denial_keeps_mail_note(browser, db, quote):
-    app.create_estimate(db, {"quote": quote})
+    app.estimates.draft_from_items(db, quote, record=app.record)
     rights = {"estimates"}
     with serve("/next/", "견적 담당", rights) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 2400})

@@ -33,7 +33,7 @@ def test_memo(db, quote, web):
     assert post(web + "/quote-status", {"quote": quote, "canceled": True, "reason": "중복"}) == 204
     assert save("취소한 뒤", memo()) == 409
     assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
-    app.create_estimate(db, {"quote": quote})
+    app.estimates.draft_from_items(db, quote, record=app.record)
     assert "가가" not in db.execute("SELECT sheet::text FROM estimate").fetchone()[0]
     assert save("", memo()) == 204
     assert memo() == ""

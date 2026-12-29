@@ -63,13 +63,14 @@ def test_registered_actions(db, kit_estimate):
         "quotes": {
             "quotes": dict(id=2, customer="테스트 전자"),
             "quote-items": dict(quote=2, action="add", product=4),
+            "quote-review": dict(quote=2, item=3, version=2, decision="완료"),
             "quote-combos": dict(quote=1, action="create", items=[1, 2]),
             "quote-memo": dict(quote=2, before="", memo="참고"),
             "quote-status": dict(quote=2, canceled=True, reason="중복"),
             "order-analysis": None,
         },
         "estimates": {
-            "estimates": dict(quote=1),
+            "estimates": dict(customer=1),
             "estimate-sheet": None,
             "estimate-mails": dict(estimate=2, action="link", mail=3),
             "estimate-status": dict(estimate=2, version=2, action="cancel"),
@@ -128,7 +129,7 @@ def test_registered_actions(db, kit_estimate):
         (area, action) for area, names in [
             ("customers", "add rename contact_remove"),
             ("products", "create edit resize save"),
-            ("quotes", "receive item_add combo_create memo cancel"),
+            ("quotes", "receive item_add item_review combo_create memo cancel"),
             ("orders", "model_analyze"),
             ("estimates", "create sheet mail_link cancel prices"),
             ("orders", "create model_add model_edit memo mail_link contact model_release"),
@@ -146,7 +147,7 @@ def test_registered_actions(db, kit_estimate):
 
 
 def test_delete(db, quote):
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     app.create_order(db, new_order(model("제어", 1)))
     with db.transaction():
         app.save_spec(db, new_sheet(db, 1))
@@ -175,7 +176,7 @@ def test_delete(db, quote):
 
 
 def test_shared_targets(db, quote):
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     app.create_order(db, new_order(model("제어", 1)))
     before = snapshot(db)
     for action, pair in (("memo", ("quote", "order")), ("mails", ("estimate", "order"))):

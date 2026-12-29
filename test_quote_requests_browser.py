@@ -6,8 +6,10 @@ import identity
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from conftest import handoff_data  # noqa: E402
+from test_estimate import change  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
-from test_product_dialog import give_reason, page  # noqa: E402,F401
+from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
 from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -82,6 +84,7 @@ def test_from_mail_to_memo(desk, db):
     combine.click()
     said(desk, "제품을 조합했습니다. KIT 사이즈를 확인해 주세요.")
     expect(items(desk).locator("[data-open]")).to_have_text(["제어", "복사한 보드", "새 보드"])
+    review_items(desk)
     desk.locator("#products [name=kit_width]").fill("120")
     desk.locator("#products [name=kit_height]").fill("90")
     desk.locator("#issue").click()
@@ -92,6 +95,7 @@ def test_from_mail_to_memo(desk, db):
     items(desk).filter(has_text="복사한 보드").locator(".remove").click()
     said(desk, "아이템을 삭제했습니다.")
     expect(desk.locator("#products [name=kit_width]")).to_have_count(0)
+    review_items(desk)
     # 메모를 적은 채로는 견적서를 만들지 않는다.
     expect(desk.locator("#memoText")).to_have_value("급한 요청\n둘째 줄")
     desk.locator("#issue").click()
@@ -212,6 +216,37 @@ def test_closed_request(desk, db, monkeypatch, why):
 
 
 @both
+def test_review_saved_before_read_failure(desk, db):
+    """저장 응답을 받은 뒤 읽기만 실패하면 같은 검토를 다시 보내지 않고 복구한다."""
+    desk.visit("quotes/1")
+    sent = []
+    desk.on("request", lambda req: sent.append(req) if req.url.endswith("/quote-review") else None)
+    desk.route("**/products", lambda route: route.abort(), times=1)
+    desk.locator('[data-review="1"]').select_option("완료")
+    desk.locator('[data-save-review="1"]').click()
+    expect(desk.locator("#products [role=status]")).to_contain_text("저장했습니다.")
+    desk.locator("#products").get_by_role("button", name="다시 불러오기").click()
+    expect(desk.locator('[data-review="1"] option[selected]')).to_have_attribute("value", "완료")
+    expect(desk.locator('[data-save-review="1"]')).to_be_disabled()
+    assert len(sent) == 1
+
+
+@both
+def test_canceled_draft_keeps_confirmed_items_locked(desk, db):
+    app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
+    app.create_estimate(db, handoff_data(db, 1))
+    change(db, "cancel")
+    desk.visit("quotes/1")
+    expect(desk.locator('#issue, [data-review], [data-state]')).to_have_count(0)
+    expect(desk.locator('footer a[href="#estimates/1"]')).to_be_visible()
+    for control in desk.locator('#products input, #products button:not([data-open])').all():
+        expect(control).to_be_disabled()
+    desk.locator('[data-open="1"]').click()
+    expect(desk.locator('#productDialog [name=thickness]')).to_be_disabled()
+    expect(desk.locator('#productDialog [type=submit]')).to_have_count(0)
+
+
+@both
 def test_requests_on_other_screens(desk, db, kit_estimate):
     """고객사, 제품, KIT 상세에 이어진 요청이 같은 표로 보인다. 그 표에는 상태를 바꾸는 단추가 없다."""
     mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('합성 담당','둘째 요청','본문') RETURNING id").fetchone()
@@ -310,6 +345,7 @@ def test_same_product_different_specs(desk, db):
     save.click()
     expect(dialog).to_be_hidden()
     expect(items(desk)).to_have_count(2)
+    review_items(desk, "불필요")
     desk.locator("#issue").click()
     expect(desk).to_have_url(desk.url.split("#")[0] + "#estimates/1")
     assert values(sheet_of(db)["rows"], "model", "thickness") == [

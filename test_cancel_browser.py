@@ -2,6 +2,7 @@
 import pytest
 
 import app
+from backend.estimates.service import draft_from_items
 import identity
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -196,7 +197,7 @@ def test_canceled_somewhere_else(desk, db):
     desk.visit("quotes/3")
     start(desk, "state", 3)
     app.update_item(db, {"action": "add", "quote": 3, "product": 1})
-    app.create_estimate(db, {"quote": 3})
+    draft_from_items(db, 3)
     give_reason(desk)
     expect(dialog.locator("[role=status]")).to_have_text("이미 견적서를 만들어 취소할 수 없습니다.")
     assert len(written(db)[0]) == 2 and not desk.asked

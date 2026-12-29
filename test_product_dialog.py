@@ -7,6 +7,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 import app
+from backend.estimates.service import draft_from_items
 from conftest import desk_value, finish_analysis
 
 pytestmark = pytest.mark.browser
@@ -43,6 +44,20 @@ def give_reason(page, why="중복"):
     dialog.locator("button").last.click()
 
 
+def review_items(page, decision="완료"):
+    """화면에서 검토를 한 줄씩 저장하고 다음 줄에 쓸 요청 버전을 기다린다."""
+    for item in page.locator("[data-review]").evaluate_all("els=>els.map(el=>el.dataset.review)"):
+        select = page.locator(f'[data-review="{item}"]')
+        if select.input_value() == decision:
+            continue
+        select.select_option(decision)
+        button = page.locator(f'[data-save-review="{item}"]')
+        with page.expect_response("**/quote-review") as response:
+            button.click()
+        assert response.value.ok
+        expect(page.locator(f'[data-review="{item}"] option[selected]')).to_have_attribute("value", decision)
+
+
 def test_edit_item(page, db, quote):
     """제품 창에서 저장해도 표에서 적던 조합 크기와 고른 제품은 남고, 저장에 실패하면 창의 값도 남는다."""
     app.update_item(db, dict(action="create", quote=quote, name="센서"))
@@ -55,7 +70,7 @@ def test_edit_item(page, db, quote):
     thickness = dialog.locator("[name=thickness]")
     save = dialog.locator("[type=submit]")
 
-    expect(page.locator("#products th")).to_have_text(["선택", "제품명", "구분", "제품 크기", "ARRAY", "KIT 사이즈 (mm)", "관리"])
+    expect(page.locator("#products th")).to_have_text(["선택", "제품명", "구분", "제품 크기", "ARRAY", "KIT 사이즈 (mm)", "분석 검토", "관리"])
     width.fill("190")
     pick.check()
     alerts = []
@@ -65,6 +80,7 @@ def test_edit_item(page, db, quote):
         alert.accept()
 
     page.once("dialog", accept_alert)
+    review_items(page)
     page.locator("#issue").click()
     assert "먼저 저장" in alerts[0]
 
@@ -155,6 +171,7 @@ def test_copy_combo(page, db):
     expect(width).to_have_value("80")
     expect(height).to_have_value("40")
     cancel.click()
+    review_items(page)
     page.locator("#issue").click()
     assert db.execute("SELECT target_kind FROM business_history WHERE action='copy'").fetchall() == [("product",)]
     copy_row = page.locator(".sheetItems tr").filter(has_text="복사본")
@@ -207,7 +224,7 @@ def test_repeat_turns_into_change(page, db, quote):
 
 
 def open_sheet(page, db, quote):
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = draft_from_items(db, quote)
     # 생성 전 자료로 해시 이동을 처리하지 않도록 새 문서에서 연다.
     base = page.url.split("#")[0]
     page.goto("about:blank")
@@ -722,7 +739,7 @@ def visit(page, route):
 
 def test_repeat_after_editing_import(page, db, quote):
     set_item_specs(db, thickness=1.6, finish='HASL')
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = draft_from_items(db, quote)
     db.execute("UPDATE estimate SET drafting=false")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) SELECT id,1,sheet FROM estimate")
     db.execute("UPDATE product SET thickness=2 WHERE id=1")

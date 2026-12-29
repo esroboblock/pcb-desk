@@ -80,7 +80,7 @@ def test_quote_single_sizes_round_trip(db, quote, kit_width, kit_height, pcs_cel
     db.execute("DELETE FROM quote_item")
     app.update_item(db, {"quote": quote, "action": "create", "name": "단품", "array_none": True,
                          "width": 50, "height": 40, "kit_width": kit_width, "kit_height": kit_height})
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = sheet_of(db, eid)["rows"]
     shown = values(rows, "array", "pcs_size", "kit_size", "pcs", "kit", "price")
     rows[0]["cells"].update(kit="10", price="5")
@@ -102,7 +102,7 @@ def test_quote_single_sizes_round_trip(db, quote, kit_width, kit_height, pcs_cel
 
 def test_estimate_copies_products(db, request_items):
     kits = db.execute("SELECT count(*) FROM kit").fetchone()
-    eid = app.create_estimate(db, {"quote": request_items})
+    eid = app.estimates.draft_from_items(db, request_items, record=app.record)
     document = sheet_of(db, eid)
     today = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')").fetchone()[0]
     assert document["head"] == {
@@ -128,11 +128,11 @@ def test_estimate_copies_products(db, request_items):
     db.execute("UPDATE product SET thickness=1, name='바뀜'")
     db.execute("UPDATE quote_item SET array_none=false, array_cols=9, array_rows=9")
     assert sheet_of(db, eid) == document
-    assert app.create_estimate(db, {"quote": request_items}) != eid
+    assert app.estimates.draft_from_items(db, request_items, record=app.record) != eid
     assert db.execute("SELECT count(*) FROM kit").fetchone() == kits
     db.execute("DELETE FROM quote_item")
     with pytest.raises(app.Invalid), db.transaction():
-        app.create_estimate(db, {"quote": request_items})
+        app.estimates.draft_from_items(db, request_items, record=app.record)
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (2,)
 
 
@@ -183,7 +183,7 @@ def combo_rows(**top):
 
 
 def test_combo_shares_kit(db, request_items):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     keys = ("array", "kit_size", "kit")
     assert values(save(db, combo_rows()), *keys) == [("2종조합", "", "100"), ("", "", "")]
     # KIT를 직접 적으면 그 값을, 지우면 계산한 값을 쓴다.
@@ -228,7 +228,7 @@ def test_combo_shares_kit(db, request_items):
     ],
 )
 def test_rejected_rows(db, request_items, rows):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     before = db.execute("SELECT version,sheet FROM estimate").fetchall()
     with pytest.raises((ValueError, KeyError)):
         save(db, rows)
@@ -236,7 +236,7 @@ def test_rejected_rows(db, request_items, rows):
 
 
 def test_sheet_limits(db, request_items):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     line = row(model="가")
     assert len(save(db, [line] * 300)) == 300
     with pytest.raises(app.Invalid, match="300줄"):
@@ -256,7 +256,7 @@ def test_sheet_limits(db, request_items):
 
 
 def test_concurrent_saves(db, request_items, web):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     head = sheet_of(db)["head"]
     changes = [{"estimate": 1, "version": 1, "head": head, "rows": [row(model=name)]} for name in ("먼저", "나중")]
     assert simultaneous(web + "/estimate-sheet", *changes) == [204, 409]
@@ -272,7 +272,7 @@ def priced(**cells):
 
 
 def test_complete_needs_every_value(db, request_items):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     # 제품만 넣은 견적서에는 수량이 없다.
     with pytest.raises(app.Invalid, match="1번 줄 수량, 2번 줄 수량, 3번 줄 수량"):
         change(db, "complete")
@@ -300,7 +300,7 @@ def test_complete_needs_every_value(db, request_items):
 
 
 def test_revisions(db, request_items):
-    eid = app.create_estimate(db, {"quote": request_items})
+    eid = app.estimates.draft_from_items(db, request_items, record=app.record)
     assert status(db) == "접수"
     save(db, priced(note="첫 번째"))
     assert status(db) == "작성중"
@@ -351,7 +351,7 @@ def test_revisions(db, request_items):
 
 
 def test_cancel_and_resume(db, request_items, web):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
 
     def quote_status():
         with urlopen(web + "/data", timeout=5) as response:
@@ -383,7 +383,7 @@ def test_cancel_and_resume(db, request_items, web):
 
 
 def test_simultaneous_status_changes(db, request_items, web):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
 
     def ask(action, version):
@@ -421,7 +421,7 @@ def undone(db):
 
 def test_undo_send(db, request_items):
     """되돌리면 상태와 발주로 불러올 리비전이 남은 기록을 따른다. 내용, 리비전 번호, 완료 시각, 버전은 그대로다."""
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced(note="첫 번째"))
     for action in ("complete", "send", "revise"):
         change(db, action)
@@ -460,7 +460,7 @@ def test_undo_send(db, request_items):
 
 def test_undo_the_seen_send(db, request_items):
     """다시 보낸 때가 처음과 같은 초여도, 처음 발신을 본 화면의 요청이 새 발신을 지우지 않는다."""
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
     for action, part in (("complete", None), ("send", ".069445"), ("unsend", None), ("send", ".133753")):
         undo(db) if action == "unsend" else change(db, action)
@@ -477,7 +477,7 @@ def test_undo_the_seen_send(db, request_items):
 @pytest.fixture
 def sent_twice(db, request_items):
     """리비전 1과 2를 모두 보낸 견적서 1. 주어진 연결과 리비전으로 발주를 올리는 함수를 돌려준다."""
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
     for action in ("complete", "send", "revise", "complete", "send"):
         change(db, action)
@@ -532,7 +532,7 @@ def test_undo_and_order_together(db, sent_twice, first):
 
 def test_undo_with_others(db, request_items, web):
     """둘이 함께 되돌리면 하나만 되고 이력도 하나다. 새 리비전을 적던 다른 화면의 저장은 막지 않고, 올린 발주는 그대로다."""
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     save(db, priced())
     for action in ("complete", "send"):
         change(db, action)
@@ -553,7 +553,7 @@ def test_undo_with_others(db, request_items, web):
 
 
 def test_revisions_keep_sheets(db, request_items, web):
-    app.create_estimate(db, {"quote": request_items})
+    app.estimates.draft_from_items(db, request_items, record=app.record)
     ids = dict(db.execute("SELECT name,id FROM product"))
     rows = [
         row(model="단품", product=ids["단품"], array="무", kit=150, price=1000, manual=["kit"]),
@@ -600,7 +600,7 @@ def test_service_without_request(db, request_items):
         version, = db.execute("SELECT version FROM estimate WHERE id=%s", (eid,)).fetchone()
         service.change_status(db, {"estimate": eid, "action": action, "version": version})
 
-    eid = service.create(db, {"quote": request_items})
+    eid = service.draft_from_items(db, request_items)
     lines = [row(model="가", pcs=2, price=50)]
     service.save_sheet(db, {"estimate": eid, "version": 1, **sheet_of(db, eid), "rows": lines})
     mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('합성','이을 메일') RETURNING id").fetchone()
@@ -627,7 +627,7 @@ def test_service_without_request(db, request_items):
 @pytest.mark.parametrize("path", ["/", "/next/"])
 def test_history_failure_undoes_everything(db, request_items, kit_estimate, path):
     """이력을 남기지 못하면 견적서의 변경도 모두 취소한다. 이력을 다시 남길 수 있으면 같은 요청이 그대로 저장된다."""
-    draft, received, canceled, completed, revised = (app.create_estimate(db, {"quote": request_items}) for _ in range(5))
+    draft, received, canceled, completed, revised = (app.estimates.draft_from_items(db, request_items, record=app.record) for _ in range(5))
     lines = [row(model="가", pcs=1, price=100)]
     for eid in (draft, completed, revised):
         save(db, lines, eid)
@@ -660,7 +660,7 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
               for kid, in db.execute("SELECT kit_id FROM estimate_item WHERE estimate_id=%s ORDER BY id", (kit_estimate,))]
     head = sheet_of(db, draft)["head"]
     changes = [
-        ("estimates", lambda: {"quote": request_items}, "create"),
+        ("estimates", lambda: {"customer": 1}, "create"),
         ("estimates", lambda: {"customer": 1}, "create"),
         ("estimates", lambda: {"copy": draft}, "copy"),
         ("estimates", lambda: {"order_models": [1]}, "create"),
@@ -696,7 +696,7 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
 
 
 def test_products_in_sheets_are_kept(db, request_items):
-    eid = app.create_estimate(db, {"quote": request_items})
+    eid = app.estimates.draft_from_items(db, request_items, record=app.record)
     pid = db.execute("SELECT id FROM product WHERE name='단품'").fetchone()[0]
     db.execute("DELETE FROM quote_item")
     assert app.delete_record(db, "products", pid, 0)[1]["links"] == [{"kind": "estimates", "id": eid}]
@@ -706,7 +706,7 @@ def test_products_in_sheets_are_kept(db, request_items):
 
 
 def test_products_in_revisions_are_kept(db, request_items):
-    eid = app.create_estimate(db, {"quote": request_items})
+    eid = app.estimates.draft_from_items(db, request_items, record=app.record)
     pid = db.execute("SELECT id FROM product WHERE name='단품'").fetchone()[0]
     db.execute("DELETE FROM quote_item")
     save(db, [dict(line, product=pid) for line in priced()])
@@ -797,7 +797,7 @@ def test_item_details_survive_undo_and_issue(db, quote):
     db.execute("DELETE FROM quote_item")
     for thickness, via in [(1.6, "IVH"), (2, "Laser")]:
         app.update_item(db, dict(quote=quote, action="add", product=1, thickness=thickness, via=via))
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = sheet_of(db, eid)["rows"]
     save(db, rows[1:], eid)
     db.execute("UPDATE product SET via='BVH',thickness=3 WHERE id=1")

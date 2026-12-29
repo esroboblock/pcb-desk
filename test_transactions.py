@@ -8,6 +8,7 @@ import psycopg
 import pytest
 
 import app
+from conftest import handoff_data
 
 
 pytestmark = pytest.mark.integration
@@ -101,10 +102,7 @@ def test_concurrent_quote_numbers(db, quote, web):
 
 def test_concurrent_estimate_numbers(db, quote, web):
     day = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')").fetchone()[0]
-    db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
-    other = app.create_quote(db, 2, 1)
-    app.update_item(db, {"quote": other, "action": "add", "product": 1})
-    requests = [{"quote": quote}, {"quote": other}, {"quote": quote}]
+    requests = [{"customer": 1}] * 3
     assert simultaneous(web + "/estimates", *requests) == [201] * 3
     numbers = "SELECT number FROM estimate ORDER BY number"
     assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (1, 2, 3)]
@@ -113,8 +111,8 @@ def test_concurrent_estimate_numbers(db, quote, web):
     count = app.deletion_info(db, "estimates", last)["count"]
     assert app.delete_record(db, "estimates", last, count)[0] == 200
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
-    assert post(web + "/estimates", {"quote": app.create_quote(db, 3, 1)}) == 400
-    assert post(web + "/estimates", {"quote": quote}) == 201
+    assert post(web + "/estimates", handoff_data(db, app.create_quote(db, 2, 1))) == 400
+    assert post(web + "/estimates", {"customer": 1}) == 201
     assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (1, 2, 4)]
 
 
@@ -143,12 +141,14 @@ def test_quote_status(db, quote, web):
     assert db.execute("SELECT count(*) FROM estimate").fetchone() == (0,)
     assert change(False) == 204
     assert status() == "접수"
-    assert post(web + "/estimates", {"quote": quote}) == 201
+    assert post(web + "/estimates", handoff_data(db, quote)) == 201
     assert status() == "완료"
     assert change(True) == 409
     assert status() == "완료"
-    assert app.delete_record(db, "estimates", 1, 2)[0] == 200
-    assert status() == "접수"
+    assert app.delete_record(db, "estimates", 1, 2)[0] == 409
+    app.change_status(db, {"estimate": 1, "version": 1, "action": "cancel"})
+    assert change(True) == 409
+    assert status() == "완료"
     assert change("yes") == 400
     assert post(web + "/quote-status", {"quote": 99, "canceled": True, "reason": "중복"}) == 400
 
@@ -165,7 +165,7 @@ def test_cancel_and_estimate_race(db, quote, web):
         made, canceled = pool.map(
             send,
             [
-                (web + "/estimates", {"quote": quote}),
+                (web + "/estimates", handoff_data(db, quote)),
                 (web + "/quote-status", {"quote": quote, "canceled": True, "reason": "중복"}),
             ],
         )

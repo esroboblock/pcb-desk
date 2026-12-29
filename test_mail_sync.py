@@ -37,7 +37,7 @@ def external(monkeypatch):
 
 
 def test_register(db, quote):
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     def collect(_):
         with connect() as conn:
             return register(conn, **LETTER)
@@ -324,7 +324,7 @@ def test_old_mismatched_dispatch_is_not_sent(external, web, db):
 def test_acceptance_without_uid(external, web, db, quote, reply):
     url = web + "/messages/staff"
     parent = register(db, **LETTER)
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     key = submit(web, estimate_id=eid, **({"reply_to": parent} if reply else {}))
     with claim(*CHANNEL) as job:
         assert finish(key, 1, "success") is None
@@ -564,7 +564,7 @@ def test_work_is_part_of_dispatch_identity(external, web, db, quote):
 def test_completed_estimate_requires_manual_send_record(external, web, db, quote):
     from test_estimate import change, priced, save, status
 
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     save(db, priced())
     change(db, "complete")
     key = submit(web, estimate_id=eid)

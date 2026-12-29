@@ -26,7 +26,7 @@ def desk(page, web, db):  # noqa: F811
     사양서에 든 모델 하나, 발주 3은 모델을 적지 않은 이전 발주다. 물음에는 page.agree대로 답하고 뜬 글과 화면 오류를 모아 둔다.
     """
     db.execute("INSERT INTO mail(sender,sender_company_id,title) VALUES ('담당자',1,'발주서'), ('다른 사람',NULL,'추가 발주')")
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     save_sheet(db, [row(model="제어", product=1, pcs=10, kit=10, price=1000), row(model="새 센서", pcs=20, kit=20, price=500, layers=2)])
     change_estimate(db, "complete")
     first = [model("제어", 1, 10, due_date="2027-01-20", estimate=1, revision=1, material="FR-4", layers=4), model("전원", 3, 1200),
