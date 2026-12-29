@@ -14,11 +14,11 @@ function analysisRequests(){
   const requestsById=new Map(requests().map(r=>[r.qid,r]))
   for(const e of estimates()){
     const active=(e.reanalysis||[]).filter(r=>r.state==='분석')
-    if(!active.length||e.status!=='분석 중')continue
+    if(!active.length||e.stage!=='분석 중')continue
     const original=requestsById.get(e.id)
     requestsById.set(e.id,{...original,qid:e.id,number:e.number,created:e.created,customer_id:e.customer_id,
-      customer:e.customer,status:e.status,title:original?.title||'재분석 · '+e.customer,memo:original?.memo||'',
-      direct:!original,reanalysis:active,review_version:e.review_version})
+      customer:e.customer,status:e.status,stage:e.stage,cancel_reason:e.cancel_reason,title:original?.title||'재분석 · '+e.customer,memo:original?.memo||'',
+      direct:!original,reanalysis:active,issued:e.revisions.length>0,review_version:e.review_version})
   }
   return [...requestsById.values()]
 }
@@ -65,8 +65,8 @@ function sentDrafts(panel,key){
 }
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
 const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick])')].some(changed)
-// 견적서를 만든 요청은 상태를 바꿀 수 없으므로 메뉴를 두지 않는다.
-const editableStage=r=>!r.reanalysis&&['접수','분석 중'].includes(r.stage||r.status)
+// 재분석 중인 견적은 취소해도 직전 단계의 사양팀이 재개한다.
+const editableStage=r=>!r.issued&&['접수','분석 중'].includes(r.stage||r.status)
 const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||!editableStage(r)?'':
   `<button type="button" class="more" data-state="${r.qid}" aria-haspopup="menu" aria-label="${number(r)} 상태 변경">…</button>`}</span>`
 const unsure='새로고침해 견적요청 상태를 확인해 주세요.'
@@ -88,7 +88,7 @@ async function resume(qid){
     else if(drawn)refocus(`[data-state="${qid}"]`)
   }catch(error){alert(error.saved||unsure)}
 }
-const requestOf=qid=>getRows().find(r=>r.qid===qid)
+const requestOf=qid=>analysisRequests().find(r=>r.qid===qid)
 function showReason(qid){
   const r=requestOf(qid)
   cancelDialog.show(number(r),r.cancel_reason)

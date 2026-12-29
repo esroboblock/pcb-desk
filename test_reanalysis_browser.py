@@ -5,7 +5,8 @@ import app
 import identity
 from test_estimates_browser import both, choose, desk, expect, page, said  # noqa: F401
 from test_estimate import change, finish_reanalysis, row, save, sheet_of
-from test_late_reply import type_cell
+from test_late_reply import settle, type_cell
+from test_product_dialog import give_reason
 
 pytestmark = pytest.mark.browser
 
@@ -126,12 +127,16 @@ def test_discard_revision_during_and_after_analysis(desk, db, handed):
     box.locator("[data-decision]:enabled").select_option("required")
     box.locator("[data-decide]").click()
     expect(desk.locator("#estimateState")).to_contain_text("분석 중")
+    box.locator("a").click()
+    expect(desk.locator("#app h2 .state")).to_contain_text("분석 중")
+    expect(desk.locator("#app h2 [data-state]")).to_have_count(0)
     if handed:
-        box.locator("a").click()
         desk.locator("#products [data-review]").select_option("완료")
         desk.locator("#products [data-save-review]").click()
         desk.locator("#issue:enabled").click()
         expect(box.locator("[data-confirm-price]")).to_be_visible()
+    else:
+        desk.visit("quote/1")
     choose(desk, "개정 폐기")
     expect(desk.locator("#estimateState")).to_contain_text("발행 완료")
     expect(box).to_be_hidden()
@@ -187,3 +192,53 @@ def test_reanalysis_only_selected_item_blocks_publish_until_price_confirmed(desk
     expect(publish).to_be_enabled()
     publish.click()
     expect(desk.locator("#estimateState")).to_contain_text("발행 완료")
+
+
+@both
+@pytest.mark.parametrize("direct", [False, True], ids=["메일", "직접 작성"])
+def test_canceled_analysis_resumes_on_request_screen_only(desk, db, monkeypatch, direct):
+    """취소 전 단계가 분석 중이면 영업의 재개를 숨기고 담당자에게 건과 취소 사유를 보여 준다."""
+    eid = app.create_estimate(db, {"customer": 1}) if direct else 1
+    desk.visit(f"quote/{eid}")
+    if direct:
+        type_cell(desk, "직접 입력 보드")
+    else:
+        type_cell(desk, "1.7", "thickness")
+    store(desk)
+    box = desk.locator("#reanalysis")
+    if not direct:
+        box.locator("[data-decision]").select_option("required")
+    box.locator("[data-decide]").click()
+    expect(desk.locator("#estimateState")).to_contain_text("분석 중")
+
+    actor = identity.DEFAULT_USER.actor_id
+    route = f"quote/{eid}/analysis"
+    button = desk.locator(f'#app h2 [data-state="{eid}"]')
+
+    def as_analyst():
+        monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "사양팀", {"quotes"}))
+        desk.visit("quotes")
+        desk.locator(f'#list a[href="#{route}"]').first.click()
+        expect(desk.locator("#app h1")).to_have_text("제품 분석 상세")
+
+    as_analyst()
+    button.click()
+    desk.get_by_role("menuitem", name="취소", exact=True).click()
+    give_reason(desk, "분석 자료 보류")
+    expect(desk.locator("#app h2 .state")).to_contain_text("취소")
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "영업팀", {"estimates"}))
+    desk.visit(f"quote/{eid}")
+    expect(desk.locator("#estimateState")).to_contain_text("취소")
+    expect(desk.locator("#estimateState [data-estimate]")).to_have_count(0)
+
+    as_analyst()
+    desk.locator("#app h2 [data-why]").click()
+    expect(desk.locator("#cancelDialog")).to_contain_text("분석 자료 보류")
+    desk.keyboard.press("Escape")
+    settle(desk)
+    button.click()
+    desk.get_by_role("menuitem", name="재개", exact=True).click()
+    expect(desk.locator("#app h2 .state")).to_contain_text("분석 중")
+    expect(desk.locator("#products [data-review]")).to_be_enabled()
+    assert db.execute("SELECT stage,canceled,cancel_reason FROM quote WHERE id=%s", (eid,)).fetchone() == (
+        "분석 중", False, "")

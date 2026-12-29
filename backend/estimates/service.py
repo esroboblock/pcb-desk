@@ -198,7 +198,7 @@ def transition(db, data, *, record, actor):
     allowed = {
         "start": status == "견적 대기",
         "cancel": status in EDITABLE and not revision,
-        "resume": status == "취소",
+        "resume": status == "취소" and estimate["stage"] not in ("접수", "분석 중"),
         "revise": status in ("발행 완료", "발송 완료") and revision,
         "discard": status in (*EDITABLE, "분석 중") and revision,
     }
@@ -532,7 +532,7 @@ def save_sheet(db, data, *, record=None):
         if (draft["sheet"] != document or draft["status"] == "견적 대기") and record is not None:
             record(db, "estimate", eid, "sheet")
         if data.get("return_rows") is True:
-            return {"rows": document["rows"], "reanalysis": pending}
+            return {"rows": document["rows"], "prices": document.get("prices", []), "reanalysis": pending}
 
 
 def save_prices(db, data, *, record=None):

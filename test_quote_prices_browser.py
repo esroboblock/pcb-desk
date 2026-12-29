@@ -2,6 +2,8 @@
 import pytest
 from psycopg.types.json import Jsonb
 
+import app
+
 from test_estimates_browser import both, desk, expect, page, said  # noqa: F401
 from test_estimate import sheet_of
 from test_late_reply import grid_cell, type_cell
@@ -93,6 +95,11 @@ def test_same_combo_has_separate_kit_prices(desk, db):
     expect(panel.locator(".specPrices li").last).to_contain_text("800,000")
     for item in panel.locator("[data-decision]").all():
         expect(item.locator("..")).to_contain_text("조합 KIT 180*140")
+    hand_price_back(desk)
+    expect(panel.locator(".specPrices li")).to_have_count(2)
+    expect(panel.locator(".specPrices li").first).to_contain_text("500,000")
+    expect(panel.locator(".specPrices li").last).to_contain_text("800,000")
+    desk.locator("[data-act=start]").click()
     grid_cell(desk, "price").click()
     desk.locator(".gridTools [data-act=unmerge]").click()
     type_cell(desk, "300", "price")
@@ -125,3 +132,74 @@ def test_legacy_non_combo_prices_remain_visible_and_locked(desk, db):
     expect(grid_cell(desk, "price")).to_have_text("500")
     expect(grid_cell(desk, "amount")).to_have_text("50,000")
     expect(grid_cell(desk, "price")).to_have_attribute("rowspan", "2")
+
+
+def hand_price_back(desk):
+    """변경한 두 품목을 함께 의뢰한 뒤 가격을 바꾸지 않고 다시 인계한다."""
+    panel = desk.locator("#reanalysis")
+    for choice in panel.locator("[data-decision]:enabled").all():
+        choice.select_option("required")
+    panel.locator("[data-decide]").click()
+    panel.locator('a[href$="/analysis"]').click()
+    expect(desk.locator("#products [data-review]")).to_have_count(2)
+    for i in range(2):
+        review = desk.locator("#products [data-review]").nth(i)
+        review.select_option("완료")
+        desk.locator("#products [data-save-review]").nth(i).click()
+        expect(review).to_have_value("완료")
+        expect(desk.locator("#products [data-save-review]").nth(i)).to_be_disabled()
+        expect(desk.locator("#products [role=status]")).to_contain_text("저장")
+    desk.locator("#issue:enabled").click()
+    expect(panel.locator("[data-confirm-price]")).to_have_count(2)
+
+
+@both
+def test_each_component_uses_own_price_when_amount_is_merged(desk):
+    desk.visit("quote/1")
+    type_cell(desk, "1.4", "thickness")
+    type_cell(desk, "100", "pcs")
+    type_cell(desk, "10", "price")
+    for key, value in (("thickness", "1.8"), ("kit", "20"), ("price", "50")):
+        desk.locator(f'.grid [data-r="1"][data-key={key}]').click()
+        desk.keyboard.type(value)
+        desk.keyboard.press("Enter")
+    for key in ("pcs", "amount"):
+        grid_cell(desk, key).click()
+        desk.keyboard.press("Shift+ArrowDown")
+        desk.locator(".gridTools [data-act=merge]").click()
+    expect(grid_cell(desk, "amount")).to_have_text("2,000")
+    desk.locator("#sheetForm [type=submit]").click()
+    expect(said(desk)).to_contain_text("저장했습니다")
+    prices = desk.locator("#reanalysis .specPrices li")
+
+    def check():
+        expect(prices).to_have_count(2)
+        expect(prices.first).to_contain_text("100 PCS")
+        expect(prices.last).to_contain_text("20 KIT")
+        for entry in prices.all():
+            expect(entry).to_contain_text("공급가액 1,000원")
+            expect(entry).not_to_contain_text("2,000원")
+
+    check()
+    hand_price_back(desk)
+    check()
+
+
+@both
+def test_sales_cannot_resume_quote_canceled_during_analysis(desk, db):
+    desk.visit("quote/1")
+    type_cell(desk, "1.9", "thickness")
+    desk.locator("#sheetForm [type=submit]").click()
+    panel = desk.locator("#reanalysis")
+    panel.locator("[data-decision]").select_option("required")
+    panel.locator("[data-decide]").click()
+    expect(desk.locator("#estimateState")).to_contain_text("분석 중")
+    app.set_canceled(db, {"quote": 1, "canceled": True, "reason": "중복"})
+    desk.visit("quote/1")
+    expect(desk.locator("#estimateState")).to_contain_text("취소")
+    expect(desk.locator("#estimateState [data-estimate]")).to_have_count(0)
+    desk.visit("estimates")
+    expect(desk.locator('#list a[href="#quote/1"]').first).to_be_visible()
+    expect(desk.locator('#list [data-estimate="1"]')).to_have_count(0)
+    desk.visit("quote/1/analysis")
+    expect(desk.locator("[data-state='1']")).to_be_visible()

@@ -28,6 +28,7 @@ const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
 // 견적서는 작성을 마치기 전에만 취소할 수 있다. 새 리비전을 쓰던 중이면 그 작성분만 버리고 앞 리비전으로 돌아간다.
 const estimateMenu=e=>['발행 완료','발송 완료'].includes(e.status)?null:
+  e.status==='취소'&&e.stage==='분석 중'?null:
   e.status==='취소'?['재개','resume']:
   e.status==='분석 중'&&!e.revisions.length?null:
   e.revisions.length?['개정 폐기','discard','작성하던 새 리비전을 버리고 앞 리비전으로 돌아갈까요?']:['취소','cancel']
@@ -277,15 +278,15 @@ function reanalysisPanel(e,rows,dirty=()=>false){
     return `<b>${safe(specs.model[i])}</b><small>변경 전　${safe(previous(item))}</small>
       <small>현재　${safe(values.join(' · '))}</small>`
   }
-  const prices=new Map(),kits=spreadOf(rows,'kit'),units=spreadOf(rows,'price'),totals=spreadOf(rows,'amount')
+  // 공급가액을 합친 칸은 표시용 합계다. 가격 검토에는 저장된 가격 행 자체의 수량과 금액을 쓴다.
+  const stored=new Map((e.sheet.prices||[]).map(line=>[line.id,line]))
+  const prices=new Map()
   for(const [start,end] of blocksOf(rows,'price')){
-    const row=rows[start],block=rows.slice(start,end)
-    if(!block.some(r=>changed.has(r.quote_item))||!row.price_id||prices.has(row.price_id))continue
-    const pcs=end-start===1&&cellOf(row,'pcs')
-    const quantity=pcs?toNumber(pcs,'pcs'):kits[start]
-    prices.set(row.price_id,`<li>${safe(specs.model.slice(start,end).join(' + '))}${end-start>1?' 공통':''}
-     　${quantity?.toLocaleString('ko-KR')??'미입력'} ${pcs?'PCS':'KIT'} × ${money(units[start])}　
-      공급가액 ${money(totals[start])}</li>`)
+    const id=rows[start].price_id,price=stored.get(id)
+    if(!price||prices.has(id)||!rows.slice(start,end).some(row=>changed.has(row.quote_item)))continue
+    prices.set(id,`<li>${safe(specs.model.slice(start,end).join(' + '))}${end-start>1?' 공통':''}
+     　${price.quantity?.toLocaleString('ko-KR')??'미입력'} ${price.unit} × ${money(price.price)}　
+      공급가액 ${money(price.amount)}</li>`)
   }
   const choice=item=>`<label>${spec(item)}
     <select data-decision="${item.item}" aria-label="${item.item}번 품목 재분석" ${item.mandatory?'disabled':''}>
@@ -525,7 +526,8 @@ function renderSheet(e){
         tell(status,await reason(result,'저장하지 못했습니다. 입력한 값을 확인해 주세요.'))
         return
       }
-      const {rows,reanalysis=[]}=await result.json()
+      const {rows,reanalysis=[],prices}=await result.json()
+      e.sheet.prices=prices
       e.reanalysis=reanalysis
       version++
       e.version=version

@@ -32,6 +32,7 @@ def store(db, desk, eid, rows):
     assert response.status_code == 200, response.data
     result = response.json
     assert result["reanalysis"] == catalog(desk, eid)
+    assert result["prices"] == sheet_of(db, eid).get("prices", [])
     return result["reanalysis"]
 
 
@@ -347,3 +348,40 @@ def test_edit_after_first_review_still_needs_price_check(db, quote, desk):
     act(db, desk, eid, "complete", 409)
     act(db, desk, eid, "confirm_prices", items=[iid])
     act(db, desk, eid, "complete")
+
+
+def test_only_analyst_can_resume_canceled_reanalysis(db, quote):
+    sales = client("estimates")
+    analyst = client("quotes")
+    eid, rows = draft(db, quote)
+    rows[0]["cells"]["thickness"] = "2"
+    store(db, sales, eid, rows)
+    decide(db, sales, eid, {1: True})
+    canceled = analyst.post("/quote-status", json=dict(quote=quote, canceled=True, reason="도면 변경"))
+    assert canceled.status_code == 204, canceled.data
+
+    def snapshot():
+        return db.execute("SELECT stage,canceled,cancel_reason,version,reanalysis FROM quote WHERE id=%s",
+                          (eid,)).fetchone()
+
+    before = snapshot()
+    assert before[:3] == ("분석 중", True, "도면 변경")
+    assert states(before[4]) == {1: "분석"}
+    act(db, sales, eid, "resume", 409)
+    assert snapshot() == before
+    resumed = analyst.post("/quote-status", json=dict(quote=quote, canceled=False))
+    assert resumed.status_code == 204, resumed.data
+    after = snapshot()
+    assert after[:3] == ("분석 중", False, "")
+    assert after[4] == before[4]
+
+
+def test_sales_can_resume_own_stage(db, quote):
+    sales = client("estimates")
+    eid, rows = draft(db, quote)
+    store(db, sales, eid, rows)
+    act(db, sales, eid, "cancel", reason="도면 변경")
+    assert status(db, eid) == "취소"
+    act(db, sales, eid, "resume")
+    assert status(db, eid) == "작성 중"
+    assert db.execute("SELECT cancel_reason FROM quote WHERE id=%s", (eid,)).fetchone() == ("",)
