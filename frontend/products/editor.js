@@ -140,7 +140,7 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
     const result=await fetch(url,{method:'POST',body:JSON.stringify(body(data))})
     if(!result.ok){
       tell(notice,await reason(result,'제품 정보를 확인해 주세요.'))
-      if(result.status===409)await catchUp(form,redraw)
+      if(read&&result.status===409)await catchUp(form,redraw)
       return
     }
     productDialog.onclose=null
@@ -155,6 +155,7 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
   finally{button.disabled=false}
 }
 // 먼저 바뀐 것이 있어 저장하지 못했으면 자료만 새로 읽는다. 적은 값은 그대로 두고, 창이면 닫을 때 뒤의 화면을 다시 그린다.
+// 제품 분석에서는 부르지 않는다. 마칠 때 화면이 읽은 사양과 견주므로, 몰래 새로 읽으면 보지 않은 값으로 마칠 수 있다.
 async function catchUp(form,redraw){
   if(form.closest('dialog'))productDialog.onclose=()=>{
     productDialog.onclose=null
