@@ -234,11 +234,13 @@ function cellText(row,key){
   const value=cellOf(row,key)
   return (numberKeys.includes(key)?toNumber(value,key)?.toLocaleString('ko-KR'):null)??value
 }
-function cellHtml(row,key){
+// 두 값을 붙여 적는 칸. 인쇄할 때 좁으면 낱말 가운데가 아니라 / 와 + 뒤에서 줄을 바꾼다.
+const pairKeys=['psr','silk','finish']
+function cellHtml(row,key,printed=false){
   const per=key==='model'&&row.combo&&pcsPerKit(row.own)
   const text=safe(cellText(row,key))
   // 크기가 길면 숫자 중간이 아니라 * 뒤에서 줄을 바꾼다.
-  return (key==='pcs_size'||key==='kit_size'?text.replaceAll('*','*<wbr>'):text)+(per?`<small>(KIT당 ${per.toLocaleString('ko-KR')} PCS)</small>`:'')
+  return (key==='pcs_size'||key==='kit_size'?text.replaceAll('*','*<wbr>'):printed&&pairKeys.includes(key)?text.replace(/[/+]/g,'$&<wbr>'):text)+(per?`<small>(KIT당 ${per.toLocaleString('ko-KR')} PCS)</small>`:'')
 }
 const cellClass=key=>key==='model'||key==='note'?'words':numberKeys.includes(key)?'count':''
 // 조합은 한 번만 센다.
@@ -264,7 +266,7 @@ function sheetTable(rows,{least=0,from=0,to=rows.length,columns=''}={}){
       const [start,end]=spans[key].find(([start,end])=>start<=r&&r<end)
       if(r!==Math.max(start,from))return ''
       const height=Math.min(end,to)-r
-      return `<td data-key="${key}" class="${cellClass(key)}" ${height>1?`rowspan="${height}"`:''}>${start===r?cellHtml(row,key):''}</td>`
+      return `<td data-key="${key}" class="${cellClass(key)}" ${height>1?`rowspan="${height}"`:''}>${start===r?cellHtml(row,key,!!columns):''}</td>`
     }).join('')}</tr>`
   }).join('')}
     ${`<tr>${'<td></td>'.repeat(sheetKeys.length+1)}</tr>`.repeat(Math.max(0,least-(to-from)))}</tbody></table>`
@@ -318,7 +320,8 @@ function showTotal(frame,{total,missing,count}){
 }
 
 // 견적서를 A4 가로 쪽으로 나누어 host에 그린다. 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다.
-const printWidths=[3,12,3.5,4.5,3.5,3.5,3.5,3.5,4,4.5,5.5,5.5,7,7,4.5,4.5,5.5,7,7.5]
+// 칸의 너비(%)는 맑은 고딕에서 화면에서 고를 수 있는 값과 1억 원대의 금액이 낱말 가운데에서 나뉘지 않게 정했다.
+const printWidths=[2.8,11,3.3,5.3,3.2,3.7,3.2,3.9,5.9,4,5.2,5.6,6.4,6.4,4.9,4.9,5.8,7.1,7.4]
 function sheetPages(host,{head,rows}){
   const columns=`<colgroup>${printWidths.map(width=>`<col style="width:${width}%">`).join('')}</colgroup>`
   const height=el=>el.getBoundingClientRect().height

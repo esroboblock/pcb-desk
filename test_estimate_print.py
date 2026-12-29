@@ -111,6 +111,77 @@ def test_one_page(paper, db):
     assert "landscape" not in paper.locator("#app").inner_html()
 
 
+def pairs(values, sign="/"):
+    return [*values, *(first + sign + second for first in values for second in values if first != second)]
+
+
+FINISHES = ["HASL", "무연납", "금도금", "OSP", "TIN"]
+# 화면에서 고르거나 흔히 적는 값. 두 값을 붙여 적는 칸은 붙인 것까지 본다.
+VALUES = {
+    "type": ["신규", "반복", "수정"], "material": ["FR-4", "High-TG", "할로겐", "로저스", "테프론"], "layers": ["2", "16"], "thickness": ["1.6", "0.25", "1.55"],
+    "cu_inner": ["Hoz", "1oz", "2oz"], "cu_outer": ["1/3oz", "Hoz", "1oz", "3oz"], "psr": pairs(["GREEN", "유광검정", "무광검정", "파랑"]),
+    "silk": pairs(["흰색", "검정", "노랑"]), "finish": [*FINISHES, *(name + "+단자금" for name in FINISHES)], "array": ["무", "1*2", "10*10"],
+    "pcs_size": ["50*40", "120.5*80", "250*300"], "kit_size": ["50*40", "120.5*80", "250*300"], "pcs": ["1,000", "100,000"], "kit": ["1,000", "100,000"],
+    "price": ["1,200", "125,000", "1,250,000"], "amount": ["1,200,000", "12,500,000", "125,000,000"]}
+
+
+def value_rows():
+    """VALUES를 칸마다 위에서부터 채운 줄. 금액은 적은 값 그대로 찍는다."""
+    lines = [{key: values[n] for key, values in VALUES.items() if n < len(values)} for n in range(max(map(len, VALUES.values())))]
+    for line in lines:
+        line.setdefault("pcs", "1")
+        line.setdefault("price", "1")
+    return [row((), ["amount"] if "amount" in line else (), model=f"보드 {n}", **line) for n, line in enumerate(lines)]
+
+
+def test_where_values_break(paper, db):
+    """붙인 값은 / 와 + 뒤에서만 줄을 바꾸게 표시한다. 너비는 글꼴마다 달라 여기서는 표시와 너비의 합만 본다. 적힌 글과 화면의 표는 그대로다."""
+    typed = "<GREEN&/빈칸없이아주길게적은값이라칸을넘을수있는값"
+    save(db, [*value_rows(), row(model="보드/가+나", pcs=1, price=1, psr=typed, note="특이/사항")])
+    change(db, "complete")
+    paper.visit(1)
+    widths = paper.locator(".paper").first.locator(".sheetItems col").evaluate_all("cols => cols.map(col => parseFloat(col.style.width))")
+    assert len(widths) == 19 and round(sum(widths), 6) == 100
+    for key, sign in (("psr", "/"), ("silk", "/"), ("finish", "+")):
+        cells = paper.locator(f".paper [data-key={key}]:not(:empty)")
+        texts = [*VALUES[key], *([typed] if key == "psr" else [])]
+        expect(cells).to_have_text(texts)
+        assert cells.evaluate_all("cells => cells.map(cell => [...cell.childNodes].map(node => node.data ?? node.tagName))") == [
+            text.replace(sign, sign + "\n").replace("\n", "\nWBR\n").split("\n") for text in texts]
+        assert set(cells.evaluate_all("cells => cells.map(cell => getComputedStyle(cell).wordBreak)")) == {"keep-all"}
+    # 직접 적은 긴 값은 칸을 넘지 않는다. 모델명과 특이사항은 어디서나 나뉜다.
+    assert paper.locator(".paper [data-key=psr]", has_text="빈칸없이").evaluate("cell => cell.scrollWidth <= cell.clientWidth")
+    words = paper.locator(".paper .words:not(:empty)")
+    assert set(words.evaluate_all("cells => cells.map(cell => getComputedStyle(cell).wordBreak + cell.children.length)")) == {"normal0"}
+    paper.evaluate("location.hash='estimates/1'")
+    expect(paper.locator(".paper")).to_have_count(0)
+    expect(paper.locator(".sheetItems [data-key=psr]").first).to_have_text("GREEN")
+    assert paper.locator(".sheetItems [data-key=psr]").first.evaluate("cell => getComputedStyle(cell).wordBreak") == "normal"
+    expect(paper.locator(".sheetItems :is([data-key=psr],[data-key=silk],[data-key=finish]) wbr")).to_have_count(0)
+
+
+def test_values_fit(paper, db):
+    """맑은 고딕으로 인쇄하면 고를 수 있는 값, 1억 원대의 금액, 조합의 ARRAY, 표의 머리글이 낱말 가운데에서 나뉘지 않는다."""
+    if not paper.evaluate("""() => new FontFace('probe','local("Malgun Gothic")').load().then(() => true, () => false)"""):
+        pytest.skip("맑은 고딕이 없어 칸의 너비를 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
+    save(db, [*value_rows(), *(row(COMBO if n else (), model=f"조합 {n}", pcs=10, price=1, combo=1, own="무") for n in range(12))])
+    address = paper.url.split("#")[0]
+    # 화면의 배율이 1이면 글자를 화소에 맞춰 넓히는 환경이 있다. 종이에는 그런 맞춤이 없으므로 배율을 높여 잰다.
+    sharp = paper.context.browser.new_page(device_scale_factor=2)
+    sharp.goto(f"{address}#print/1")
+    expect(sharp.locator("#papers .paper").first).to_be_visible()
+    sharp.emulate_media(media="print")
+    expect(sharp.locator(".paper [data-key=array]", has_text="12종조합")).to_have_count(1)
+    assert sharp.evaluate("""() => [...document.querySelectorAll('.paper .sheetItems :is(thead th,tbody td:not(.words))')].filter(cell => {
+      const cut=[...cell.childNodes].filter(node => node.nodeType===3).some(node => {
+        const range=document.createRange()
+        range.selectNodeContents(node)
+        return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size>1
+      })
+      return cut||cell.scrollWidth>cell.clientWidth
+    }).map(cell => cell.textContent)""") == []
+
+
 def test_empty_values(paper, db):
     """단가가 없으면 합계를 비우고, 유효기간을 적지 않기로 하면 그 칸도 비운다."""
     for head, valid in (({"valid_days": "3"}, "작성일로부터 3일"), ({"valid_days": "3", "valid_off": True}, ""), ({"valid_days": "", "valid_off": False}, "")):
