@@ -321,40 +321,64 @@ function showTotal(frame,{total,missing,count}){
 
 // 칸의 너비(%)는 맑은 고딕에서 화면에서 고를 수 있는 값과 1억 원대의 금액이 낱말 가운데에서 나뉘지 않게 정했다.
 const printWidths=[2.8,10.6,3.3,5.3,3.2,3.7,3.2,3.9,5.9,4.4,5.2,5.6,6.4,6.4,4.9,4.9,5.8,7.1,7.4]
-// 한 장에 들어가지 않는 견적서에서 값보다 넓은 칸의 남는 자리를 모델명, 특이사항 차례로 필요한 만큼 나누어 준다. 줄 것이 없으면 null이다.
-// 다른 칸은 지금 나뉜 줄 가운데 가장 긴 것보다 좁히지 않으므로 줄 나눔이 그대로다.
+// 모델명과 특이사항이 넓던 전의 너비. 다른 너비로는 쪽이 더 많을 때만 쓴다.
+const formerWidths=[3,12,3.5,4.5,3.5,3.5,3.5,3.5,4,4.5,5.5,5.5,7,7,4.5,4.5,5.5,7,7.5]
+// 한 장에 들어가지 않는 견적서에서 값보다 넓은 칸의 남는 자리를 줄이 바뀐 칸에 나누어 준 너비들. 짧은 값의 칸부터 준 것과 모델명, 특이사항부터 준 것이다.
+// 짧은 값의 칸에는 적게 모자란 칸부터 한 줄이 될 만큼 줄 수 있을 때만 주고, 모델명과 특이사항에는 남은 만큼 준다. 받지 못한 칸은 지금 나뉜 가장 긴 줄보다 좁히지 않아 줄 나눔이 그대로다.
 function sharedWidths(table){
-  const total=table.getBoundingClientRect().width,range=document.createRange(),need=printWidths.map(()=>0),wide=['model','note'].map(key=>sheetKeys.indexOf(key)+1)
+  const total=table.getBoundingClientRect().width,range=document.createRange(),wide=['model','note'].map(key=>sheetKeys.indexOf(key)+1)
   const {paddingLeft,paddingRight,borderLeftWidth,borderRightWidth}=getComputedStyle(table.rows[0].cells[0])
   const edge=[paddingLeft,paddingRight,borderLeftWidth,borderRightWidth].reduce((sum,side)=>sum+parseFloat(side),0)
-  table.querySelectorAll('.words').forEach(cell=>{cell.style.whiteSpace='pre'})
-  // 두 칸을 묶은 머리글은 빼고, 번호 칸은 0이다. 브라우저가 칸의 너비를 화소에 맞추므로 1화소를 더 둔다.
-  for(const cell of table.querySelectorAll('th:not([data-to]),td')){
-    const {from,key}=cell.dataset,column=from?Number(from)+1:sheetKeys.indexOf(key)+1
-    // 마지막 글자까지만 골라, 칸의 너비를 다 쓰는 안쪽 요소의 상자는 재지 않는다.
-    let last=cell
-    while(last.lastChild)last=last.lastChild
-    range.setStart(cell,0)
-    range.setEnd(last,last.length||0)
-    need[column]=Math.max(need[column],(Math.ceil(range.getBoundingClientRect().width+edge)+1)*100/total)
+  // 두 칸을 묶은 머리글은 뺀다.
+  const cells=[...table.querySelectorAll('th:not([data-to]),td')]
+  // 칸마다 가장 긴 줄의 너비(%). 번호 칸은 0이고, 브라우저가 칸의 너비를 화소에 맞추므로 1화소를 더 둔다.
+  function longest(){
+    const widths=printWidths.map(()=>0)
+    for(const cell of cells){
+      const {from,key}=cell.dataset,column=from?Number(from)+1:sheetKeys.indexOf(key)+1
+      // 마지막 글자까지만 골라, 칸의 너비를 다 쓰는 안쪽 요소의 상자는 재지 않는다.
+      let last=cell
+      while(last.lastChild)last=last.lastChild
+      range.setStart(cell,0)
+      range.setEnd(last,last.length||0)
+      widths[column]=Math.max(widths[column],(Math.ceil(range.getBoundingClientRect().width+edge)+1)*100/total)
+    }
+    return widths
   }
-  const spare=printWidths.map((width,c)=>wide.includes(c)?0:Math.max(0,width-need[c])),all=spare.reduce((sum,n)=>sum+n,0)
-  const widths=[...printWidths]
-  let left=all
-  for(const c of wide){
-    const more=Math.min(left,Math.max(0,need[c]-widths[c]))
-    widths[c]+=more
-    left-=more
+  const least=longest().map((width,c)=>Math.min(width,printWidths[c]))
+  // 이 표는 재기만 하고 버린다. wbr은 pre에서도 줄을 바꾸므로 뺀다.
+  cells.forEach(cell=>{cell.style.whiteSpace='pre'})
+  table.querySelectorAll('wbr').forEach(mark=>mark.remove())
+  const full=longest(),lack=c=>full[c]-least[c],broken=full.map((_,c)=>c).filter(c=>full[c]>printWidths[c])
+  const short=broken.filter(c=>!wide.includes(c)).sort((a,b)=>lack(a)-lack(b)),long=wide.filter(c=>broken.includes(c))
+  function share(order){
+    const widths=[...least]
+    let left=100-least.reduce((sum,width)=>sum+width,0)
+    for(const c of order){
+      if(lack(c)>left&&!wide.includes(c))continue
+      const more=Math.min(left,lack(c))
+      widths[c]+=more
+      left-=more
+    }
+    // 쓰고 남은 자리는 좁힌 칸에 좁힌 만큼의 비율로 돌려준다.
+    const taken=printWidths.map((width,c)=>Math.max(0,width-widths[c])),all=taken.reduce((sum,width)=>sum+width,0)
+    return widths.map((width,c)=>width+(all&&taken[c]*left/all))
   }
-  return left<all?widths.map((width,c)=>width-spare[c]*(all-left)/all):null
+  if(!broken.length)return []
+  return short.length&&long.length?[share([...short,...long]),share([...long,...short])]:[share(broken)]
 }
-// 견적서를 A4 가로 쪽으로 나누어 host에 그리고 쪽 수를 돌려준다.
+// 견적서를 A4 가로 쪽으로 나누어 host에 그리고 쪽 수를 돌려준다. 한 장에 들어가지 않으면 쪽이 가장 적은 너비를 쓴다.
 function sheetPages(host,sheet){
-  const {count,shared}=drawPages(host,sheet,printWidths)
-  if(!shared)return count
-  // 줄이 낮아져 나뉘던 조합이 한 쪽에 들어가면 통째로 다음 쪽으로 넘어가 쪽이 늘 수 있다. 그때는 처음 너비로 둔다.
-  const now=drawPages(host,sheet,shared).count
-  return now>count?drawPages(host,sheet,printWidths).count:now
+  const {count,shared=[]}=drawPages(host,sheet,printWidths)
+  let last=printWidths,best={widths:printWidths,count}
+  // 줄이 낮아져 나뉘던 조합이 한 쪽에 들어가면 통째로 다음 쪽으로 넘어가 쪽이 늘 수도 있다. 쪽 수가 같으면 나누어 준 너비를 쓴다.
+  for(const widths of [...shared,formerWidths]){
+    if(best.count===1)break
+    const {count}=drawPages(host,sheet,last=widths)
+    if(count<best.count||count===best.count&&widths===shared[0])best={widths,count}
+  }
+  if(best.widths!==last)drawPages(host,sheet,best.widths)
+  return best.count
 }
 // 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다. shared는 한 장에 들어가지 않을 때 다시 나눌 수 있는 너비다.
 function drawPages(host,{head,rows},widths){
@@ -381,7 +405,7 @@ function drawPages(host,{head,rows},widths){
     if(count)lines.slice(0,count).forEach((line,r)=>line.style.height=heights[r]+Math.floor(spare/count*10)/10+'px')
     return {count:1}
   }
-  const shared=widths===printWidths&&sharedWidths(table)
+  const shared=widths===printWidths?sharedWidths(table):[]
   // 조합과 병합한 줄은 한 쪽에 둔다. 한 쪽보다 크면 줄마다 나눈다.
   let units=[]
   rows.forEach((row,r)=>{
