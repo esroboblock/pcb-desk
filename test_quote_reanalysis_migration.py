@@ -46,9 +46,10 @@ def test_reanalysis_view_and_unsafe_downgrade(db, quote):
     assert db.execute("SELECT id FROM estimate").fetchall() == [(2,)]
     with pytest.raises(errors.CheckViolation):
         db.execute("UPDATE quote SET reanalysis='{}'")
+    old_version = version(db)
     with pytest.raises(RuntimeError, match="재분석"):
         command.downgrade(CONFIG, "0038")
-    assert version(db) == ["0039"]
+    assert version(db) == old_version
 
 
 @pytest.mark.parametrize("change", [
@@ -59,6 +60,7 @@ def test_reanalysis_view_and_unsafe_downgrade(db, quote):
 def test_back_keeps_history_that_cannot_be_rebuilt(db, quote, change):
     db.execute(change)
     before = read(db, ["quote", "quote_item"])
+    old_version = version(db)
     with pytest.raises(RuntimeError, match="재분석"):
         command.downgrade(CONFIG, "0038")
-    assert version(db) == ["0039"] and read(db, before) == before
+    assert version(db) == old_version and read(db, before) == before

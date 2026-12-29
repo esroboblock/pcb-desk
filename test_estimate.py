@@ -693,7 +693,7 @@ def test_history_failure_undoes_everything(db, request_items, kit_estimate, path
         finish_reanalysis(db, target)
     for action, eid in (("complete", completed), ("complete", revised), ("revise", revised)):
         change(db, action, eid)
-    order_from(db, draft, model("발주한 보드", product=1))
+    order_from(db, None, model("발주한 보드", product=1))
     mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('합성','이을 메일') RETURNING id").fetchone()
     actor = identity.Actor("tester", "검사자", {"estimates"})
     desk = app.create_app(path, user_provider=lambda: actor).test_client()

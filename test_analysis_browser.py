@@ -146,7 +146,7 @@ def test_states_of_an_order(desk, db):
 
 @both
 def test_analyze(desk, db):
-    """빈칸에 넣은 처음 값은 저장해야 남는다. 저장하면 발주와 제품에 바로 반영되고, 분석을 마치면 대기가 되어 보기만 한다."""
+    """빈칸을 채운 값은 발주에 먼저 저장되고 신규 분석을 마치면 제품에도 반영된다."""
     desk.visit("quotes/o1")
     expect(desk.locator("#app h2")).to_contain_text(number_of(db))
     expect(desk.locator("#app h2 a")).to_have_text("테스트 전자")
@@ -170,6 +170,7 @@ def test_analyze(desk, db):
     expect(box.locator(".note").first).to_have_text(FILLED.format("표면처리, 드릴 타수, 최소드릴, 최소회로, 최소간격, Vcut"))
     expect(box.locator("[name=layers]")).to_have_value("4")
     expect(box.locator("[name=array_cols]")).to_have_value("2")
+    initial = db.execute("SELECT finish,drill_holes,layers FROM product JOIN order_model m ON product_id=product.id WHERE m.id=2").fetchone()
     box.locator("[name=finish]").fill("OSP")
     box.locator("[name=kit_width]").fill("120")
     box.locator("[name=kit_height]").fill("90")
@@ -177,10 +178,11 @@ def test_analyze(desk, db):
     said(desk, "제품을 저장했습니다.")
     expect(box).to_be_hidden()
     assert db.execute("SELECT spec->>'finish',spec->'drill_holes',spec->'kit_width',type,analysis FROM order_model WHERE id=2").fetchone() == ("OSP", 8000, 120, "신규", "분석")
-    assert db.execute("SELECT finish,drill_holes,layers FROM product JOIN order_model m ON product_id=product.id WHERE m.id=2").fetchone() == ("OSP", 8000, 4)
+    assert db.execute("SELECT finish,drill_holes,layers FROM product JOIN order_model m ON product_id=product.id WHERE m.id=2").fetchone() == initial
     # 빠진 사양이 없으면 묻지 않고 마친다.
     finish(desk, 2).click()
     said(desk, "‘<i>적은</i> 보드’ 모델의 분석을 마쳤습니다. 이제 수주 대기입니다.")
+    assert db.execute("SELECT finish,drill_holes,layers FROM product JOIN order_model m ON product_id=product.id WHERE m.id=2").fetchone() == ("OSP", 8000, 4)
     expect(line(desk, 2).locator("em")).to_have_text("대기")
     expect(line(desk, 2).locator("td").last).to_have_text("분석 마침")
     expect(line(desk, 2).locator(".more")).to_have_count(0)
@@ -245,22 +247,24 @@ def test_new_model_opens_blank(desk, db):
 
 
 @both
-def test_changed_type_leaves(desk, db):
-    """구분을 신규가 아닌 것으로 바꾸면 분석하지 않고 바로 대기가 된다. 남은 모델이 없으면 목록으로 간다."""
+def test_changed_type_still_needs_explicit_finish(desk, db):
+    """구분만 바꾼 줄은 분석이 끝날 때까지 투입 대상에서 제외한다."""
     desk.visit("quotes/o1")
     box = dialog(desk)
-    for mid, left in ((2, 1), (1, 0)):
+    for mid in (2, 1):
         desk.locator(f'[data-open="{mid}"]').click()
-        expect(box.locator(".note", has_text="구분을 신규가 아닌 것으로 바꾸면")).to_have_text("구분을 신규가 아닌 것으로 바꾸면 분석하지 않고 바로 수주 대기가 됩니다.")
+        expect(box.locator(".note", has_text="분석 중으로 남습니다")).to_have_count(1)
         box.locator("[name=type]").select_option("반복")
         box.locator("[type=submit]").click()
-        expect(desk.locator(f'[data-open="{mid}"]')).to_have_count(0)
-        if left:
-            said(desk, "제품을 저장했습니다.")
-    expect(desk.locator("h1")).to_have_text("제품 분석 목록")
-    expect(desk.locator("#count")).to_have_text("1")
-    assert db.execute("SELECT type,analysis,status FROM order_model WHERE order_id=1 ORDER BY id").fetchall() == [("반복", "", "대기")] * 3
-    assert desk.asked == []
+        expect(box).to_be_hidden()
+        expect(desk.locator(f'[data-open="{mid}"]')).to_be_visible()
+        expect(finish(desk, mid)).to_be_enabled()
+        expect(desk.locator(f'[data-update-product="{mid}"]')).not_to_be_checked()
+    assert db.execute("SELECT type,analysis,status FROM order_model WHERE order_id=1 ORDER BY id").fetchall() == [
+        ("반복", "분석", "대기"), ("반복", "분석", "대기"), ("반복", "", "대기")]
+    desk.visit("orders/1")
+    expect(desk.locator("#orderForm [name=analysis_required]")).to_have_count(1)
+    expect(desk.locator("#orderForm .state em")).to_have_text(["분석", "분석", "대기"])
 
 
 @both

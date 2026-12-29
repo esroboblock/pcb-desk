@@ -43,6 +43,12 @@ def read(db, tables):
     return {name: [row[0] for row in db.execute(f"SELECT to_jsonb(t) FROM {name} t ORDER BY to_jsonb(t)::text")] for name in tables}
 
 
+def remove_price_refs(models):
+    for model in models:
+        for key in ("quote_item_id", "price_id", "analysis_source"):
+            assert model.pop(key, None) is None
+
+
 def remove_review_fields(tables):
     for row in tables.get("quote", []):
         row.pop("review_version", None)
@@ -63,6 +69,7 @@ def without_0021(tables):
     """0021까지 내린 모양. 제품과 발주 모델에 SILK 방식의 빈 칸이 생기고 취소 사유와 고객사의 버전, 이은 담당자가 없어지는 것 말고는 그대로다."""
     tables = json.loads(json.dumps(tables))
     remove_review_fields(tables)
+    remove_price_refs(tables.get("order_model", []))
     for row in tables.get("quote_item", []):
         del row["spec"]
     for row in tables.get("customer", []):
@@ -139,7 +146,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0039"] and shape(db) == new
+        assert version(db) == ["0040"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -162,7 +169,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0039"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -170,7 +177,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0039"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0040"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -223,6 +230,7 @@ def test_order_analysis(empty_database, migrate):
         before = read(db, tables)
         migrate()
         new, now = shape(db), read(db, tables)
+        remove_price_refs(now["order_model"])
         assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""]
         assert now["sales_order"][0].pop("contact_id") is None and now == before
         # 분석 중인 모델은 취소할 수 있지만 투입할 수 없다.
@@ -253,7 +261,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0039"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -352,7 +360,7 @@ def test_contact_links(db, migrate):
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0039"] and shape(db) == new
+    assert version(db) == ["0040"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -403,7 +411,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0039"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0040"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -477,7 +485,7 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
     with pytest.raises(DBAPIError) as error:
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
-    assert version(db) == ["0039"] and read(db, kept) == kept
+    assert version(db) == ["0040"] and read(db, kept) == kept
 
 
 def issued_items(db, *revisions):

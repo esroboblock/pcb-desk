@@ -1,3 +1,4 @@
+import {hashQuery} from '../common/navigation.js'
 import {quoteRequest} from '../common/api.js'
 // 견적서의 목록과 상세, 표를 적는 화면, 상태와 리비전, 인쇄. 표의 규칙은 sheet.js에 있다.
 // 이전에 만든 키트 견적서는 표(sheet) 대신 품목(lines)을 갖고 단가만 고친다.
@@ -172,10 +173,34 @@ host.addEventListener('click',event=>{
   if(link&&!confirm(`이 견적서는 이미 ${link.dataset.ordered}에 이어져 있습니다. 발주를 새로 올릴까요?`))event.preventDefault()
 })
 // 이 견적서에서 불러온 발주를 모두 보여 준다. 한 견적서로 여러 번 발주를 받을 수 있다. shown은 보고 있는 앞 리비전이다.
+// 현재 작성본에서 삭제한 줄도 보낸 리비전과 함께 찾는다. 한 조합의 공통가는 한 출처마다 한 번만 보인다.
+function orderSources(e,shown){
+  const found=new Map()
+  const versions=shown?[shown]:[{sheet:e.sheet},...e.revisions]
+  for(const {revision,sheet} of versions)for(const price of sheet?.prices||[]){
+    for(const id of price.sources||[]){
+      if(!found.has(id))found.set(id,[])
+      const links=found.get(id)
+      if(links.some(({price:p})=>p.id===price.id&&p.position===price.position&&
+        p.quantity===price.quantity&&p.unit===price.unit&&p.price===price.price&&p.amount===price.amount))continue
+      links.push({revision,price})
+    }
+  }
+  return found
+}
 function orderPanel(e,shown){
   const linked=ordersOf(e),ready=can('orders')&&orderable(e),r=shown||revisionToOrder(e)
+  const origins=orderSources(e,shown)
+  const sources=(order,models)=>models.flatMap(model=>{
+    const links=origins.get(model.id)||[]
+    const from=model.estimate_id===e.id&&model.price_line&&(!shown||shown.revision===model.revision)
+    const labels=links.map(({revision,price})=>
+      `${revision?'R'+revision:'현재'} ${price.position}번 줄`)
+    if(from)labels.push(`발주 근거 R${model.revision} ${model.price_line.position}번 줄`)
+    return labels.map(label=>`<a data-order-line="${model.id}" href="#orders/${order.id}?model=${model.id}">${label} · ${safe(model.spec.name)} · ${orderNo(order)} ↗</a>`)
+  }).join('　')
   if(!linked.length&&!ready)return ''
-  return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')).join('')}
+  return `<footer class="linkedOrders"><b>수주</b><div>${linked.map(([o,models])=>orderLine(o,models,'')+sources(o,models)).join('')}
     ${ready?`<a href="#orders/new?quote=${e.id}${shown?'&revision='+shown.revision:''}" ${linked.length?`data-ordered="${linked.map(([o])=>orderNo(o)).join(', ')}"`:''}>＋ 발주 모델 추가</a>${r&&(e.revisions.length>1||e.status==='작성 중'||!r.sent)?`<small>${revisionLabel(r)}의 내용이 들어갑니다.</small>`:''}`:''}</div></footer>`
 }
 async function submitPrices(form,e,lines){
@@ -228,6 +253,14 @@ function showSheet(host,sheet){
   showTotal(host,sheetSums(sheet.rows))
 }
 // 읽기만 하는 견적서에서 고른 줄로 가 잠시 색으로 알린다.
+function showPrice(sheet,grid){
+  const query=hashQuery(),price=Number(query.get('price')),item=Number(query.get('item'))
+  if(!price)return
+  const index=sheet.rows.findIndex(row=>row.price_id===price&&(!item||row.quote_item===item))
+  if(index<0)return
+  if(grid)grid.select(index,'price')
+  else showLine(index)
+}
 function showLine(r){
   const line=host.querySelector(`.sheetItems [data-line="${r}"]`)
   line.scrollIntoView({block:'center'})
@@ -244,6 +277,7 @@ function renderRevision(e,n){
     <a href="#quote/${e.id}">← 견적서 ${estimateNo(e)}</a><h2>${estimateNo(e)}　R${n}　${stateBadge({status:r.sent?'발송 완료':'발행 완료'})}　${safe(e.customer)}</h2>
     ${fixedSheet()}${memoNotes(r.sheet.rows)}<footer>${printLink(e.id,n)}</footer>${orderPanel(e,r)}${revisionTable(e,n)}</section>`
   showSheet(host,r.sheet)
+  showPrice(r.sheet)
 }
 // 영업의 판단과 재인계 후 확인에는 저장한 가격을 공통으로 보여 준다.
 // 안전 정수 범위를 넘은 수량과 가격은 서버가 십진 문자열로 보낸다.
@@ -359,6 +393,7 @@ function renderFixedSheet(e){
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
     ${relatedPanel(false,can('estimates')&&open)}${orderPanel(e)}${revisionTable(e)}</section>`
   showSheet(host,e.sheet)
+  showPrice(e.sheet)
   reanalysisPanel(e,e.sheet.rows)
   if(can('estimates'))bindActions(e)
   else host.querySelectorAll('#estimateActions button').forEach(button=>button.remove())
@@ -420,6 +455,7 @@ function renderSheet(e){
   const dirty=()=>content()!==saved
   const review=rows=>reanalysisPanel(e,rows,dirty)
   review(e.sheet.rows)
+  showPrice(e.sheet,grid)
   const hold=on=>{held=on;checkComplete()}
   bindActions(e,()=>version,hold)
   const drawProducts=bindRelated(e,{editable:true,lines:()=>grid.all(),show:(r,key)=>grid.select(r,key),insert})
@@ -837,6 +873,6 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
   }
   finder.onclose=()=>{if(last!==undefined)show(last)}
 }
-return {replace,all:()=>data,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,showReason,
+return {replace,all:()=>data,orderSources,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,showReason,
   render:renderEstimates,print:renderPrint,bindRows}
 }

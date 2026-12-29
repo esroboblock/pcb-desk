@@ -194,7 +194,8 @@ def test_estimate_from_chosen_models(desk, db):
     desk.agree = True
     button.click()
     expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/2")
-    expect(desk.locator("#orderLinks a")).to_have_text([f"{number_of(db)} ↗"])
+    expect(desk.locator("#orderLinks a:not([data-order-line])")).to_have_text([f"{number_of(db)} ↗"])
+    expect(desk.locator("#orderLinks [data-order-line]")).to_have_count(2)
     assert [(line["cells"]["model"], line["order_model"]) for line in sheet_of(db, 2)["rows"]] == [("제어", 1), ("전원", 2)]
 
 
@@ -403,7 +404,7 @@ def test_order_from_an_estimate(desk, db):
     expect(desk.locator("h1")).to_have_text("발주 상세")
     # 올린 뒤에는 신규 모델이 제품 분석을 기다린다고 알리고 그리로 가는 길을 보인다.
     note = desk.locator("#products > .note")
-    expect(note).to_contain_text("신규 모델 1개는 제품 분석을 마치면 대기가 됩니다.")
+    expect(note).to_contain_text("분석 중인 모델 1개는 제품 분석을 마치면 대기가 됩니다.")
     expect(note.locator("a")).to_have_attribute("href", "#quotes/o4")
     expect(desk.locator("#orderForm .state em")).to_have_text(["대기", "분석"])
     brought()
@@ -742,7 +743,7 @@ def test_models_under_analysis(desk, db):
     expect(state).to_have_text(["분석", "분석", "대기"])
     expect(state.first).to_have_class("drafting")
     expect(desk.locator("#waiting")).to_have_text("3")
-    expect(note).to_contain_text("신규 모델 2개는 제품 분석을 마치면 대기가 됩니다.")
+    expect(note).to_contain_text("분석 중인 모델 2개는 제품 분석을 마치면 대기가 됩니다.")
     # 이름과 수량, 사양을 고친다.
     line(desk, 0).locator("[name=quantity]").fill("30")
     names(desk).first.click()
@@ -754,7 +755,7 @@ def test_models_under_analysis(desk, db):
     line(desk, 1).locator(".remove").click()
     submit(desk).click()
     expect(said(desk)).to_have_text("저장했습니다.")
-    expect(note).to_contain_text("신규 모델 1개는")
+    expect(note).to_contain_text("분석 중인 모델 1개는")
     assert db.execute("SELECT spec->'layers',quantity,analysis FROM order_model WHERE order_id=4 ORDER BY id").fetchall() == [(6, 30, "분석"), (None, 10, "")]
     choose(desk, 5, "취소", pick="취소")
     give_reason(desk)
@@ -801,6 +802,7 @@ def test_saved_while_analyzed(desk, db):
 @both
 def test_product_dialog_keeps_the_order(desk, db):
     """제품 창에서 고치거나 새 모델을 넣어도 적던 수량, 납기, 메모와 다른 줄이 남는다. 닫으면 적던 자리로 돌아온다."""
+    previous = db.execute("SELECT thickness FROM product WHERE id=1").fetchone()[0]
     desk.visit("orders/1")
     dialog, memo = desk.locator("#productDialog"), desk.locator("#memoText")
     line(desk, 0).locator("[name=quantity]").fill("33")
@@ -813,7 +815,7 @@ def test_product_dialog_keeps_the_order(desk, db):
         expect(memo).to_have_value("적던 메모")
 
     names(desk).nth(0).click()
-    expect(dialog.locator(".note")).to_contain_text(["고친 사양은 발주를 저장할 때 제품에도 반영됩니다."])
+    expect(dialog.locator(".note")).to_contain_text(["사양은 이 발주에 저장됩니다. 제품 기본 사양은 분석 완료 시에만 갱신합니다."])
     dialog.locator("[name=thickness]").fill("1.6")
     expect(dialog.locator("[name=type]")).to_have_value("수정")
     dialog.locator("[type=submit]").click()
@@ -847,7 +849,7 @@ def test_product_dialog_keeps_the_order(desk, db):
     expect(memo).to_have_value("적던 메모")
     assert lines_of(db) == [("제어", 33, "2027-01-20", "대기"), ("전원", 1200, "2027-03-04", "대기"), ("뺄 보드", 5, None, "취소"),
                             ("전원", 5, None, "대기"), ("없던 보드", 6, None, "대기")]
-    assert db.execute("SELECT thickness,(SELECT memo FROM sales_order WHERE id=1) FROM product WHERE id=1").fetchone() == (1.6, "급한 발주")
+    assert db.execute("SELECT thickness,(SELECT memo FROM sales_order WHERE id=1) FROM product WHERE id=1").fetchone() == (previous, "급한 발주")
 
 
 @both

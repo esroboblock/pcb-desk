@@ -113,7 +113,7 @@ def test_specs_are_copied(db, quote):
     db.execute("UPDATE product SET thickness=1.6,layers=4,cu_inner='1' WHERE id=1")
     with db.transaction():
         app.create_order(db, new_order(model("제어", product=1, thickness=1.6, layers=4, cu_inner="1")))
-    # 사양을 고친 줄만 제품에 반영하고 앞선 발주는 그대로 둔다. ARRAY와 KIT 크기는 제품에 없다.
+    # 사양 편집은 발주별로 저장하고 제품과 앞선 발주는 그대로 둔다.
     with db.transaction():
         app.create_order(db, new_order(
             {**model("제어 B", product=1, thickness=2, layers=2, cu_inner="1", array_none=True, type="수정", changed=True, note="무전해"),
@@ -122,7 +122,7 @@ def test_specs_are_copied(db, quote):
     assert specs(db, "name", "thickness", "cu_inner", "array_none") == [
         ("제어", 1.6, "1", False), ("제어 B", 2, None, True), ("전원", 3.2, None, False)]
     assert specs(db, "name", "thickness", "layers", "cu_inner", "note", table="product") == [
-        ("제어 B", 2, 2, None, "무전해"), ("타사 제품", None, None, None, None), ("전원", None, None, None, None)]
+        ("제어", 1.6, 4, "1", None), ("타사 제품", None, None, None, None), ("전원", None, None, None, None)]
 
 
 def test_silk_method_is_ignored(db, quote, web):
@@ -228,7 +228,7 @@ def test_new_models_wait_for_analysis(db, registered_products, web):
     user = client("orders", "specifications", "estimates")
     refused = [("/order-status", {"model": 1, "status": "투입", "version": 2}, "제품 분석이 끝나지 않은 모델입니다. 제품 분석을 마친 뒤 투입해 주세요."),
                ("/specs", new_sheet(db, 1), "‘제품명 없음’ 모델은 제품 분석이 끝나지 않았습니다.\n줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."),
-               ("/estimates", {"order_models": [1, 2]}, "제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드")]
+               ("/estimates", {"order_models": [1]}, "제품 분석이 끝나지 않은 모델은 견적서에 넣을 수 없습니다: 새 보드")]
     for path, data, message in refused:
         assert refusal(user, path, data) == (409, message)
     row = user.get("/estimate-rows/1/orders/1")
@@ -281,7 +281,7 @@ def test_analyzed_when_the_estimate_was_made(db, quote):
 
 
 def test_analysis_follows_the_type(db, quote, web):
-    """분석이 필요한지는 새로 올리거나 신규로 바꿀 때만 정한다."""
+    """신규 분석이 남으면 구분만 바꿔도 계속 분석한다. 이전 수주의 대기 상태도 유지한다."""
     with db.transaction():
         order = app.create_order(db, new_order(model("새 보드"), model("제어", product=1), model("전원", product=3, type="신규")))
     db.execute("UPDATE order_model SET analysis='' WHERE id=3")  # 0022 전에 올라간 신규
@@ -293,12 +293,12 @@ def test_analysis_follows_the_type(db, quote, web):
     save(db, order, *lines("신규", "반복", quantity=20))
     assert analyses(db) == ["분석", "", ""]
     save(db, order, *lines("반복", "신규"))
-    assert analyses(db) == ["", "분석", ""] and shown(web) == ["대기", "분석", "대기"]
+    assert analyses(db) == ["분석", "분석", ""] and shown(web) == ["분석", "분석", "대기"]
     save(db, order, *lines("신규", "수정", "반복"))
-    assert analyses(db) == ["분석", "", ""]
+    assert analyses(db) == ["분석", "분석", ""]
     # 전에 올라간 신규도 구분을 바꿨다가 신규로 되돌리면 그때 정한다.
     save(db, order, *lines("신규", "수정", "신규"))
-    assert analyses(db) == ["분석", "", "분석"]
+    assert analyses(db) == ["분석", "분석", "분석"]
     # 분석을 마친 것은 구분을 바꿔도 남아 다시 분석하지 않는다.
     finish_analysis(db, 1)
     for kind in ("수정", "신규"):
@@ -307,7 +307,7 @@ def test_analysis_follows_the_type(db, quote, web):
 
 
 def test_analyze(db, quote, web):
-    """분석한 사양은 발주 모델과 제품에 함께 저장하고, 바뀐 것이 있을 때만 수주의 버전을 올린다."""
+    """분석 완료 시 신규의 기본 사양을 갱신하고, 바뀐 것이 있을 때만 수주의 버전을 올린다."""
     with db.transaction():
         app.create_order(db, new_order(model("새 보드", quantity=30, due_date="2027-01-20", layers=2), model("다른 보드")))
     url, version = web + "/order-analysis", lambda: db.execute("SELECT version FROM sales_order").fetchone()[0]
@@ -316,7 +316,7 @@ def test_analyze(db, quote, web):
     assert post(url, analysis(db, 1, layers=4, thickness=1.6, cu_outer="1 oz", array_cols=2, array_rows=3)) == 204
     assert version() == 3 and analyses(db) == ["분석", "분석"]
     assert specs(db, "layers", "thickness", "cu_outer", "note", "array_cols")[0] == (4, 1.6, "1", None, 2)
-    assert db.execute("SELECT layers,thickness,cu_outer,note FROM product WHERE id=4").fetchone() == (4, 1.6, "1", "제품에서 적음")
+    assert db.execute("SELECT layers,thickness,cu_outer,note FROM product WHERE id=4").fetchone() == (2, None, None, "제품에서 적음")
     assert db.execute("SELECT quantity,due_date::text,status FROM order_model WHERE id=1").fetchone() == (30, "2027-01-20", "대기")
     # 먼저 열어 둔 수주 화면은 옛 사양으로 덮어쓰지 못한다.
     assert post(web + "/order-models", {"order": 1, "version": 2, "models": [model("새 보드", product=4, id=1)]}) == 409
@@ -326,13 +326,44 @@ def test_analyze(db, quote, web):
     for wrong in ({"model": "1"}, {"type": "기타"}, {"type": None}, {"done": 1}, {"done": None}, {"seen": None}, {"seen": {}}, {"spec": None}):
         assert post(url, {**good, **wrong}) == 400, wrong
     assert post(url, {**good, "model": 9}) == 409 and version() == 3
-    # 마치지 않고 구분을 신규가 아니게 바꾸면 분석이 풀린다.
+    # 구분 변경만으로 분석을 마칠 수 없다. 신규의 완료 사양은 제품에 반영하고 메모는 유지한다.
     assert post(url, analysis(db, 2, type="반복")) == 204
     assert post(url, analysis(db, 1, True, finish="HASL")) == 204
-    assert analyses(db) == ["완료", ""] and shown(web) == ["대기", "대기"] and version() == 5
+    assert analyses(db) == ["완료", "분석"] and shown(web) == ["대기", "분석"] and version() == 5
+    assert db.execute("SELECT layers,thickness,cu_outer,note FROM product WHERE id=4").fetchone() == (4, 1.6, "1", "제품에서 적음")
+    assert post(url, analysis(db, 2, True)) == 204
+    assert analyses(db) == ["완료", "완료"] and version() == 6
     for mid in (1, 2):
         assert post(url, analysis(db, mid, layers=6)) == 409
     assert specs(db, "layers", "finish")[0] == (4, "HASL")
+
+
+@pytest.mark.parametrize("kind", ["반복", "수정"])
+@pytest.mark.parametrize("update", [False, True])
+def test_analysis_updates_defaults_only_when_selected(db, quote, web, kind, update):
+    db.execute("UPDATE product SET layers=2,thickness=1.6,note='제품 메모' WHERE id=1")
+    line = dict(model("제어", 1, type=kind, layers=4), analysis_required=True)
+    assert post(web + "/orders", new_order(line)) == 201
+    url = web + "/order-analysis"
+    assert post(url, analysis(db, 1, layers=6, note="발주 메모")) == 204
+    assert db.execute("SELECT layers,thickness,note FROM product WHERE id=1").fetchone() == (2, 1.6, "제품 메모")
+    data = analysis(db, 1, True, thickness=2)
+    if update:
+        data["update_product"] = True
+    assert post(url, data) == 204
+    assert specs(db, "layers", "thickness", "note") == [(6, 2, "발주 메모")]
+    expected = (6, 2) if update else (2, 1.6)
+    assert db.execute("SELECT layers,thickness,note FROM product WHERE id=1").fetchone() == (*expected, "제품 메모")
+
+
+def test_pending_first_analysis_cannot_be_skipped_by_switching_type(db, quote):
+    with db.transaction():
+        oid = app.create_order(db, new_order(dict(model("최초 분석"), analysis_required=True)))
+    edited = dict(model("최초 분석", 4, id=1, type="반복"), analysis_required=False)
+    save(db, oid, edited)
+    assert analyses(db) == ["분석"]
+    with pytest.raises(app.Conflict, match="분석"):
+        change(db, 1, "투입")
 
 
 def test_analyze_together(db, quote, web):
@@ -396,7 +427,7 @@ def test_analysis_permission_and_history(db, quote):
     assert both.post("/order-analysis", json=analysis(db, 2, True, note="무전해")).status_code == 204
     assert both.post("/order-analysis", json=analysis(db, 3, type="수정")).status_code == 204
     assert db.execute("SELECT area,target_kind,target_id,action,related_id FROM business_history ORDER BY id").fetchall() == [
-        ("orders", "sales_order", "1", "model_analyze", 1), ("orders", "sales_order", "1", "model_edit", 2), ("products", "product", "5", "edit", None),
+        ("orders", "sales_order", "1", "model_analyze", 1), ("orders", "sales_order", "1", "model_edit", 2),
         ("orders", "sales_order", "1", "model_edit", 2), ("orders", "sales_order", "1", "model_analyze", 2), ("orders", "sales_order", "1", "model_edit", 3)]
 
 
@@ -597,14 +628,15 @@ def test_quoted_specs(db, registered_products):
     assert read["notices"] == [
         "1번 줄 제어: 견적한 뒤에 제품이 바뀌어 견적할 때의 값을 넣었습니다. 층수 6 (지금 8), 두께 1.6 (지금 2), 최소드릴 0.3 (지금 0.15), Vcut 1 (지금 없음)",
         "3번 줄 센서: 견적을 완료할 때 이어진 제품이 없어 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요."]
-    # 불러온 그대로 올리면 제품은 바뀌지 않고, 사람이 고친 칸만 제품에 반영한다.
+    # 견적을 그대로 올려도 발주에서 표면처리를 고쳐도 제품 기본값은 유지한다.
     product = lambda: db.execute("SELECT min_drill,vcut,layers,thickness,finish FROM product WHERE id=1").fetchone()  # noqa: E731
     with db.transaction():
         app.create_order(db, new_order(*map(brought, read["models"])))
     assert product() == (0.15, None, 8, 2, None) and specs(db, "min_drill")[0] == (0.3,)
     with db.transaction():
         app.create_order(db, new_order({**brought(first), "spec": {**first["spec"], "finish": "OSP"}}))
-    assert product() == (0.15, None, 8, 2, "OSP")
+    assert product() == (0.15, None, 8, 2, None)
+    assert specs(db, "finish")[-1] == ("OSP",)
 
 
 @pytest.mark.parametrize("earlier", ["완료", "삭제"])
@@ -742,7 +774,7 @@ def test_only_finished_estimates_of_the_customer(db, sheet_estimate, web):
         app.estimate_models(db, 1)
     assert post(web + "/orders", new_order(model("가", estimate=2))) == 409
     assert post(web + "/orders", new_order(model("가", estimate=9))) == 409
-    assert post(web + "/orders", new_order(model("가", estimate=1, revision=5))) == 400
+    assert post(web + "/orders", new_order(model("가", estimate=1, revision=5))) == 409
     assert post(web + "/orders", new_order(model("가", revision=1))) == 400
     assert post(web + "/orders", new_order(model("가", estimate="1"))) == 400
     assert db.execute("SELECT count(*) FROM sales_order").fetchone() == (0,)
@@ -812,7 +844,7 @@ def test_estimate_from_orders_refused(db, ordered, web):
         quote_models(db, 1, 4)
     change(db, 2, "취소", "중복")
     with pytest.raises(app.Conflict, match="넣을 수 없습니다: 나"):
-        quote_models(db, 1, 2)
+        quote_models(db, 2)
     assert post(web + "/estimates", {"order_models": [1, 9]}) == 409
     for wrong in ([], [1, 1], ["1"], 1, None):
         assert post(web + "/estimates", {"order_models": wrong}) == 400
@@ -970,6 +1002,8 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             before[4][0][0].update(requester="staff", quote_id=None, estimate_id=None, order_id=None, link_method=None)
         else:
             assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis"), after[3][0][0].pop("contact_id")) == (None, "", None)
+            for field in ("quote_item_id", "price_id", "analysis_source"):
+                assert after[4][0][0].pop(field) is None
         assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
@@ -999,7 +1033,7 @@ def test_downgrade_keeps_changed_models(before_models, migrate, change):
     assert db.execute("SELECT * FROM order_model ORDER BY id").fetchall() == kept
 
 
-def test_update_only_edited_specs(db, quote):
+def test_edit_order_specs_without_updating_defaults(db, quote):
     db.execute("UPDATE product SET thickness=1.6,finish='HASL',layers=4,cu_inner='1' WHERE id=1")
     a = model("제어", 1, thickness=1.6, finish="HASL", layers=4, cu_inner="1")
     b = {**a, "initial": a["spec"], "spec": {**a["spec"], "thickness": 2}, "changed": True}
@@ -1010,15 +1044,16 @@ def test_update_only_edited_specs(db, quote):
     edited = {**a, "id": models_of(db, first)[0][0], "initial": {}, "changed": True,
               "spec": {**a["spec"], "finish": "ENIG"}}
     save(db, first, edited)
-    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (1.6, "HASL")
     assert db.execute("SELECT order_id,spec->'thickness',spec->>'finish' FROM order_model ORDER BY id").fetchall() == [
         (first, 1.6, "ENIG"), (second, 2, "HASL")]
     # 수량과 납기만 바꾸거나 이전 값으로 되돌렸으면 제품은 그대로다.
     save(db, first, {**edited, "quantity": 20, "due_date": "2027-01-01"})
-    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
-    # 명시적으로 지운 표면처리와 층수 변경을 반영한다.
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (1.6, "HASL")
+    # 표면처리를 지우고 층수를 바꿔도 발주 사양에만 반영한다.
     save(db, first, {**edited, "spec": {**a["spec"], "finish": None, "layers": 2}})
-    assert db.execute("SELECT thickness,finish,layers,cu_inner FROM product WHERE id=1").fetchone() == (2, None, 2, None)
+    assert db.execute("SELECT thickness,finish,layers,cu_inner FROM product WHERE id=1").fetchone() == (1.6, "HASL", 4, "1")
+    assert specs(db, "finish", "layers", "cu_inner")[0] == (None, 2, None)
 
 
 def test_new_line_compares_with_imported_values(db, sheet_estimate):
@@ -1027,11 +1062,11 @@ def test_new_line_compares_with_imported_values(db, sheet_estimate):
     db.execute("UPDATE product SET thickness=2,layers=2,finish='OSP' WHERE id=1")
     with db.transaction():
         app.create_order(db, new_order(
-            {**model("가", 1, changed=True, estimate=1), "initial": original, "spec": original},
-            {**model("가", 1, changed=True, estimate=1), "initial": original,
+            {**model("가", 1, changed=True, estimate=1, revision=line["revision"]), "initial": original, "spec": original},
+            {**model("가", 1, changed=True, estimate=1, revision=line["revision"]), "initial": original,
              "spec": {**original, "note": None, "cu_inner": "2"}}))
     assert db.execute("SELECT name,thickness,finish,note,layers,cu_inner FROM product WHERE id=1").fetchone() == (
-        "제어", 2, "OSP", None, 2, None)
+        "제어", 2, "OSP", "원래 메모", 2, None)
     assert specs(db, "name", "thickness", "finish", "cu_inner") == [("가", 1.6, "HASL", "1"), ("가", 1.6, "HASL", "2")]
 
 
@@ -1133,14 +1168,13 @@ def test_legacy_single_kit_not_reinterpreted(db, quote, web):
     assert specs(db, "width", "kit_width") == [(None, 60)]
 
 
-def test_validate_final_product_after_partial_edit(db, quote):
-    # 발주에서 가로만 바꿨는데 그 사이 제품에서 크기를 비워 최종 세로가 없으면 저장할 수 없다.
+def test_order_size_edit_is_independent_of_product(db, quote):
+    # 발주에서 가로만 바꿔도 발주의 세로를 유지한다. 제품의 크기는 비어 있다.
     a = model("제어", 1, width=50, height=40)
     with db.transaction():
         order = app.create_order(db, new_order(a))
-    with pytest.raises(app.Invalid, match="세로"):
-        save(db, order, model("제어", 1, id=1, width=55, height=40))
-    assert specs(db, "width", "height") == [(50, 40)]
+    save(db, order, model("제어", 1, id=1, width=55, height=40))
+    assert specs(db, "width", "height") == [(55, 40)]
     assert db.execute("SELECT width,height FROM product WHERE id=1").fetchone() == (None, None)
 
 
@@ -1153,7 +1187,7 @@ def test_unread_single_kit_reports_source_column(db, sheet_estimate):
     assert result["notices"] == ["1번 줄의 KIT 크기를 읽지 못해 비웠습니다: 60×?", "1번 줄의 수량을 읽지 못해 비웠습니다: 0", NO_SPECS]
 
 
-def test_two_lines_edit_separate_product_fields(db, quote):
+def test_two_lines_keep_independent_specs(db, quote):
     # 과거에 저장한 메모는 정규화해 다시 쓰지 않는다.
     db.execute("UPDATE product SET thickness=1.6,finish='HASL',note=' 기존 ' WHERE id=1")
     base = model("제어", 1, thickness=1.6, finish="HASL", note=" 과거 메모 ")
@@ -1161,4 +1195,5 @@ def test_two_lines_edit_separate_product_fields(db, quote):
         app.create_order(db, new_order(
             {**base, "initial": base["spec"], "spec": {**base["spec"], "thickness": 2}},
             {**base, "initial": base["spec"], "spec": {**base["spec"], "finish": "ENIG"}}))
-    assert db.execute("SELECT thickness,finish,note FROM product WHERE id=1").fetchone() == (2, "ENIG", " 기존 ")
+    assert db.execute("SELECT thickness,finish,note FROM product WHERE id=1").fetchone() == (1.6, "HASL", " 기존 ")
+    assert specs(db, "thickness", "finish") == [(2, "HASL"), (1.6, "ENIG")]

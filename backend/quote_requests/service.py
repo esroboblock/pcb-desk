@@ -3,7 +3,7 @@ from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from backend.common import documents
-from backend.common.analysis import EVIDENCE, ITEM_SPECS
+from backend.common.analysis import EVIDENCE, ITEM_SPECS, lock_sources
 from backend.common.documents import Conflict, changed_fields, changed_first, next_number, read_cancel_reason, read_seen, shown
 from backend.customers import service as customers
 from backend.kits import service as kits
@@ -258,17 +258,6 @@ def review_items(db, qid=None):
             ) e ON i.type='신규'
             WHERE NOT i.sales_removed {'AND i.quote_id=%s' if qid is not None else ''} ORDER BY {ITEM_ORDER}
         """, (qid,) if qid is not None else ()).fetchall()
-
-
-def lock_sources(db, sources):
-    """검토 저장과 인계 확정이 끝날 때까지 선택한 분석 원본의 변경을 막는다."""
-    models = [s["id"] for s in sources if s["kind"] == "order_model"]
-    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
-    if models:
-        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
-    if lines:
-        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
-        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))
 
 
 def review_item(db, data, *, record=None):
