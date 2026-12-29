@@ -110,8 +110,9 @@ def test_list(virtual, tagged, db):  # noqa: F811
     after = rows.evaluate_all("rows => rows.map(row => row.outerHTML)")
     assert [i for i, (old, new) in enumerate(zip(before, after, strict=True)) if old != new] == [30]
     rows.nth(29).evaluate("el => el.focus({preventScroll: true})")
-    writer.goto(f"{tagged.base}/#mail/2")
+    # 적던 글을 두고 옮기므로 먼저 묻는다.
     writer.once("dialog", lambda dialog: dialog.accept())
+    writer.goto(f"{tagged.base}/#mail/2")
     writer.reload()
     writer.get_by_role("button", name="발주요청 태그 떼기").click()
     expect(tagged.locator(".tag")).to_have_count(0)

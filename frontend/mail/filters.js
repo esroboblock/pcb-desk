@@ -10,7 +10,7 @@ const unread='저장 필터를 불러오지 못했습니다.'
 // point는 조건은 두고 주소의 filter만 바꾸는 함수, redraw는 목록을 다시 보이는 함수다.
 export function createSavedFilters({dialog,point,redraw}){
   // now는 지금 주소의 조회다: asking(조건이 있음), waiting(답을 기다림), failed(거절되거나 못 물음), conditions(서버가 답한 조건).
-  let line,now={},filters,problem=false,reading=false,reads=0,latest,checked,busy=false,said={},painted={},jumped=false
+  let line,now={},filters,problem=false,reading=false,reads=0,latest,checked,busy=false,said={},painted={},jumped=''
   // 이 탭에서 저장해 바뀐 버전. 뒤로 가서 저장하기 전의 주소를 열어도 남이 바꾼 것으로 보지 않는다.
   const moved=new Map()
   function follow(value){
@@ -64,8 +64,9 @@ export function createSavedFilters({dialog,point,redraw}){
     }
     paint()
     if(dialog.open)fill()
-    if(jumped&&document.activeElement===document.body)line.querySelector('.savedName').focus({preventScroll:true})
-    jumped=false
+    // 창에서 필터를 골라 새로 그렸으면 초점을 이름에 둔다. 적던 글이 있어 옮기지 않았으면 그대로 둔다.
+    if(jumped&&jumped===location.hash&&document.activeElement===document.body)line.querySelector('.savedName').focus({preventScroll:true})
+    jumped=''
   }
   function paint(){
     const {filter,waiting,failed,stale}=opened(),held=waiting||now.waiting
@@ -173,8 +174,9 @@ export function createSavedFilters({dialog,point,redraw}){
         dialog.querySelector('.found').focus()
         read()
       }
-      if(!event.target.closest('a'))return
-      jumped=true
+      const link=event.target.closest('a')
+      if(!link)return
+      jumped=link.hash
       dialog.close()
     }
     read()

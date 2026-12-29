@@ -7,6 +7,9 @@ import {searched,searchList} from '../common/search.js'
 // 직원 화면에서만 쓰는 다른 업무의 자료와 함수. 가상 고객 화면에는 없다.
 let links
 export const connect=given=>{links=given}
+// 메일 쓰기에 적은 것이 있는지 보는 함수를 넘길 곳. 직원 화면과 가상 고객 화면이 저마다 정한다.
+let setUnsaved=()=>{}
+export const reportUnsaved=given=>{setUnsaved=given}
 // 이 앱을 넣어 실행하는 쪽이 메일 화면에 붙이는 모듈. 없거나 불러오지 못해도 메일 화면은 그대로 쓴다.
 const extensionAddress=document.querySelector('meta[name=mail-extension]')?.content
 const extension=extensionAddress&&import(new URL(extensionAddress,location.href)).catch(error=>console.error(error))
@@ -97,6 +100,10 @@ function compose(panel,url,identity,parent){
   fields.files.onchange=()=>{
     form.querySelector('output').textContent=Array.from(fields.files.files,f=>f.name+' · '+fileSize(f.size)).join('\n')
   }
+  // 화면을 연 때의 값과 견준다. 첨부는 처음에 없으므로 고른 것이 있으면 적은 것이다. phase는 보내는 중(sending)이거나 보냄(sent)이다.
+  const content=()=>JSON.stringify([fields.to,fields.cc,fields.title,fields.body,fields.work].map(field=>field?.value)),first=content()
+  let phase=''
+  setUnsaved(()=>form.isConnected&&phase!=='sent'&&(phase||content()!==first||fields.files.files.length>0))
   let key=deliveryKey()
   form.onsubmit=async event=>{
     event.preventDefault()
@@ -104,6 +111,7 @@ function compose(panel,url,identity,parent){
     if(button.disabled)return
     const controls=form.querySelectorAll('input,textarea,select,button')
     for(const control of controls)control.disabled=true
+    phase='sending'
     button.textContent=sendLabel
     form.querySelector('[role=alert]').textContent=''
     try{
@@ -119,13 +127,16 @@ function compose(panel,url,identity,parent){
       draft.files=await Promise.all(files.map(fileData))
       const id=await mailRequest(url,draft)
       delivery.postMessage('refresh')
-      if(form.isConnected)location.hash=id.request_id?'sent':'sent/'+id
+      phase='sent'
+      // 보내는 중에 다른 곳으로 옮기기로 했으면 그대로 둔다.
+      if(form.isConnected&&location.hash===shownHash)location.hash=id.request_id?'sent':'sent/'+id
     }catch(error){
       if(error.status===409&&mailMode==='virtual'){
         key=deliveryKey()
         button.textContent='새 메일로 발송'
       }
       form.querySelector('[role=alert]').textContent=error.message
+      phase=''
       for(const control of controls)control.disabled=false
       if(!form.isConnected)alert(error.message)
     }

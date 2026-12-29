@@ -6,7 +6,7 @@ import {createMemo} from './common/memo.js'
 import {route,setShown,shownHash,startNavigation} from './common/navigation.js'
 import {can,safe} from './common/page.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
-import {connect,showMailbox} from './mail/view.js'
+import {connect,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
 import {createMailList} from './mail/list.js'
 import {createMailTags} from './mail/tags.js'
@@ -293,6 +293,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({dialog:filterDialog,savedDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages})
+reportUnsaved(check=>{unsaved=check})
 connect({showTags:mailTags.showLine,tagsOf:mailTags.tagsOf,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
