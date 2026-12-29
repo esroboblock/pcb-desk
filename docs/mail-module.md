@@ -94,7 +94,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 
 | HTTP | 하는 일 |
 |---|---|
-| GET /saved-filters/mail | 내 필터를 이름순으로. `id`, `name`, `version`, `conditions`. 읽을 수 없으면 `conditions` 대신 까닭(`problem`)을 싣고 나머지 필터는 그대로 보인다 |
+| GET /saved-filters/mail | 내 필터를 이름순으로. `id`, `name`, `version`, `conditions`와 그 조건으로 보는 화면의 주소(`address`: `mail?tags=1,4`). 읽을 수 없으면 뒤의 둘 대신 까닭(`problem`)을 싣고 나머지 필터는 그대로 보인다 |
 | POST /saved-filters | 추가(`add`: `target`, `name`, `conditions`), 이름 고치기(`rename`), 조건 바꾸기(`update`), 삭제(`delete`). 추가한 뒤의 셋은 `filter`(번호)와 화면이 읽은 `version`을 함께 보낸다 |
 
 - 소유자는 `identity.current_user().actor_id`다. 요청에 적힌 소유자는 보지 않는다. 남의 필터와 없는 필터는 글자까지 같은
@@ -105,6 +105,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 받은 메일과 보낸 메일은 조건의 `direction`으로 나뉘고 조회 대상은 같으므로 둘 사이에서도 이름이 겹칠 수 없다.
 - 결과로 나온 메일의 번호, 쪽, SQL은 저장하지 않는다. 오늘과 보고 업무일은 그대로 저장해 열 때마다 셈하고, 직접 지정한 기간과 보고일은 날짜로 저장한다.
 - 고른 보고일이 쉬는 날인지는 저장할 때 보지 않고 조회할 때 알린다. 달력은 나중에 바뀔 수 있고, 회사의 달력이 고장 나도 목록은 열려야 한다.
+- 조건을 주소로 바꾸는 것은 `search.py`의 `to_address`다. `from_address`의 반대이므로 조건을 더하면 둘을 함께 고친다. 화면은 주소를 만들지 않고
+  `address`를 쓴다.
+- 화면의 주소에는 `filter=3-2`(번호와 연 때의 버전)가 함께 남는다. 어느 필터를 고치는 중인지만 뜻하고 조회에는 쓰지 않는다. 화면이 빼고 물으며
+  서버의 조회는 이 이름도 모르는 이름으로 거절한다.
+- 저장은 목록에서 읽은 버전이 아니라 주소의 버전으로 보낸다. 새로고침해 최신 목록을 읽은 뒤에도 예전 조건으로 덮어쓰지 못하게 하려는 것이다.
 
 삭제가 모두 각 업무의 서비스에 있으므로 `backend/desk.py`의 `RECORDS`에는 주소의 종류마다 이력에 적는 종류와
 영향 조회, 삭제 함수를 잇는 표만 남았다.
@@ -116,6 +121,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/view.js` | 메일함, 읽기, 쓰기, 첨부 창과 새 탭, 발송 요청, 원본 고르기. 직원과 가상 고객 화면이 함께 쓴다 |
 | `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
 | `mail/list.js` | 직원 메일함의 목록과 조회 조건, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
+| `mail/filters.js` | 목록 위의 저장 필터 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
 | `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
 | `mail/guest.js` | 가상 고객 화면(guest.html)의 시작 |
 | `mail/style.css` | 메일과 첨부 창의 스타일 |
@@ -135,6 +141,9 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   때만 묻지 않고 다 보인다. 메일을 이을 때의 찾기(`mailTexts`)는 서버의 찾기와 같은 곳을 보아야 하며 검사가 둘을 견준다.
 - 칩은 서버가 돌려준 `conditions`로 만든다. 새 답을 기다리는 동안에는 앞의 목록과 칩을 두고 `aria-busy`로 알리며, 늦게 온 옛 답은
   버린다. 답을 받지 못하면 메일도 통수도 보이지 않는다.
+- 주소에 `filter`만 있고 조건이 없으면 그 필터를 확인할 때까지 전체 메일을 보이지 않는다(`gate`). 읽을 수 없는 필터가 전체 조회로 보이면 안 된다.
+- 필터에 저장하는 값과 ‘바뀜’의 비교는 서버가 지금 주소에 답한 `conditions`다. 답을 기다리거나 거절된 동안에는 저장할 수 없다.
+- 필터를 저장하거나 닫으면 주소의 `filter`와 메일의 링크만 바꾼다(`point`). 메일을 다시 찾거나 상세를 다시 그리지 않으므로 적던 글과 고른 고객사가 남는다.
 - 답에 화면이 모르는 메일이 있으면 overview를 한 번 새로 읽은 뒤 다시 묻는다.
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을

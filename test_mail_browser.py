@@ -347,7 +347,7 @@ def test_virtual_customer(virtual, desk):
     guest.get_by_role("button", name="메일함 열기").click()
     expect(guest.locator(".mailbar b")).to_have_text("새 고객 · new@example.test")
     expect(guest.locator(".results")).to_have_text("메일이 없습니다.")
-    expect(guest.locator(".filter")).to_have_count(0)
+    expect(guest.locator(".filter, .saved, .savedName")).to_have_count(0)
 
     desk.visit("mail")
     guest.locator('a[href="#write"]').click()

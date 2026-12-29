@@ -26,7 +26,8 @@ ADDRESS = {
     "receipt": ("receipt", {"direct": "direct", "cc": "cc"}),
     "replied": ("replied", {"yes": True, "no": False}),
 }
-ADDRESS_NAMES = (*ADDRESS, "q", "tags", "match", "without", "untagged", "period", "day", "from", "to")
+PERIOD = {"period": "kind", "day": "day", "from": "from", "to": "to"}
+ADDRESS_NAMES = (*ADDRESS, "q", "tags", "match", "without", "untagged", *PERIOD)
 
 
 def _unreadable(label, value=""):
@@ -66,10 +67,31 @@ def from_address(pairs):
         if given["untagged"] != "1":
             raise _unreadable("태그", f"untagged={given['untagged']}")
         tags["none"] = True
-    for name, field in (("period", "kind"), ("day", "day"), ("from", "from"), ("to", "to")):
+    for name, field in PERIOD.items():
         if name in given:
             period[field] = given[name]
     return {**data, **({"tags": tags} if tags else {}), **({"period": period} if period else {})}
+
+
+def to_address(conditions):
+    """from_address를 거꾸로 해, 확인을 마친 조건을 주소의 이름과 값으로 바꾼다. 조건을 더하면 두 함수를 함께 고친다."""
+    given, tags, period = {}, conditions.get("tags", {}), conditions.get("period", {})
+    for name, (field, values) in ADDRESS.items():
+        if field in conditions:
+            given[name] = next(text for text, value in values.items() if value == conditions[field])
+    if "words" in conditions:
+        given["q"] = conditions["words"]
+    for name, chosen in (("tags", tags.get("all") or tags.get("any")), ("without", tags.get("exclude"))):
+        if chosen:
+            given[name] = ",".join(map(str, chosen))
+    if "any" in tags:
+        given["match"] = "any"
+    if "none" in tags:
+        given["untagged"] = "1"
+    for name, field in PERIOD.items():
+        if field in period:
+            given[name] = period[field]
+    return given
 
 
 def read_conditions(data):
