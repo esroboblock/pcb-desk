@@ -121,6 +121,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       event.preventDefault()
       if(submit.disabled)return
       const redraw=redrawHere(),written=Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))
+      let stored=false
       lock(true)
       status.textContent=''
       try{
@@ -131,6 +132,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
           return tell(status,answer.message||(result.status<500?'저장하지 못했습니다. 적은 값을 확인해 주세요.':unsure))
         }
         if(!done){
+          stored=true
           await redraw()
           return
         }
@@ -141,7 +143,11 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
         if(dialog.contains(form)&&dialog.open)choose(id)
         else alert(added(written))
       }catch(error){tell(status,error.saved||unsure)}
-      finally{lock(false)}
+      finally{
+        lock(false)
+        // 저장했는데 다시 읽지 못했으면 한 번 더 눌러 둘이 되지 않게 한다.
+        submit.disabled=stored
+      }
     }
     dialog.showModal()
     inputs[0].select()

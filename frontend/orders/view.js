@@ -73,8 +73,8 @@ function confirmQuoted(models,current){
   return !quoted.length||confirm(`이미 견적서가 있는 모델이 있습니다.\n${quoted.join('\n')}\n\n${current?'이 견적서에도 넣을까요?':'견적서를 새로 만들까요?'}`)
 }
 // 넘긴 모델로 견적서 하나를 만든다. 견적서는 그때의 사양을 옮겨 적으므로 분석 중인 모델과 취소한 모델은 빼고, 먼저 알린다.
-// 만들었는데 열지 못했으면 단추를 잠근 채 참을 돌려준다.
-async function makeEstimate(models,button){
+// 만드는 동안 단추를 잠그고(lock), 만들었는데 열지 못했으면 하나 더 만들지 않게 잠근 채로 둔다.
+async function makeEstimate(models,lock){
   const ready=models.filter(quotable)
   const left=[['분석 중','분석'],['취소','취소']].map(([name,state])=>[name,models.filter(m=>m.status===state).length]).filter(([,count])=>count).map(([name,count])=>`${name} ${count}개`).join(', ')
   if(!ready.length)return alert(`견적서에 넣을 모델이 없습니다.${left&&` (${left})`}`)
@@ -82,7 +82,7 @@ async function makeEstimate(models,button){
   if(!confirmQuoted(ready))return
   const redraw=redrawHere()
   let made=false
-  button.disabled=true
+  lock(true)
   try{
     const result=await fetch('./estimates',{method:'POST',body:JSON.stringify({order_models:ready.map(m=>m.id)})})
     if(!result.ok)return alert(await reason(result,'견적서를 만들지 못했습니다. 새로고침해 확인해 주세요.'))
@@ -90,8 +90,7 @@ async function makeEstimate(models,button){
   }catch(error){
     made=!!error.saved
     alert(error.saved||'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
-  }finally{button.disabled=made}
-  return made
+  }finally{lock(made)}
 }
 // 발주와 이어진 견적서와 [견적서 작성]. 발주 상세와 제품 분석 상세 아래에 둔다.
 const quotable=m=>!['분석','취소'].includes(m.status)
@@ -108,7 +107,7 @@ function bindEstimates(o,check){
   if(button)button.onclick=()=>{
     const message=check()
     if(message)return alert(message)
-    makeEstimate(o.models,button)
+    makeEstimate(o.models,on=>{button.disabled=on})
   }
 }
 const ordersOf=e=>orders.flatMap(o=>{
@@ -155,10 +154,12 @@ function renderOrders(id){
       ${found.map(m=>`<tr data-id="${m.id}"><td class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} value="${m.id}" aria-label="${safe(m.spec.name)} 고르기" ${chosen.has(m.id)?'checked':''}></td><td class="name"><a href="#orders/${m.order.id}">${safe(m.spec.name)}</a><small>${customers.link(m.order.customer_id,m.order.customer)}</small></td>
         <td>${m.type}</td><td>${specButton(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.created.slice(0,10)}</td><td>${modelControl(m)}</td></tr>`).join('')}</table></section>`})
   const boxes=()=>[...host.querySelectorAll('.pick input[value]')]
+  // 견적서를 만드는 중이거나 만들고 열지 못했다. 그동안 다른 모델을 골라도 단추를 다시 켜지 않는다.
+  let locked=false
   function choose(){
     const all=host.querySelector('th input')
     if(all)all.checked=boxes().every(box=>box.checked)
-    quoteModels.disabled=!can('estimates')||!chosen.size
+    quoteModels.disabled=locked||!can('estimates')||!chosen.size
     quoteModels.textContent=chosen.size?`견적서 작성 (${chosen.size})`:'견적서 작성'
   }
   host.onchange=event=>{
@@ -170,9 +171,12 @@ function renderOrders(id){
     }
     choose()
   }
-  quoteModels.onclick=async()=>{
-    const made=await makeEstimate([...chosen].map(findModel).filter(Boolean),quoteModels)
-    if(!made&&host.isConnected)choose()
+  quoteModels.onclick=()=>{
+    if(locked)return
+    makeEstimate([...chosen].map(findModel).filter(Boolean),on=>{
+      locked=on
+      choose()
+    })
   }
   host.onclick=event=>{
     const button=event.target.closest('.specToggle')
