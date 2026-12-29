@@ -21,8 +21,8 @@ import {createProcessesView} from './processes/view.js'
 import {createSpecificationsView} from './specifications/view.js'
 
 const byId=id=>document.getElementById(id)
-const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,tagDialog,filterDialog,deleteDialog]=
-  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','tagDialog','filterDialog','deleteDialog'].map(byId)
+const [app,stateMenu,finder,productDialog,memoDialog,cancelDialog,customerDialog,tagDialog,filterDialog,savedDialog,deleteDialog]=
+  ['app','stateMenu','finder','productDialog','memoDialog','cancelDialog','customerDialog','tagDialog','filterDialog','savedDialog','deleteDialog'].map(byId)
 const [mailNav,quotesNav,estimateNav,orderNav,specNav,processNav,customerNav,catalogNav,count,waiting]=
   ['mail','quotes','estimateNav','orderNav','specNav','processNav','customerNav','catalogNav','count','waiting'].map(byId)
 if(location.pathname!=='/'){
@@ -199,7 +199,7 @@ async function render(){
   unsaved=()=>false
   for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog,tagDialog])dialog.close()
   // 다른 탭의 알림으로 같은 목록을 다시 그릴 때는 고르던 조건을 남긴다.
-  if(!same)filterDialog.close()
+  if(!same)for(const dialog of [filterDialog,savedDialog])dialog.close()
   if(finder.stay!==location.hash)finder.close()
   if(deleteDialog.open)deleteDialog.close()
   const version=loadVersion,drawn=renderPage()
@@ -292,7 +292,7 @@ function mailActions(panel,id){
 const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
-const mailList=createMailList({dialog:filterDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages})
+const mailList=createMailList({dialog:filterDialog,savedDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages})
 connect({showTags:mailTags.showLine,tagsOf:mailTags.tagsOf,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})

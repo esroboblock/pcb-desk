@@ -3,6 +3,7 @@ import json
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from urllib.parse import parse_qsl
 
 import pytest
 from alembic import command
@@ -10,7 +11,7 @@ from alembic import command
 import app
 import identity
 from backend.mail import tags
-from backend.mail.search import read_conditions
+from backend.mail.search import from_address, read_conditions
 from backend.saved_filters.service import change_filter
 from database import connect
 from test_migrations import CONFIG, shape
@@ -47,7 +48,7 @@ def test_names(db, mine):
     """이름은 30자까지고, 대소문자와 띄어쓰기 개수만 다르면 받은 메일과 보낸 메일 사이에서도 같은 이름이다. 다른 사람과는 겹쳐도 된다."""
     send, shown = mine
     assert send("add", **add(name=unicodedata.normalize("NFD", " 긴급  Quote "), conditions=RECEIVED)) == (204, "1-1")
-    assert shown() == [{"id": 1, "name": "긴급 Quote", "version": 1, "conditions": RECEIVED}]
+    assert shown() == [{"id": 1, "name": "긴급 Quote", "version": 1, "conditions": RECEIVED, "address": "mail?state=%EB%AF%B8%EB%93%B1%EB%A1%9D"}]
     for same in ("긴급 quote", "긴급\u3000 QUOTE"):
         assert send("add", **add(name=same, conditions=SENT)) == (409, TAKEN)
     for name, why in ((" ", "필터 이름을 적어 주세요."), ("가" * 31, "필터 이름은 30자까지 적을 수 있습니다."),
@@ -82,6 +83,10 @@ def test_conditions(db, mine):
     tags.change_tag(db, dict(action="edit", tag=a, version=1, name="단가", description=""))
     tags.change_tag(db, dict(action="deactivate", tag=c, version=1))
     assert [json.dumps(saved["conditions"]) for saved in shown()] == [json.dumps(read_conditions({"direction": "received", **kind})) for kind in kinds]
+    # 돌려준 주소를 다시 읽으면 같은 조건이다.
+    for saved in shown():
+        box, query = saved["address"].split("?")
+        assert read_conditions(from_address([("box", box), *parse_qsl(query)])) == saved["conditions"]
     # 읽을 수 없는 조건, 없는 태그, 메일함뿐인 조건은 추가할 때도 바꿀 때도 거절한다.
     before = snapshot(db)
     for wrong, why in (({**RECEIVED, "color": 1}, "알 수 없는 조회 조건입니다: color"), ({"direction": "received", "tags": {"all": [99]}}, "없는 태그가 들어 있습니다."),
@@ -104,7 +109,7 @@ def test_unreadable(db, mine):
     db.execute("""UPDATE saved_filter SET conditions='{"direction":"received","registered":1}' WHERE id=1""")
     db.execute("""UPDATE saved_filter SET conditions='{"direction":"received","tags":{"all":[99]}}' WHERE id=2""")
     assert shown() == [{"id": 1, "name": "가", "version": 1, "problem": "등록 여부 조건을 읽을 수 없습니다: 1"}, {"id": 2, "name": "나", "version": 1, "problem": "없는 태그가 들어 있습니다."},
-                       {"id": 3, "name": "다", "version": 1, "conditions": RECEIVED}]
+                       {"id": 3, "name": "다", "version": 1, "conditions": RECEIVED, "address": "mail?state=%EB%AF%B8%EB%93%B1%EB%A1%9D"}]
     fixed = {"direction": "received", "registered": True}
     assert send("rename", filter=1, version=1, name="라") == (204, "1-2") and send("update", filter=1, version=2, conditions=fixed) == (204, "1-3")
     assert send("delete", filter=2, version=1) == (204, None)

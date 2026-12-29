@@ -2,6 +2,7 @@
 
 조건의 모양과 확인은 조회하는 업무가 맡는다. 다른 업무의 목록에서도 쓰려면 TARGETS에 한 줄을 더한다."""
 import json
+from urllib.parse import urlencode
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -19,12 +20,21 @@ def _mail(db, data):
     return conditions
 
 
-# 조회 대상마다 조건을 확인하고 정리해 돌려주는 함수. 읽을 수 없으면 까닭과 함께 Invalid를 낸다.
-TARGETS = {"mail": _mail}
+def _mail_address(conditions):
+    given = search.to_address(conditions)
+    return f"{given.pop('box')}?{urlencode(given)}"
+
+
+# 조회 대상마다 조건을 확인하고 정리해 돌려주는 함수와, 그 조건으로 보는 화면의 주소를 만드는 함수.
+# 앞의 함수는 조건을 읽을 수 없으면 까닭과 함께 Invalid를 낸다.
+TARGETS = {"mail": (_mail, _mail_address)}
 
 
 def list_filters(db, owner, target):
-    """소유자의 필터를 이름순으로 돌려준다. 조건을 읽을 수 없는 필터는 conditions 대신 까닭(problem)을 싣고 나머지는 그대로 보인다."""
+    """소유자의 필터를 이름순으로 돌려준다. address는 그 조건으로 보는 화면의 주소다.
+
+    조건을 읽을 수 없는 필터는 conditions와 address 대신 까닭(problem)을 싣고 나머지는 그대로 보인다."""
+    _, address = TARGETS[target]
     with db.cursor(row_factory=dict_row) as cursor:
         filters = cursor.execute("SELECT id,name,version,conditions FROM saved_filter WHERE owner_id=%s AND target_kind=%s ORDER BY name,id",
                                  (owner, target)).fetchall()
@@ -32,6 +42,7 @@ def list_filters(db, owner, target):
         # jsonb는 항목의 차례를 지키지 않는다. 다시 정리해야 화면이 지금 조건과 그대로 견줄 수 있다.
         try:
             saved["conditions"] = _read(db, target, saved["conditions"])
+            saved["address"] = address(saved["conditions"])
         except Invalid as error:
             del saved["conditions"]
             saved["problem"] = str(error)
@@ -40,7 +51,7 @@ def list_filters(db, owner, target):
 
 def _read(db, target, data):
     """저장하거나 열 수 있는 조건. 메일함뿐인 조건은 전체 조회가 되므로 두 때 모두 거절한다. 쉬는 날을 고른 보고일은 달력이 바뀔 수 있으므로 여기서 막지 않고 조회할 때 알린다."""
-    conditions = TARGETS[target](db, data)
+    conditions = TARGETS[target][0](db, data)
     if not conditions.keys() - {"direction"}:
         raise Invalid("조건을 하나 이상 골라 주세요.")
     return conditions
