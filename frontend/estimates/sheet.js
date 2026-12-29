@@ -319,11 +319,46 @@ function showTotal(frame,{total,missing,count}){
   sum.textContent='₩'+(empty?'':total.toLocaleString('ko-KR'))
 }
 
-// 견적서를 A4 가로 쪽으로 나누어 host에 그린다. 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다.
 // 칸의 너비(%)는 맑은 고딕에서 화면에서 고를 수 있는 값과 1억 원대의 금액이 낱말 가운데에서 나뉘지 않게 정했다.
 const printWidths=[2.8,10.6,3.3,5.3,3.2,3.7,3.2,3.9,5.9,4.4,5.2,5.6,6.4,6.4,4.9,4.9,5.8,7.1,7.4]
-function sheetPages(host,{head,rows}){
-  const columns=`<colgroup>${printWidths.map(width=>`<col style="width:${width}%">`).join('')}</colgroup>`
+// 한 장에 들어가지 않는 견적서에서 값보다 넓은 칸의 남는 자리를 모델명, 특이사항 차례로 필요한 만큼 나누어 준다. 줄 것이 없으면 null이다.
+// 다른 칸은 지금 나뉜 줄 가운데 가장 긴 것보다 좁히지 않으므로 줄 나눔이 그대로다.
+function sharedWidths(table){
+  const total=table.getBoundingClientRect().width,range=document.createRange(),need=printWidths.map(()=>0),wide=['model','note'].map(key=>sheetKeys.indexOf(key)+1)
+  const {paddingLeft,paddingRight,borderLeftWidth,borderRightWidth}=getComputedStyle(table.rows[0].cells[0])
+  const edge=[paddingLeft,paddingRight,borderLeftWidth,borderRightWidth].reduce((sum,side)=>sum+parseFloat(side),0)
+  table.querySelectorAll('.words').forEach(cell=>{cell.style.whiteSpace='pre'})
+  // 두 칸을 묶은 머리글은 빼고, 번호 칸은 0이다. 브라우저가 칸의 너비를 화소에 맞추므로 1화소를 더 둔다.
+  for(const cell of table.querySelectorAll('th:not([data-to]),td')){
+    const {from,key}=cell.dataset,column=from?Number(from)+1:sheetKeys.indexOf(key)+1
+    // 마지막 글자까지만 골라, 칸의 너비를 다 쓰는 안쪽 요소의 상자는 재지 않는다.
+    let last=cell
+    while(last.lastChild)last=last.lastChild
+    range.setStart(cell,0)
+    range.setEnd(last,last.length||0)
+    need[column]=Math.max(need[column],(Math.ceil(range.getBoundingClientRect().width+edge)+1)*100/total)
+  }
+  const spare=printWidths.map((width,c)=>wide.includes(c)?0:Math.max(0,width-need[c])),all=spare.reduce((sum,n)=>sum+n,0)
+  const widths=[...printWidths]
+  let left=all
+  for(const c of wide){
+    const more=Math.min(left,Math.max(0,need[c]-widths[c]))
+    widths[c]+=more
+    left-=more
+  }
+  return left<all?widths.map((width,c)=>width-spare[c]*(all-left)/all):null
+}
+// 견적서를 A4 가로 쪽으로 나누어 host에 그리고 쪽 수를 돌려준다.
+function sheetPages(host,sheet){
+  const {count,shared}=drawPages(host,sheet,printWidths)
+  if(!shared)return count
+  // 줄이 낮아져 나뉘던 조합이 한 쪽에 들어가면 통째로 다음 쪽으로 넘어가 쪽이 늘 수 있다. 그때는 처음 너비로 둔다.
+  const now=drawPages(host,sheet,shared).count
+  return now>count?drawPages(host,sheet,printWidths).count:now
+}
+// 모든 줄을 한 장에 놓고 높이를 잰 뒤 쪽마다 다시 그린다. shared는 한 장에 들어가지 않을 때 다시 나눌 수 있는 너비다.
+function drawPages(host,{head,rows},widths){
+  const columns=`<colgroup>${widths.map(width=>`<col style="width:${width}%">`).join('')}</colgroup>`
   const height=el=>el.getBoundingClientRect().height
   host.innerHTML='<div class="sheet paper"></div>'
   const {paddingTop,paddingBottom}=getComputedStyle(host.firstElementChild),padding=parseFloat(paddingTop)
@@ -344,8 +379,9 @@ function sheetPages(host,{head,rows}){
   const spare=room-before-title-sum(0,count)-after
   if(spare>=0){
     if(count)lines.slice(0,count).forEach((line,r)=>line.style.height=heights[r]+Math.floor(spare/count*10)/10+'px')
-    return 1
+    return {count:1}
   }
+  const shared=widths===printWidths&&sharedWidths(table)
   // 조합과 병합한 줄은 한 쪽에 둔다. 한 쪽보다 크면 줄마다 나눈다.
   let units=[]
   rows.forEach((row,r)=>{
@@ -378,7 +414,7 @@ function sheetPages(host,{head,rows}){
     if(n===pages.length-1)paper.append(terms)
     paper.insertAdjacentHTML('beforeend',`<p class="pageNo">${n+1} / ${pages.length}</p>`)
   })
-  return pages.length
+  return {count:pages.length,shared}
 }
 
 // 엑셀은 탭으로 나눈 글과 HTML 표를 함께 복사한다. 병합은 HTML 표에만 있다.

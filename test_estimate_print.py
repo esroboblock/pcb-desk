@@ -1,5 +1,6 @@
 """견적서 보기와 PDF. 저장한 견적서와 리비전을 A4 가로 쪽으로 나누어 보인다."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -181,6 +182,86 @@ def test_values_fit(paper, db):
       })
       return cut||cell.scrollWidth>cell.clientWidth
     }).map(cell => cell.textContent)""") == []
+
+
+def test_long_names_stay_on_one_page(paper, db):
+    """한 장을 넘칠 때만 다른 칸에서 남는 자리를 모델명과 특이사항에 준다. 그래서 모델명 칸을 좁히기 전에 한 장이던 견적서는 그대로 한 장이다."""
+    def shown(rows):
+        save(db, rows)
+        paper.visit(1)
+        pages = check_pages(paper, rows)
+        assert pages == pdf_pages(paper)
+        tables = paper.locator(".paper .sheetItems").evaluate_all("tables => tables.map(table => [...table.querySelectorAll('col')].map(col => parseFloat(col.style.width)))")
+        assert all(widths == tables[0] for widths in tables) and abs(sum(tables[0]) - 100) < .001
+        return pages, tables[0]
+
+    def lines(where):
+        return paper.locator(where).evaluate_all("""cells => cells.map(cell => {
+          const range=document.createRange()
+          range.selectNodeContents(cell)
+          return new Set([...range.getClientRects()].filter(box => box.width).map(box => Math.round(box.top))).size
+        })""")
+
+    base = shown([])[1]
+    # 글꼴이 달라도 같은 것을 보게, 이 칸이 표의 12%이면 한 줄이고 지금 너비면 두 줄인 이름을 재어 만든다.
+    name = paper.evaluate("""now => {
+      const total=document.querySelector('.paper .sheetItems').clientWidth,probe=document.createElement('i')
+      probe.style='font:12px '+getComputedStyle(document.querySelector('.paper')).fontFamily+';position:absolute;white-space:nowrap'
+      document.body.append(probe)
+      probe.textContent='산업용제어기판'
+      while(probe.getBoundingClientRect().width<total*now/100-7)probe.textContent+='1'
+      const wide=probe.getBoundingClientRect().width
+      probe.remove()
+      return wide<total*.12-10?probe.textContent:''
+    }""", base[1])
+    assert name
+    # 이름이 한 줄이면 한 장에 들어가는 가장 많은 줄. 12줄은 어느 글꼴에서나 들어간다.
+    most = next(n for n in range(12, 40) if shown([row(model="보드", pcs=1, price=1)] * (n + 1))[0] == 2)
+    plain = [row(model=name, pcs=n + 1, price=1000) for n in range(most)]
+    # 한 장에 들어가면 이름이 두 줄이어도 너비를 바꾸지 않는다.
+    assert shown(plain[:4]) == (1, base) and lines(".paper [data-key=model]:not(:empty)") == [2] * 4
+    reported = [row(model="산업용제어기판모델1", pcs=n + 1, price=1000) for n in range(12)]
+    assert [shown(reported[:n])[0] for n in (10, 12)] == [1, 1]
+    for rows in (plain, [row(model=name, pcs=1, price=1, psr="유광검정", material="High-TG", finish="무연납+단자금"), *plain[2:]]):
+        pages, widths = shown(rows)
+        assert pages == 1 and widths[1] > base[1] and set(lines(".paper [data-key=model]:not(:empty)")) == {1}
+        assert all(now <= before for now, before in zip(widths[2:], base[2:]))
+    # 특이사항에는 모델명이 쓰고 남은 만큼 준다. 줄을 나누어 적은 것은 그대로 나뉘고 가장 긴 줄만큼만 받는다.
+    longest = shown([row(model=name, pcs=1, price=1, note="임피던스 50옴 관리함")] * most)[1]
+    noted = shown([row(model=name, pcs=1, price=1, note="납기 전에 연락\n임피던스 50옴 관리함")] * most)[1]
+    assert noted == longest and noted[-1] > base[-1] and set(lines(".paper [data-key=note]:not(:empty)")) == {2}
+    # 여러 장이거나 조합과 병합한 칸이 있어도 다른 칸의 줄은 그대로 나뉜다.
+    def many(filled, model, note):
+        rows = [*(value_rows() if filled else [row(pcs=1, price=1) for _ in range(most)]), *(row(COMBO if n % 3 else (), model="조합", pcs=10, price=1, combo=n // 3 + 1, own="무") for n in range(12))]
+        for line in rows:
+            line["cells"].update(model=model, note=note)
+        return rows
+
+    others = ".paper .sheetItems :is(tbody td:not([data-key=model],[data-key=note]),#papers .paper:first-child th)"
+    for filled in (True, False):
+        _, widths = shown(many(filled, "보드", ""))
+        before = lines(others)
+        assert widths == base
+        _, widths = shown(many(filled, "가나다라 12V 전원 제어 보드 REV2 (2차)", "임피던스 50옴 관리, 납기 전에 연락"))
+        assert widths[1] > base[1] and len(before) > 300 and lines(others) == before
+        assert paper.locator(".paper th").evaluate_all("cells => cells.every(cell => cell.scrollWidth <= cell.clientWidth)")
+
+
+def test_wider_names_never_add_a_page(paper, db):
+    """모델명을 넓혀 줄이 낮아지면 나뉘던 조합이 통째로 다음 쪽으로 넘어갈 수 있다. 그래도 넓히지 않은 때보다 쪽이 늘지 않는다."""
+    source, mark = Path("frontend/estimates/sheet.js").read_text(), "function sharedWidths(table){"
+    assert source.count(mark) == 1
+    counts = []
+    wide = {"model": "가나다라 12V 전원 제어 보드 REV2 (2차)", "note": "임피던스 50옴 관리, 납기 전에 연락", "psr": "유광검정/무광검정", "silk": "흰색/검정", "finish": "무연납+단자금"}
+    for length in range(8, 27):
+        save(db, [row(COMBO if n else (), pcs=1, price=1, combo=1, own="무", **wide) for n in range(length)])
+        paper.visit(1)
+        now = paper.locator(".paper").count()
+        paper.route("**/estimates/sheet.js*", lambda route: route.fulfill(content_type="text/javascript", body=source.replace(mark, mark + "return null\n")))
+        paper.visit(1)
+        counts.append((now, paper.locator(".paper").count()))
+        paper.unroute("**/estimates/sheet.js*")
+    assert all(now <= before for now, before in counts) and any(now < before for now, before in counts), counts
 
 
 def test_empty_values(paper, db):
