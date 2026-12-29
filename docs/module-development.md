@@ -18,7 +18,7 @@ backend/customers/service.py  # 실제 고객사 조회·샘플 생성·삭제
 frontend/customers/view.js    # 실제 고객사 화면·데이터·공개 표시/선택 함수
 backend/common/request.py     # 요청의 DB 연결·입력, 변경 권한, 업무 이력, 저장 응답(save)
 backend/common/documents.py   # 문서 번호, 예외, 글 검사, 메모 저장, 삭제 순서 (Flask 없음)
-backend/common/names.py       # 고객사와 태그 이름의 정리와 비교 (Flask 없음)
+backend/common/names.py       # 고객사와 태그, 저장 필터 이름의 정리와 비교 (Flask 없음)
 backend/common/workdays.py    # 한국 시간의 오늘, 공휴일과 근무일, 보고 업무일의 구간 (Flask 없음)
 backend/products/             # 제품: routes.py, service.py
 backend/kits/                 # KIT와 조합: routes.py, service.py
@@ -28,6 +28,7 @@ backend/orders/               # 수주와 발주 모델: routes.py, service.py
 backend/mail/                 # 메일: routes.py, service.py(삭제, 문서에 잇기), tags.py(태그), search.py(조회 조건). 저장과 수집은 맨 위의 mail_store.py, mail_sync.py, 분류 프로그램이 부르는 함수는 mail_tags.py
 backend/specifications/       # 사양서: routes.py, service.py, holds.py(다른 화면이 넣고 있는 모델)
 backend/processes/            # 공정: routes.py, service.py
+backend/saved_filters/        # 개인 저장 필터: routes.py, service.py. 조건의 확인은 조회하는 업무(지금은 메일)가 맡는다
 frontend/app.js               # 자료 읽기, 화면 그리기, 업무 화면의 조립
 frontend/records.js           # 기록의 이름과 상세 화면의 삭제 단추, 삭제 창
 frontend/common/api.js        # 통신과 오류 메시지
@@ -151,7 +152,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | 마커 | 현재 파일 |
 |---|---|
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
-| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_add_customer, test_contacts, test_contact_links, test_mail_tags, test_mail_classifier, test_mail_search, test_quote_requests |
+| module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_add_customer, test_contacts, test_contact_links, test_mail_tags, test_mail_classifier, test_mail_search, test_saved_filters, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
 | browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_contact_links_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_mail_search_browser, test_mail_tags_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |

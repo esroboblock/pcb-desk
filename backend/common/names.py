@@ -1,9 +1,9 @@
-"""고객사와 태그처럼 화면에서 추가하는 이름의 정리와 비교. Flask를 쓰지 않는다."""
+"""고객사와 태그, 저장 필터처럼 화면에서 추가하는 이름의 정리와 비교. Flask를 쓰지 않는다."""
 import unicodedata
 
 from .documents import Invalid, read_text
 
-# 대소문자와 띄어쓰기 개수만 다른 이름은 같은 이름이다. 유일 색인 customer_same_name, tag_same_name과 같은 식이다.
+# 대소문자와 띄어쓰기 개수만 다른 이름은 같은 이름이다. 유일 색인 customer_same_name, tag_same_name, saved_filter_same_name과 같은 식이다.
 SAME_NAME = r"lower(regexp_replace(normalize(btrim({}),NFC),'\s+',' ','g'))"
 
 

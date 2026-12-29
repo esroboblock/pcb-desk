@@ -114,6 +114,7 @@ BUSINESS = {
     "quote_requests": {"customers", "kits", "products"},
     "estimates": {"customers", "kits", "mail", "products", "quote_requests"},
     "orders": {"customers", "kits", "mail", "products"},
+    "saved_filters": {"mail"},
 }
 
 

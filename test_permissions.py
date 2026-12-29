@@ -101,7 +101,9 @@ def test_registered_actions(db, kit_estimate):
     registered = {rule.rule for rule in app.create_app().url_map.iter_rules()
                   if rule.methods - {"GET", "HEAD", "OPTIONS"}}
     assert registered == {"/" + key for group in actions.values() for key in group} | {
-        app.MAILBOX_PATH, app.MAILBOX_PATH + "/<int:mid>", "/records/<kind>/<string(minlength=0):raw_id>"}
+        app.MAILBOX_PATH, app.MAILBOX_PATH + "/<int:mid>", "/records/<kind>/<string(minlength=0):raw_id>",
+        # 자기만 쓰는 설정이라 변경 권한을 보지 않는 단 하나의 저장이다. 소유자의 확인은 test_saved_filters가 본다.
+        "/saved-filters"}
     for area, group in actions.items():
         for key, data in group.items():
             if key == "estimate-sheet":

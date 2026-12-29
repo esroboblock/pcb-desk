@@ -24,6 +24,7 @@ from backend.products import service as products
 from backend.products.routes import create_blueprint as product_routes
 from backend.quote_requests import service as quote_requests
 from backend.quote_requests.routes import create_blueprint as quote_request_routes
+from backend.saved_filters import routes as saved_filter_routes
 from backend.specifications import routes as specification_routes, service as specifications
 from database import check_database
 
@@ -217,7 +218,7 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
         PROVIDE_AUTOMATIC_OPTIONS=False,
     )
     app = create_application(config, base_path=base_path,
-                             blueprints=[desk.web, mail_routes.web, customer_routes(), product_routes(save, create_product, update_specs, save_size),
+                             blueprints=[desk.web, mail_routes.web, saved_filter_routes.web, customer_routes(), product_routes(save, create_product, update_specs, save_size),
                                          kit_routes(save, save_kit), quote_request_routes(), estimate_routes(), order_routes(),
                                          specification_routes.create_blueprint(
                                              partial(save_spec, make_number=spec_number or specifications.spec_number), recall_spec), process_routes.blueprint],
