@@ -62,6 +62,14 @@ HOLIDAYS = {date.fromisoformat(day): name for day, name in (line.split(maxsplit=
 YEARS = {day.year for day in HOLIDAYS}
 
 
+class NoReport(Invalid):
+    """날짜는 읽었지만 보고의 구간을 셈할 수 없다. 쉬는 날을 골랐으면 next가 대신 고를 다음 근무일이다."""
+
+    def __init__(self, message, next=None):
+        super().__init__(message)
+        self.next = next
+
+
 def now():
     return datetime.now(KST)
 
@@ -71,7 +79,7 @@ def is_workday(day):
     if day.weekday() >= 5:
         return False
     if day.year not in YEARS:
-        raise Invalid(f"{day.year}년의 공휴일을 몰라 보고 업무일을 셈할 수 없습니다. 기간을 직접 지정해 주세요.")
+        raise NoReport(f"{day.year}년의 공휴일을 몰라 보고 업무일을 셈할 수 없습니다. 기간을 직접 지정해 주세요.")
     return day not in HOLIDAYS
 
 
@@ -87,8 +95,17 @@ def report_day(moment, is_workday=is_workday):
 
 
 def report_range(day, is_workday=is_workday):
-    """보고일의 구간. 직전 근무일 17시부터 보고일 17시까지이고 끝은 들지 않는다."""
+    """보고일의 구간. 직전 근무일 17시부터 보고일 17시까지이고 끝은 들지 않는다.
+
+    쉬는 날의 구간은 다음 근무일의 보고와 겹치므로 셈하지 않고 다음 근무일을 알린다."""
+    if not is_workday(day):
+        following = _next_workday(day, DAY, is_workday)
+        raise NoReport(f"쉬는 날은 보고일로 고를 수 없습니다: {_day_text(day)}. 다음 근무일은 {_day_text(following)}입니다.", following)
     return datetime.combine(_next_workday(day, -DAY, is_workday), CLOSING), datetime.combine(day, CLOSING)
+
+
+def _day_text(day):
+    return f"{day.isoformat()}({'월화수목금토일'[day.weekday()]})"
 
 
 def _next_workday(day, step, is_workday):
@@ -96,4 +113,4 @@ def _next_workday(day, step, is_workday):
         day += step
         if is_workday(day):
             return day
-    raise Invalid("근무일을 찾지 못해 보고 업무일을 셈할 수 없습니다. 기간을 직접 지정해 주세요.")
+    raise NoReport("근무일을 찾지 못해 보고 업무일을 셈할 수 없습니다. 기간을 직접 지정해 주세요.")

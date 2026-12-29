@@ -10,7 +10,7 @@ from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
 from backend.mail import tags
-from backend.mail.search import from_address, read_conditions, search
+from backend.mail.search import from_address, period_range, read_conditions, search
 from mail_sync import enqueue, register
 from test_mail_sync import LETTER
 from test_permissions import client
@@ -78,7 +78,7 @@ def test_period(db, quote):
     for zone in ("Asia/Seoul", "America/New_York"):
         db.execute(f"SET TIME ZONE '{zone}'")
         for direction, change in (("received", str), ("sent", str.upper)):
-            expected = (({"kind": "today"}, "defg"), ({"kind": "report"}, "bcde"), ({"from": "2026-12-21", "to": "2026-12-21"}, "abc"), ({"from": "2026-12-21", "to": "2026-12-22"}, "abcdefg"))
+            expected = (({"kind": "today"}, "defg"), ({"kind": "report"}, "bcde"), ({"kind": "report", "day": "2026-12-22"}, "bcde"), ({"kind": "report", "day": "2026-12-21"}, "a"), ({"kind": "report", "day": "2026-12-23"}, "fgh"), ({"from": "2026-12-21", "to": "2026-12-21"}, "abc"), ({"from": "2026-12-21", "to": "2026-12-22"}, "abcdefg"))
             assert [find(db, direction=direction, period=period) for period, _ in expected] == [change(titles) for _, titles in expected]
     found = search(db, {"direction": "received", "period": {"kind": "report"}}, addresses=[], now=NOW)
     assert (found["period"], found["undated"]) == ({"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}, 1)
@@ -129,13 +129,34 @@ def test_report_day(moment, day, since):
     assert [end.isoformat() for end in workdays.report_range(found)] == [f"{since}T17:00:00+09:00", f"{day}T17:00:00+09:00"]
 
 
+def test_chosen_report_day():
+    """고른 보고일의 구간은 조회하는 때와 상관없이 같고, 이어지는 근무일의 구간은 표가 있는 두 해 내내 겹치지도 비지도 않는다."""
+    chosen = {"kind": "report", "day": "2026-12-28"}
+    for moment in (NOW, NOW + timedelta(days=400)):
+        assert [end.isoformat() for end in period_range(chosen, moment)] == ["2026-12-24T17:00:00+09:00", "2026-12-28T17:00:00+09:00"]
+    days = [date(2026, 1, 5) + timedelta(days=n) for n in range(726)]
+    reports = [workdays.report_range(day) for day in days if workdays.is_workday(day)]
+    assert days[-1] == date(2027, 12, 31) and len(reports) > 480
+    assert all(before[1] == after[0] for before, after in zip(reports, reports[1:]))
+    # 쉬는 날은 다음 근무일을 알리며 거절한다. 그대로 셈하면 다음 근무일의 보고와 겹친다.
+    for day, following in (("2026-12-25(금)", "2026-12-28(월)"), ("2026-02-14(토)", "2026-02-19(목)"), ("2027-05-03(월)", "2027-05-04(화)")):
+        with pytest.raises(workdays.NoReport) as refused:
+            period_range({"kind": "report", "day": day[:10]}, NOW)
+        assert str(refused.value) == f"쉬는 날은 보고일로 고를 수 없습니다: {day}. 다음 근무일은 {following}입니다."
+        assert refused.value.next.isoformat() == following[:10]
+    # 회사의 달력이 있으면 그것으로 본다.
+    assert period_range({"kind": "report", "day": "2026-12-25"}, NOW, lambda day: True)[0].day == 24
+
+
 def test_unknown_workdays():
     """공휴일을 모르는 해의 평일이 구간에 들면 셈하지 않고 알린다. 넘긴 함수가 있으면 표를 보지 않는다."""
     for moment in ("2028-01-01T09:00+09:00", "2028-03-02T09:00+09:00"):
         with pytest.raises(Invalid, match="2028년의 공휴일을 몰라"):
             workdays.report_day(datetime.fromisoformat(moment))
-    with pytest.raises(Invalid, match="2025년"):
-        workdays.report_range(date(2026, 1, 2))
+    for day, year in ((date(2026, 1, 2), 2025), (date(2028, 3, 2), 2028), (date(2028, 1, 1), 2028)):
+        with pytest.raises(workdays.NoReport, match=f"{year}년") as refused:
+            workdays.report_range(day)
+        assert refused.value.next is None
     assert workdays.report_day(datetime(2028, 1, 1, tzinfo=timezone.utc), lambda day: day.day == 9) == date(2028, 1, 9)
     with pytest.raises(Invalid, match="근무일을 찾지 못해"):
         workdays.report_day(NOW, lambda day: False)
@@ -148,14 +169,19 @@ def test_address():
         "direction": "received", "words": "도면 ", "registered": True, "tags": {"all": [1, 4], "exclude": [3]},
         "period": {"from": "2026-12-01", "to": "2026-12-28"}, "receipt": "cc", "replied": False}
     for query, expected in (({"tags": "1,4", "match": "any"}, {"tags": {"any": [1, 4]}}), ({"untagged": "1"}, {"tags": {"none": True}}),
-                            ({"period": "report"}, {"period": {"kind": "report"}}), ({"q": " "}, {}), ({"state": "미등록"}, {"registered": False})):
+                            ({"period": "report"}, {"period": {"kind": "report"}}), ({"day": "2026-12-28", "period": "report"}, {"period": {"kind": "report", "day": "2026-12-28"}}),
+                            ({"q": " "}, {}), ({"state": "미등록"}, {"registered": False})):
         assert read_conditions(from_address({"box": "sent", **query}.items())) == {"direction": "sent", **expected}
     for query in ({"box": "all"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
                   {"tags": "1", "match": "all"}, {"untagged": "0"}, {"untagged": "1", "tags": "1"}, {"tags": "1", "without": "1"}, {"period": "week"}, {"period": "today", "from": "2026-12-01"},
+                  {"day": "2026-12-28"}, {"period": "today", "day": "2026-12-28"}, {"period": "report", "day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"},
+                  {"day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"}, {"period": "report", "day": "2026-02-29"}, {"period": "report", "day": ""},
                   {"from": "2026-12-01"}, {"to": "2026-12-01"}, {"from": "2026-12-02", "to": "2026-12-01"}, {"from": "2026-02-29", "to": "2026-03-01"}, {"from": "0202-12-01", "to": "2026-12-01"},
                   {"from": "20261201", "to": "2026-12-01"}, {"receipt": "bcc"}, {"replied": "true"}, {"q": "가\0나"}, {"box": "sent", "receipt": "cc"}, {"box": "sent", "replied": "yes"}):
         with pytest.raises(Invalid):
             read_conditions(from_address({"box": "mail", **query}.items()))
+    # 저장한 조건과 견줄 수 있게 언제나 같은 차례로 정리한다.
+    assert list(read_conditions({"direction": "sent", "period": {"day": "2026-12-28", "kind": "report"}})["period"]) == ["kind", "day"]
     with pytest.raises(Invalid, match="두 번"):
         from_address([("q", "가"), ("q", "나")])
 
@@ -164,6 +190,7 @@ def test_address():
     None, [], {}, {"words": "가"}, {"direction": "all"}, {"direction": ["sent"]}, {"color": "red"}, {"words": None}, {"words": 1}, {"words": "\ud800"}, {"registered": 1}, {"registered": "미등록"},
     {"tags": {}}, {"tags": [1]}, {"tags": {"all": []}}, {"tags": {"all": [True]}}, {"tags": {"all": ["1"]}}, {"tags": {"all": [1], "any": [2]}}, {"tags": {"any": [1], "exclude": [1]}},
     {"tags": {"none": False}}, {"tags": {"none": True, "exclude": [1]}}, {"tags": {"some": [1]}}, {"period": {}}, {"period": "today"}, {"period": {"kind": "week"}}, {"period": {"kind": "today", "to": "2026-12-01"}},
+    {"period": {"kind": "report", "day": None}}, {"period": {"kind": ["report"], "day": "2026-12-28"}}, {"period": {"day": "2026-12-28"}},
     {"period": {"from": "2026-12-01", "to": None}}, {"receipt": None}, {"replied": None}], ids=repr)
 def test_unreadable(wrong):
     """저장한 구조도 같은 규칙으로 거절한다."""
@@ -183,6 +210,11 @@ def test_route(db, quote, monkeypatch):
                                                                "conditions": {"direction": "received", "receipt": "direct", "replied": True}})
     assert (ask("box=mail")[1]["ids"], ask("box=sent")[1]["ids"]) == ([2, 1], [3])
     assert ask("box=mail&period=report")[1]["period"] == {"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}
+    # 기간만 셈하지 못한 때는 고칠 길을 함께 알린다.
+    assert ask("box=sent&period=report&day=2026-12-25") == (400, {
+        "message": "쉬는 날은 보고일로 고를 수 없습니다: 2026-12-25(금). 다음 근무일은 2026-12-28(월)입니다.", "period": {"next": "2026-12-28"}})
+    assert ask("box=mail&period=report&day=2028-03-02") == (400, {
+        "message": "2028년의 공휴일을 몰라 보고 업무일을 셈할 수 없습니다. 기간을 직접 지정해 주세요.", "period": {}})
     assert ask("box=mail&color=red") == (400, {"message": "알 수 없는 조회 조건입니다: color"})
     assert ask("q=%EA%B0%80") == (400, {"message": "메일함 조건을 읽을 수 없습니다."})
     assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})

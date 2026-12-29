@@ -12,7 +12,7 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 | 메일함, 본문, 첨부, 발송 요청의 HTTP 경로 | `backend/mail/routes.py` |
 | 메일 삭제, 견적서와 수주에 메일을 잇는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
-| 직원 메일함의 조회 조건과 조회 | `backend/mail/search.py`. Flask를 쓰지 않는다. 오늘과 보고 업무일, 근무일 달력은 `backend/common/workdays.py` |
+| 직원 메일함의 조회 조건과 조회 | `backend/mail/search.py`. Flask를 쓰지 않는다. 오늘과 보고 업무일, 보고일의 구간, 근무일 달력은 `backend/common/workdays.py` |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
 | 바깥의 분류 프로그램이 태그를 읽고 붙이고 떼기 | `mail_tags.py`. 규칙은 `backend/mail/tags.py`의 함수를 그대로 부른다 |
@@ -68,6 +68,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `tags.exclude` | `without=3` | 하나라도 붙은 메일을 뺀다. 이것만 쓸 수도 있다 |
 | `tags.none`: `true` | `untagged=1` | 태그가 한 개도 없는 메일. 다른 태그 조건과 함께 쓸 수 없다 |
 | `period.kind`: `today`, `report` | `period=today`, `report` | 오늘, [보고 업무일](../README.md#보고-업무일과-근무일-달력). 조회할 때마다 셈한다 |
+| `period.kind`: `report`, `period.day` | `period=report&day=2026-12-28` | 고른 보고일의 구간. 언제 조회해도 같다. 쉬는 날은 고를 수 없다 |
 | `period.from`, `period.to` | `from=2026-12-01&to=2026-12-28` | 시작일 0시부터 종료일 다음 날 0시 전까지 |
 | `receipt`: `direct`, `cc` | `receipt=direct`, `cc` | 우리 주소가 참조에만 있으면 `cc`, 나머지는 모두 `direct`. 받은 메일에만 쓴다 |
 | `replied`: `true`, `false` | `replied=yes`, `no` | 원문에 이어진 보낸 메일이 직원 메일함에 하나라도 있는지. 받은 메일에만 쓴다 |
@@ -75,6 +76,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 서로 다른 조건은 모두 맞아야 한다. 없는 조건으로는 결과를 제한하지 않는다.
 - 모르는 이름이나 값, 두 번 적은 이름, 함께 쓸 수 없는 조건, 없는 태그는 빼지 않고 까닭과 함께 400으로 거절한다. 빼고
   조회하면 더 많은 메일이 조건에 맞는 것처럼 보인다.
+- 조건은 읽었지만 보고의 구간을 셈하지 못하면(쉬는 날, 공휴일을 모르는 해) 400에 `period`를 더 싣는다. 화면은 이것이 있으면
+  나머지 조건을 둔 채 [조건]에서 기간만 고치게 하고, `period.next`(다음 근무일)가 있으면 그 보고로 가는 단추를 둔다.
 - 태그는 번호로 고르므로 이름을 바꿔도 그대로다. 사용하지 않는 태그도 고를 수 있다.
 - 기간은 받은 메일은 수신 시각, 보낸 메일은 발신 시각으로 본다. 시각이 없는 옛 메일은 기간을 고르면 빠지고, 나머지
   조건에 맞는 그런 메일의 수를 `undated`로 알린다.

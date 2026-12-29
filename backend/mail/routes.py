@@ -151,6 +151,9 @@ def mail_search(db, box, service):
     try:
         conditions = search.from_address(request.args.items(multi=True))
         return search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+    except workdays.NoReport as error:
+        # 읽을 수 없는 조건과 달리 기간만 고치면 된다. period가 있으면 화면이 고칠 길을 연다.
+        return fail(400, str(error), period={"next": error.next.isoformat()} if error.next else {})
     except Invalid as error:
         return fail(400, str(error))
 

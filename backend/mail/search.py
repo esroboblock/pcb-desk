@@ -3,7 +3,7 @@
 조건은 아래 모양의 dict다. direction만 꼭 있어야 하고, 없는 조건으로는 결과를 제한하지 않는다. 서로 다른 조건은 모두 맞아야 한다.
     {"direction": "received" | "sent", "words": "찾는 말", "registered": True | False,
      "tags": {"all": [1, 4], "exclude": [3]} | {"any": [1, 4]} | {"none": True},
-     "period": {"kind": "today" | "report"} | {"from": "2026-12-01", "to": "2026-12-28"},
+     "period": {"kind": "today" | "report"} | {"kind": "report", "day": "2026-12-28"} | {"from": "2026-12-01", "to": "2026-12-28"},
      "receipt": "direct" | "cc", "replied": True | False}
 """
 import re
@@ -26,7 +26,7 @@ ADDRESS = {
     "receipt": ("receipt", {"direct": "direct", "cc": "cc"}),
     "replied": ("replied", {"yes": True, "no": False}),
 }
-ADDRESS_NAMES = (*ADDRESS, "q", "tags", "match", "without", "untagged", "period", "from", "to")
+ADDRESS_NAMES = (*ADDRESS, "q", "tags", "match", "without", "untagged", "period", "day", "from", "to")
 
 
 def _unreadable(label, value=""):
@@ -66,7 +66,7 @@ def from_address(pairs):
         if given["untagged"] != "1":
             raise _unreadable("태그", f"untagged={given['untagged']}")
         tags["none"] = True
-    for name, field in (("period", "kind"), ("from", "from"), ("to", "to")):
+    for name, field in (("period", "kind"), ("day", "day"), ("from", "from"), ("to", "to")):
         if name in given:
             period[field] = given[name]
     return {**data, **({"tags": tags} if tags else {}), **({"period": period} if period else {})}
@@ -129,10 +129,14 @@ def _read_tags(tags):
 def _read_period(period):
     if type(period) is not dict:
         raise _unreadable("기간")
+    if period.keys() == {"kind", "day"} and period["kind"] == "report":
+        return {"kind": "report", "day": _read_day(period["day"]).isoformat()}
     if "kind" in period:
         if period not in ({"kind": "today"}, {"kind": "report"}):
             raise _unreadable("기간") if len(period) > 1 else _unreadable("기간", period["kind"])
         return dict(period)
+    if "day" in period:
+        raise _unreadable("보고일", period["day"])
     if period.keys() != {"from", "to"}:
         raise Invalid("기간은 시작일과 종료일을 모두 적어 주세요.")
     first, last = _read_day(period["from"]), _read_day(period["to"])
@@ -161,11 +165,12 @@ def check_tags(db, conditions):
 
 
 def period_range(period, now, is_workday=workdays.is_workday):
-    """기간 조건이 now에 뜻하는 (시작, 끝). 끝은 들지 않는다. 조건이 없으면 None이다."""
+    """기간 조건이 now에 뜻하는 (시작, 끝). 끝은 들지 않는다. 조건이 없으면 None이다. 고른 보고일의 구간은 언제 셈해도 같다."""
     if not period:
         return None
     if period.get("kind") == "report":
-        return workdays.report_range(workdays.report_day(now, is_workday), is_workday)
+        day = date.fromisoformat(period["day"]) if "day" in period else workdays.report_day(now, is_workday)
+        return workdays.report_range(day, is_workday)
     today = now.astimezone(workdays.KST).date()
     return workdays.day_range(today, today) if "kind" in period else workdays.day_range(*map(date.fromisoformat, (period["from"], period["to"])))
 
