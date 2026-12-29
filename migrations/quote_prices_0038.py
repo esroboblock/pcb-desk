@@ -103,6 +103,12 @@ def identify(db, qid, rows, items, products, review, legacy, copying):
         spec = {k: values.get(k) for k in MODEL_FIELDS}
         if original:
             spec["note"] = base.get("note")
+        if row.get("combo"):
+            # 발주용 변환은 조합원의 KIT를 비운다. 견적은 개별 크기와 조합 공통 크기를 별도로 유지한다.
+            own = row.get("item_kit") or ([original["kit_width"], original["kit_height"]] if original else [None, None])
+            values["kit_width"], values["kit_height"] = own
+            if own[0] is not None:
+                row["item_kit"] = own
         dims = tuple(values[k] for k in DIMENSIONS)
         kind = kind if kind in ITEM_TYPES else original["type"] if original else "반복" if pid else "신규"
         key = signature(pid, spec, dims)
@@ -210,7 +216,7 @@ def prices(db, qid, rows, previous, review, legacy, restore):
     old.update(previous.get("removed_prices", []))
     requested = {r.get("price_id") for r in rows}
     db.execute("DELETE FROM quote_price WHERE quote_id=%s", (qid,))
-    pcs, kits = (sheet.spread(rows, key) for key in ("pcs", "kit"))
+    kits = sheet.spread(rows, "kit")
     seen, result = set(), []
     combos = set(sheet.combo_blocks(rows))
     totals = {i: (a, b) for a, b in sheet.blocks(rows, "amount") for i in range(a, b) if b-a > 1}
@@ -245,8 +251,7 @@ def prices(db, qid, rows, previous, review, legacy, restore):
         ids = {r.pop("price_id", None) for r in block} - {None}
         if not restore and not ids <= old:
             raise Invalid("같은 견적의 가격 행을 선택해 주세요.")
-        unit = "KIT" if common or not pcs[start] else "PCS"
-        quantity = kits[start] if unit == "KIT" else pcs[start]
+        unit, quantity = sheet.price_basis(rows, start, end, kits)
         price = sheet.number(sheet.text(first, "price"))
         amount = sheet.number(sheet.text(first, "amount"))
         if quantity is None and price is None and amount is None:

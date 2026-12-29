@@ -4,6 +4,8 @@ import re
 from alembic import op
 from psycopg.types.json import Jsonb
 
+from migrations.order_numbers_0015 import whole
+
 revision = "0038"
 down_revision = "0037"
 
@@ -80,13 +82,22 @@ def verify_draft(qid, original, converted):
         while start and "amount" in old_rows[start].get("merged", []):
             start -= 1
         totals[start] = totals.get(start, 0) + (price["amount"] or 0)
-        for key, field in (("price", "price"), (price["unit"].lower(), "quantity")):
-            start = at
-            while start and key in old_rows[start].get("merged", []):
-                start -= 1
-            raw = re.sub(r"[\s,₩원]", "", old_rows[start]["cells"].get(key, ""))
-            if re.fullmatch(r"[0-9]{1,30}", raw) and int(raw) != price[field]:
-                raise RuntimeError(f"견적 {qid}의 {at+1}행 {key} 값이 이관 중 바뀌었습니다.")
+        # 개별 단가에는 자기 줄의 PCS만 적용한다. 위에서 병합해 내려온 PCS는 표시용이다.
+        # 공통 단가는 조합의 KIT 수량을 한 번만 쓴다.
+        pcs = old_rows[at]["cells"].get("pcs", "").strip()
+        common = at+1 < len(old_rows) and "price" in old_rows[at+1].get("merged", [])
+        unit = "PCS" if pcs and not common else "KIT"
+        if unit != price["unit"]:
+            raise RuntimeError(f"견적 {qid}의 {at+1}행 수량 단위가 이관 중 바뀌었습니다.")
+        kit = at
+        while kit and "kit" in old_rows[kit].get("merged", []):
+            kit -= 1
+        quantity = whole(pcs) if unit == "PCS" else whole(old_rows[kit]["cells"].get("kit", ""))
+        if quantity != price["quantity"]:
+            raise RuntimeError(f"견적 {qid}의 {at+1}행 수량이 이관 중 바뀌었습니다.")
+        raw = re.sub(r"[\s,₩원]", "", old_rows[at]["cells"].get("price", ""))
+        if re.fullmatch(r"[0-9]{1,30}", raw) and int(raw) != price["price"]:
+            raise RuntimeError(f"견적 {qid}의 {at+1}행 단가가 이관 중 바뀌었습니다.")
     for at, total in totals.items():
         raw = re.sub(r"[\s,₩원]", "", old_rows[at]["cells"].get("amount", ""))
         if re.fullmatch(r"[0-9]{1,30}", raw) and int(raw) != total:

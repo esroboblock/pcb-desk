@@ -65,6 +65,12 @@ function kitsNeeded(row){
 }
 // 병합으로 덮인 줄에도 맨 위 칸의 숫자를 채워 줄마다 돌려준다.
 const spreadOf=(rows,key)=>blocksOf(rows,key).flatMap(([start,end])=>Array(end-start).fill(toNumber(cellOf(rows[start],key),key)))
+// 개별 단가는 이 줄에 직접 적은 PCS가 없으면 KIT를 쓴다. 공통 단가는 같은 KIT 수에 한 번만 곱한다.
+function priceQuantity(rows,start,end,kits){
+  if(end-start>1)return new Set(kits.slice(start,end)).size===1?kits[start]:null
+  const pcs=cellOf(rows[start],'pcs')
+  return pcs?toNumber(pcs,'pcs'):kits[start]
+}
 function fill(row,key,value){
   if(value===null)delete row.cells[key]
   else row.cells[key]=String(value)
@@ -79,9 +85,7 @@ function calculateSheet(rows){
   }
   const kits=spreadOf(rows,'kit'),sums=new Map()
   for(const [start,end] of blocksOf(rows,'price')){
-    const price=toNumber(cellOf(rows[start],'price')),pcs=cellOf(rows[start],'pcs')
-    // 단가를 병합하면 KIT 수에 한 번만 곱한다. 줄마다 KIT 수가 다르면 어느 수량인지 정할 수 없다.
-    const quantity=end-start>1?(new Set(kits.slice(start,end)).size===1?kits[start]:null):pcs?toNumber(pcs,'pcs'):kits[start]
+    const price=toNumber(cellOf(rows[start],'price')),quantity=priceQuantity(rows,start,end,kits)
     sums.set(start,price===null||quantity===null?null:price*quantity)
   }
   for(const [start,end] of blocksOf(rows,'amount')){
@@ -101,11 +105,11 @@ function sheetSums(rows){
 }
 // 수주할 수 없는 이유를 '2번 줄 단가'처럼 돌려준다.
 function missingOf(rows){
-  const values=Object.fromEntries(numberKeys.map(key=>[key,spreadOf(rows,key)]))
+  const kits=spreadOf(rows,'kit'),prices=spreadOf(rows,'price'),amounts=spreadOf(rows,'amount')
+  const quantities=blocksOf(rows,'price').flatMap(([start,end])=>Array(end-start).fill(priceQuantity(rows,start,end,kits)))
   return rows.flatMap((row,r)=>{
     if(isBlank(row,rows[r+1]))return []
-    const has=key=>values[key][r]!==null
-    const name=!row.fee&&!(values.pcs[r]||values.kit[r])?'수량':!row.fee&&!has('price')?'단가':has('amount')?'':'공급가액'
+    const name=!row.fee&&!quantities[r]?'수량':!row.fee&&prices[r]===null?'단가':amounts[r]===null?'공급가액':''
     return name?[`${r+1}번 줄 ${name}`]:[]
   })
 }

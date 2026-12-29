@@ -225,3 +225,36 @@ def test_reject_reused_price_id_within_one_save(db, quote):
         save(db, forged)
     assert prices(db) == before
     assert sheet_of(db)["rows"] == original
+
+
+@pytest.mark.parametrize("common", [(120, 80), (240, 160)])
+def test_combo_preserves_individual_kit_and_order_analysis(db, quote, common):
+    from test_order import model, new_order
+
+    db.execute("DELETE FROM quote_item")
+    for name in ("제어 보드", "전원 보드"):
+        app.update_item(db, dict(action="create", quote=quote, name=name, array_cols=2, array_rows=1,
+                                 kit_width=120, kit_height=80))
+    app.save_combo(db, dict(action="create", quote=quote, items=[3, 4]))
+    app.save_combo(db, dict(action="size", quote=quote, combo=1, kit_width=common[0], kit_height=common[1]))
+
+    def evidence():
+        return db.execute("""SELECT kit_width,kit_height,analysis_result,confirmed_at
+                             FROM quote_item ORDER BY id""").fetchall()
+
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    confirmed = evidence()
+    assert [(w, h, result, at is not None) for w, h, result, at in confirmed] == [(120, 80, "완료", True)] * 2
+    rows = sheet_of(db, eid)["rows"]
+    for line in rows:
+        line["cells"].update(pcs="100", price="10")
+    save(db, rows, eid)
+    assert evidence() == confirmed
+    assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == common
+    change(db, "complete", eid)
+    app.create_order(db, new_order(*[
+        model(name, product=pid, type="신규", estimate=eid, revision=1, array_cols=2, array_rows=1,
+              kit_width=common[0], kit_height=common[1])
+        for pid, name in [(4, "제어 보드"), (5, "전원 보드")]
+    ]))
+    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("",), ("",)]

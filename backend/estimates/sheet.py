@@ -93,6 +93,14 @@ def put(row, key, value):
         row["cells"][key] = str(value)
 
 
+def price_basis(rows, start, end, kits):
+    """표시용 PCS 병합은 아래 줄의 단위를 바꾸지 않는다. 공통 단가만 KIT로 계산한다."""
+    if end - start > 1:
+        return "KIT", kits[start] if len(set(kits[start:end])) == 1 else None
+    pcs = text(rows[start], "pcs")
+    return ("PCS", whole(pcs)) if pcs else ("KIT", kits[start])
+
+
 def calculate(rows):
     """직접 적지 않은 ARRAY(조합), KIT, 공급가액을 채운다."""
     if not rows:
@@ -108,11 +116,7 @@ def calculate(rows):
     sums = {}
     for start, end in blocks(rows, "price"):
         price = number(text(rows[start], "price"))
-        if end - start > 1:
-            # 단가를 병합하면 KIT 수에 한 번만 곱한다. 줄마다 KIT 수가 다르면 어느 수량인지 정할 수 없다.
-            quantity = kits[start] if len(set(kits[start:end])) == 1 else None
-        else:
-            quantity = whole(text(rows[start], "pcs")) if text(rows[start], "pcs") else kits[start]
+        _, quantity = price_basis(rows, start, end, kits)
         sums[start] = None if price is None or quantity is None else price * quantity
     for start, end in blocks(rows, "amount"):
         if not is_manual(rows[start], "amount"):
@@ -123,10 +127,15 @@ def calculate(rows):
 def missing(rows):
     """수주할 수 없는 이유를 '2번 줄 단가'처럼 줄 번호와 함께 돌려준다."""
     found = []
-    values = zip(rows, *(spread(rows, key) for key in ("pcs", "kit", "price", "amount")))
-    for i, (row, pcs, kit, price, amount) in enumerate(values, 1):
+    kits = spread(rows, "kit")
+    quantities = []
+    for start, end in blocks(rows, "price"):
+        _, quantity = price_basis(rows, start, end, kits)
+        quantities.extend([quantity] * (end-start))
+    values = zip(rows, quantities, spread(rows, "price"), spread(rows, "amount"))
+    for i, (row, quantity, price, amount) in enumerate(values, 1):
         checks = (("공급가액", amount is not None),) if row.get("fee") else (
-            ("수량", bool(pcs or kit)), ("단가", price is not None), ("공급가액", amount is not None))
+            ("수량", bool(quantity)), ("단가", price is not None), ("공급가액", amount is not None))
         name = next((name for name, filled in checks if not filled), None)
         if name:
             found.append(f"{i}번 줄 {name}")
