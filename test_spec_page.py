@@ -365,6 +365,61 @@ def test_same_names(sheet, db):
     assert re.search(r"CTRL1CTRL2.*3$", printed), printed
 
 
+def test_changed_names(sheet, db):
+    """이름표는 표에 지금 적힌 제품명이다. 제품명을 고치면 저절로 적힌 특이사항이 따라가고, 직접 고친 글은 두고 알린다."""
+    order(db, 1, *((f"CTRL-{n}", 100, "2027-02-10", {"note": note}) for n, note in ((1, "150옴 관리"), (2, "50옴 관리"))))
+    with_notes(sheet, db)
+    special, told = field(sheet, "special"), sheet.locator(".specNotes .note div", has_text="특이사항")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    bring(sheet, "CTRL-1", "CTRL-2")
+    assert special.inner_text() == "CTRL-1: 150옴 관리\nCTRL-2: 50옴 관리"
+    for line in (0, 1):
+        field(sheet, "name", line).press("End")
+        for _ in range(2):
+            sheet.keyboard.press("Backspace")
+        expect(field(sheet, "name", line)).to_be_focused()
+    both = "1번 CTRL: 150옴 관리\n2번 CTRL: 50옴 관리"
+    assert special.inner_text() == both
+    field(sheet, "name", 0).fill("")
+    assert special.inner_text() == "1번: 150옴 관리\nCTRL: 50옴 관리"
+    expect(told).to_have_count(0)
+    # 직접 고친 글은 그대로 두고, 알림의 줄을 옮겨 적으면 알리지 않는다.
+    typed = special.inner_text() + "\n급함"
+    special.fill(typed)
+    expect(told).to_have_count(0)
+    field(sheet, "name", 0).fill("CTRL")
+    assert special.inner_text() == typed
+    notice = "특이사항에 이 내용이 그대로 있지 않습니다: "
+    assert told.all_inner_texts() == [notice + line for line in both.split("\n")]
+    special.fill(both)
+    expect(told).to_have_count(0)
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    sheet.reload()
+    expect(field(sheet, "name", 1)).to_have_text("CTRL")
+    assert special.inner_text() == both
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(told).to_have_count(0)
+    with sheet.expect_popup() as opened:
+        sheet.locator(".view").click()
+    expect(opened.value.locator(".specHead")).to_contain_text("2번 CTRL: 50옴 관리")
+    printed = pdf_text(opened.value.pdf(prefer_css_page_size=True))
+    assert re.search(r"1\S* CTRL: 150.*2\S* CTRL: 50.*CTRL1CTRL2$", printed), printed
+    # 공정에 들어간 사양서도 제품명을 고치면 따라간다. 특이사항이 빈 채 저장한 것은 비어 있는 그대로 두고 알리기만 한다.
+    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
+    assert sheet.request.post(f"{sheet.base}/process-scan", data={"text": number, "process": "P1"}).status == 200
+    sheet.reload()
+    expect(sheet.locator(".bring")).to_be_disabled()
+    field(sheet, "name", 1).fill("CTRL-3")
+    assert special.inner_text() == "CTRL: 150옴 관리\nCTRL-3: 50옴 관리"
+    db.execute("UPDATE spec_sheet SET head=head#-'{cells,special}'")
+    sheet.reload()
+    expect(told).to_have_count(2)
+    field(sheet, "name", 1).fill("CTRL-4")
+    expect(told).to_have_text([notice + "CTRL: 150옴 관리", notice + "CTRL-4: 50옴 관리"])
+    expect(special).to_be_empty()
+
+
 def test_same_names_with_others(sheet, db):
     """이름이 같은 모델이 모두 같은 특이사항이면 번호를 붙이지 않고, 하나만 없어도 붙인다."""
     order(db, 1, *(("CTRL", 100, due, {"note": "50옴 관리"}) for due in ("2027-02-10", "2027-02-11", "2027-02-12")))
