@@ -42,16 +42,25 @@ async function changeEstimate(e,action,version,stored){
 // 잘못 누른 발신 기록을 사유를 적고 되돌린다. 앞 리비전의 것도 되돌릴 수 있고 발주와 견적서의 내용은 그대로다.
 function askUnsend(e,r){
   if(unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
-  const used=ordersOf(e).filter(([,models])=>models.some(m=>m.estimate_id===e.id&&m.revision===r.revision)).map(([o])=>orderNo(o))
+  // 창에 보인 발주다. 서버에 더 있으면 되돌리지 않고 돌려주므로 그것으로 바꿔 다시 확인받는다.
+  let used=ordersOf(e).filter(([,models])=>models.some(m=>m.estimate_id===e.id&&m.revision===r.revision)).map(([o])=>o)
+  const warn=()=>used.length?`이 리비전으로 올린 발주가 있습니다: ${used.map(orderNo).join(', ')}. 발주는 바뀌지 않습니다.`:''
   cancelDialog.ask({title:'발신 기록 되돌리기',name:`${estimateNo(e)} 리비전 ${r.revision} · ${r.sent.slice(0,16)}`,reason:'되돌리는 사유',
-    warn:used.length?`이 리비전으로 올린 발주가 있습니다: ${used.join(', ')}. 발주는 바뀌지 않습니다.`:'',
-    unsure:'새로고침해 발신 기록을 확인해 주세요.',send:why=>unsend(e,r,why)})
+    warn:warn(),unsure:'새로고침해 발신 기록을 확인해 주세요.',send:async why=>{
+      const failed=await unsend(e,r,why,used.map(o=>o.id))
+      if(!failed?.orders)return failed?.message
+      used=failed.orders
+      return {message:failed.message,warn:warn()}
+    }})
 }
-// 되돌리지 못했으면 그 까닭을 돌려준다.
-async function unsend(e,r,why){
+// 되돌리지 못했으면 그 까닭(message)과, 못 본 발주가 있을 때는 지금의 발주(orders)를 돌려준다.
+async function unsend(e,r,why,seen){
   const redraw=redrawHere(),form=host.querySelector('#sheetForm'),shown=`[data-why="estimate/${e.id}/${r.revision}"]`
-  const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action:'unsend',revision:r.revision,sent:r.sent,reason:why})})
-  if(!result.ok)return reason(result,'발신 기록을 되돌리지 못했습니다. 새로고침해 확인해 주세요.')
+  const result=await fetch('./estimate-status',{method:'POST',body:JSON.stringify({estimate:e.id,action:'unsend',revision:r.revision,undone:r.unsends.length,orders:seen,reason:why})})
+  if(!result.ok){
+    const {orders}=await result.clone().json().catch(()=>({}))
+    return {orders,message:await reason(result,'발신 기록을 되돌리지 못했습니다. 새로고침해 확인해 주세요.')}
+  }
   if(!form){
     if(await redraw())refocus(shown)
     return
