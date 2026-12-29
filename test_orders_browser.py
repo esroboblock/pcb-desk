@@ -8,7 +8,7 @@ from conftest import desk_value, finish_analysis
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_estimate import change as change_estimate, row, save as save_sheet, sheet_of  # noqa: E402
+from test_estimate import change as change_estimate, finish_reanalysis, row, save as save_sheet, sheet_of  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
 from test_order import analysis, change, model, new_order, save  # noqa: E402
 from test_product_dialog import give_reason, page  # noqa: E402,F401
@@ -17,6 +17,17 @@ from test_spec_sheet import body  # noqa: E402
 
 pytestmark = pytest.mark.browser
 both = pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+
+
+def legacy_revision(db, eid):
+    """0038 때 발행한 R1이다. 미등록·무명 모델에 분석 근거가 없어 발주에서 따로 확인해야 한다."""
+    db.execute("""INSERT INTO quote_revision(quote_id,revision,sheet,specs)
+                  SELECT id,1,sheet,coalesce((SELECT jsonb_object_agg(product_id,spec)
+                                             FROM quote_item WHERE quote_id=q.id AND NOT sales_removed
+                                             AND product_id IS NOT NULL),'{}')
+                  FROM quote q WHERE id=%s""", (eid,))
+    db.execute("""UPDATE quote SET drafting=false,stage='발행 완료',version=version+1,reanalysis='[]'
+                  WHERE id=%s""", (eid,))
 
 
 @pytest.fixture
@@ -29,7 +40,7 @@ def desk(page, web, db):  # noqa: F811
     db.execute("INSERT INTO mail(sender,sender_company_id,title) VALUES ('담당자',1,'발주서'), ('다른 사람',NULL,'추가 발주')")
     app.create_estimate(db, handoff_data(db, 1))
     save_sheet(db, [row(model="제어", product=1, pcs=10, kit=10, price=1000), row(model="새 센서", pcs=20, kit=20, price=500, layers=2)])
-    change_estimate(db, "complete")
+    legacy_revision(db, 1)
     first = [model("제어", 1, 10, due_date="2027-01-20", estimate=1, revision=1, material="FR-4", layers=4), model("전원", 3, 1200),
              model("뺄 보드", quantity=5)]
     for data in (new_order(*first, memo="급한 발주", mails=[2]), new_order(model("타사 보드", 2, 7), customer=2)):
@@ -614,6 +625,7 @@ def test_choose_a_revision(desk, db):
         change_estimate(db, "revise")
         save_sheet(db, [row(model="제어", product=1, pcs=pieces, price=5)])
         if pieces == 777:
+            finish_reanalysis(db, 1)
             change_estimate(db, "complete")
     db.execute("UPDATE product SET min_drill=0.15 WHERE id=1")
     quantity, source = desk.locator("#orderForm [name=quantity]"), desk.locator("#orderForm .name a")
@@ -646,7 +658,7 @@ def test_bring_another_estimate(desk, db):
     """새 발주에서 견적서를 찾아 불러온다. 이미 발주에 이어진 견적서면 먼저 묻고, 읽지 못한 값도 알린다. 이름 없는 모델은 올리지 못한다."""
     app.create_estimate(db, {"customer": 1})
     save_sheet(db, [row(pcs=3, kit=3, price=5, material="FR-4", layers="4~6")], 2)
-    change_estimate(db, "complete", 2)
+    legacy_revision(db, 2)
     app.create_estimate(db, {"customer": 1})  # 작성하지 않은 견적서는 불러오지 못한다.
     # 아직 발주에 이어지지 않은 견적서는 묻지 않고 연다.
     desk.visit("quote/2")

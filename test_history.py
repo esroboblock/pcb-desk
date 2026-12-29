@@ -141,6 +141,7 @@ def test_model_status_actions(db, quote):
 
 
 def test_estimate_workflow(db, kit_estimate):
+    from test_estimate import finish_reanalysis
     client = app.create_app().test_client()
     client.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
     for version in (2, 3):
@@ -157,6 +158,7 @@ def test_estimate_workflow(db, kit_estimate):
         data = dict(estimate=2, version=version, head=head, rows=priced())
         assert client.post("/estimate-sheet", json=data).status_code == 204
         assert client.post("/estimate-sheet", json=data).status_code == 409
+    finish_reanalysis(db, 2)
     for action in ("cancel", "resume", "complete", "send", "revise", "discard", "revise", "complete"):
         version, = db.execute("SELECT version FROM estimate WHERE id=2").fetchone()
         assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version, reason="중복", revision=1)).status_code == 204
@@ -164,7 +166,7 @@ def test_estimate_workflow(db, kit_estimate):
     assert [client.post("/estimate-status", json=undo).status_code for _ in range(2)] == [204, 409]
     assert client.post("/estimates", json=dict(copy=2)).status_code == 201
     assert actions(db) == ["prices", "create", "mail_link", "mail_note", "mail_remove", "sheet", "cancel",
-                           "resume", "complete", "send", "revise", "discard", "revise", "complete", "unsend", "copy"]
+                           "resume", "complete", "send", "revise", "discard", "revise", "complete", "unsend", "analysis_inherit", "copy"]
 
 
 def send(client):

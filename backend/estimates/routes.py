@@ -31,7 +31,7 @@ def create_blueprint():
             require_change("estimates")
             if "copy" in data:
                 require_quote_identity()
-        return service.create(db, data, record=record)
+        return service.create(db, data, record=record, authorize=require_change)
 
     web.add_url_rule("/estimates", "estimates", partial(save, create, "quote", None, created=True), methods=["POST"])
     add("estimate-sheet", service.save_sheet)

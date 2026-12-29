@@ -2,7 +2,7 @@
 import pytest
 
 import app
-from test_estimate import priced
+from test_estimate import finish_reanalysis, priced
 from test_quote_handoff import handoff, review
 from test_quote_requests import client, mails
 from test_transactions import simultaneous
@@ -28,6 +28,7 @@ def draft(db, qid, note="초안"):
     version, sheet = db.execute("SELECT version,sheet FROM quote WHERE id=%s", (qid,)).fetchone()
     data = dict(estimate=qid, version=version, head=sheet["head"], rows=priced(note=note))
     assert client("estimates").post("/estimate-sheet", json=data).status_code == 204
+    finish_reanalysis(db, qid)
 
 
 def transfer(db, quote):

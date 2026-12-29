@@ -284,7 +284,7 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
       return dialog.close()
     }
     submitProduct(form,request?'./quote-items':'./products',
-      editing?{action:'update',quote:request.qid,item:item.id}:
+      editing?{action:'update',quote:request.qid,item:item.id,...(request.reanalysis?{version:item.review_version}:{})}:
       variant?{action:'add',quote:request.qid,product:variant.id}:
       request?{action:'create',quote:request.qid,copy}:
       customer?{customer_id:customer}:{},

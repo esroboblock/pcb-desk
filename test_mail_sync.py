@@ -566,10 +566,11 @@ def test_work_is_part_of_dispatch_identity(external, web, db, quote):
 
 
 def test_completed_estimate_requires_manual_send_record(external, web, db, quote):
-    from test_estimate import change, priced, save, status
+    from test_estimate import finish_reanalysis, change, priced, save, status
 
     eid = app.estimates.draft_from_items(db, quote, record=app.record)
     save(db, priced())
+    finish_reanalysis(db)
     change(db, "complete")
     key = submit(web, estimate_id=eid)
     with claim(*CHANNEL) as job:

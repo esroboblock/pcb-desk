@@ -84,6 +84,15 @@ def test_same_combo_has_separate_kit_prices(desk, db):
     assert rows[0]["combo"] != rows[2]["combo"]
     assert [r["quote_item"] for r in rows[:2]] == [r["quote_item"] for r in rows[2:]]
     assert rows[0]["price_id"] != rows[2]["price_id"]
+    # 구성품 두 개를 판단하되 공통 KIT 가격은 수량별로 한 번만 확인한다.
+    panel = desk.locator("#reanalysis")
+    expect(panel.locator("[data-decision]")).to_have_count(2)
+    expect(panel.locator(".specPrices li")).to_have_count(2)
+    expect(panel.locator(".specPrices li").first).to_contain_text("100 KIT")
+    expect(panel.locator(".specPrices li").first).to_contain_text("500,000")
+    expect(panel.locator(".specPrices li").last).to_contain_text("800,000")
+    for item in panel.locator("[data-decision]").all():
+        expect(item.locator("..")).to_contain_text("조합 KIT 180*140")
     grid_cell(desk, "price").click()
     desk.locator(".gridTools [data-act=unmerge]").click()
     type_cell(desk, "300", "price")

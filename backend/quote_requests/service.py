@@ -82,6 +82,8 @@ def set_canceled(db, data, *, record=None):
     if type(canceled) is not bool:
         raise ValueError
     _, before = lock_quote(db, qid)
+    if canceled and db.execute("SELECT 1 FROM quote_revision WHERE quote_id=%s", (qid,)).fetchone():
+        raise Conflict("발행 이력이 있는 견적은 취소할 수 없습니다.")
     reason = ""
     if canceled:
         if before:
@@ -161,7 +163,7 @@ def edit_item(db, qid, data, *, record=None):
 
 def lock_editable_items(db, qid):
     owner = lock_open_quote(db, qid)
-    if db.execute("SELECT 1 FROM quote_item WHERE quote_id=%s AND confirmed_at IS NOT NULL", (qid,)).fetchone():
+    if reanalysis_items(db, qid) or db.execute("SELECT 1 FROM quote_item WHERE quote_id=%s AND confirmed_at IS NOT NULL", (qid,)).fetchone():
         raise Conflict("이미 의뢰한 품목의 사양은 변경할 수 없습니다.")
     return owner
 
@@ -170,8 +172,17 @@ def update_item(db, data, *, authorize=None, record=None):
     """요청의 품목을 추가·등록·수정·삭제한다. 제품을 만들 때만 authorize로 제품 권한을 확인한다."""
     qid = data["quote"]
     pid = data.get("product")
-    owner = lock_editable_items(db, qid)
     action = data["action"]
+    lock_open_quote(db, qid)
+    pending = reanalysis_items(db, qid)
+    if pending:
+        lock_review(db, data)
+        if action != "update" or type(data.get("item")) is not int or data["item"] not in assigned(pending):
+            raise Conflict("재분석을 요청한 품목만 수정할 수 있습니다.")
+        edit_item(db, qid, data, record=record)
+        db.execute("UPDATE quote SET version=version+1 WHERE id=%s", (qid,))
+        return
+    owner = lock_editable_items(db, qid)
     if action in ("remove", "update") and type(data["item"]) is not int:
         raise ValueError
     if action == "remove":
@@ -217,6 +228,14 @@ def save_combo(db, data, *, record=None):
 
 
 # 의뢰 전에는 품목별 검토 결과만 저장한다. 제품 갱신과 확정은 전 품목을 다시 확인한 뒤 한 번에 한다.
+def reanalysis_items(db, qid):
+    return db.execute("SELECT reanalysis FROM quote WHERE id=%s", (qid,)).fetchone()[0]
+
+
+def assigned(pending):
+    return [p["item"] for p in pending if p["state"] == "분석"]
+
+
 def lock_review(db, data):
     qid = data["quote"]
     owner = lock_open_quote(db, qid)
@@ -258,6 +277,11 @@ def review_item(db, data, *, record=None):
     if type(iid) is not int or type(selected) is not bool or decision not in ("분석", "완료", "불필요", "승계"):
         raise ValueError
     lock_review(db, data)
+    pending = reanalysis_items(db, qid)
+    if pending:
+        if iid not in assigned(pending) or decision == "불필요":
+            raise Conflict("재분석을 요청한 품목만 분석해 주세요.")
+        db.execute("UPDATE quote SET version=version+1 WHERE id=%s", (qid,))
     item = next((i for i in review_items(db, qid) if i["id"] == iid), None)
     if not item:
         raise Conflict(ITEM_GONE)
@@ -285,22 +309,25 @@ def review_item(db, data, *, record=None):
         record(db, "quote", qid, "item_review", related=iid)
 
 
-def confirm_items(db, data, *, record=None):
+def confirm_items(db, data, *, record=None, authorize=None):
     owner = lock_review(db, data)
     qid = data["quote"]
+    outstanding = reanalysis_items(db, qid)
+    only = assigned(outstanding) if outstanding else None
     rows = db.execute("""SELECT product_id,analysis_source FROM quote_item
-                         WHERE quote_id=%s ORDER BY id""", (qid,)).fetchall()
+                         WHERE quote_id=%s AND NOT sales_removed AND (%s::int[] IS NULL OR id=ANY(%s))
+                         ORDER BY id""", (qid, only, only)).fetchall()
     if not rows:
         raise documents.Invalid("견적요청에 제품을 추가해 주세요.")
     # 다른 요청과 수주에서도 같은 제품을 갱신할 수 있으므로 제품 번호 순으로 잠근다.
-    ids = {pid for pid, _ in rows}
+    ids = {pid for pid, _ in rows if pid is not None}
     locked = db.execute("""SELECT id FROM product WHERE customer_id=%s AND id=ANY(%s)
                            ORDER BY id FOR UPDATE""", (owner, list(ids))).fetchall()
     # 잠금을 기다리는 동안 원본의 사양·완료 상태가 바뀌거나 모델이 삭제될 수 있다.
     # 검토 때 선택한 원본을 확정까지 보호한 뒤 새 스냅샷에서 일치 여부를 확인한다.
     sources = [source for _, source in rows if source]
     lock_sources(db, sources)
-    items = review_items(db, qid)
+    items = [i for i in review_items(db, qid) if only is None or i["id"] in only]
     if len(locked) != len(ids):
         owned = {pid for pid, in locked}
         names = [f"{i['spec']['name']} (품목 {i['id']})" for i in items if i["product_id"] not in owned]
@@ -310,7 +337,14 @@ def confirm_items(db, data, *, record=None):
         kind, result, spec = item["type"], item["analysis_result"], item["spec"]
         pid = item["product_id"]
         if result == "완료" and item["analysis_required"] is True:
-            if kind == "신규" or item["update_product"]:
+            if pid is None:
+                values = products.read_values(spec)
+                pid = products.insert_product(db, owner, values["name"], values, values["note"],
+                                              authorize=authorize, record=record)
+                db.execute("UPDATE quote_item SET product_id=%s WHERE id=%s", (pid, item["id"]))
+                db.execute("""UPDATE quote_item SET analysis_required=true,analysis_result='완료',
+                              update_product=%s WHERE id=%s""", (item["update_product"], item["id"]))
+            elif kind == "신규" or item["update_product"]:
                 values = {key: spec[key] for key in products.PRODUCT_SPECS}
                 if pid in updates and updates[pid][1] != values:
                     raise Conflict(f"‘{spec['name']}’ 제품에 반영할 사양이 여러 개입니다. 한 가지를 선택해 주세요.")
@@ -324,8 +358,11 @@ def confirm_items(db, data, *, record=None):
     for pid, (kind, values) in updates.items():
         apply_analysis_defaults(db, pid, kind, values, selected=True, record=record)
     db.execute("""UPDATE quote_item SET confirmed_at=CURRENT_TIMESTAMP,
+                  initial_done=initial_done OR analysis_result IN ('완료','승계'),
                   analysis_source=coalesce(analysis_source,jsonb_build_object('kind','quote_item','id',id))
-                  WHERE quote_id=%s""", (qid,))
+                  WHERE quote_id=%s AND NOT sales_removed AND (%s::int[] IS NULL OR id=ANY(%s))""",
+               (qid, only, only))
+    return outstanding
 
 
 def list_items(db):

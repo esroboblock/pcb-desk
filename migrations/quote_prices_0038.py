@@ -99,6 +99,8 @@ def identify(db, qid, rows, items, products, review, legacy, copying):
         if row.get("spec"):
             base = row["spec"]
         base = {k: base.get(k) for k in MODEL_FIELDS}
+        for field in row.pop("_clear", ()):
+            base[field] = None
         kind, values, _, unread = sheet.order_model(rows, n, base)
         spec = {k: values.get(k) for k in MODEL_FIELDS}
         if original:
@@ -110,7 +112,8 @@ def identify(db, qid, rows, items, products, review, legacy, copying):
                 row["item_kit"] = [original["kit_width"], original["kit_height"]] if original else [None, None]
             values["kit_width"], values["kit_height"] = row["item_kit"]
         dims = tuple(values[k] for k in DIMENSIONS)
-        kind = kind if kind in ITEM_TYPES else original["type"] if original else "반복" if pid else "신규"
+        fallback = row.pop("_copied_type", None) or ("반복" if pid else "신규")
+        kind = kind if kind in ITEM_TYPES else original["type"] if original else fallback
         key = signature(pid, spec, dims)
         if legacy and any(name != "수량을" for name, _ in unread):
             review(n, "제작 사양 확인 필요")
@@ -286,7 +289,7 @@ def prices(db, qid, rows, previous, review, legacy, restore):
     return result, sorted(old - seen)
 
 
-def sync(db, qid, document, *, previous=None, legacy=False, copying=False, restore=False):
+def sync(db, qid, document, *, previous=None, legacy=False, copying=False, restore=False, prepare=None):
     """호출자가 견적을 잠그고 같은 트랜잭션에서 양식을 저장한다."""
     previous = previous or {}
     rows = document.get("rows", [])
@@ -313,6 +316,8 @@ def sync(db, qid, document, *, previous=None, legacy=False, copying=False, resto
                 row.pop(key, None)
     if not legacy and not restore:
         propagate(rows, previous.get("rows", []))
+        if prepare:
+            prepare(rows, previous.get("rows", []))
         for i, old in enumerate(previous.get("rows", [])):
             if not old.get("legacy_price"):
                 continue

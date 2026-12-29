@@ -6,7 +6,7 @@ import pytest
 
 import app
 from conftest import handoff_data
-from test_estimate import change, row, save, sheet_of, values
+from test_estimate import change, finish_reanalysis, row, save, sheet_of, values
 from test_quote_requests import client, mails
 
 pytestmark = pytest.mark.module
@@ -93,6 +93,7 @@ def test_combo_prices_and_issue_snapshot(db, quote, merged):
     change(db, "revise")
     lines[0]["cells"].update(price="8000", kit_size="150*90")
     save(db, lines)
+    finish_reanalysis(db)
     change(db, "complete")
     assert published(db, 1) == original
     assert published(db, 2)["prices"][0]["price"] == 8000

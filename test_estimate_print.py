@@ -11,7 +11,7 @@ from conftest import has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_estimate import change, row, save  # noqa: E402
+from test_estimate import change, finish_reanalysis, row, save  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -142,6 +142,7 @@ def test_where_values_break(paper, db):
     """붙인 값은 / 와 + 뒤에서만 줄을 바꾸게 표시한다. 너비는 글꼴마다 달라 여기서는 표시와 너비의 합만 본다. 적힌 글과 화면의 표는 그대로다."""
     typed = "<GREEN&/빈칸없이아주길게적은값이라칸을넘을수있는값"
     save(db, [*value_rows(), row(model="보드/가+나", pcs=1, price=1, psr=typed, note="특이/사항")], eid=paper.eid)
+    finish_reanalysis(db, paper.eid)
     change(db, "complete", paper.eid)
     paper.visit(paper.eid)
     widths = paper.locator(".paper").first.locator(".sheetItems col").evaluate_all("cols => cols.map(col => parseFloat(col.style.width))")
@@ -400,6 +401,7 @@ def test_every_length(paper, db):
 @both
 def test_revisions(paper, db):
     save(db, [row(model="처음", pcs=1, price=100)], eid=paper.eid, company="처음 회사")
+    finish_reanalysis(db, paper.eid)
     change(db, "complete", paper.eid)
     change(db, "revise", paper.eid)
     save(db, [row(model="고친 것", pcs=1, price=200)], eid=paper.eid, company="고친 회사")
@@ -441,6 +443,7 @@ def test_published_legacy_price_print_survives_new_prices(paper, db):
         row(["price", "amount"], manual=["kit"], model="구형 B", kit=100),
     ]
     save(db, [row(model="구형 A", pcs=100, price=5000)], eid=paper.eid)
+    finish_reanalysis(db, paper.eid)
     change(db, "complete", paper.eid)
     # 이미 발행했던 문서의 구조를 재현한다. 옛 발행본에는 가격 행 ID가 없다.
     db.execute("""UPDATE quote_revision SET sheet=jsonb_build_object('head',sheet->'head','rows',%s::jsonb)
@@ -457,6 +460,7 @@ def test_published_legacy_price_print_survives_new_prices(paper, db):
     change(db, "revise", paper.eid)
     latest = save(db, [row(model="수정", pcs=n, price=300) for n in (100, 500, 1000)], eid=paper.eid)
     assert len({line["price_id"] for line in latest}) == 3
+    finish_reanalysis(db, paper.eid)
     change(db, "complete", paper.eid)
     paper.visit(f"{paper.eid}/2")
     expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩480,000")

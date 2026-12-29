@@ -6,7 +6,7 @@ from alembic.config import Config
 
 import app
 from conftest import handoff_data
-from test_estimate import change, row, save, sheet_of, status
+from test_estimate import change, finish_reanalysis, row, save, sheet_of, status
 from test_related import current_link, links
 from test_transactions import post, simultaneous
 
@@ -46,6 +46,7 @@ def test_same_flow_without_a_request(db, blank):
     change(db, "cancel")
     assert status(db) == "취소"
     change(db, "resume")
+    finish_reanalysis(db)
     change(db, "complete")
     change(db, "send")
     assert status(db) == "발송 완료"

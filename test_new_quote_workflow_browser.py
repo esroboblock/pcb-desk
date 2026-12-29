@@ -3,7 +3,7 @@ import pytest
 
 import app
 from conftest import handoff_data
-from test_estimate import change, row, save
+from test_estimate import change, finish_reanalysis, row, save
 from test_quote_requests_browser import both, desk, page  # noqa: F401
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -18,6 +18,7 @@ def test_legacy_routes_have_separate_namespaces(desk, db):
     eid = app.create_estimate(db, handoff_data(db, 1))
     other = app.create_estimate(db, {"customer": 2})
     save(db, [row(model="이관한 메인 보드", pcs=10, price=500)], other)
+    finish_reanalysis(db, other)
     change(db, "complete", eid=other)
     db.execute("INSERT INTO legacy_estimate_map(estimate_id,quote_id) VALUES (1,%s),(2,%s)", (other, eid))
     first, second = [number for number, in db.execute("SELECT number FROM quote ORDER BY id")]
@@ -75,6 +76,7 @@ def test_correcting_older_send_preserves_current_revision(desk, db):
     app.create_estimate(db, handoff_data(db, 1))
     change(db, "start")
     save(db, [row(model="제어", pcs=100, price=1200)])
+    finish_reanalysis(db)
     for action in ("complete", "send", "revise", "complete"):
         change(db, action)
     desk.visit("quote/1")
