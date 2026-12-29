@@ -293,7 +293,7 @@ function mailActions(panel,id){
 }
 
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
-const {letterEntry,keepLetters,mailPanel,bindMails}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
+const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({dialog:filterDialog,savedDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages})
@@ -321,8 +321,8 @@ const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:can
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),
   getRows:()=>rows,getOrders:()=>orders.all(),shownHash:()=>shownHash,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,can,customers,products,estimates,
-  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,openFinder,foundLimit,moreFound,
-  reason,refocus,redrawHere,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
+  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,
+  reason,refocus,redrawHere,reread,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
 const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,customers,

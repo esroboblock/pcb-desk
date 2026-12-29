@@ -5,7 +5,7 @@ const productKeys=['name','note','material','layers','thickness','cu_inner','cu_
   'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
 export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,mailPanel,bindMails,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,openSaved,tell,unsaved,setUnsaved}){
+  memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
 let orders=[]
 function replace(catalog){
   // 견적서의 줄이 기억하는 수주 모델 번호로 연결을 찾는다. 취소한 견적서는 세지 않는다.
@@ -226,7 +226,7 @@ function renderOrder(o){
   const open=()=>lines.filter(editable)
   const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
   const content=()=>JSON.stringify([owner,o?'':[memo.value,person.touched()],o?[]:[...mails],open().map(toModel)])
-  let saved=content(),sent
+  let saved=content(),sent,made=false
   const dirty=()=>content()!==saved
   const cells=o?7:6
   const detail=line=>products.specTable(line.spec)+(line.cancel_reason?`<h4>취소 사유</h4><p>${safe(line.cancel_reason)}</p>`:'')
@@ -247,7 +247,7 @@ function renderOrder(o){
   }
   function update(){
     const needsProduct=!can('products')&&open().some(line=>!line.product_id)
-    submit.disabled=!can('orders')||needsProduct||(o?!dirty():!owner||!lines.length)
+    submit.disabled=made||!can('orders')||needsProduct||(o?!dirty():!owner||!lines.length)
     status.textContent=needsProduct?'제품 등록 권한이 없습니다. 제품이 연결되지 않은 모델을 빼고 저장해 주세요.':o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
   }
   function push(...added){
@@ -371,17 +371,38 @@ function renderOrder(o){
   }
   form.onsubmit=async event=>{
     event.preventDefault()
-    if(submit.disabled)return
+    if(submit.disabled||form.inert)return
     const models=open().map(toModel),nameless=lines.findIndex(line=>editable(line)&&!line.spec.name)
     if(nameless>=0){
       status.textContent=`${nameless+1}번 줄의 모델명을 적어 주세요.`
       return
     }
-    const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models,contact:contact?.value()?from.id:null,contact_id:person.value()}
+    // 담당자로 저장할지는 화면에 보이던 대로 한다. 아래에서 고른 메일로 바뀌지 않는다.
+    const known=contact?.value()?from.id:null
     // 새 발주는 메모와 메일, 고객사도 함께 보내므로 답이 올 때까지 모두 잠근다.
-    const redraw=redrawHere(),locked=o?[form]:[form,host,pick,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')]
-    locked.forEach(el=>{el.inert=true})
-    let made=false
+    const parts=o?[form]:[form,host,pick,app.querySelector('.contactSave'),memo.form,app.querySelector('#related')],lock=on=>parts.forEach(el=>{el.inert=on})
+    // 이은 메일 없이 새로 올릴 때 이 고객사에서 온 미등록 메일이 있으면 먼저 고르게 한다. 메일을 보낸 고객사를 모르면 묻지 못한다.
+    if(!o&&!mails.size){
+      const {here}=redrawHere()
+      let chosen
+      do{
+        // 적는 동안 온 메일도 보이게 자료를 새로 읽는다. 다시 그리지 않으므로 적은 값은 남는다.
+        let read=true
+        lock(true)
+        status.textContent='새로 온 메일을 확인하는 중입니다.'
+        await reread().catch(()=>{read=false})
+        lock(false)
+        if(!here())return
+        status.textContent=''
+        const waiting=getRows().filter(m=>!m.qid&&!m.ordered&&customers.sentBy(owner,m))
+        chosen=!read?await askUnread():waiting.length?await pickMails(waiting):[]
+      }while(chosen==='again')
+      if(!chosen)return submit.focus()
+      for(const mid of chosen)await linkMail(mid)
+    }
+    const data=o?{order:o.id,version:o.version,models}:{customer:owner,memo:memo.value,mails:[...mails].map(([mail,note])=>({mail,note})),models,contact:known,contact_id:person.value()}
+    const redraw=redrawHere()
+    lock(true)
     sent=content()
     try{
       const result=await fetch(o?'./order-models':'./orders',{method:'POST',body:JSON.stringify(data)})
@@ -396,7 +417,8 @@ function renderOrder(o){
     }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 수주 목록을 새 탭에서 확인해 주세요.')}
     finally{
       // 올린 발주를 열지 못했으면 잠근 채로 두어 같은 발주를 하나 더 올리지 않게 한다.
-      locked.forEach(el=>{el.inert=made})
+      lock(made)
+      if(made)submit.disabled=true
       sent=undefined
     }
   }
@@ -427,7 +449,7 @@ function renderOrder(o){
     }catch(error){error.saved?alert(error.saved):failed('저장 결과를 확인하려면 새로고침해 주세요.')}
     finally{form.inert=pick.inert=false}
   }
-  bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
+  const linkMail=bindMails(o||{mails:[...mails].map(([mid,note])=>({mid,note}))},can('orders'),'order',{previous:previousMails,keep:o?null:({action,mail,note=''})=>{
     if(action==='remove')mails.delete(mail)
     else mails.set(mail,note)
     drawContact()

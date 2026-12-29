@@ -8,9 +8,10 @@ from conftest import desk_value, finish_analysis
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_estimate import change as change_estimate, row, save as save_sheet, sheet_of  # noqa: E402
-from test_late_reply import settle  # noqa: E402
+from test_late_reply import hold, settle  # noqa: E402
 from test_order import analysis, change, model, new_order, save  # noqa: E402
 from test_product_dialog import give_reason, page  # noqa: E402,F401
+from test_spec_page import wait_for  # noqa: E402
 from test_spec_sheet import body  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -398,6 +399,204 @@ def test_order_from_an_estimate(desk, db):
         (1, 1, 1, "반복"), (db.execute("SELECT max(id) FROM product").fetchone()[0], 1, 1, "신규")]
     source.first.click()
     expect(desk).to_have_url(base + "#estimates/1/1")
+
+
+def waiting_mail(db, title, company=1, address=None):
+    return db.execute("INSERT INTO mail(sender,sender_company_id,sender_address,title) VALUES ('발주 담당',%s,%s,%s) RETURNING id", (company, address, title)).fetchone()[0]
+
+
+def new_board(desk, route="orders/new?customer=1", brought=False):  # noqa: F811
+    """전원 8개를 적은 새 발주. 견적서에서 불러왔으면(brought) 그대로 둔다. 올리는 요청은 desk.posts에 모인다."""
+    desk.posts = []
+    desk.on("request", lambda request: request.method == "POST" and desk.posts.append(request.url.rsplit("/", 1)[1]))
+    desk.visit(route)
+    if brought:
+        return expect(names(desk)).to_have_count(2)
+    add_product(desk, 3)
+    line(desk, 0).locator("[name=quantity]").fill("8")
+
+
+def unread(desk, on):  # noqa: F811
+    """메일을 새로 읽지 못하게 하거나 푼다."""
+    desk.route("**/overview", lambda route: route.fulfill(status=503)) if on else desk.unroute("**/overview")
+
+
+def linked(db):
+    return db.execute("SELECT order_id,mid,note FROM order_mail WHERE order_id>1 ORDER BY 1,2").fetchall()
+
+
+@both
+def test_choose_order_mails(desk, db):
+    """이은 메일이 없으면 이 고객사에서 온 미등록 메일을 알린다. 저절로 고르지 않고, 고른 것을 모두 이어 올린다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','buyer@first.test')")
+    by_company, by_address = waiting_mail(db, "회사로 아는 발주서"), waiting_mail(db, "주소로 아는 발주서", None, " Buyer@First.test ")
+    for title, company, address in (("다른 고객사", 2, None), ("도메인만 같음", None, "other@first.test"), ("모르는 메일", None, None)):
+        waiting_mail(db, title, company, address)
+    desk.visit("orders/new?estimate=1")
+    expect(names(desk)).to_have_count(2)
+    submit(desk).click()
+    finder, hits = desk.locator("#finder"), desk.locator("#finder .hit")
+    send = finder.get_by_role("button", name="연결하고 올리기")
+    expect(finder.locator("h2")).to_have_text("연결할 발주 메일")
+    expect(finder).to_contain_text("이 고객사에서 온 미등록 메일이 2통 있습니다. 이 발주의 메일이면 골라 주세요.")
+    expect(hits.locator("b")).to_have_text(["주소로 아는 발주서", "회사로 아는 발주서"])
+    expect(finder.locator(":checked")).to_have_count(0)
+    expect(send).to_be_disabled()
+    # 찾는 말을 바꿔도 고른 메일은 남는다.
+    finder.get_by_role("searchbox").fill("회사로")
+    expect(hits).to_have_count(1)
+    hits.locator("input").check()
+    finder.get_by_role("searchbox").fill("주소로")
+    expect(hits.locator("b")).to_have_text(["회사로 아는 발주서", "주소로 아는 발주서"])
+    expect(finder.locator(":checked")).to_have_count(1)
+    hits.locator("input").nth(1).check()
+    send.click()
+    expect(desk.locator("h1")).to_have_text("발주 상세")
+    assert linked(db) == [(4, by_company, ""), (4, by_address, "")] and desk.asked == []
+    expect(desk.locator("#linkedMails [data-mail]")).to_have_count(2)
+    desk.visit("mail?state=등록 완료")
+    for mid in (by_company, by_address):
+        expect(desk.locator(f".mailbox a[href^='#mail/{mid}']")).to_be_visible()
+
+
+@pytest.mark.parametrize("route", ["orders/new?customer=1", "orders/new?estimate=1"])
+def test_mail_arrived_while_writing(desk, db, route):
+    """적는 동안 온 메일도 올리기 전에 알린다. 메일을 읽는 동안에는 잠겨 두 번 눌러도 한 번이고, 고르기 전에는 올리지 않는다."""
+    new_board(desk, route, brought="estimate" in route)
+    mine, held = waiting_mail(db, "적는 동안 온 발주서"), hold(desk, "**/overview", "GET")
+    submit(desk).evaluate("button=>{button.click();button.click()}")
+    wait_for(desk, held)
+    expect(said(desk)).to_have_text("새로 온 메일을 확인하는 중입니다.")
+    for part in ("#orderOwner", "#memo", "#related", "#orderForm"):
+        assert desk.locator(part).evaluate("el=>el.inert")
+    finder = desk.locator("#finder")
+    expect(finder).to_be_hidden()
+    held[0].continue_()
+    finder.locator(f"input[value='{mine}']").check()
+    assert desk.posts == [] and len(held) == 1
+    expect(said(desk)).to_be_empty()
+    finder.get_by_role("button", name="연결하고 올리기").click()
+    expect(desk.locator("h1")).to_have_text("발주 상세")
+    assert desk.posts == ["orders"] and linked(db) == [(4, mine, "")]
+
+
+def test_mails_not_read(desk, db):
+    """메일을 읽지 못하면 저절로 올리지 않고 묻는다. 그만두면 적은 값과 초점이 남고, 다시 확인해 읽히면 메일을 고르게 한다."""
+    mine = waiting_mail(db, "발주서")
+    new_board(desk)
+    finder = desk.locator("#finder")
+    button = lambda name: finder.get_by_role("button", name=name)  # noqa: E731
+    unread(desk, True)
+    submit(desk).click()
+    expect(finder).to_contain_text("새로 온 메일을 확인하지 못했습니다.")
+    expect(finder.locator("button")).to_have_text(["취소", "메일 없이 올리기", "다시 확인"])
+    button("취소").click()
+    expect(finder).to_be_hidden()
+    expect(submit(desk)).to_be_focused()
+    expect(said(desk)).to_be_empty()
+    expect(line(desk, 0).locator("[name=quantity]")).to_have_value("8")
+    submit(desk).click()
+    expect(button("다시 확인")).to_be_focused()
+    button("다시 확인").click()
+    expect(finder).to_contain_text("새로 온 메일을 확인하지 못했습니다.")
+    unread(desk, False)
+    button("다시 확인").click()
+    expect(finder.locator(f"input[value='{mine}']")).to_be_visible()
+    button("취소").click()
+    unread(desk, True)
+    submit(desk).click()
+    expect(button("다시 확인")).to_be_visible()
+    assert desk.posts == [] and desk.asked == []
+    unread(desk, False)
+    button("메일 없이 올리기").click()
+    expect(desk.locator("h1")).to_have_text("발주 상세")
+    assert desk.posts == ["orders"] and linked(db) == []
+
+
+def test_left_while_reading_mails(desk, db):
+    """메일을 읽는 동안 나가면 저장하지 않은 내용이라고 묻고, 나간 뒤에는 창을 열지도 올리지도 않는다."""
+    waiting_mail(db, "발주서")
+    new_board(desk)
+    held = hold(desk, "**/overview", "GET")
+    submit(desk).click()
+    wait_for(desk, held)
+    desk.evaluate("location.hash='orders'")
+    expect(desk.locator("h1")).to_contain_text("수주 목록")
+    with desk.expect_response("**/overview"):
+        held[0].continue_()
+    settle(desk)
+    desk.wait_for_timeout(200)
+    expect(desk.locator("#finder")).to_be_hidden()
+    assert desk.posts == [] and desk.asked == ["저장하지 않은 내용이 있습니다. 저장하지 않고 나갈까요?"]
+
+
+@pytest.mark.parametrize("answer", ["취소", "Escape", "메일 없이 올리기"])
+def test_order_without_mail(desk, db, answer):
+    """그만두면 올리지 않고 적은 값과 초점이 남는다. 메일 없이 올리면 두 번 눌러도 발주는 하나다."""
+    waiting_mail(db, "발주서")
+    new_board(desk)
+    submit(desk).click()
+    finder = desk.locator("#finder")
+    expect(finder).to_be_visible()
+    assert desk.posts == []
+    if answer == "메일 없이 올리기":
+        finder.get_by_role("button", name=answer).evaluate("button=>{button.click();button.click()}")
+        expect(desk.locator("h1")).to_have_text("발주 상세")
+        assert desk.posts == ["orders"] and lines_of(db, 4) == [("전원", 8, None, "대기")] and linked(db) == []
+        return
+    desk.keyboard.press("Escape") if answer == "Escape" else finder.get_by_role("button", name=answer).click()
+    expect(finder).to_be_hidden()
+    expect(submit(desk)).to_be_focused()
+    expect(line(desk, 0).locator("[name=quantity]")).to_have_value("8")
+    assert desk.posts == [] and lines_of(db, 4) == []
+    submit(desk).click()
+    expect(finder).to_be_visible()
+
+
+@pytest.mark.parametrize("case", ["다른 고객사의 메일뿐", "이은 메일이 있음", "메일에서 연 발주", "올린 발주"])
+def test_mails_not_asked(desk, db, case):
+    """알릴 메일이 없거나 이미 이었으면 묻지 않고 올린다. 올린 발주를 고칠 때도 묻지 않는다."""
+    mine = waiting_mail(db, "발주서", 2 if case == "다른 고객사의 메일뿐" else 1)
+    new_board(desk, {"메일에서 연 발주": f"orders/new?mail={mine}&customer=1", "올린 발주": "orders/3"}.get(case, "orders/new?customer=1"))
+    if case == "이은 메일이 있음":
+        desk.locator("#linkedMails header button").click()
+        desk.locator("#finder .hit", has_text="추가 발주").click()
+        desk.locator("#finder").get_by_role("button", name="연결").click()
+        expect(desk.locator("#linkedMails [data-mail]")).to_have_count(1)
+    submit(desk).click()
+    if case == "올린 발주":
+        expect(said(desk)).to_have_text("저장했습니다.")
+    else:
+        expect(desk.locator("h1")).to_have_text("발주 상세")
+        assert [mid for _, mid, _ in linked(db)] == {"이은 메일이 있음": [3], "메일에서 연 발주": [mine]}.get(case, [])
+    expect(desk.locator("#finder")).to_be_hidden()
+
+
+def test_chosen_mail_taken(desk, db):
+    """고르는 사이 다른 사람이 그 메일로 먼저 올렸으면 까닭이 보이고 적은 값과 고른 메일이 남는다. 빼면 다시 묻고, 그 메일은 나오지 않는다."""
+    mine, other = waiting_mail(db, "발주서"), waiting_mail(db, "다른 발주서")
+    new_board(desk)
+    line(desk, 0).locator("[name=quantity]").fill("9")
+    submit(desk).click()
+    finder = desk.locator("#finder")
+    finder.locator(f"input[value='{mine}']").check()
+    with db.transaction():
+        app.create_order(db, new_order(model("전원", 3, 1), mails=[mine]))
+    finder.get_by_role("button", name="연결하고 올리기").click()
+    expect(said(desk)).to_contain_text(f"이어 둔 메일로 이미 올린 발주({number_of(db, rid=4)})가 있습니다.")
+    expect(line(desk, 0).locator("[name=quantity]")).to_have_value("9")
+    kept = desk.locator("#linkedMails [data-mail]")
+    expect(kept).to_have_attribute("data-mail", str(mine))
+    submit(desk).click()
+    expect(said(desk)).to_contain_text("이미 올린 발주")
+    expect(finder).to_be_hidden()
+    kept.locator(".remove").click()
+    submit(desk).click()
+    finder.locator(f"input[value='{other}']").check()
+    expect(finder.locator(".hit")).to_have_count(1)
+    finder.get_by_role("button", name="연결하고 올리기").click()
+    expect(desk.locator("h1")).to_have_text("발주 상세")
+    assert desk.posts == ["orders"] * 3 and linked(db)[1:] == [(5, other, "")]
 
 
 @both
