@@ -9,10 +9,16 @@ export function createOrdersView({host:app,finder,cancelDialog,safe,can,customer
   memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
 let orders=[]
 function replace(catalog){
-  // 견적서의 줄이 기억하는 수주 모델 번호로 연결을 찾는다. 취소한 견적서는 세지 않는다.
+  // 가격 행 한 개가 여러 수주 모델을 공통 출처로 가질 수 있다.
   const made=new Map()
-  for(const e of estimates.all())if(e.status!=='취소')for(const {order_model} of e.sheet?.rows||[])
-    if(order_model)made.set(order_model,[...made.get(order_model)||[],e])
+  for(const e of estimates.all())if(e.status!=='취소'){
+    const ids=new Set((e.sheet?.rows||[]).map(row=>row.order_model).filter(Boolean))
+    for(const id of estimates.orderSources(e).keys())ids.add(id)
+    for(const id of ids){
+      if(!made.has(id))made.set(id,[])
+      made.get(id).push(e)
+    }
+  }
   orders=catalog.orders.map(data=>{
     const o={...data,customer:customers.get(data.customer_id).name,mails:catalog.order_mails.filter(l=>l.order_id===data.id)}
     o.models=catalog.order_models.filter(m=>m.order_id===o.id).map(m=>({...m,order:o,made:made.get(m.id)||[]}))
@@ -115,10 +121,68 @@ const ordersOf=e=>orders.flatMap(o=>{
   const models=o.models.filter(m=>estimatesOf(m).some(other=>other.id===e.id))
   return models.length?[[o,models]]:[]
 })
-const sourceLink=m=>estimatesOf(m).map(e=>{
-  const revision=e.id===m.estimate_id?m.revision:null
-  return `<a href="#quote/${e.id}${revision?'/'+revision:''}">견적서 ${safe(estimates.number(e))}${estimates.revisionName(revision)} ↗</a>`
-}).join('　')
+const quoteAmount=value=>value==null?'미입력':BigInt(value).toLocaleString('ko-KR')
+function priceText(line){
+  return `${line.position}번 줄${line.combo_id?' · 조합 공통가':''} · ${quoteAmount(line.quantity)} ${line.unit} × ${line.price==null?'단가 미입력':quoteAmount(line.price)+'원'}`
+}
+function sourceLink(model){
+  const links=[]
+  for(const e of estimatesOf(model)){
+    const from=e.id===model.estimate_id,revision=from?model.revision:null
+    const base='#quote/'+e.id+(revision?'/'+revision:''),name='견적서 '+safe(estimates.number(e))+estimates.revisionName(revision)
+    if(from&&model.price_id&&model.price_line){
+      links.push(`<a data-price-link href="${base}?price=${model.price_id}&item=${model.quote_item_id}">${name} · ${priceText(model.price_line)} ↗</a>`)
+    }else if(from){
+      links.push(`<a href="${base}">${name} ↗</a>${revision?' <small>가격 줄 확인 필요</small>':''}`)
+    }
+    const origins=estimates.orderSources(e).get(model.id)||[]
+    for(const {price,revision:rev} of origins){
+      const label=rev?'이전 R'+rev:'현재'
+      links.push(`<a data-price-link href="#quote/${e.id}${rev?'/'+rev:''}?price=${price.id}">작성 견적 ${safe(estimates.number(e))} · ${label} · ${priceText(price)} ↗</a>`)
+    }
+    if(!from&&!origins.length)
+      links.push(`<a href="${base}">${name} ↗</a>`)
+  }
+  return links.join('　')
+}
+// 한 품목을 수량별로 견적했으면 그중 실제 근거가 될 한 줄을 담당자가 고른다.
+function priceOptions(models){
+  const groups=new Map(),lines=[]
+  for(const model of models){
+    if(!model.quote_item_id||!model.price_id||!model.price_line){
+      lines.push(model)
+      continue
+    }
+    const key=model.quote_item_id
+    if(!groups.has(key)){
+      const group={...model,choices:[]}
+      groups.set(key,group)
+      lines.push(group)
+    }
+    groups.get(key).choices.push(model)
+  }
+  return lines.map(line=>{
+    if(!line.choices)return line
+    if(line.choices.length===1)return line.choices[0]
+    // 고르기 전에는 첫 수량이나 임의의 가격을 저장할 수 없다.
+    return {...line,quantity:null,price_id:null,price_line:null}
+  })
+}
+function priceChoice(line,name){
+  if(!line.choices)return ''
+  return `<select data-price-choice aria-label="${name} 견적 가격" required>
+    <option value="" disabled ${line.price_id?'':'selected'}>견적 가격 선택</option>
+    ${line.choices.map(row=>`<option value="${row.price_id}" ${line.price_id===row.price_id?'selected':''}>${priceText(row.price_line)}</option>`).join('')}
+  </select>`
+}
+function analysisChoice(line,name){
+  if(line.analysis==='분석')return '<small>분석을 마치면 대기로 이동</small>'
+  if(!line.product_id)return '<small>제품 미등록 · 최초 분석 필수</small>'
+  if(line.type==='신규')return '<small>완료한 분석과 사양이 같으면 결과 승계</small>'
+  const needed=line.analysis_required===true
+  return `<select name="analysis_required" aria-label="${name} 재분석">
+    <option value="no" ${needed?'':'selected'}>재분석 불필요 · 대기</option><option value="yes" ${needed?'selected':''}>재분석 필요 · 분석</option></select>`
+}
 const modelTexts=({spec,order,...m})=>[spec.name,order.number,getSpecs().get(m.sheet_id)?.number,m.type,spec.material,spec.layers&&spec.layers+'층',spec.thickness&&spec.thickness+' mm',
   spec.finish,spec.width&&products.sizeText(spec),spec.note,order.memo]
 // 완료한 리비전이 있는 견적서만 발주로 불러온다. 새 리비전을 작성하는 중이어도 된다. 이전 키트 견적서는 완료가 없으므로 취소하지 않았으면 된다.
@@ -209,7 +273,7 @@ function renderOrder(o){
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
     ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
     <div id="products"><b>발주 모델　<span></span></b>
-      ${analyzing?`<small class="note">신규 모델 ${analyzing}개는 제품 분석을 마치면 대기가 됩니다.　<a href="#quotes/o${o.id}">제품 분석 ↗</a></small>`:''}
+      ${analyzing?`<small class="note">분석 중인 모델 ${analyzing}개는 제품 분석을 마치면 대기가 됩니다.　<a href="#quotes/o${o.id}">제품 분석 ↗</a></small>`:''}
       <form id="orderForm"><div class="itemTable"><table class="models"><thead><tr><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>납기</th>${o?'<th>상태</th>':''}<th>관리</th></tr></thead><tbody></tbody></table></div>
         <div id="orderNotes"></div>
         <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="quiet" id="findEstimate">견적서 불러오기</button><button type="button" class="newProduct">＋ 제품 등록</button></div>
@@ -225,7 +289,11 @@ function renderOrder(o){
   const pick=app.querySelector('.contactPick'),person=pick&&customers.contactPicker(pick,o?{given:o.contact_id||0,changed:()=>saveContact(),blocked:()=>unsavedNote()}:
     {mail:from,given:query.has('person')?Number(query.get('person')):undefined,changed:drawContact})
   const open=()=>lines.filter(editable)
-  const toModel=({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision})=>({id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision})
+  function toModel({id,product_id,type,spec,quantity,due_date,initial,copy,estimate_id,revision,quote_item_id,price_id,analysis_required}){
+    const model={id,product:product_id,type,spec,quantity,due_date,initial,copy,estimate:estimate_id,revision,quote_item_id,price_id}
+    if(product_id&&type!=='신규'&&analysis_required!==undefined)model.analysis_required=analysis_required
+    return model
+  }
   const content=()=>JSON.stringify([owner,o?'':[memo.value,person.touched()],o?[]:[...mails],open().map(toModel)])
   let saved=content(),sent,made=false
   const dirty=()=>content()!==saved
@@ -235,7 +303,7 @@ function renderOrder(o){
     app.querySelector('#products>b span').textContent=lines.length
     body.innerHTML=lines.map((line,i)=>{
       const fixed=!can('orders')||!editable(line),name=safe(line.spec.name||'모델명 없음'),source=[sourceLink(line),getSpecs().link(line.sheet_id)].filter(Boolean).join('　')
-      return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}</td>
+      return `<tr data-line="${i}"><td class="name"><button type="button" class="textButton" data-act="open">${name}</button>${!can('products')&&!line.product_id?'<small>제품 미연결</small>':''}${source?`<small>${source}</small>`:''}${priceChoice(line,name)}${fixed?'':analysisChoice(line,name)}</td>
         <td>${line.type}</td><td>${specButton(line.spec,!!line.open)}</td>
         <td>${fixed?quantityText(line.quantity):`<input type="number" name="quantity" min="1" max="9007199254740991" required aria-label="${name} 수량" value="${line.quantity??''}">`}</td>
         <td>${fixed?line.due_date||'미정':`<input type="date" name="due_date" max="9999-12-31" aria-label="${name} 납기" value="${line.due_date||''}">`}</td>
@@ -248,14 +316,15 @@ function renderOrder(o){
   }
   function update(){
     const needsProduct=!can('products')&&open().some(line=>!line.product_id)
-    submit.disabled=made||!can('orders')||needsProduct||(o?!dirty():!owner||!lines.length)
-    status.textContent=needsProduct?'제품 등록 권한이 없습니다. 제품이 연결되지 않은 모델을 빼고 저장해 주세요.':o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
+    const needPrice=lines.some(line=>line.choices&&!line.price_id)
+    submit.disabled=made||!can('orders')||needsProduct||needPrice||(o?!dirty():!owner||!lines.length)
+    status.textContent=needPrice?'각 품목에서 발주 기준이 되는 견적 가격을 골라 주세요.':needsProduct?'제품 등록 권한이 없습니다. 제품이 연결되지 않은 모델을 빼고 저장해 주세요.':o&&dirty()?'저장되지 않은 변경사항이 있습니다.':''
   }
   function push(...added){
-    lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,...line,initial:line.product_id?line.spec:undefined})))
+    lines.push(...added.map(line=>({product_id:null,quantity:null,due_date:null,status:'대기',estimate_id:null,revision:null,analysis_required:false,...line,initial:line.product_id?line.spec:undefined})))
     draw()
   }
-  // 견적서의 모델을 그대로 넣는다. 리비전이 없으면 서버가 고른다. 넣지 못하면 그 까닭을 돌려준다.
+  // 견적서의 가격 후보를 넣는다. 리비전이 없으면 서버가 고른다. 넣지 못하면 그 까닭을 돌려준다.
   async function bring(e,revision){
     const result=await fetch(`./estimate-models/${e.id}${revision?'?revision='+revision:''}`)
     if(!result.ok)return reason(result,'견적서를 불러오지 못했습니다. 새로고침해 확인해 주세요.',true)
@@ -264,7 +333,7 @@ function renderOrder(o){
     // 저장을 보낸 뒤에 넣은 줄은 화면을 다시 그리면서 사라진다.
     if(form.inert)return alert('저장하는 중이라 견적서의 모델을 넣지 않았습니다. 저장이 끝난 뒤 다시 불러와 주세요.')
     notices.push(...read.notices.map(note=>`${estimates.number(e)}　${note}`))
-    push(...read.models)
+    push(...priceOptions(read.models))
   }
   function findEstimates(){
     const list=estimates.all().filter(e=>e.customer_id===owner&&orderable(e))
@@ -300,6 +369,11 @@ function renderOrder(o){
     keep(data,line,copy){
       const spec=toSpec(can('products')?data:{...line.spec,...data})
       if(!line)return push({type:data.type,spec,copy})
+      if(line.type!==data.type||Object.keys(spec).some(key=>spec[key]!==line.spec[key])){
+        if(line.analysis==='분석'||data.type==='신규')delete line.analysis_required
+        else if(line.type==='신규')line.analysis_required=true
+        else if(line.analysis_required===undefined)line.analysis_required=line.analysis==='분석'
+      }
       Object.assign(line,{type:data.type,spec})
       draw()
     },
@@ -312,7 +386,16 @@ function renderOrder(o){
   form.querySelector('#findEstimate').onclick=findEstimates
   body.oninput=event=>{
     const input=event.target,line=lines[input.closest('tr').dataset.line]
-    line[input.name]=input.value===''?null:input.name==='quantity'?Number(input.value):input.value
+    if(input.hasAttribute('data-price-choice')){
+      const chosen=line.choices.find(c=>c.price_id===Number(input.value))
+      // 선택한 근거와 실제 수량은 분리한다. 선택 후 수량을 고쳐도 견적 단가는 그대로다.
+      Object.assign(line,{price_id:chosen.price_id,quote_item_id:chosen.quote_item_id,price_line:chosen.price_line,quantity:chosen.quantity})
+      draw()
+      body.querySelector(`[data-line="${lines.indexOf(line)}"] [name=quantity]`).focus()
+      return
+    }
+    if(input.name==='analysis_required')line.analysis_required=input.value==='yes'
+    else line[input.name]=input.value===''?null:input.name==='quantity'?Number(input.value):input.value
     update()
   }
   body.onclick=event=>{
@@ -457,6 +540,14 @@ function renderOrder(o){
   }})
   // 메일에서 왔으면 발주 내용을 보면서 적을 수 있게 펼쳐 둔다.
   if(from)app.querySelector('#linkedMails details').open=true
+  if(o&&query.has('model')){
+    const i=lines.findIndex(line=>line.id===Number(query.get('model')))
+    const target=body.querySelector(`tr[data-line="${i}"]`)
+    if(target){
+      target.classList.add('spotted')
+      target.scrollIntoView({block:'center'})
+    }
+  }
   if(first)return bring(first,query.get('revision')).then(message=>{
     if(message)status.textContent=message
     saved=content()

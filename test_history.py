@@ -125,9 +125,9 @@ def test_orders(db, quote):
     for version, models in enumerate([edits, [model("변경", 1, id=1)]], 2):
         assert client.post("/order-models", json=dict(order=1, version=version, models=models)).status_code == 204
     assert actions(db) == ["create", "mail_link", "model_add", "copy", "model_add",
-                           "model_remove", "edit", "model_edit"]
+                           "model_remove", "model_edit"]
     assert db.execute("SELECT target_id,action FROM business_history WHERE area='products' ORDER BY id").fetchall() == [
-        ("4", "copy"), ("1", "edit")]
+        ("4", "copy")]
 
 
 def test_model_status_actions(db, quote):
@@ -302,6 +302,8 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
         legacy.setattr(app.estimates, "sync", lambda *args, **kwargs: None)
         with database.connect() as db:
             samples.insert(db)
+            # 0016 예제에는 분석 완료 근거 문서가 없었다. 견적·발행본 연결은 그대로 검사한다.
+            db.execute("UPDATE order_model SET analysis_source=NULL")
     command.downgrade(Config("alembic.ini"), "0016")
     migrate("0017_sent")
     with database.connect() as db:
@@ -327,8 +329,9 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     assert {row.pop("version") for row, in after["customer"]} == {1}
     assert {row.pop("contact_id") for name in ("quote", "sales_order") for row, in after[name]} == {None}
-    from test_migrations import legacy_quote_snapshot
+    from test_migrations import legacy_quote_snapshot, remove_price_refs
 
+    remove_price_refs(row for row, in after["order_model"])
     after = legacy_quote_snapshot(after)
     assert all(row.pop("spec")["name"] for row, in after["quote_item"])
     assert {row.pop("specs") for row, in after["estimate_revision"]} == {None}

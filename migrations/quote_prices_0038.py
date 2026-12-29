@@ -283,6 +283,9 @@ def prices(db, qid, rows, previous, review, legacy, restore):
         db.execute("""INSERT INTO quote_price(id,quote_id,item_id,combo_id,quantity,unit,price,amount,position)
                       VALUES (%(id)s,%(quote_id)s,%(item_id)s,%(combo_id)s,%(quantity)s,%(unit)s,%(price)s,
                               %(amount)s,%(position)s)""", data)
+        sources = list(dict.fromkeys(r["order_model"] for r in block if r.get("order_model")))
+        if sources and not legacy:
+            data["sources"] = sources
         result.append(data)
         for row in block:
             row["price_id"] = price_id

@@ -254,11 +254,13 @@ def test_combo_preserves_individual_kit_and_order_analysis(db, quote, common):
     assert db.execute("SELECT kit_width,kit_height FROM quote_combo").fetchone() == common
     change(db, "complete", eid)
     app.create_order(db, new_order(*[
-        model(name, product=pid, type="신규", estimate=eid, revision=1, array_cols=2, array_rows=1,
-              kit_width=common[0], kit_height=common[1])
-        for pid, name in [(4, "제어 보드"), (5, "전원 보드")]
+        dict(model(line["spec"]["name"], product=line["product_id"], type="신규", estimate=eid, revision=1,
+                   array_cols=2, array_rows=1, kit_width=common[0], kit_height=common[1]),
+             quote_item_id=line["quote_item_id"], price_id=line["price_id"])
+        for line in app.estimate_models(db, eid)["models"]
     ]))
-    assert db.execute("SELECT analysis FROM order_model ORDER BY id").fetchall() == [("",), ("",)]
+    assert db.execute("""SELECT analysis,analysis_source->>'kind' FROM order_model ORDER BY id""").fetchall() == [
+        ("", "quote_revision"), ("", "quote_revision")]
 
 
 @pytest.mark.parametrize("width,height", [(None, None), (110, 70)])

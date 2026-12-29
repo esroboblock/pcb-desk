@@ -169,8 +169,10 @@ def test_issued_analysis_follows_order(db, quote, thickness, expected):
         row["cells"].update(pcs="10", price="100")
     save(db, rows, eid)
     change(db, "complete", eid)
-    app.create_order(db, new_order(model("신규 보드", product=4, type="신규", estimate=eid, revision=1,
-                                         thickness=thickness, array_cols=1, array_rows=1)))
+    line = next(m for m in app.estimate_models(db, eid)["models"] if m["product_id"] == 4)
+    app.create_order(db, new_order(dict(model("신규 보드", product=4, type="신규", estimate=eid, revision=1,
+                                              thickness=thickness, array_cols=1, array_rows=1),
+                                        quote_item_id=line["quote_item_id"], price_id=line["price_id"])))
     assert db.execute("SELECT analysis FROM order_model").fetchone() == (expected,)
 
 

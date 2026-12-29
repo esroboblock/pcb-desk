@@ -15,3 +15,14 @@ EVIDENCE = f"""
     FROM quote_item i LEFT JOIN quote_combo c ON c.id=i.combo_id
     WHERE NOT i.sales_removed AND i.confirmed_at IS NOT NULL AND i.analysis_result='완료'
 """
+
+
+def lock_sources(db, sources):
+    """검토 저장과 인계 확정이 끝날 때까지 선택한 분석 원본의 변경을 막는다."""
+    models = [s["id"] for s in sources if s["kind"] == "order_model"]
+    lines = [s["id"] for s in sources if s["kind"] == "quote_item"]
+    if models:
+        db.execute("SELECT id FROM order_model WHERE id=ANY(%s) ORDER BY id FOR SHARE", (models,))
+    if lines:
+        combos = db.execute("SELECT combo_id FROM quote_item WHERE id=ANY(%s) ORDER BY id FOR SHARE", (lines,))
+        db.execute("SELECT id FROM quote_combo WHERE id=ANY(%s) ORDER BY id FOR SHARE", ([c for c, in combos if c],))

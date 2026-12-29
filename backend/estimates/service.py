@@ -6,10 +6,11 @@ from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, r
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
+from backend.common import quote_prices as basis
 from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_quote
 
-from migrations.quote_prices_0038 import sync
+from migrations.quote_prices_0038 import DIMENSIONS, signature, sync
 
 from . import reanalysis, sheet
 
@@ -185,8 +186,20 @@ def transition(db, data, *, record, actor):
         if len(specs) != len(linked):
             raise Conflict("그사이 견적서에 이어진 제품이 삭제되었습니다. 새로고침해 확인한 뒤 다시 완료해 주세요.")
         # 견적서에 없는 세부 사양도 나중에 제품을 고치기 전의 값으로 발주를 받도록 함께 남긴다.
+        from migrations.order_prices_0040 import index_revision
+
+        revision = (draft["revision"] or 0) + 1
+        # 편집 중 원본이 바뀌더라도 이미 발행한 줄의 분석 근거는 그대로 유지한다.
+        proofs = {str(i): source for i, source in db.execute("""
+            SELECT id,analysis_source FROM quote_item WHERE quote_id=%s AND NOT sales_removed
+            AND confirmed_at IS NOT NULL AND analysis_result IN ('완료','승계')""", (eid,))}
+        issued = draft["sheet"]
+        issued.pop("analysis", None)
+        if proofs:
+            issued["analysis"] = proofs
         db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
-                   (eid, (draft["revision"] or 0) + 1, Jsonb(draft["sheet"]), Jsonb(specs)))
+                   (eid, revision, Jsonb(issued), Jsonb(specs)))
+        index_revision(db, eid, revision, issued)
         db.execute("UPDATE quote SET revision_analysis=NULL,drafting=false,stage='발행 완료',version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
         if record is not None:
             record(db, "estimate", eid, action)
@@ -245,6 +258,7 @@ def copy(db, eid, *, record=None):
 
     document = source[0]
     document.pop("removed_items", None)
+    document.pop("analysis", None)
     document["head"]["date"] = today(db)
     # 복사한 견적서는 수주 모델과 잇지 않는다.
     kinds = dict(db.execute("SELECT id,type FROM quote_item WHERE quote_id=%s", (eid,)))
@@ -290,10 +304,49 @@ def product_row(db, eid, pid):
     return sheet.product_rows([product])[0]
 
 
-def order_rows(models):
-    """수주 모델을 사양과 수량이 든 견적서의 줄로 바꾼다. 단가는 비워 둔다."""
-    return sheet.product_rows([{**model["spec"], "id": model["product_id"], "type": model["type"], "combo": None,
-                                "quantity": model["quantity"], "order_model": model["id"]} for model in models])
+def order_rows(models, lines=None):
+    """실제 발주 사양으로 작성한다. 한 발주에서 함께 고른 공통 가격은 한 조합으로 복원한다."""
+    groups = {}
+    for model in models:
+        key = (model["estimate_id"], model["revision"], model["quote_item_id"], model["price_id"])
+        line = (lines or {}).get(key)
+        group = model["id"]
+        if line and line["combo_id"]:
+            spec = model["spec"]
+            group = (model["order_id"], key[0], key[1], key[3], spec.get("kit_width"), spec.get("kit_height"))
+        groups.setdefault(group, []).append(model)
+    # 구성품이 겹치거나 빠진 묶음은 공통 수량을 추정하지 않고 각 발주 줄을 보존한다.
+    members = {}
+    for (eid, rev, iid, price), line in (lines or {}).items():
+        if line["combo_id"]:
+            members.setdefault((eid, rev, price), set()).add(iid)
+    layouts, participation = {}, {}
+    for key, group in groups.items():
+        items = {m["quote_item_id"] for m in group}
+        specs = frozenset(signature(m["product_id"], m["spec"], [m["spec"].get(k) for k in
+                          ("array_none", "array_cols", "array_rows")]) for m in group)
+        layout = None
+        if (isinstance(key, tuple) and len(items) == len(specs) == len(group)
+                and items == members[key[1:4]]):
+            layout = (specs, key[4:])
+        layouts[key] = layout
+        for spec in specs:
+            participation.setdefault(spec, set()).add(layout)
+    parts = []
+    for key, group in groups.items():
+        layout = layouts[key]
+        compatible = layout and all(len(participation[s]) == 1 for s in layout[0])
+        combo = len(parts) + 1 if compatible else None
+        for model in group:
+            part = {**model["spec"], "id": model["product_id"], "type": model["type"], "combo": combo,
+                    "quantity": model["quantity"], "order_model": model["id"], "spec": model["spec"]}
+            parts.append(part)
+    rows = sheet.product_rows(parts)
+    for row, part in zip(rows, parts):
+        row["spec"] = {k: part["spec"].get(k) for k in MODEL_FIELDS}
+        if row.get("combo") and "kit" in row.get("merged", ()):
+            row["merged"].extend(["price", "amount"])
+    return rows
 
 
 def check_analyzed(models):
@@ -341,9 +394,13 @@ def from_orders(db, ids, *, record=None):
     if len(companies) > 1:
         raise Invalid("고객사가 다른 모델은 견적서 한 장에 넣을 수 없습니다: " + ", ".join(companies))
     canceled = [model["spec"]["name"] for model in models if model["status"] == "취소"]
-    if canceled:
-        raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
-    check_analyzed(models)
+    eligible = [m for m in models if m["status"] != "취소" and m["analysis"] != "분석"]
+    if not eligible:
+        if canceled:
+            raise Conflict("취소한 모델은 견적서에 넣을 수 없습니다: " + ", ".join(canceled))
+        check_analyzed(models)
+    models = eligible
+    lines = basis.load(db, {m["estimate_id"] for m in models if m["price_id"]})
     orders = list({model["order_id"] for model in models})
     # 담당자는 발주에 이은 담당자고, 없으면 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름과 전화를 쓴다.
     person = linked_person(db, "sales_order", orders) or db.execute("""
@@ -352,7 +409,7 @@ def from_orders(db, ids, *, record=None):
         WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
     """, (models[0]["customer_id"], orders)).fetchone()
-    eid = insert(db, None, new_document(db, companies[0], *(person or ("", "")), order_rows(models)),
+    eid = insert(db, None, new_document(db, companies[0], *(person or ("", "")), order_rows(models, lines)),
                  models[0]["customer_id"], record=record)
     db.execute("INSERT INTO quote_mail(quote_id,mid) SELECT DISTINCT %s::bigint,mid FROM order_mail WHERE order_id=ANY(%s)",
                (eid, orders))
@@ -416,6 +473,7 @@ def models(db, eid, revision=None):
     rows = chosen["sheet"]["rows"] if chosen else [
         {"cells": {"model": kit["name"], "pcs": str(kit["quantity"]), "note": kit["composition"][:MAX_TEXT]}} for kit in kits]
     specs = chosen and chosen["specs"]
+    prices = basis.load(db, {eid}) if chosen else {}
     models, notices = [], []
     for i, row in enumerate(rows):
         if row.get("fee"):
@@ -429,6 +487,13 @@ def models(db, eid, revision=None):
         kind, spec, quantity, unread = sheet.order_model(rows, i, quoted or products.get(pid) or dict.fromkeys(MODEL_FIELDS))
         models.append({"product_id": pid, "type": kind if kind in ITEM_TYPES else "반복" if pid else "신규", "spec": spec,
                        "quantity": quantity, "estimate_id": eid, "revision": chosen and chosen["revision"]})
+        if chosen:
+            key = (eid, chosen["revision"], row.get("quote_item"), row.get("price_id"))
+            if key in prices:
+                price = prices[key]
+                # 품목별 단가를 쓴 조합도 발행 당시의 공통 KIT와 구성원 ARRAY를 사용한다.
+                spec.update({key: price["spec"][key] for key in DIMENSIONS})
+                models[-1].update(quote_item_id=key[2], price_id=key[3], price_line=basis.display(price))
         line = f"{i + 1}번 줄 {spec['name']}".strip()
         changed = changes_since(spec, quoted, products[pid]) if quoted and pid else []
         if changed:
@@ -437,7 +502,7 @@ def models(db, eid, revision=None):
             notices.append(f"{line}: 견적을 완료할 때 이어진 제품이 없어 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요.")
         notices += [f"{i + 1}번 줄의 {name} 읽지 못해 비웠습니다: {value}" for name, value in unread]
     for start, end in sheet.combo_blocks(rows):
-        if sheet.text(rows[start], "kit_size"):
+        if sheet.text(rows[start], "kit_size") and not rows[start].get("price_id"):
             notices.append(f"{start + 1}~{end}번 줄은 조합이라 낱개 모델로 넣고 KIT 크기를 비웠습니다.")
     if chosen and specs is None and any(model["product_id"] for model in models):
         notices.append("완료할 때의 세부 사양이 저장되지 않은 이전 견적서라 견적서에 없는 사양은 지금 제품의 값을 넣었습니다. 확인해 주세요.")
@@ -507,11 +572,18 @@ def draft_from_items(db, qid, *, record=None):
     return insert(db, qid, new_document(db, company, *(linked_person(db, "quote", [qid]) or sender), sheet.product_rows(items)), record=record)
 
 
-def display_prices(prices):
+def display_prices(prices, rows=()):
     """브라우저의 JSON 정수 정밀도를 넘는 수량·단가·공급가액만 십진 문자열로 보낸다."""
+    # 0040 이전 자료에서는 원본을 고치지 않고 발행 줄에 남긴 수주 번호로 출처를 복원한다.
+    sources = {}
+    for row in rows:
+        if row.get("order_model") and row.get("price_id"):
+            sources.setdefault(row["price_id"], {})[row["order_model"]] = None
     result = []
     for price in prices:
         line = price.copy()
+        if line.get("id") in sources:
+            line.setdefault("sources", list(sources[line["id"]]))
         for field in ("quantity", "price", "amount"):
             n = line.get(field)
             if isinstance(n, int) and abs(n) >= 2**53:
@@ -529,11 +601,19 @@ def save_sheet(db, data, *, record=None):
             raise ValueError
         # 그 사이 삭제한 수주 모델과의 연결은 버린다. 견적서의 내용은 그대로다.
         linked = [row["order_model"] for row in document["rows"] if "order_model" in row]
-        kept = {row[0] for row in db.execute("""SELECT m.id FROM order_model m JOIN sales_order o ON o.id=m.order_id
-                                                WHERE m.id=ANY(%s) AND o.customer_id=%s""", (linked, draft["customer"]))}
+        kept = {mid: (pid, spec, status, analysis) for mid, pid, spec, status, analysis in db.execute("""
+            SELECT m.id,m.product_id,m.spec,m.status,m.analysis FROM order_model m JOIN sales_order o ON o.id=m.order_id
+            WHERE m.id=ANY(%s) AND o.customer_id=%s ORDER BY m.id FOR SHARE OF m""", (linked, draft["customer"]))}
+        prior = {r.get("order_model") for r in draft["sheet"]["rows"]}
         for row in document["rows"]:
             if row.get("order_model") not in kept:
                 row.pop("order_model", None)
+            elif row["order_model"] not in prior:
+                pid, spec, status, analysis = kept[row["order_model"]]
+                if status == "취소" or analysis == "분석":
+                    raise Conflict("취소했거나 제품 분석이 끝나지 않은 모델입니다.")
+                if row.get("product") == pid and not row.get("quote_item"):
+                    row["spec"] = {k: spec.get(k) for k in MODEL_FIELDS}
         # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
         products = {row["product"] for row in document["rows"] if "product" in row}
         if len(lock_products(db, draft["customer"], products)) != len(products):
@@ -625,7 +705,7 @@ def catalog(db):
         for row in result[group]:
             document = row["sheet"]
             if document and "prices" in document:
-                document["prices"] = display_prices(document["prices"])
+                document["prices"] = display_prices(document["prices"], document.get("rows", ()))
     return result
 
 

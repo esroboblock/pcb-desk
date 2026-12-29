@@ -244,7 +244,8 @@ def with_products(db, owner, models):
 def place(db, owner, mails, models):
     return app.create_order(db, {"customer": owner, "memo": "", "mails": [{"mail": mid, "note": ""} for mid in mails], "models": [
         {"id": None, "product": model["product_id"], "type": model["type"], "spec": model["spec"], "quantity": model["quantity"],
-         "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision")}
+         "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision"),
+         "quote_item_id": model.get("quote_item_id"), "price_id": model.get("price_id"), "analysis_required": False}
         for model in models]})
 
 

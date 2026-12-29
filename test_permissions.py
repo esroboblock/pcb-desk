@@ -223,18 +223,18 @@ def test_product_writes(db, quote):
     orders = client("orders")
     line = model("전원", 3)
     edited = dict(model("수정", 1), initial={"name": "제어"})
-    for other in (model("신제품"), edited):
-        data = new_order(line, other, mails=[1])
-        before = snapshot(db)
-        assert orders.post("/orders", json=data).status_code == 403
-        assert snapshot(db) == before
-    assert orders.post("/orders", json=new_order(line)).status_code == 201
+    before = snapshot(db)
+    assert orders.post("/orders", json=new_order(line, model("신제품"), mails=[1])).status_code == 403
+    assert snapshot(db) == before
+    # 발주에서 바꾼 값은 그 수주 품목만의 사양이다. 제품 등록과 기본값 갱신은 여전히 별도 권한이다.
+    assert orders.post("/orders", json=new_order(line, edited)).status_code == 201
     change = dict(order=1, version=2, models=[line, model("새 이름", 3, id=1)])
     before = snapshot(db)
-    assert orders.post("/order-models", json=change).status_code == 403
+    assert orders.post("/order-models", json=dict(change, models=[model("신제품")])).status_code == 403
     assert snapshot(db) == before
-    assert client("orders", "products").post("/order-models", json=change).status_code == 204
-    assert db.execute("SELECT name FROM product WHERE id=3").fetchone() == ("새 이름",)
+    assert orders.post("/order-models", json=change).status_code == 204
+    assert db.execute("SELECT spec->>'name' FROM order_model WHERE id=1").fetchone() == ("새 이름",)
+    assert db.execute("SELECT name FROM product WHERE id=3").fetchone() == ("전원",)
 
 
 def test_virtual_mail(db, monkeypatch):

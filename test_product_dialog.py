@@ -778,14 +778,15 @@ def test_repeat_after_editing_import(page, db, quote):
         page.locator("#orderForm [name=quantity]").nth(i).fill("10")
     page.locator("#orderForm footer button").click()
     expect(page.locator("h1")).to_have_text("발주 상세")
-    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "ENIG")
+    assert db.execute("SELECT spec->'thickness',spec->>'finish' FROM order_model WHERE product_id=1").fetchone() == (1.6, "ENIG")
+    assert db.execute("SELECT thickness,finish FROM product WHERE id=1").fetchone() == (2, "HASL")
     visit(page, "orders/new?customer=1")
     page.locator(".findItem").click()
     page.locator('#finder [data-add="1"]').click()
     page.locator("#finder .productActions button").click()
     first.click()
     expect(dialog.locator("[name=thickness]")).to_have_value("2")
-    expect(dialog.locator("[name=finish]")).to_have_value("ENIG")
+    expect(dialog.locator("[name=finish]")).to_have_value("HASL")
 
 
 def test_quantity_format_in_grid(page, db, quote):
@@ -812,7 +813,7 @@ def test_quantity_format_in_grid(page, db, quote):
 
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
 def test_confirm_order_model_once(page, db, web):
-    from test_order import model, new_order, quote_models, sheet_of
+    from test_order import brought, model, new_order, quote_models, sheet_of
 
     with db.transaction():
         source = app.create_estimate(db, {"customer": 1})
@@ -821,9 +822,12 @@ def test_confirm_order_model_once(page, db, web):
                            manual=["kit"], price=100)], eid=source)
         finish_reanalysis(db, source)
         change(db, "complete", source)
+        save_rows(db, [row(model="취소만", pcs=10, price=100)], eid=canceled)
+        finish_reanalysis(db, canceled)
+        change(db, "complete", canceled)
         app.create_order(db, new_order(
-            model("단품", estimate=source, array_none=True, width=50, height=40, kit_width=60, kit_height=45),
-            model("취소만", estimate=canceled), model("기존")))
+            brought(app.estimate_models(db, source)["models"][0]),
+            brought(app.estimate_models(db, canceled)["models"][0]), model("기존")))
         finish_analysis(db)
         made = quote_models(db, 1)
         discarded = quote_models(db, 1, 2)
