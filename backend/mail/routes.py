@@ -127,8 +127,17 @@ def mail_requests(db, box, service, section):
     if section == "overview":
         result["messages"] = service.messages()
         result["works_version"] = works_version(db)
+        result["our"] = our_addresses(db)
         result.update(tags.overview(db))
     return result
+
+
+def our_addresses(db):
+    """화면이 '사내 주소'라고 보일 주소. 도메인은 앱을 띄우는 쪽이 넘긴 것뿐이고 짐작하지 않는다. 수신 구분의 판정에는 쓰지 않는다."""
+    config = current_app.config
+    accounts = {account for account, in db.execute("SELECT DISTINCT account FROM external_mail") if "@" in account}
+    return {"addresses": sorted({address.lower() for address in {config["MAIL_FROM"], virtual_mail.STAFF, *accounts} if address}),
+            "domains": config["MAIL_DOMAINS"]}
 
 
 def is_workday(day):

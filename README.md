@@ -112,7 +112,7 @@ with connect() as db:
     mid = register(db, source="sample", account="sales", folder="Inbox", uid="item-7",
                    original_id="<sample-7>", in_reply_to="<sample-6>", refs=["<sample-6>"],
                    sender="문의자", sender_address="buyer@example.test",
-                   recipients=["sales@example.test"], cc=[], title="도면 문의", body="견적 부탁드립니다.",
+                   recipients=["sales@example.test"], recipient_names=["영업팀"], cc=[], title="도면 문의", body="견적 부탁드립니다.",
                    sent=False, sent_at=datetime(2026, 12, 23, 1, tzinfo=timezone.utc),
                    received_at=datetime(2026, 12, 23, 1, 1, tzinfo=timezone.utc),
                    files=[("도면.txt", b"drawing")])
@@ -120,6 +120,7 @@ with connect() as db:
 
 - `sent=False`는 받은 메일, `True`는 보낸 메일입니다. 수집기가 정리한 텍스트와 첨부 바이트를 저장합니다. MIME 해석과 HTML의 평문 변환은 수집기가 맡습니다. 주소록 등록은 필요 없습니다.
 - `recipients`, `cc`, `refs`는 순서가 있는 문자열 목록(`list` 또는 `tuple`)입니다. 주소 하나도 `["buyer@example.test"]`처럼 전달하세요. 수신·참조 주소는 표시 이름과 따옴표를 뺀 일반 ASCII 주소로, 대화 참조는 공백이나 제어 문자가 없는 식별자로 전달합니다. 형식이 잘못되면 저장 전에 필드명을 포함한 `ValueError`가 발생합니다.
+- `recipient_names`와 `cc_names`는 받는 사람과 참조의 표시 이름입니다. 넘기지 않아도 됩니다. 넘길 때는 주소와 같은 차례, 같은 수로 전달하고 이름이 없는 자리에는 빈 글자를 넣습니다. 수가 다르면 `ValueError`입니다. 제어 문자는 빈칸으로 바꾸고 200자까지 저장합니다. 같은 메일을 다시 등록할 때 이름은 비교하지 않으며, 저장된 이름이 없을 때만 채웁니다.
 - 출처·계정·메일함·UIDVALIDITY·UID가 등록 키입니다. IMAP은 세대 문자열 `uidvalidity`를 함께 전달하세요. 영구 UID와 기존 복합 UID는 기본값인 빈 문자열을 사용합니다. 원본 Message-ID와 대화 참조는 선택 사항이며 자동 병합하지 않습니다. 시각은 시간대가 있는 값이나 `None`을 사용하세요. 재수집 때 현재 시각으로 바꾸지 마세요.
 - 같은 키와 내용은 동시 호출도 같은 내부 정수 ID를 반환합니다. 발신자, 주소 목록, 방향, 제목·본문, 시각·헤더, 순서가 있는 파일명과 바이트가 달라지면 `mail_store.RetryConflict`가 발생합니다. 원문을 확인한 뒤 처리하세요. 파일명과 10 MiB 제한은 가상 메일과 같습니다. 잘못된 키·파일명은 `ValueError`, 크기 초과는 `OverflowError`, DB 오류는 psycopg 예외입니다. 등록 단위로 롤백하며 상위 트랜잭션이 있으면 그 커밋 후 동기화 위치를 전진시키세요.
 
@@ -364,6 +365,8 @@ alembic upgrade head
 
 `0039`에서 재분석 판단과 가격 확인 대상을, `0040`에서 수주 품목이 참조한 발행 가격을 기록합니다. 0038 확인 후 별도 복구본에서 먼저 `alembic upgrade 0039`와 `alembic upgrade 0040`을 차례로 실행하세요. [재분석 대상](ENTITIES.md#영업-사양-변경과-재분석)과 [가격 연결·확인 목록](ENTITIES.md#발주-모델)을 대조합니다. 하향 이관으로 보존할 수 없는 기록이 있으면 작업을 중단합니다. 백업 복구본에서 변경 내역을 대조한 뒤 전환하세요.
 
+`0041`은 메일에 받는 사람과 참조의 표시 이름을 저장할 칸을 더합니다. 이미 있는 메일의 내용은 바꾸지 않고 이름은 비워 둡니다. `0040`이나 그 앞으로 되돌리면 저장한 이름은 묻지 않고 지워집니다.
+
 
 
 ## 웹 실행
@@ -435,7 +438,8 @@ application = create_app("/next/", user_provider=identify, candidate_provider=ca
 ```python
 application = create_app("/next/", user_provider=identify, connect=open_database, mail_extension="./staff-tool.js",
                          spec_number=lambda day, turn: f"JOB-{day:%Y%m%d}-{turn}",
-                         workday=lambda day: day.weekday() < 5 and day not in company_holidays)
+                         workday=lambda day: day.weekday() < 5 and day not in company_holidays,
+                         mail_domains=["example.com"])
 ```
 
 - `user_provider`가 돌려주는 사용자에게는 [업무 변경 권한](#업무-변경-권한)의 여덟 영역을 하나씩 정해 주세요. 빠뜨린 영역은 조회만 됩니다. 예를 들어 `specifications`와 `processes`를 빠뜨리면 아무도 사양서를 저장하거나 공정을 찍지 못합니다.
@@ -443,6 +447,7 @@ application = create_app("/next/", user_provider=identify, connect=open_database
 - `mail_extension`은 직원 메일 화면이 불러올 ES 모듈의 주소입니다. 같은 서버의 `./` 또는 `/`로 시작하는 주소만 받으며 파일은 넣는 쪽이 제공합니다.
 - `spec_number`는 사양서의 작지번호를 만드는 함수입니다. 저장하는 날(한국 시간 `date`)과 그날의 순번(1부터)을 받아 글자를 돌려줍니다. 순번마다 다른 번호를 돌려주어야 하고, 영문 대문자와 숫자, `-`로 40자까지이며 첫 글자는 영문이나 숫자입니다. 누가 그 번호를 먼저 적어 두었으면 다음 순번으로 다시 부릅니다. 쓸 수 없는 번호를 돌려주면 저장하지 않고 화면과 서버 기록에 알립니다.
 - `workday`는 날짜(`date`)를 받아 근무일이면 `True`, 쉬는 날이면 `False`를 돌려주는 함수입니다. 메일을 [보고 업무일이나 보고일](#보고-업무일과-근무일-달력)로 조회할 때만 부릅니다. 넘기면 토요일과 일요일, 공휴일도 모두 이 함수가 정합니다. 함수가 예외를 내거나 다른 값을 돌려주면 휴일을 짐작하지 않고 503으로 답하며 까닭은 서버 기록에만 남깁니다.
+- `mail_domains`는 회사의 메일 도메인 목록입니다. 메일 화면에서 이 도메인의 주소를 사내 주소로 보입니다. 넘기지 않으면 발신 주소와 메일을 가져온 계정의 주소만 사내 주소이고 도메인으로 짐작하지 않습니다. 메일을 직접 받았는지 참조로 받았는지 나누는 데에는 쓰지 않습니다.
 
 모듈은 다음 함수를 내보냅니다. 불러오지 못하거나 고장 나면 도구 줄에 알리고 메일 화면은 그대로 씁니다.
 

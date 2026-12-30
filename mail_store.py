@@ -147,7 +147,7 @@ class PostgresMailbox:
     def detail(self, mid):
         with self.db.cursor(row_factory=dict_row) as cur:
             result = cur.execute("""
-                SELECT m.id,m.sender,m.sender_address,m.recipients,m.cc,m.title,m.body,m.time,
+                SELECT m.id,m.sender,m.sender_address,m.recipients,m.recipient_names,m.cc,m.cc_names,m.title,m.body,m.time,
                        m.sent_at,m.received_at,m.source,m.message_id,p.mid AS reply_to,b.sent,
                        x.source AS provider,x.account,x.folder,x.uid,x.uidvalidity,x.original_id,x.in_reply_to,x.refs,
                        d.request_id::text,d.result,d.state AS dispatch_state,d.quote_id,d.estimate_id,d.order_id

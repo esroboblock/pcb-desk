@@ -60,6 +60,9 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다. `/data`에 전부터 있던 원본 견적의 `qid`·`number`·`status`는 그대로 싣는다.
 - overview와 search의 응답에는 이어진 업무 전체의 표시값 `works_version`(`mail_store.works_version`)을 함께 싣는다. 연결이나 업무 번호가 바뀌면 값이 달라진다.
   search는 찾은 **뒤에** 셈한다. 먼저 셈하면 그사이 바뀐 연결을 화면이 모른다.
+- overview의 `our`는 화면이 사내 주소로 보일 주소(`addresses`: 발신 주소, 메일을 가져온 계정, 가상 메일함의 직원)와 도메인(`domains`: 앱을 띄우는 쪽이 `mail_domains`로 넘긴 것)이다.
+  표시에만 쓰고 수신 구분은 아래의 규칙 그대로다.
+- 상세의 `recipient_names`, `cc_names`는 `recipients`, `cc`와 짝이 맞는 표시 이름이고 이름이 없는 자리는 빈 글자다. 이름을 모르는 메일은 null이다.
 - 직원 메일함의 목록에는 메일을 이은 수주의 고객사를 `order_customers`(`[{id,name}]`, 겹치지 않게)로 싣는다. 보낸 회사(`company`)나 견적요청의 고객사(`customer`)와 달리
   여럿일 수 있다. 가상 고객의 목록에는 없다.
 
@@ -70,8 +73,9 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 
 | 구조 | 주소 | 뜻 |
 |---|---|---|
-| `direction`: `received`, `sent` | `box=mail`, `sent` | 받은 메일, 보낸 메일. 꼭 있어야 한다 |
+| `direction`: `received`, `sent`, `both` | `box=mail`, `sent`, `all` | 받은 메일, 보낸 메일, 둘 다. 꼭 있어야 한다 |
 | `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사(보낸 회사, 이어진 업무), 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
+| `address` | `addr=buyer@example.test` | 보낸 사람, 받는 사람, 참조 가운데 하나와 주소 전체가 같은 메일. 대소문자를 가리지 않는다. 비었거나 주소가 될 수 없는 값은 거절한다 |
 | `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 이어진 업무(`works`)가 하나라도 있는 메일이 등록 완료다. 취소한 업무도 센다 |
 | `tags.all`, `tags.any` | `tags=1,4`, 여기에 `match=any` | 고른 태그가 모두 붙은 메일, 하나라도 붙은 메일. 둘을 함께 쓸 수 없다 |
 | `tags.exclude` | `without=3` | 하나라도 붙은 메일을 뺀다. 이것만 쓸 수도 있다 |
@@ -88,7 +92,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 조건은 읽었지만 보고의 구간을 셈하지 못하면(쉬는 날, 공휴일을 모르는 해) 400에 `period`를 더 싣는다. 화면은 이것이 있으면
   나머지 조건을 둔 채 [조건]에서 기간만 고치게 하고, `period.next`(다음 근무일)가 있으면 그 보고로 가는 단추를 둔다.
 - 태그는 번호로 고르므로 이름을 바꿔도 그대로다. 사용하지 않는 태그도 고를 수 있다.
-- 기간은 받은 메일은 수신 시각, 보낸 메일은 발신 시각으로 본다. 시각이 없는 옛 메일은 기간을 고르면 빠지고, 나머지
+- 기간은 받은 메일은 수신 시각, 보낸 메일은 발신 시각으로 본다. 둘을 함께 찾을 때도 메일마다 그렇게 본다. 시각이 없는 옛 메일은 기간을 고르면 빠지고, 나머지
   조건에 맞는 그런 메일의 수를 `undated`로 알린다.
 - 우리 주소는 `MAIL_FROM`, 가상 메일함의 직원 주소, 그 메일을 가져온 계정(주소일 때)이다. 숨은 참조로 왔거나 참조
   칸이 없던 옛 메일은 참조로만 받았는지 알 수 없으므로 직접 수신으로 본다.

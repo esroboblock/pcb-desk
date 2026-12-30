@@ -13,7 +13,7 @@ import mail_sync
 import mail_tags
 import virtual_mail
 from backend.mail import routes
-from test_mail_sync import external, submit  # noqa: F401
+from test_mail_sync import LETTER, external, submit  # noqa: F401
 from test_virtual_mail import draft, read
 
 pytestmark = pytest.mark.contract
@@ -32,7 +32,7 @@ def shape(function):
 
 def test_arguments():
     need = ["source", "account", "folder", "uid", "sender", "sender_address", "recipients", "title", "body", "sent"]
-    optional = dict(sent_at=None, received_at=None, cc=(), original_id=None, in_reply_to=None, refs=(), files=(), uidvalidity="")
+    optional = dict(sent_at=None, received_at=None, cc=(), original_id=None, in_reply_to=None, refs=(), files=(), uidvalidity="", recipient_names=(), cc_names=())
     assert shape(mail_sync.register) == [("db", NONE), *(("*" + name, NONE) for name in need),
                                          *(("*" + name, value) for name, value in optional.items())]
     assert shape(mail_sync.requests) == [("db", NONE), ("*limit", None)]
@@ -73,6 +73,28 @@ def test_collector_runs_without_the_web(db):
     assert db.execute("SELECT title FROM mail WHERE id=%s", (int(result.stdout),)).fetchone() == ("문의",)
 
 
+def test_names(db):
+    """이름은 넘기지 않아도 되고, 다시 등록할 때 견주지 않는다. 비어 있던 이름만 채우고 이미 있는 이름은 바꾸지 않는다."""
+    first = dict(recipient_names=[" 영업\n팀 "], cc_names=("",))
+    letters = lambda **names: mail_sync.register(db, **LETTER, **names)  # noqa: E731
+    stored = lambda: db.execute("SELECT recipient_names,cc_names FROM mail").fetchall()  # noqa: E731
+    mid = letters()
+    assert stored() == [(None, None)]
+    assert letters(recipient_names=[""]) == mid and stored() == [(None, None)]
+    assert letters(**first) == mid and stored() == [(["영업 팀"], None)]
+    assert letters() == letters(recipient_names=["다른 이름"], cc_names=["<b>협력사</b>" + "가" * 300]) == mid
+    assert stored() == [(["영업 팀"], [("<b>협력사</b>" + "가" * 300)[:200]])]
+    shown = mail_store.PostgresMailbox(db, "staff").detail(mid)
+    assert (shown["recipient_names"], shown["recipients"]) == (["영업 팀"], LETTER["recipients"]) and len(shown["cc_names"][0]) == 200
+    for wrong in (dict(recipient_names=["가", "나"]), dict(cc_names=[None]), dict(cc_names="가"), dict(recipient_names=None)):
+        with pytest.raises(ValueError, match="names"):
+            letters(**wrong)
+    assert db.execute("SELECT count(*) FROM mail").fetchone() == (1,)
+    # 새 메일은 처음부터 이름과 함께 저장한다.
+    other = mail_sync.register(db, **{**LETTER, "uid": "2", "recipients": ["a@example.test", "b@example.test"], "cc": ()}, recipient_names=["", "나"])
+    assert db.execute("SELECT recipient_names,cc_names FROM mail WHERE id=%s", (other,)).fetchone() == (["", "나"], None)
+
+
 def test_readme_examples(external, monkeypatch, request, db):  # noqa: F811
     """README의 등록과 발송 예제를 적힌 그대로 실행한다."""
     monkeypatch.setenv("MAIL_ACCOUNT", "sales")
@@ -81,7 +103,7 @@ def test_readme_examples(external, monkeypatch, request, db):  # noqa: F811
                      if "from mail_sync import" in code)
     names = {}
     exec(collect, names)
-    assert db.execute("SELECT title,body FROM mail WHERE id=%s", (names["mid"],)).fetchone() == ("도면 문의", "견적 부탁드립니다.")
+    assert db.execute("SELECT title,body,recipient_names FROM mail WHERE id=%s", (names["mid"],)).fetchone() == ("도면 문의", "견적 부탁드립니다.", ["영업팀"])
     payload = draft("visitor@example.test", mode="external", channel='["sample", "sales", "sales@example.test"]')
     key = read(web + "/messages/staff", payload)["request_id"]
     exec(send, names)

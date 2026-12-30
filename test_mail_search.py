@@ -10,7 +10,7 @@ from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
 from backend.mail import tags
-from backend.mail.search import from_address, period_range, read_conditions, search
+from backend.mail.search import from_address, period_range, read_conditions, search, to_address
 from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
 from mail_store import PostgresMailbox, works_version
@@ -52,6 +52,28 @@ def test_tags(db):
     assert (find(db), find(db, words="#급함"), find(db, words="긴급"), find(db, words="견적요청", tags={"exclude": [urgent]})) == ("ABCD", "A", "", "B")
     with pytest.raises(Invalid, match="없는 태그"):
         find(db, tags={"all": [request], "exclude": [10**30]})
+
+
+def test_one_address(db):
+    """보낸 사람, 받는 사람, 참조 가운데 하나와 주소 전체가 같은 메일. 받은 메일과 보낸 메일을 함께 찾을 때는 각자의 시각으로 기간을 본다."""
+    early, late = NOW - timedelta(days=3), NOW
+    letter(db, "A", sender_address="Buyer@Example.test")
+    letter(db, "B", cc=["buyer@example.test"], received_at=early, sent_at=late)
+    letter(db, "C", recipients=["other@example.test", "BUYER@example.test"], sent=True, received_at=None, sent_at=late)
+    letter(db, "D", sender_address="xbuyer@example.test", recipients=["buyer@example.test.kr"], body="buyer@example.test")
+    letter(db, "E", sent=True, cc=["buyer@example.test"], received_at=late, sent_at=early)
+    db.execute("INSERT INTO mail(sender,title) VALUES ('옛 메일','F')")
+    look = lambda direction, **more: find(db, direction=direction, address=" BUYER@Example.Test ", **more)  # noqa: E731
+    assert (look("both"), look("received"), look("sent"), find(db, direction="both")) == ("ABCE", "AB", "CE", "ABCDEF")
+    assert (look("both", words="본문", registered=False), look("both", period={"kind": "today"})) == ("ABCE", "AC")
+    for wrong in ("receipt", "replied"):
+        with pytest.raises(Invalid, match="받은 메일에서만"):
+            find(db, direction="both", **{wrong: {"receipt": "cc", "replied": True}[wrong]})
+    conditions = {"direction": "both", "address": "buyer+1@example.test"}
+    assert to_address(conditions) == {"box": "all", "addr": "buyer+1@example.test"} and read_conditions(from_address(to_address(conditions).items())) == conditions
+    for wrong in ("", " ", None, 1, "a b@example.test", "a\0@example.test", "\ud800@example.test", "a" * 250 + "@a.kr"):
+        with pytest.raises(Invalid, match="주소"):
+            read_conditions({"direction": "both", "address": wrong})
 
 
 def test_words_and_registration(db, quote):
@@ -263,7 +285,7 @@ def test_address():
                             ({"period": "report"}, {"period": {"kind": "report"}}), ({"day": "2026-12-28", "period": "report"}, {"period": {"kind": "report", "day": "2026-12-28"}}),
                             ({"q": " "}, {}), ({"state": "미등록"}, {"registered": False})):
         assert read_conditions(from_address({"box": "sent", **query}.items())) == {"direction": "sent", **expected}
-    for query in ({"box": "all"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
+    for query in ({"box": "both"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
                   {"tags": "1", "match": "all"}, {"untagged": "0"}, {"untagged": "1", "tags": "1"}, {"tags": "1", "without": "1"}, {"period": "week"}, {"period": "today", "from": "2026-12-01"},
                   {"day": "2026-12-28"}, {"period": "today", "day": "2026-12-28"}, {"period": "report", "day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"},
                   {"day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"}, {"period": "report", "day": "2026-02-29"}, {"period": "report", "day": ""},
@@ -311,6 +333,22 @@ def test_route(db, quote, monkeypatch):
     assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})
     assert ask("box=mail&q=%00")[0] == 400
     assert user.get("/messages/a@example.test/search?box=mail").status_code == 404
+
+
+def test_our_addresses(db, monkeypatch):
+    """사내 주소는 발신 주소, 메일을 가져온 계정 가운데 주소인 것, 가상 직원 주소다. 도메인은 앱을 띄우는 쪽이 넘긴 것뿐이다."""
+    letter(db, "A", account="Team@example.test")
+    letter(db, "B", account="staff-1")
+    monkeypatch.setenv("MAIL_MODE", "external")
+    for key, value in dict(MAIL_SOURCE="sample", MAIL_ACCOUNT="staff-1", MAIL_FROM="Sales@example.test").items():
+        monkeypatch.setenv(key, value)
+    ask = lambda **more: app.create_app(**more).test_client().get("/messages/staff/overview").json["our"]  # noqa: E731
+    addresses = ["desk@example.test", "sales@example.test", "team@example.test"]
+    assert ask() == {"addresses": addresses, "domains": []}
+    assert ask(mail_domains=["Example.test", "example.test", "a-b.example.kr"]) == {"addresses": addresses, "domains": ["a-b.example.kr", "example.test"]}
+    for wrong in ("example.test", ["@example.test"], ["example"], [None], ["example.test/"], None):
+        with pytest.raises(app.StartupError, match="도메인"):
+            app.create_app(mail_domains=wrong)
 
 
 def test_given_workdays(db, quote, caplog):

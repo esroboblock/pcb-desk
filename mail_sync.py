@@ -2,6 +2,7 @@
 import json
 import logging
 import re
+import unicodedata
 from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid4
 
@@ -41,13 +42,25 @@ def _strings(field, values):
     return list(values)
 
 
+def _names(field, names, addresses):
+    """주소와 짝이 맞는 표시 이름. 넘기지 않았거나 모두 비었으면 None이다."""
+    if not isinstance(names, (list, tuple)) or not all(isinstance(name, str) for name in names):
+        raise ValueError(f"{field}에는 문자열 목록(list 또는 tuple)이 필요합니다.")
+    if names and len(names) != len(addresses):
+        raise ValueError(f"{field}의 수가 주소의 수와 다릅니다. 이름이 없는 자리에는 빈 글자를 넣으세요.")
+    # 제어 문자와 줄바꿈은 빈칸으로 바꾼다. 너무 긴 이름 때문에 메일을 잃지 않도록 잘라 저장한다.
+    clean = ["".join(" " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c for c in name).strip()[:200].rstrip() for name in names]
+    return clean if any(clean) else None
+
+
 def register(db, *, source, account, folder, uid, sender, sender_address, recipients,
              title, body, sent, sent_at=None, received_at=None, cc=(), original_id=None,
-             in_reply_to=None, refs=(), files=(), uidvalidity=""):
+             in_reply_to=None, refs=(), files=(), uidvalidity="", recipient_names=(), cc_names=()):
     """정규화한 외부 원문과 (파일명, bytes) 목록을 저장하고 내부 ID를 반환한다."""
     recipients = _strings("recipients", recipients)
     cc = _strings("cc", cc)
     refs = _strings("refs", refs)
+    names = [_names("recipient_names", recipient_names, recipients), _names("cc_names", cc_names, cc)]
     identity = (source, account, folder, uid)
     if not all(isinstance(v, str) and v.strip() for v in identity) or type(sent) is not bool:
         raise ValueError("메일 식별자와 방향을 확인하세요.")
@@ -61,6 +74,10 @@ def register(db, *, source, account, folder, uid, sender, sender_address, recipi
     with db.transaction():
         mid = _store(db, identity, uidvalidity, sent, (sender, sender_address, recipients, cc, title, body),
                      files, sent_at, received_at, original_id, in_reply_to, refs)
+        # 이름은 나중에 더해진 값이라 같은 메일인지 견줄 때 보지 않는다. 비어 있는 것만 채우고 있는 것은 바꾸지 않는다.
+        for column, value in zip(("recipient_names", "cc_names"), names):
+            if value:
+                db.execute(f"UPDATE mail SET {column}=%s WHERE id=%s AND {column} IS NULL", (value, mid))
         if sent and original_id:
             _reconcile(db, source, account, original_id, MAIL_COLLECTOR)
         return mid

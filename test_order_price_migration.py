@@ -113,7 +113,7 @@ def test_restrict_bad_links_and_unsafe_downgrade(db, migrate):
     kept = read(db, ["order_model", "quote_revision_price"])
     with pytest.raises(RuntimeError, match="가격 연결"):
         command.downgrade(CONFIG, "0039")
-    assert version(db) == ["0040"] and read(db, kept) == kept
+    assert version(db) == ["0041"] and read(db, kept) == kept
 
 
 def test_new_analysis_source_prevents_data_loss(db):
