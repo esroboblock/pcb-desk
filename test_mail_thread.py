@@ -71,7 +71,7 @@ def test_words_in_headers(db):
     letter(db, "A3", refs=["<x@one.test>(parent)", "p@one.test"])
     letter(db, "A4", original_id="p@one.test")
     # 수집할 때 빈칸에서 나뉜 주석도 잇지 않는다.
-    cut = [letter(db, name, refs=["(mail", "from", "sales@one.test)"]) for name in ("조각1", "조각2")]
+    cut = [letter(db, name, refs=[f"<{name}@x.test>", "(mail", "from", "sales@one.test", "again)"]) for name in ("조각1", "조각2")]
     old = [letter(db, name, in_reply_to="Your message of Mon, 28 Dec 2026 from sales@one.test (parent)") for name in ("옛1", "옛2")]
     odd = [letter(db, name, original_id=f"<foo({name})@x.test>") for name in ("괄호1", "괄호2")]
     letter(db, "괄호1의 답", in_reply_to="<foo(괄호1)@x.test>")

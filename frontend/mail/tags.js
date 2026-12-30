@@ -201,8 +201,8 @@ export function createMailTags({host,dialog,readMessages,tell}){
   panel.addEventListener('toggle',({newState})=>{
     if(!shown.adding)return
     shown.adding.setAttribute('aria-expanded',newState==='open')
-    // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 다른 칸을 눌렀으면 그대로 둔다.
-    if(newState==='closed'&&document.activeElement===document.body)shown.adding.focus({preventScroll:true})
+    // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 메일 본문처럼 Tab으로 갈 수 없는 칸도 빈 곳이다. 다른 칸을 눌렀으면 그대로 둔다.
+    if(newState==='closed'&&document.activeElement.tabIndex<0)shown.adding.focus({preventScroll:true})
   })
 
   // 태그 관리 화면(#tags). 지우지 않고 사용하지 않게 바꾼다.
