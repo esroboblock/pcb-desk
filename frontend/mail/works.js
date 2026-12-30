@@ -44,14 +44,15 @@ function workHtml(w,id,whole){
       ${left?`<button type="button" class="quiet" data-more="${keyOf(w)}">외 ${left}통 보기</button>`:''}</div>`:''}</footer>`
 }
 
-// 새로 접수하는 칸. leaving은 고른 값을 가지고 발주 화면으로 갈 때, sending은 접수를 보내고 답을 기다릴 때 알린다.
-// 돌려주는 refresh는 고른 값을 둔 채 할 수 있는 접수와 까닭만 새 자료로 맞춘다.
-function drawEntry(panel,m,{leaving,sending}){
+// 새로 접수하는 칸. given은 다시 그리기 전에 골라 있던 고객사이고, 고르게 한 적이 없으면 없다. leaving은 고른 값을 가지고 발주 화면으로 갈 때, sending은 접수를 보내고 답을 기다릴 때 알린다.
+// 돌려주는 refresh는 고른 값을 둔 채 고객사와 담당자의 목록, 할 수 있는 접수와 까닭을 새 자료로 맞춘다.
+function drawEntry(panel,m,{given,leaving,sending}){
   // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.
-  const id=m.id,known=m.qid?{}:customers.suggest(m)
+  // 다시 그릴 때는 그사이 연락처가 생겼어도 고객사를 새로 고르지 않는다.
+  const id=m.id,known=m.qid?{}:customers.suggest(m),listOf=chosen=>`<option value="">거래 고객사 선택</option>${customers.options(chosen)}`
   const barred=(on,name)=>on?'':`disabled title="${name} 변경할 권한이 없습니다."`
   panel.innerHTML=`<footer><small class="entryNote"></small><div class="entryOwner"><div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div>
-    <select id="customer" required aria-label="거래 고객사"><option value="">거래 고객사 선택</option>${customers.options(known.id)}
+    <select id="customer" required aria-label="거래 고객사">${listOf(given===undefined?known.id:Number(given))}
     </select>${can('quotes')||can('orders')?customers.addButton():''}<div class="contactPick" hidden></div></div>
     <button id="register" ${barred(can('quotes'),'견적요청을')}>＋ 견적요청 등록</button><button id="receive" ${barred(can('orders'),'수주를')}>＋ 발주 모델 추가</button></footer>`
   const [why,owner,select,enroll,receive]=['.entryNote','.entryOwner','#customer','#register','#receive'].map(name=>panel.querySelector(name))
@@ -70,7 +71,7 @@ function drawEntry(panel,m,{leaving,sending}){
   }
   select.onchange()
   customers.bindAdd(panel,()=>'',added=>{
-    select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
+    select.innerHTML=listOf(added)
     select.onchange()
     select.focus()
   })
@@ -84,9 +85,20 @@ function drawEntry(panel,m,{leaving,sending}){
   }
   // 서버와 같은 규칙이다. 견적요청은 접수한 적도 이은 발주도 없는 메일로만, 발주는 이은 발주가 없는 메일로만 접수한다.
   // offered는 고객사를 고르게 한 적이 있는지다. 견적요청으로 접수한 메일을 새로 열면 고르게 하지 않는다.
-  let offered=false,said
+  let offered=false,said,listed=listOf()
+  // 고른 것을 두고 목록만 새로 채운다. 그사이 지운 고객사와 담당자는 비운다.
+  function refreshLists(){
+    if(listOf()!==listed){
+      listed=listOf()
+      select.innerHTML=listOf(Number(select.value))
+    }
+    select.onchange()
+    person.refresh()
+    drawContact()
+  }
   function refresh(m){
-    const made=orders.all().filter(o=>joined(o,m.id)),focused=panel.contains(document.activeElement)&&document.activeElement
+    const made=orders.all().filter(o=>joined(o,m.id)),focused=panel.contains(document.activeElement)
+    refreshLists()
     enroll.hidden=!!m.qid||made.length>0
     receive.hidden=made.length>0
     if(!enroll.hidden)offered=true
@@ -97,8 +109,10 @@ function drawEntry(panel,m,{leaving,sending}){
     // 글이 그대로면 다시 쓰지 않아 링크에 있던 초점이 남는다.
     if(text!==said)why.innerHTML=said=text
     why.hidden=!text
-    // 누른 단추나 고르던 칸이 사라지면 까닭으로 초점을 옮긴다. 숨기면 초점이 바로 빠지므로 앞에서 적어 둔다.
-    if(focused&&focused.closest('[hidden]'))focusText(why)
+    // 누른 단추나 고르던 칸이 사라지면 까닭으로 초점을 옮긴다. 숨긴 칸에서는 초점이 바로 빠지지 않을 수도 있어 둘 다 본다.
+    if(!focused||panel.contains(document.activeElement)&&!document.activeElement.closest('[hidden]'))return
+    if(why.hidden)select.focus()
+    else focusText(why)
   }
   refresh(m)
   return refresh
@@ -192,7 +206,8 @@ function show(panel,id){
   const linked=panel.querySelector('.linkedWork'),entry=panel.querySelector('.mailEntry'),toggle=panel.querySelector('.entryToggle')
   const written=()=>JSON.stringify([...entry.querySelectorAll('select,input')].map(el=>[el.value,el.checked]))
   // first는 처음 값, waiting은 접수의 답을 기다리는 중인지, refused는 접수가 거절됐는지, whole은 다른 메일을 모두 펼친 업무다.
-  let first,waiting=false,refused=false,registered,refresh
+  // offered는 고객사를 고르게 한 적이 있는지다. 그 뒤에는 비어 있어도 저절로 고르지 않는다.
+  let first,waiting=false,refused=false,registered,refresh,offered=false
   const whole=new Set()
   const drawLinked=()=>{
     const works=[...quotes(),...received()].filter(w=>joined(w,id))
@@ -205,8 +220,16 @@ function show(panel,id){
   }
   function draw(m,fresh){
     const now=drawLinked()
-    if(!fresh)return refresh(m)
-    refresh=drawEntry(entry,m,{leaving:()=>setUnsaved(()=>false),async sending(done){
+    if(!fresh){
+      // 목록을 새로 채우며 바뀐 것은 사람이 적은 것이 아니다.
+      const same=written()===first
+      refresh(m)
+      if(same)first=written()
+      return
+    }
+    const old=entry.querySelector('.entryOwner')
+    if(old&&!old.hidden)offered=true
+    refresh=drawEntry(entry,m,{given:offered?old.querySelector('#customer').value:undefined,leaving:()=>setUnsaved(()=>false),async sending(done){
       waiting=true
       const clashed=await done
       waiting=false

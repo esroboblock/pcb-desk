@@ -11,7 +11,15 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   const options=selected=>customers.map(c=>`<option value="${c.id}" ${c.id===selected?'selected':''}>${safe(c.name)}</option>`).join('')
   // 저장한 담당자는 메일 주소 전체가 같을 때만 같은 사람이다. 서버는 주소를 소문자로 저장한다.
   const addressOf=m=>(m?.sender_address||'').trim().toLowerCase()
-  const contactsOf=m=>addressOf(m)?contacts.filter(c=>c.address===addressOf(m)):[]
+  // 주소의 소속을 찾는 곳은 여기 하나다.
+  const contactsAt=address=>address?contacts.filter(c=>c.address===address):[]
+  const contactsOf=m=>contactsAt(addressOf(m))
+  const contactsIn=id=>contacts.filter(c=>c.customer_id===id)
+  // 도메인이 같은 담당자. 같은 회사인지는 사람이 확인한다.
+  function near(address){
+    const domain=address.split('@')[1]
+    return domain&&!personalDomains.includes(domain)?contacts.filter(c=>c.address.endsWith('@'+domain)):[]
+  }
   // 이 고객사에서 온 메일인지. 보낸 회사이거나 이 고객사에 저장한 담당자의 주소다. 도메인만 같은 것은 넣지 않는다.
   const sentBy=(id,m)=>m.sender_company_id===id||contactsOf(m).some(c=>c.customer_id===id)
   // 메일을 보낸 고객사 담당자의 이름. 그 고객사에 저장한 이름이 먼저다.
@@ -22,28 +30,39 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   }
   // 메일을 열 때 골라 둘 고객사(id)와 알릴 글. 한 고객사에만 저장된 주소일 때만 골라 두고, 나머지는 후보로 알리기만 한다.
   function suggest(m){
-    const known=contactsOf(m),domain=addressOf(m).split('@')[1]
+    const known=contactsOf(m)
     if(known.length===1)return {id:known[0].customer_id,note:`저장된 담당자라 골라 두었습니다: ${namesOf(known)}${known[0].name&&' · '+known[0].name}`}
     if(known.length)return {note:`여러 고객사의 담당자로 저장된 주소입니다. 고객사를 골라 주세요: ${namesOf(known)}`}
-    const near=domain&&!personalDomains.includes(domain)?contacts.filter(c=>c.address.endsWith('@'+domain)):[]
-    return {note:near.length?`메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: ${namesOf(near)}`:''}
+    const others=near(addressOf(m))
+    return {note:others.length?`메일 주소의 도메인이 같은 담당자가 있는 고객사입니다. 확인하고 골라 주세요: ${namesOf(others)}`:''}
   }
   /* 메일을 보낸 주소를 고객사의 담당자로 저장할지 고르는 칸. show에 고른 고객사를 알리고 value로 읽는다. 물을 것이 없으면 숨긴다.
      given은 앞 화면에서 고른 값이고, picked는 처음 값에서 바꿨을 때만 그 값을 돌려준다. */
   function contactChoice(el,m,given){
-    let shown=null,wanted
+    let shown=null,wanted,note='',byHand=false
     const box=()=>el.querySelector('input'),now=()=>box().disabled?wanted:box().checked
     // chosen은 저장된 담당자를 골랐는지다. 그때는 보낸 사람을 저장하지 않으므로 끄고 막는다.
     function show(id,chosen=false){
       const c=get(id),known=contactsOf(m),others=known.filter(k=>k.customer_id!==id),none=!c||!addressOf(m)||others.length<known.length
+      const noted=others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''
       // 이 고객사에 같은 주소의 담당자를 방금 추가했으면 물을 것이 없어진다.
       if(id!==shown||none!==el.hidden){
         shown=id
         el.hidden=none
-        el.innerHTML=none?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>
-          ${others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''}`
+        el.innerHTML=none?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>${noted}`
+        byHand=given!==undefined
         if(c)given=undefined
+        box()?.addEventListener('change',()=>{byHand=true})
+      }else if(!none&&noted!==note){
+        // 고객사를 고른 뒤 다른 고객사의 담당자로 저장했거나 지웠다. 손대지 않은 체크는 고객사를 새로 고른 때와 같게 한다.
+        const input=box(),value=byHand?now():!others.length
+        input.defaultChecked=!others.length
+        input.checked=!input.disabled&&value
+        if(input.disabled)wanted=value
+        el.querySelector('small')?.remove()
+        el.insertAdjacentHTML('beforeend',noted)
       }
+      note=noted
       const input=box()
       if(!input||input.disabled===chosen)return
       if(chosen)wanted=input.checked
@@ -57,43 +76,61 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   const contact=id=>contacts.find(k=>k.id===id)
   // 고객사(id)의 담당자를 고르는 선택 칸. 저장된 담당자가 없으면 두지 않는다.
   function contactSelect(id,selected){
-    const own=contacts.filter(k=>k.customer_id===id)
+    const own=contactsIn(id)
     return own.length?`<select aria-label="${safe(get(id).name)} 담당자"><option value="">담당자 선택 안 함</option>${own
       .map(k=>`<option value="${k.id}" ${k.id===selected?'selected':''}>${safe(contactText(k))}</option>`).join('')}</select>`:''
   }
   const addContactButton=()=>can('customers')?'<button type="button" class="quiet addContact">＋ 담당자 추가</button>':''
   /* 고객사 옆에서 그 고객사의 담당자를 고르는 칸. show에 고른 고객사를 알리고 value로 번호를 읽는다. 고르지 않았으면 null이다.
      mail을 보낸 주소가 저장돼 있으면 그 담당자를 골라 둔다. given은 앞 화면에서 고르거나 저장한 번호(0은 선택 안 함)이고, picked는 골라 둔 것을 바꿨을 때만 그 번호다.
-     touched는 이 화면에서 바꿨는지고, reset은 처음 값으로 되돌린다. changed는 고른 담당자가 바뀐 때 부르고, blocked는 추가하지 못하는 까닭을 돌려준다. */
+     touched는 이 화면에서 바꿨는지고, reset은 처음 값으로 되돌린다. refresh는 새 자료로 목록만 채우고 사람이 고른 것은 둔다. changed는 고른 담당자가 바뀐 때 부르고, blocked는 추가하지 못하는 까닭을 돌려준다. */
   function contactPicker(el,{mail,given,changed=()=>{},blocked=()=>''}={}){
-    let shown=null,known=null,first=null
+    let shown=null,known=null,first=null,listed,byHand=false
     const select=()=>el.querySelector('select'),value=()=>Number(select()?.value)||null
     function draw(selected){
+      listed=contactSelect(shown)
       el.innerHTML=contactSelect(shown,selected)+addContactButton()
-      if(select())select().onchange=changed
+      if(select())select().onchange=()=>{
+        byHand=true
+        changed()
+      }
       const button=el.querySelector('.addContact')
       if(button)button.onclick=()=>{
         const message=blocked()
         if(message)return alert(message)
         openContact({customer:shown,done:id=>{
+          byHand=true
           draw(id)
           select().focus()
           changed()
         }})
       }
     }
+    const senderAt=id=>contactsOf(mail).find(k=>k.customer_id===id)?.id??null
+    function refresh(){
+      if(el.hidden||!get(shown))return
+      const before=value(),focused=el.contains(document.activeElement)&&document.activeElement.tagName
+      known=senderAt(shown)
+      // 손대지 않았으면 고객사를 새로 고른 때처럼, 방금 저장한 보낸 사람을 골라 둔다.
+      const selected=before??(byHand?null:known)
+      if(contactSelect(shown)===listed&&selected===before)return
+      draw(selected)
+      if(!byHand)first=value()
+      if(focused)el.querySelector(focused)?.focus({preventScroll:true})
+    }
     function show(id){
       if(id===shown)return
       shown=id
       el.hidden=!get(id)
       known=first=null
+      byHand=false
       if(el.hidden)return el.replaceChildren()
-      known=contactsOf(mail).find(k=>k.customer_id===id)?.id??null
+      known=senderAt(id)
       draw(given??known)
       first=value()
       given=undefined
     }
-    return {show,value,reset:()=>draw(first),touched:()=>value()!==first,picked:()=>value()===known?null:value()||0}
+    return {show,value,refresh,reset:()=>draw(first),touched:()=>value()!==first,picked:()=>value()===known?null:value()||0}
   }
   /* 고객사나 담당자를 적는 창. 고르는 화면 위에 열리고 그 화면은 다시 그리지 않으므로 적던 것이 남는다. values는 칸에 채울 값이다.
      추가했거나 이미 있는 것(same)을 고르면 done에 번호를 알린다. done이 없으면 저장한 뒤 화면을 다시 그린다. */
@@ -178,7 +215,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   }
   // 고객사 상세의 담당자 표. 한 번에 한 줄만 고친다.
   function bindContacts(form,id){
-    const body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),own=()=>contacts.filter(c=>c.customer_id===id)
+    const body=form.querySelector('tbody'),status=form.querySelector('[role=status]'),own=()=>contactsIn(id)
     let editing,saving=false
     const barred=can('customers')?'':'disabled'
     const field=name=>form.elements[name],names=['name','address','phone']
@@ -252,7 +289,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       return `<h3>${title} <span>${entries.length}</span></h3>
         <section>${entries.length?content:'<div class="empty">연결된 항목이 없습니다.</div>'}</section>`
     }
-    const people=contacts.filter(k=>k.customer_id===c.id)
+    const people=contactsIn(c.id)
     const mailTable=`<table><tr><th>보낸 사람</th><th>발신 회사</th><th>제목</th><th>수신 시각</th></tr>
       ${mails.map(m=>`<tr><td>${safe(m.sender)}</td><td>${safe(m.company)}</td>
         <td><a href="#mail/${m.id}">${safe(m.title)}</a></td><td>${safe(m.time)}</td></tr>`).join('')}</table>`
@@ -273,5 +310,5 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     if(people.length)bindContacts(host.querySelector('.contacts'),c.id)
     host.querySelector('.newProduct').onclick=()=>openProductDialog({customer:c.id})
   }
-  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,sentBy,senderName,suggest,contact,contactChoice,contactPicker,contactSelect,addContactButton,openContact,addButton,bindAdd,render}
+  return {replace:(data,people)=>{customers=data;contacts=people},get,search,link,options,sentBy,senderName,suggest,contactsAt,contactsIn,near,contact,contactChoice,contactPicker,contactSelect,addContactButton,openContact,addButton,bindAdd,render}
 }
