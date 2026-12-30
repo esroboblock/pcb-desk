@@ -63,6 +63,22 @@ def test_strange_headers(db):
     assert [len(titles(db, mid)) for mid in (other, source, *empty)] == [1] * 8
 
 
+def test_words_in_headers(db):
+    """머리글의 주석과 설명은 잇지 않는다. 같은 원문을 가리키면 주석이나 꺾쇠가 달라도 잇는다."""
+    a = letter(db, "A", in_reply_to="<p@one.test> (parent)")
+    b = letter(db, "B", in_reply_to="<q@two.test> (parent)")
+    letter(db, "A2", in_reply_to="(other (parent) <q@two.test>) <p@one.test>")
+    letter(db, "A3", refs=["<x@one.test>(parent)", "p@one.test"])
+    letter(db, "A4", original_id="p@one.test")
+    # 수집할 때 빈칸에서 나뉜 주석도 잇지 않는다.
+    cut = [letter(db, name, refs=[f"<{name}@x.test>", "(mail", "from", "sales@one.test", "again)"]) for name in ("조각1", "조각2")]
+    old = [letter(db, name, in_reply_to="Your message of Mon, 28 Dec 2026 from sales@one.test (parent)") for name in ("옛1", "옛2")]
+    odd = [letter(db, name, original_id=f"<foo({name})@x.test>") for name in ("괄호1", "괄호2")]
+    letter(db, "괄호1의 답", in_reply_to="<foo(괄호1)@x.test>")
+    assert titles(db, a) == ["A", "A2", "A3", "A4"]
+    assert [titles(db, mid) for mid in (b, *cut, *old, *odd)] == [["B"], ["조각1"], ["조각2"], ["옛1"], ["옛2"], ["괄호1", "괄호1의 답"], ["괄호2"]]
+
+
 def test_boxes(db, monkeypatch):
     """저장된 답장 관계로도 잇는다. 가상 고객은 자기 메일함에 있는 메일만 본다."""
     monkeypatch.setenv("MAIL_DEMO", "1")
