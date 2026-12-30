@@ -476,7 +476,7 @@ DB는 시작할 때마다 `alembic upgrade head`를 실행하면 됩니다. 비�
 | `customers` | `customers`, `customer-names`, `customer-contacts`, `records/customers/<id>` 삭제 | 고객사 추가·이름 고치기·삭제, 담당자 추가·고치기·지우기. 메일을 올리며 담당자를 함께 저장하는 것은 `quotes`나 `orders`로 됨 |
 | `products` | `products` 등록·복사, `product-specs`, `product-size`, `kits` 등록·수정 | 제품 사양·크기, KIT와 구성. 제품 목록에서 등록하면 기본 KIT도 생성 |
 | `quotes` | `quotes`, `quote-items`, `quote-review`, `quote-combos`, `estimates`(견적의뢰), `quote-memo`, `quote-status`, `order-analysis` | 견적요청 접수, 품목 분석·견적의뢰, 품목·조합·메모, 취소·복원, 발주에 올린 신규 모델의 분석. 제품 등록과 발주 분석에서 제품 변경 시 `products` 추가 |
-| `estimates` | `estimates`, `estimate-sheet`, `prices`, `estimate-status`, `estimate-mails` | 견적서 작성·복사, 양식·단가, 완료·발신 기록·리비전·취소·재개, 견적서의 메일 연결·메모·해제 |
+| `estimates` | `estimates`, `estimate-sheet`, `prices`, `estimate-status`, `estimate-mails` | 견적서 작성·복사, 양식·단가, 완료·발신 기록·리비전·취소·재개, 견적의 메일 연결·메모·해제. 메일 연결은 `quotes`로도 됨 |
 | `orders` | `orders`, `order-models`, `order-status`, `order-memo`, `order-mails`, `order-contacts` | 수주, 모델 추가·수정·제외·상태, 업무 메모, 담당자 바꾸기, 수주의 메일 연결·메모·해제. 제품 생성·수정 시 `products` 추가 |
 | `specifications` | `specs`, `spec-recall`, `spec-holds` | 사양서 작성·수정, 회수, 넣고 있는 모델을 ‘사용 중’으로 알리기. 넣은 수주 모델은 투입, 뺀 모델은 대기로 바뀜. 회수하거나 삭제하면 모두 대기로 돌아감. 공정에 있던 사양서를 회수하면 공정에서도 빠짐. `orders`와 `processes`는 필요 없음 |
 | `processes` | `process-scan`, `process-removal` | 사양서를 공정에 들이고 옮김, 공정에서 뺌 |
