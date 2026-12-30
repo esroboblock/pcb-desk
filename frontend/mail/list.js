@@ -114,7 +114,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   // 화면을 옮기거나 다시 그리기 전에 부른다. 답장을 쓰다 돌아오면 원문을 읽던 자리로 간다.
   function leave(){
     if(!host?.isConnected||!last)return
-    const detail=host.parentElement.querySelector('.detail'),read=(shownHash||'#mail')===last&&detail.querySelector('.detailTop')
+    const detail=host.parentElement.querySelector('.detail'),read=(shownHash||'#mail')===last&&detail.querySelector('.mailTitle')
     left={address:last,first:back?back.first:first,top:back?back.top:host.scrollTop,detail:read?detail.scrollTop:left?.address===last?left.detail:0}
   }
   // 상세를 다 그린 뒤 읽던 자리로 돌려놓는다. 바로 앞에 보던 메일일 때만이다.

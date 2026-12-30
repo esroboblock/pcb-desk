@@ -8,7 +8,7 @@ import pytest
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import hold, settle  # noqa: E402
-from test_mail_browser import desk, enabled, items, new_tab, virtual  # noqa: E402,F401
+from test_mail_browser import both, desk, enabled, items, new_tab, virtual  # noqa: E402,F401
 from test_mail_search import NOW, letter  # noqa: E402
 from test_mail_search_browser import condition, panel  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
@@ -22,9 +22,9 @@ TITLES = ["견적 부탁", "RE: 견적 부탁", "RE: RE: 견적 부탁"]
 def talk(db, desk):  # noqa: F811
     """받은 메일, 우리 답장, 다시 받은 메일의 번호. 본문이 길다."""
     first, second, third = TITLES
-    return [letter(db, first, body="처음\n" * 100, received_at=NOW),
-            letter(db, second, body="답장\n" * 100, in_reply_to=f"<{first}>", sent=True, sent_at=NOW + timedelta(hours=1), received_at=None),
-            letter(db, third, body="다시\n" * 100, in_reply_to=f"<{second}>", received_at=NOW + timedelta(hours=2))]
+    return [letter(db, first, original_id="<1@talk.test>", body="처음\n" * 100, received_at=NOW),
+            letter(db, second, original_id="<2@talk.test>", body="답장\n" * 100, in_reply_to="<1@talk.test>", sent=True, sent_at=NOW + timedelta(hours=1), received_at=None),
+            letter(db, third, original_id="<3@talk.test>", body="다시\n" * 100, in_reply_to="<2@talk.test>", received_at=NOW + timedelta(hours=2))]
 
 
 def turns(page):  # noqa: F811
@@ -127,6 +127,59 @@ def test_not_read(desk, db, talk):  # noqa: F811
     expect(turns(desk).nth(1).locator("article")).to_contain_text("답장")
 
 
+@both
+def test_chosen_not_read(desk, db, talk):  # noqa: F811
+    """처음 고른 메일을 읽지 못해도 대화는 보이고 다른 메일을 펼칠 수 있다. 그 자리에서 다시 읽으면 답장과 태그, 삭제, 업무도 나타나고 읽던 자리가 남는다."""
+    first, second, third = talk
+    desk.route(f"**/messages/staff/{third}", lambda route: route.fulfill(status=503))
+    desk.visit(f"mail/{third}")
+    failed = turns(desk).nth(2)
+    expect(desk.locator(".turnTitle")).to_have_text(TITLES[:2])
+    expect(desk.locator(".detail h2")).to_have_text(TITLES[2])
+    expect(failed.locator("[role=alert]")).to_contain_text("다시 시도해 주세요")
+    toggle(desk, 0).click()
+    expect(desk.locator(".detail article")).to_contain_text("처음")
+    rest = desk.locator(".detailTop, .deleteRecord, .linkedWork, .mailEntry")
+    expect(rest).to_have_count(0)
+    again = failed.get_by_role("button", name="다시 시도")
+    again.press("Enter")
+    settle(desk)
+    expect(again).to_be_visible()
+    expect(toggle(desk, 2)).to_be_focused()
+    desk.unroute_all()
+    asked = []
+    desk.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    again.scroll_into_view_if_needed()
+    height = "() => document.querySelector('.turn:last-child').getBoundingClientRect().top"
+    before = desk.evaluate(height)
+    assert desk.evaluate("document.querySelector('.detail').scrollTop") > 0
+    again.press("Enter")
+    expect(failed.locator("article")).to_contain_text("다시")
+    expect(rest).to_have_count(4)
+    settle(desk)
+    assert abs(desk.evaluate(height) - before) < 1
+    assert opened(desk) == [0, 2] and asked == [str(third)]
+    expect(toggle(desk, 2)).to_be_focused()
+    expect(desk.locator(".mailTags button").first).to_be_visible()
+
+    # 한 통뿐인 메일도 같고, 대화까지 못 읽으면 따로 알린다. 그사이 지워졌으면 없다고만 알린다.
+    desk.route("**/messages/staff/2", lambda route: route.abort())
+    desk.route("**/messages/staff/2/thread", lambda route: route.abort())
+    desk.visit("mail/2")
+    expect(desk.locator(".detail [role=alert]:visible")).to_have_count(2)
+    desk.unroute_all()
+    desk.locator(".threadProblem button").click()
+    expect(desk.locator(".threadProblem")).to_be_hidden()
+    desk.locator(".turnBody button").press("Enter")
+    expect(desk.locator(".detail article")).to_have_text("센서 5개")
+    expect(rest).to_have_count(4)
+    expect(desk.locator('.detailTop a[href="#reply/2"]')).to_have_text("답장")
+    expect(desk.locator(".turnBody")).to_be_focused()
+    desk.route("**/messages/staff/2", lambda route: route.fulfill(status=404))
+    desk.visit("mail/2")
+    expect(desk.locator(".detail")).to_have_text("메일을 확인할 수 없습니다.")
+
+
 def test_late_thread(desk, db, talk):  # noqa: F811
     """늦게 온 대화는 읽던 자리를 밀지 않고, 다른 메일로 옮긴 뒤에 오면 버린다. 맨 위를 보고 있으면 제목이 그대로 보인다."""
     top = "() => document.querySelector('.detail article').getBoundingClientRect().top"
@@ -165,13 +218,13 @@ def test_draw_again(desk, db, talk):  # noqa: F811
     expect(desk.locator(".detail article")).to_have_count(2)
     top = desk.evaluate("() => document.querySelector('.detail').scrollTop = 2300")
     assert top > 1000
-    letter(db, "새 답장", in_reply_to=f"<{TITLES[2]}>", received_at=NOW + timedelta(hours=3))
+    letter(db, "새 답장", in_reply_to="<3@talk.test>", received_at=NOW + timedelta(hours=3))
     desk.evaluate("window.onhashchange()")
     expect(turns(desk)).to_have_count(4)
     settle(desk)
     assert opened(desk) == [0, 1] and desk.evaluate("document.querySelector('.detail').scrollTop") == top
     # 상세를 다시 그리지 않고 목록만 새로 읽어도 들어온다.
-    letter(db, "또 답장", in_reply_to=f"<{TITLES[2]}>", received_at=NOW + timedelta(hours=4))
+    letter(db, "또 답장", in_reply_to="<3@talk.test>", received_at=NOW + timedelta(hours=4))
     desk.locator('.filter[value="미등록"]').dispatch_event("click")
     expect(turns(desk)).to_have_count(5)
     assert opened(desk) == [0, 1] and desk.evaluate("document.querySelector('.detail').scrollTop") == top
@@ -180,7 +233,7 @@ def test_draw_again(desk, db, talk):  # noqa: F811
 def test_all_files(desk, db, talk):  # noqa: F811
     """받을 수 있는 첨부가 둘 이상이면 한 번에 받고, 빠지는 실행 파일의 수를 알린다. 이어진 메일을 펼쳐도 같다. 좁아도 옆으로 넘치지 않는다."""
     files = [("도면.zip", b"a"), ("사양.pdf", b"b"), ("설치.exe", b"c")]
-    many = letter(db, "도면 보냅니다", files=files, in_reply_to=f"<{TITLES[0]}>", received_at=NOW + timedelta(hours=5))
+    many = letter(db, "도면 보냅니다", files=files, in_reply_to="<1@talk.test>", received_at=NOW + timedelta(hours=5))
     one = letter(db, "사양 보냅니다", files=files[1:], received_at=NOW + timedelta(hours=5))
     whole = desk.get_by_role("link", name="전체 다운로드")
     for width in (1024, 1366, 1440, 1920):

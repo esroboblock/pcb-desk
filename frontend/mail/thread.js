@@ -15,13 +15,17 @@ function address({id,sent}){
   return `#${box}/${id}${box===here?searched[box]||'':other?'?'+other:''}`
 }
 
-// item은 연 메일, letter는 그 원문이다. key는 메일함과 메일의 번호, stamp는 메일 목록이 바뀐 것을 아는 값, html은 원문을 그리는 함수다.
+// item은 연 메일, letter는 그 원문이다. 읽지 못했으면 letter 없이 까닭(error)과, 다시 읽은 원문을 받을 함수(whole)를 준다.
+// key는 메일함과 메일의 번호, stamp는 메일 목록이 바뀐 것을 아는 값, html은 원문을 그리는 함수다.
 // load와 find는 메일 한 통과 대화를 읽고, read는 읽음이 된 메일을 목록에 알린다.
-export function showThread(host,{key,item,letter,stamp,html,load,find,read}){
+export function showThread(host,{key,item,letter,error,whole,stamp,html,load,find,read}){
   const same=now?.key===key
-  now={key,host,item,stamp,html,load,find,read,lines:new Map(),
+  now={key,host,item,whole,stamp,html,load,find,read,lines:new Map(),
     open:same?now.open:new Set([item.id]),letters:same?now.letters:new Map(),problems:same?now.problems:new Map(),found:same?now.found:undefined,stamped:same?now.stamped:undefined}
-  now.letters.set(item.id,letter)
+  now.letters.delete(item.id)
+  now.problems.delete(item.id)
+  if(letter)now.letters.set(item.id,letter)
+  else now.problems.set(item.id,problemOf(error))
   host.innerHTML=`<div class="threadHead" hidden><h3></h3><button type="button" class="quiet order"></button></div>
     <small class="more" hidden>메일이 많아 200통만 보입니다.</small><div class="threadProblem" role="alert" hidden></div><div class="turns"></div>`
   host.querySelector('.turns').append(line(item))
@@ -41,6 +45,7 @@ export function showThread(host,{key,item,letter,stamp,html,load,find,read}){
 export function checkThread(){
   if(now?.host.isConnected&&now.stamped!==now.stamp())connect()
 }
+const problemOf=error=>error.status?error.message:'메일을 불러오지 못했습니다. 서버 연결을 확인해 주세요.'
 async function connect(){
   const {key,find}=now,stamped=now.stamped=now.stamp()
   let found
@@ -80,7 +85,7 @@ function arrange(){
   main.before(...shown.slice(0,at).map(line))
   main.after(...shown.slice(at+1).map(line))
   // 맨 위를 보고 있었으면 제목이 보이는 그대로 두고, 내려 읽던 중이면 연 메일의 자리를 지킨다.
-  if(panel.scrollTop)panel.scrollTop+=mark.getBoundingClientRect().top-top
+  if(panel?.scrollTop)panel.scrollTop+=mark.getBoundingClientRect().top-top
   if(focused!==document.activeElement&&host.contains(focused))focused.focus({preventScroll:true})
 }
 function line(m){
@@ -90,7 +95,7 @@ function line(m){
   el.dataset.mail=m.id
   el.innerHTML=`<div class="turnHead"><button type="button" class="quiet toggle" aria-label="${safe(`${name} · ${m.title}`)}">${name}</button>
     ${m.id===now.item.id?'':`${m.sent||m.is_read?'':'<small class="dot" title="안 읽음">안 읽음</small>'}<a class="turnTitle" href="${safe(address(m))}">${safe(m.title)}</a>`}
-    ${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}<time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time></div><div class="turnBody"></div>`
+    ${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}<time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time></div><div class="turnBody" tabindex="-1"></div>`
   now.lines.set(m.id,el)
   el.querySelector('.toggle').onclick=()=>{
     if(now.open.delete(m.id))return drawLetter(m)
@@ -104,13 +109,16 @@ function line(m){
 function drawLetter(m){
   const {open,letters,problems,html}=now,el=now.lines.get(m.id),host=el.querySelector('.turnBody'),shown=open.has(m.id)
   el.querySelector('.toggle').setAttribute('aria-expanded',shown)
+  // 다시 읽는 동안 칸이 줄어 맨 아래를 보던 자리가 밀리지 않게 높이를 둔다.
+  host.style.minHeight=shown&&!letters.has(m.id)&&!problems.has(m.id)?host.offsetHeight+'px':''
   if(!shown)return host.replaceChildren()
   if(letters.has(m.id))return host.innerHTML=html(letters.get(m.id))
   if(!problems.has(m.id))return host.innerHTML='<p role="status">불러오는 중입니다.</p>'
   host.innerHTML=`<p role="alert">${safe(problems.get(m.id))}</p><button type="button" class="quiet">다시 시도</button>`
+  // 누른 단추는 사라진다. 한 통뿐이면 접는 단추가 보이지 않으므로 원문의 자리로 초점을 옮긴다.
   host.querySelector('button').onclick=()=>{
     openLetter(m)
-    el.querySelector('.toggle').focus({preventScroll:true})
+    ;(now.host.matches('.alone')?host:el.querySelector('.toggle')).focus({preventScroll:true})
   }
 }
 // 한 번 읽은 원문은 바뀌지 않으므로 접었다 펼칠 때 다시 읽지 않는다.
@@ -121,9 +129,13 @@ async function openLetter(m){
   if(letters.has(m.id))return
   try{
     letters.set(m.id,await now.load(m.id))
-  }catch(error){problems.set(m.id,error.status?error.message:'메일을 불러오지 못했습니다. 서버 연결을 확인해 주세요.')}
+  }catch(error){problems.set(m.id,problemOf(error))}
   if(!still())return
   drawLetter(m)
+  if(m.id===now.item.id&&letters.has(m.id)){
+    now.whole?.(letters.get(m.id))
+    now.whole=undefined
+  }
   if(!letters.has(m.id)||m.sent||m.is_read)return
   // 펼친 받은 메일은 서버가 읽은 것으로 표시했다.
   m.is_read=true

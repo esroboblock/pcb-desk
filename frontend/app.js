@@ -372,7 +372,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLi
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),
