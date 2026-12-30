@@ -24,7 +24,7 @@ def history(db):
 
 
 def test_save_while_registering(db, quote, web):
-    """견적요청이나 발주로 올리며 고른 고객사에 저장한다. 같은 주소는 한 번만 저장하고 이름을 덮어쓰지 않는다. 고르지 않았거나 주소가 없으면 저장하지 않는다."""
+    """견적요청이나 발주로 올리며 고른 고객사에 저장한다. 같은 주소는 한 번만 저장하고 이름을 덮어쓰지 않는다. 고르지 않았거나 주소가 없으면 저장하지 않는다. 이름을 모르면 주소를 이름으로 적는다."""
     register = lambda mid, customer="테스트 전자", **data: post(web + "/quotes", {"id": mid, "customer": customer, **data})  # noqa: E731
     first, again = letter(db, " Kim@Example.test "), letter(db, "kim@example.TEST", "다른 이름")
     assert simultaneous(web + "/quotes", {"id": first, "customer": "테스트 전자", "contact": True},
@@ -40,7 +40,7 @@ def test_save_while_registering(db, quote, web):
     mid, other = letter(db, "KIM@example.test", None), letter(db, "lee@example.test")
     order = lambda contact: post(web + "/orders", {**new_order(model("제어"), customer=2, mails=[mid]), "contact": contact})  # noqa: E731
     assert [order(wrong) for wrong in (other, str(mid), True)] == [400] * 3 and saved(db) == before
-    assert order(mid) == 201 and saved(db) == [*before, (2, "", "kim@example.test")]
+    assert order(mid) == 201 and saved(db) == [*before, (2, "kim@example.test", "kim@example.test")]
     ids = [row[0] for row in db.execute("SELECT id FROM customer_contact ORDER BY id")]
     assert history(db) == [("customers", "customer", "1", "contact_add", ids[0]), ("customers", "customer", "2", "contact_add", ids[1])]
 

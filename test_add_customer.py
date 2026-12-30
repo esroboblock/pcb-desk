@@ -5,6 +5,7 @@ import pytest
 
 import app
 import identity
+from backend.customers import service as customers
 from test_order import model, new_order
 from test_spec_sheet import body
 from test_transactions import post, simultaneous
@@ -90,3 +91,36 @@ def test_register_after_renaming(db, quote, web):
     db.execute("INSERT INTO customer(name) VALUES ('테스트 전자')")
     assert [post(web + "/quotes", {"id": 2, "customer": 1}), post(web + "/quotes", {"id": 3, "customer": 99})] == [204, 409]
     assert db.execute("SELECT mid,customer_id FROM quote ORDER BY id").fetchall() == [(1, 1), (2, 1)]
+
+
+def test_stop_using(db, send):
+    """사용하지 않는 고객사로는 새 업무를 시작하지 못하고 까닭을 알린다. 진행 중인 업무는 이어서 하고, 다시 사용하면 담당자도 그대로다."""
+    everything = app.create_app(user_provider=lambda: identity.Actor("editor", "작성자", identity.ALL_PERMISSIONS)).test_client()
+
+    def ask(path, data):
+        answer = everything.post(path, json=data, headers={"X-Quote-Identity": "unified-v1"})
+        return answer.status_code, (answer.json or {}).get("message")
+
+    contact, = db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','kim@example.test') RETURNING id").fetchone()
+    mid, = db.execute("INSERT INTO mail(sender,sender_address,title) VALUES ('김담당','kim@example.test','문의') RETURNING id").fetchone()
+    assert ask("/orders", new_order(model("제어", 1)))[0] == 201 and ask("/estimates", {"customer": 1})[0] == 201
+    eid, = db.execute("SELECT max(id) FROM quote").fetchone()
+    state = lambda version, active: send("/customer-states", customer=1, version=version, active=active)[0]  # noqa: E731
+    assert [state(1, "아니오"), state(1, False), state(1, True), state(2, False)] == [400, 204, 409, 204]
+    works = {"/quotes": dict(id=mid, customer=1), "/estimates": dict(customer=1), "/orders": new_order(model("새 모델")),
+             "/products": dict(name="새 제품", customer_id=1)}
+    why = "사용하지 않는 고객사입니다: 테스트 전자. 새 업무를 시작하려면 고객사 상세에서 [다시 사용]을 눌러 주세요."
+    count = lambda: db.execute("SELECT (SELECT count(*) FROM quote),(SELECT count(*) FROM sales_order),(SELECT count(*) FROM product)").fetchone()  # noqa: E731
+    before = count()
+    assert [ask(path, data) for path, data in [*works.items(), ("/estimates", dict(copy=eid))]] == [(409, why)] * 5 and count() == before
+    assert customers.contact_at(db, 1, "kim@example.test") is None
+    assert send("/customers", name="테스트  전자") == (409, {"message": "이미 있는 고객사이며 ‘사용 안 함’ 상태입니다: 테스트 전자. 고객사 상세에서 [다시 사용]을 눌러 주세요."})
+    # 이미 접수한 메일을 다시 보낸 것과, 접수한 요청의 품목과 발주 뒤의 견적은 막지 않는다.
+    first, = db.execute("SELECT mid FROM quote WHERE id=1").fetchone()
+    assert ask("/quotes", dict(id=first, customer=1))[0] == 204
+    assert ask("/quote-items", dict(quote=1, action="add", product=1))[0] == 204
+    ordered, = db.execute("SELECT id FROM order_model").fetchone()
+    assert ask("/estimates", dict(order_models=[ordered]))[0] == 201
+    assert state(2, True) == 204 and customers.contact_at(db, 1, "kim@example.test") == contact
+    assert ask("/quotes", works["/quotes"])[0] == 204
+    assert [row[3] for row in history(db)] == ["deactivate", "activate"]

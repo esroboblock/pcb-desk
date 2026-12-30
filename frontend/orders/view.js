@@ -419,7 +419,7 @@ function renderOrder(o){
     drawContact()
     const c=customers.get(owner)
     if(c){
-      host.innerHTML=`<div><b>고객사　${safe(c.name)}</b><button type="button" class="quiet">바꾸기</button></div>`
+      host.innerHTML=`<div><b>고객사　${safe(c.name)}</b><button type="button" class="quiet">바꾸기</button></div>${customers.active(c.id)?'':'<small class="note">사용하지 않는 고객사라 새 발주를 올릴 수 없습니다. 고객사 상세에서 [다시 사용]을 눌러 주세요.</small>'}`
       host.querySelector('button').onclick=()=>{
         if(lines.length&&!confirm('고객사를 바꾸면 적은 모델을 모두 비웁니다. 바꿀까요?'))return
         lines=[]

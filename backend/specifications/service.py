@@ -254,7 +254,7 @@ def issue(db, data, lock_models, move_models, record, actor, make_number):
                              LEFT JOIN LATERAL (SELECT e.sender,e.sender_address FROM order_mail l JOIN mail e ON e.id=l.mid
                                                 WHERE l.order_id=o.id ORDER BY l.linked,l.mid LIMIT 1) person ON true
                              LEFT JOIN LATERAL (SELECT name,phone FROM customer_contact WHERE customer_id=o.customer_id
-                                                AND lower(address)=lower(person.sender_address) AND address<>'' ORDER BY id LIMIT 1) sender ON true
+                                                AND lower(address)=lower(person.sender_address) AND address<>'' AND active AND u.active ORDER BY id LIMIT 1) sender ON true
                              LEFT JOIN quote_revision qr ON qr.quote_id=m.estimate_id AND qr.revision=m.revision
                              WHERE c.sheet_id=%s""", (sid,)).fetchone()[0]
     document = dict(head=head, rows=rows, models=captured)

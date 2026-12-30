@@ -122,29 +122,66 @@ def test_estimate(db, quote):
         head(customer=2, contact_id=chosen)
 
 
-def test_remove_while_an_order_is_saved(db, quote, empty_database):
-    """담당자를 지우면 이은 문서는 남고 연결만 비워진다. 발주를 저장하는 중이면 고객사를 잡지 않은 채 기다려 서로 막지 않는다."""
+def test_a_new_person_at_the_same_address(db, send):
+    """퇴사한 담당자의 주소를 새 담당자가 이어받아도 지난 업무의 담당자는 그대로다. 메일은 새 담당자에게만 이어지고, 옛 담당자는 주소가 겹치는 동안 다시 사용하지 못한다."""
+    old, idle = person(db, 1, "김담당", "kim@example.test", "02-000-1111"), person(db, 1, "이담당")
+    state = lambda contact, version, action: send("/customer-contacts", contact=contact, version=version, action=action)  # noqa: E731
+    mails = [letter(db, "kim@example.test", name) for name in ("김담당", None, "박담당", "박담당")]
+    assert send("/quotes", id=mails[0], customer=1, contact_id=old)[0] == 204
+    assert send("/orders", **new_order(model("제어")), contact_id=old)[0] == 201
+    assert state(old, 1, "deactivate")[0] == state(old, 2, "deactivate")[0] == 204  # 이미 사용하지 않으면 이력이 없다.
+    assert state(old, 1, "activate")[0] == 409
+    # 새로 고르는 것은 거절하고, 이미 이은 것을 그대로 저장하는 것은 거절하지 않는다.
+    stopped = (409, {"message": "고른 담당자는 ‘사용 안 함’ 상태입니다. 담당자를 다시 골라 주세요."})
+    assert send("/quotes", id=mails[1], customer=1, contact_id=old) == send("/orders", **new_order(model("제어")), contact_id=old) == stopped
+    assert send("/estimates", customer=1, contact_id=old) == stopped
+    version, = db.execute("SELECT version FROM sales_order").fetchone()
+    assert send("/order-contacts", order=1, version=version, contact_id=old)[0] == 204
+    # 보낸 사람을 저장하는 기능은 그대로이고, 이름을 모르면 주소를 적는다.
+    assert send("/quotes", id=mails[1], customer=1, contact=True)[0] == 204
+    new, name = db.execute("SELECT id,name FROM customer_contact WHERE address='kim@example.test' AND active").fetchone()
+    assert name == "kim@example.test" and customers.contact_at(db, 1, " KIM@example.test") == new
+    assert send("/quotes", id=mails[2], customer=1, contact=True)[0] == 204
+    assert db.execute("SELECT mid,contact_id FROM quote WHERE mid=ANY(%s) ORDER BY id", (mails,)).fetchall() == [(mails[0], old), (mails[1], new), (mails[2], new)]
+    assert db.execute("SELECT contact_id FROM sales_order").fetchall() == [(old,)]
+    refused = state(old, 2, "activate")
+    assert refused[0] == 409 and refused[1]["message"].startswith("같은 메일 주소를 쓰는 담당자가 있어 다시 사용할 수 없습니다: kim@example.test.")
+    # 사용하지 않는 담당자의 이름을 고치는 데에는 겹친 주소가 걸리지 않는다.
+    assert send("/customer-contacts", contact=old, version=2, action="edit", name="김 과장", address="kim@example.test")[0] == 204
+    assert send("/customer-contacts", contact=new, version=1, action="edit", name="박담당", address="park@example.test")[0] == 204
+    assert state(old, 3, "activate")[0] == 204
+    # 이어진 담당자는 지우지 않는다.
+    kept = (409, {"message": "견적이나 발주에 이어진 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요."})
+    assert [state(old, 4, "remove"), state(new, 2, "remove")] == [kept] * 2 and state(idle, 1, "remove")[0] == 204
+    assert [row[2:] for row in history(db, "customer")] == [("contact_deactivate", old), ("contact_add", new), ("contact_edit", old), ("contact_edit", new),
+                                                            ("contact_activate", old), ("contact_remove", idle)]
+
+
+def test_stop_while_choosing(db, quote, empty_database):
+    """담당자나 고객사를 중지하는 저장이 끝나기 전에 고르면 기다렸다가 거절한다."""
     mine = person(db, 1, "김담당")
-    app.create_order(db, new_order(model("제어")))
-    for kind in ("quote", "sales_order"):
-        db.execute(f"UPDATE {kind} SET contact_id=%s", (mine,))
+    for stop in ("UPDATE customer_contact SET active=false WHERE id=1", "UPDATE customer SET active=false WHERE id=1"):
+        refused = []
 
-    def remove():
-        with psycopg.connect(empty_database) as other:
-            customers.change_contact(other, {"contact": mine, "version": 1, "action": "remove"})
+        def choose():
+            with psycopg.connect(empty_database) as other:
+                try:
+                    app.create_order(other, {**new_order(model("제어")), "contact_id": mine})
+                except app.Conflict as error:
+                    refused.append(str(error))
 
-    removing = threading.Thread(target=remove)
-    with psycopg.connect(empty_database) as saving:
-        saving.execute("SET lock_timeout='3s'")
-        saving.execute("SELECT 1 FROM sales_order FOR UPDATE")
-        removing.start()
-        for _ in range(100):
-            if db.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").fetchone()[0]:
-                break
-            threading.Event().wait(.02)
-        else:
-            pytest.fail("지우는 요청이 발주를 기다리지 않는다.")
-        assert customers.get_customer(saving, 1, lock=True)["id"] == 1
-    removing.join(10)
-    assert db.execute("SELECT count(*) FROM customer_contact").fetchone() == (0,)
-    assert db.execute("SELECT contact_id FROM quote UNION ALL SELECT contact_id FROM sales_order").fetchall() == [(None,), (None,)]
+        choosing = threading.Thread(target=choose)
+        with psycopg.connect(empty_database) as stopping:
+            stopping.execute("SELECT 1 FROM customer WHERE id=1 FOR UPDATE")
+            stopping.execute(stop)
+            choosing.start()
+            for _ in range(100):
+                if db.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").fetchone()[0]:
+                    break
+                threading.Event().wait(.02)
+            else:
+                pytest.fail("고르는 요청이 중지하는 저장을 기다리지 않는다.")
+        choosing.join(10)
+        assert len(refused) == 1 and ("사용 안 함" in refused[0] or "사용하지 않는 고객사" in refused[0])
+        db.execute("UPDATE customer_contact SET active=true")
+    assert db.execute("SELECT count(*) FROM sales_order").fetchone() == (0,)

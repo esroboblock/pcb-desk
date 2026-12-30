@@ -28,6 +28,7 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
+    customers.open_customer(db, customer_id)
     if person is not None:
         customers.choose_contact(db, customer_id, person)
     qid = db.execute("INSERT INTO quote(mid,customer_id,party) VALUES(%s,%s,%s) RETURNING id",

@@ -199,8 +199,7 @@ def create(db, data, *, authorize=None, record=None):
         if used:
             raise Conflict(f"이어 둔 메일로 이미 올린 발주({used[0] or '번호 없음'})가 있습니다. 그 발주에 모델을 추가하거나 "
                            "이 화면에서 메일을 뺀 뒤 올려 주세요.")
-    if not customers.get_customer(db, customer, lock=True):
-        raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    customers.open_customer(db, customer)
     if person is not None:
         customers.choose_contact(db, customer, person)
     prepared = prepare_models(db, customer, None, data["models"], authorize=authorize)
@@ -222,10 +221,11 @@ def create(db, data, *, authorize=None, record=None):
 def change_contact(db, data, *, record=None):
     """발주에 이은 담당자를 바꾸거나 뺀다(null). 이미 만든 견적서는 그대로다."""
     order, person = lock_current(db, data["order"], data["version"]), data["contact_id"]
+    # 이은 뒤에 사용하지 않게 된 담당자도 그대로 두는 것은 거절하지 않는다.
+    if type(person) in (int, type(None)) and person == order["contact_id"]:
+        return
     if person is not None:
         customers.choose_contact(db, order["customer_id"], person)
-    if person == order["contact_id"]:
-        return
     db.execute("UPDATE sales_order SET contact_id=%s,version=version+1 WHERE id=%s", (person, order["id"]))
     if record is not None:
         record(db, "sales_order", order["id"], "contact", related=person)
