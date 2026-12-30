@@ -33,6 +33,23 @@ def panel(page):  # noqa: F811
     return page.locator("#contactPanel")
 
 
+def cut(page, *, reached):  # noqa: F811
+    """연락처 저장의 첫 답을 끊는다. reached면 서버에는 저장된 뒤다. 보낸 요청을 모아 돌려준다."""
+    sent = []
+
+    def answer(route):
+        sent.append(route.request.post_data_json)
+        if len(sent) > 1:
+            return route.continue_()
+        if reached:
+            route.fetch()
+        route.abort()
+
+    page.unroute("**/customer-contacts")
+    page.route("**/customer-contacts", answer)
+    return sent
+
+
 def saved(db):
     return db.execute("SELECT customer_id,name,address,phone FROM customer_contact ORDER BY id").fetchall()
 
@@ -100,19 +117,19 @@ def test_refused(letters, db):
     expect(panel(letters)).to_be_hidden()
     assert db.execute("SELECT count(*) FROM customer WHERE name='새빛'").fetchone()[0] == 1 and len(saved(db)) == 4
 
-    # 답만 끊겨 저장된 것은 다시 보내지 않는다. 주소가 없으면 서버도 겹친 것을 모른다.
+    # 이메일이 있으면 답만 끊긴 것을 다시 보내지 않는다.
     db.execute("DELETE FROM customer_contact WHERE address=%s", (NEW,))
     letters.visit("mail/2")
-    letters.route("**/customer-contacts", lambda route: (route.fetch(), route.abort()))
+    sent = cut(letters, reached=True)
     owner(letters, NEW).locator("button").click()
     form.locator("[data-customer]", has_text="세림전자").click()
-    form.locator("[name=address]").fill("")
     save.click()
     expect(status).to_contain_text("저장 결과를 확인하지 못했습니다.")
     save.click()
     expect(panel(letters)).to_be_hidden()
-    letters.unroute("**/customer-contacts")
-    assert [row[1:] for row in saved(db)][3:] == [("김영수", "", "")]
+    assert len(sent) == 1 and saved(db)[3:] == [(letters.serim, "김영수", NEW, "")]
+    db.execute("DELETE FROM customer_contact WHERE address=%s", (NEW,))
+    letters.visit("mail/2")
 
     # 이 화면이 모르는 고객사와 연락처를 다른 화면에서 먼저 추가했다.
     late, = db.execute("INSERT INTO customer(name) VALUES ('늦빛') RETURNING id").fetchone()
@@ -284,3 +301,104 @@ def test_ask_once(letters):
     expect(panel(letters)).to_be_hidden()
     expect(letters.locator('.turn[data-mail="1"]')).to_be_visible()
     assert len(letters.asked) == 2 and letters.errors == []
+
+
+@both
+@pytest.mark.parametrize("existing", [False, True], ids=["none", "existing"])
+@pytest.mark.parametrize("fixed", [False, True], ids=["same", "phone"])
+@pytest.mark.parametrize("reached", [False, True], ids=["lost", "stored"])
+def test_unknown_without_address(letters, db, reached, fixed, existing):
+    """이메일 없는 연락처의 답을 받지 못했다. 저장되지 않았으면 다시 저장할 때 추가하고, 저장됐으면 그것을 열지 새로 추가할지 묻는다. 전부터 있던 같은 내용은 저장된 것으로 보지 않는다."""
+    if existing:
+        db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (%s,'김영수','')", (letters.serim,))
+    before = saved(db)
+    letters.visit("mail/2")
+    form, status = panel(letters).locator("form"), panel(letters).locator("[role=status]")
+    save, sent = form.get_by_role("button", name="저장", exact=True), cut(letters, reached=reached)
+    owner(letters, NEW).locator("button").click()
+    form.locator("[data-customer]", has_text="세림전자").click()
+    form.locator("[name=address]").fill("")
+    save.click()
+    expect(status).to_contain_text("저장 결과를 확인하지 못했습니다.")
+    phone = "02-000-0000" if fixed else ""
+    form.locator("[name=phone]").fill(phone)
+    if fixed:
+        # 고객사를 바꿔도 앞서 보낸 고객사에서 찾는다.
+        form.locator("[name=customer]").fill("한빛전자")
+        form.locator("[data-customer]").click()
+    save.click()
+    last = (letters.hanbit if fixed else letters.serim, "김영수", "", phone)
+    if reached:
+        first = (letters.serim, "김영수", "", "")
+        expect(status).to_contain_text("앞서 저장한 것으로 보이는 연락처가 있습니다: 세림전자 · 김영수.")
+        expect(form.locator("[name=phone]")).to_have_value(phone)
+        assert len(sent) == 1 and saved(db) == [*before, first]
+        if not existing:
+            status.get_by_role("button", name="그 연락처 열기").click()
+            expect(panel(letters).locator("h3")).to_have_text("연락처 상세")
+            assert len(sent) == 1
+            return
+        status.get_by_role("button", name="새로 추가").click()
+        before = [*before, first]
+    expect(panel(letters)).to_be_hidden()
+    assert len(sent) == 2 and saved(db) == [*before, last]
+
+
+@both
+@pytest.mark.parametrize("first", [False, True], ids=["customer-first", "contact-first"])
+def test_sender_of_another_customer(letters, db, first):
+    """보낸 사람을 A사에 저장하는 것과 거래 고객사로 B사를 고르는 것은 어느 것을 먼저 해도 같다."""
+    letters.visit("all/4")
+    customer, keep = letters.locator("#customer"), letters.locator(".contactSave")
+    steps = [lambda: customer.select_option(label="세림전자"), lambda: add_sender(letters, "한빛전자")]
+    for step in reversed(steps) if first else steps:
+        step()
+    expect(keep.locator("small")).to_have_text("한빛전자의 담당자로 저장된 주소입니다.")
+    expect(keep.locator("input")).not_to_be_checked()
+    letters.locator("#register").click()
+    expect(letters.locator(".linkedWork .workLine")).to_contain_text("세림전자")
+    assert saved(db)[3:] == [(letters.hanbit, "김영수", NEW, "")]
+    assert db.execute("SELECT customer_id,contact_id FROM quote WHERE mid=4").fetchone() == (letters.serim, None)
+
+
+@both
+def test_check_by_hand_stays(letters, db):
+    """직접 켜거나 끈 체크는 소속이 바뀌어도 남고 안내만 바뀐다. 손대지 않은 체크는 소속이 없어지면 다시 켜진다. 담당자를 골라 막힌 동안에도 같다."""
+    db.execute("UPDATE mail SET recipients=%s WHERE id=4", ([ONE],))
+    keep, person = letters.locator(".contactSave"), letters.locator(".contactPick select")
+    check, note = keep.locator("input"), keep.locator("small")
+
+    def forget():
+        """다른 화면에서 보낸 사람을 지우고, 이 화면은 다른 연락처를 고치며 자료를 새로 읽는다."""
+        db.execute("DELETE FROM customer_contact WHERE address=%s", (NEW,))
+        owner(letters, ONE, 4).locator("button").click()
+        phone = panel(letters).locator("[name=phone]")
+        phone.fill(phone.input_value() + "1")
+        panel(letters).get_by_role("button", name="변경 저장").click()
+        expect(panel(letters)).to_be_hidden()
+
+    def start():
+        letters.visit("all/4")
+        letters.locator("#customer").select_option(label="세림전자")
+        expect(check).to_be_checked()
+
+    start()
+    check.uncheck()
+    check.check()
+    add_sender(letters, "한빛전자")
+    expect(note).to_have_text("한빛전자의 담당자로 저장된 주소입니다.")
+    expect(check).to_be_checked()
+    check.uncheck()
+    forget()
+    expect(note).to_have_count(0)
+    expect(check).not_to_be_checked()
+
+    start()
+    person.select_option(label=f"자재팀 · {MANY}")
+    expect(check).to_be_disabled()
+    add_sender(letters, "한빛전자")
+    expect(check).to_be_disabled()
+    person.select_option("")
+    expect(check).not_to_be_checked()
+    forget()
+    expect(check).to_be_checked()

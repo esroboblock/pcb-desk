@@ -39,19 +39,30 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   /* 메일을 보낸 주소를 고객사의 담당자로 저장할지 고르는 칸. show에 고른 고객사를 알리고 value로 읽는다. 물을 것이 없으면 숨긴다.
      given은 앞 화면에서 고른 값이고, picked는 처음 값에서 바꿨을 때만 그 값을 돌려준다. */
   function contactChoice(el,m,given){
-    let shown=null,wanted
+    let shown=null,wanted,note='',byHand=false
     const box=()=>el.querySelector('input'),now=()=>box().disabled?wanted:box().checked
     // chosen은 저장된 담당자를 골랐는지다. 그때는 보낸 사람을 저장하지 않으므로 끄고 막는다.
     function show(id,chosen=false){
       const c=get(id),known=contactsOf(m),others=known.filter(k=>k.customer_id!==id),none=!c||!addressOf(m)||others.length<known.length
+      const noted=others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''
       // 이 고객사에 같은 주소의 담당자를 방금 추가했으면 물을 것이 없어진다.
       if(id!==shown||none!==el.hidden){
         shown=id
         el.hidden=none
-        el.innerHTML=none?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>
-          ${others.length?`<small>${safe(namesOf(others))}의 담당자로 저장된 주소입니다.</small>`:''}`
+        el.innerHTML=none?'':`<label><input type="checkbox" ${given??!others.length?'checked':''}> 이 주소(${safe(addressOf(m))})를 ${safe(c.name)}의 담당자로 저장</label>${noted}`
+        byHand=given!==undefined
         if(c)given=undefined
+        box()?.addEventListener('change',()=>{byHand=true})
+      }else if(!none&&noted!==note){
+        // 고객사를 고른 뒤 다른 고객사의 담당자로 저장했거나 지웠다. 손대지 않은 체크는 고객사를 새로 고른 때와 같게 한다.
+        const input=box(),value=byHand?now():!others.length
+        input.defaultChecked=!others.length
+        input.checked=!input.disabled&&value
+        if(input.disabled)wanted=value
+        el.querySelector('small')?.remove()
+        el.insertAdjacentHTML('beforeend',noted)
       }
+      note=noted
       const input=box()
       if(!input||input.disabled===chosen)return
       if(chosen)wanted=input.checked

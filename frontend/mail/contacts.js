@@ -82,15 +82,19 @@ export function createMailContacts({customers,reread}){
   const actions=label=>`<div class="productActions"><button type="button" class="cancel">${label?'취소':'닫기'}</button>${label?`<button type="submit">${label}</button>`:''}</div>`
   const read=form=>Object.fromEntries(names.map(name=>[name,form.elements[name].value.trim()]))
   const sameValues=(c,values)=>c.name===values.name&&c.address===values.address.toLowerCase()&&c.phone===values.phone
-  // 안내와 함께 누를 것을 둔다.
-  function offer(form,message,label,run){
-    const status=form.querySelector('[role=status]'),button=Object.assign(document.createElement('button'),{type:'button',className:'quiet',textContent:label})
-    button.onclick=async()=>{
-      button.disabled=true
-      try{await run()}
-      catch{if(form.isConnected)status.textContent='최신 내용을 불러오지 못했습니다. 다시 저장해 주세요.'}
-    }
-    status.replaceChildren(message,button)
+  // 안내와 함께 누를 것을 둔다. choices는 [글자, 누르면 할 일]이다.
+  function offer(form,message,...choices){
+    const status=form.querySelector('[role=status]')
+    status.replaceChildren(message,...choices.map(([textContent,run])=>{
+      const button=Object.assign(document.createElement('button'),{type:'button',className:'quiet',textContent})
+      button.onclick=async()=>{
+        button.disabled=true
+        try{await run()}
+        catch{if(form.isConnected)status.textContent='최신 내용을 불러오지 못했습니다. 다시 저장해 주세요.'}
+        button.disabled=false
+      }
+      return button
+    }))
   }
   // 이미 있는 연락처를 다른 화면에서 방금 추가했으면 여기에는 아직 없다.
   async function openKnown(form,id){
@@ -100,7 +104,7 @@ export function createMailContacts({customers,reread}){
     if(c)drawDetail(c)
     else form.querySelector('[role=status]').textContent='그사이 지운 연락처입니다. 다시 저장해 주세요.'
   }
-  /* 양식 하나를 저장한다. send(again)은 보내고, 이미 저장된 것을 알면 보내지 않는다. again은 앞의 결과를 몰라 자료를 새로 읽은 뒤인지다.
+  /* 양식 하나를 저장한다. send(again)은 보내고, 앞의 요청이 저장된 것을 알면 보내지 않는다. again은 앞의 결과를 몰라 자료를 새로 읽은 뒤인지다.
      refused는 오류에 맞는 안내를 두었으면 참을 돌려준다. */
   function bindForm(form,send,refused){
     const mine=now,submit=form.querySelector('[type=submit]'),inputs=[...form.querySelectorAll('input')],status=form.querySelector('[role=status]')
@@ -155,12 +159,12 @@ export function createMailContacts({customers,reread}){
     },error=>{
       if(error.status!==409)return false
       const same=error.answer.contact
-      if(same)offer(form,error.message,'이 연락처 열기',()=>openKnown(form,same))
+      if(same)offer(form,error.message,['이 연락처 열기',()=>openKnown(form,same)])
       // 먼저 고친 사람이 있다. 적던 값은 누를 때까지 둔다.
-      else offer(form,error.message,'새 내용 보기',async()=>{
+      else offer(form,error.message,['새 내용 보기',async()=>{
         await reread()
         await openKnown(form,c.id)
-      })
+      }])
       return true
     })
     form.elements.name.focus()
@@ -203,10 +207,18 @@ export function createMailContacts({customers,reread}){
     choose()
     const state=()=>JSON.stringify([read(form),search.value.trim()]),first=state()
     now.typed=()=>state()!==first
+    // 답을 받지 못한 추가. 보낸 값과 그때 그 고객사에 있던 연락처의 번호다. 주소가 없는 연락처는 같은 것이 여럿일 수 있어 번호로 가른다.
+    let lost
     bindForm(form,async again=>{
       if(!chosen)throw Object.assign(Error('고객사를 찾아 골라 주세요.'),{field:search})
       const values=read(form)
       let made=false
+      const found=lost&&customers.contactsIn(lost.customer).find(c=>!lost.before.has(c.id)&&sameValues(c,lost.values))
+      if(found){
+        if(values.address&&chosen.id===lost.customer&&names.every(name=>values[name]===lost.values[name]))return
+        throw Object.assign(Error(`앞서 저장한 것으로 보이는 연락처가 있습니다: ${titleOf(found)}. 그 연락처를 열거나 지금 적은 값으로 새로 추가해 주세요.`),{found:found.id})
+      }
+      lost=undefined
       if(!chosen.id){
         const known=again&&customers.search(chosen.name).find(c=>c.name===chosen.name)
         if(known)choose({id:known.id,name:known.name})
@@ -216,9 +228,10 @@ export function createMailContacts({customers,reread}){
           made=true
         }
       }
-      if(again&&customers.contactsIn(chosen.id).some(c=>sameValues(c,values)))return
+      const sent={customer:chosen.id,values,before:new Set(customers.contactsIn(chosen.id).map(c=>c.id))}
       try{await post('./customer-contacts',{action:'add',customer:chosen.id,...values})}
       catch(error){
+        if(error.unsure)lost=sent
         if(made){
           error.message='고객사는 등록했습니다. '+(error.unsure?'':'연락처를 저장하지 못했습니다: ')+error.message
           await reread().catch(()=>{})
@@ -227,17 +240,21 @@ export function createMailContacts({customers,reread}){
       }
     },error=>{
       const {customer,contact}=error.answer||{}
-      if(customer)offer(form,error.message,'이 고객사 선택',async()=>{
+      if(customer)offer(form,error.message,['이 고객사 선택',async()=>{
         if(!customers.get(customer))await reread()
         const c=customers.get(customer)
         if(!form.isConnected||!c)return
         choose({id:c.id,name:c.name})
         form.querySelector('[role=status]').textContent=''
         form.querySelector('[type=submit]').focus()
-      })
-      else if(contact)offer(form,error.message,'이 연락처 열기',()=>openKnown(form,contact))
+      }])
+      else if(contact)offer(form,error.message,['이 연락처 열기',()=>openKnown(form,contact)])
+      else if(error.found)offer(form,error.message,['그 연락처 열기',()=>openKnown(form,error.found)],['새로 추가',()=>{
+        lost=undefined
+        form.requestSubmit()
+      }])
       error.field?.focus()
-      return !!(customer||contact)
+      return !!(customer||contact||error.found)
     })
     search.focus()
   }
