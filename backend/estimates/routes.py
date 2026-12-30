@@ -14,12 +14,12 @@ from . import service
 def create_blueprint():
     web = Blueprint("estimates", __name__)
 
-    def add(resource, action, **options):
+    def add(resource, action, area="estimates", **options):
         def write(db, data):
             require_quote_identity()
             return action(db, data, record=record)
 
-        change = partial(save, write, resource, "estimates", **options)
+        change = partial(save, write, resource, area, **options)
         web.add_url_rule("/" + resource, resource, change, methods=["POST"])
 
     def create(db, data):
@@ -39,7 +39,14 @@ def create_blueprint():
         return service.change_status(db, data, record=record, actor=current_actor().actor_id)
 
     add("estimate-status", change_status)
-    add("estimate-mails", service.link_mail, target="estimate", header="Mail-Version")
+
+    def link_mail(db, data, *, record):
+        # 접수와 분석을 맡은 사람도 추가 자료를 잇는다. 둘 가운데 하나면 된다.
+        if "quotes" not in current_actor().permissions:
+            require_change("estimates")
+        return service.link_mail(db, data, record=record)
+
+    add("estimate-mails", link_mail, None, target="estimate", header="Mail-Version")
     add("prices", service.save_prices)
     web.get("/estimate-rows/<id18:eid>/<id18:pid>")(product)
     web.get("/estimate-rows/<id18:eid>/orders/<id18:mid>")(order_model)

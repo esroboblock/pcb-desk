@@ -270,13 +270,18 @@ def copy(db, eid, *, record=None):
 
 
 def lock_linkable(db, eid):
-    """메일을 이을 수 있는 견적서인지 본다. 표가 없는 이전 키트 견적서에는 잇지 않는다."""
-    if not lock_editable(db, eid)["sheet"]:
+    """메일을 잇고 뺄 수 있는 견적인지 본다. 연결은 견적서의 내용이 아니므로 취소한 견적만 막는다."""
+    if type(eid) is not int:
         raise ValueError
+    found = db.execute("SELECT canceled FROM quote WHERE id=%s FOR UPDATE", (eid,)).fetchone()
+    if not found:
+        raise Conflict("견적을 찾을 수 없습니다.")
+    if found[0]:
+        raise Conflict("취소한 견적의 메일 연결은 바꿀 수 없습니다. 새로고침해 확인해 주세요.")
 
 
 def link_mail(db, data, *, record=None):
-    """견적서에 메일을 잇거나 메모를 고치거나 뺀다."""
+    """견적에 메일을 잇거나 메모를 고치거나 뺀다."""
     return mail.link_mail(db, "estimate", data["estimate"], data, lock=lock_linkable, record=record)
 
 
