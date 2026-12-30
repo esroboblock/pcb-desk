@@ -61,7 +61,7 @@ def test_roundtrip(db, empty_database, path):
             assert file.value.path().read_bytes() == b"drawing"
             page.locator("#customer").select_option(label="합성 고객")
             page.locator("#register").click()
-            page.locator('footer a[href^="#quotes/"]').wait_for()
+            page.locator('footer a[href^="#quote/"]').wait_for()
             page.get_by_text("답장", exact=True).click()
             page.locator(".draft textarea").fill("확인했습니다.")
             page.locator('input[type=file]').set_input_files(
@@ -81,14 +81,14 @@ def test_roundtrip(db, empty_database, path):
         with server(path, 18783, **dict(settings, MAIL_MODE="off")):
             page.reload()
             expect(page.locator(".dispatch")).to_contain_text("원본 연결 완료")
-            expect(page.locator('.dispatch a[href^="#quotes/"]')).to_have_count(1)
+            expect(page.locator('.dispatch a[href^="#quote/"]')).to_have_count(1)
             page.locator(f'.dispatch a[href="#sent/{mid}"]').click()
             expect(page.locator(".item")).to_have_count(1)
             expect(page.locator(".detail")).to_contain_text("SMTP 접수 완료 · 합성 접수")
             expect(page.locator(".mailbar")).to_contain_text("발송 불가")
             expect(page.locator('a[href="#write"]')).to_have_count(0)
             page.locator(f'.detail a[href="#mail/{parent}"]').click()
-            page.locator('footer a[href^="#quotes/"]').wait_for()
+            page.locator('footer a[href^="#quote/"]').wait_for()
             preview(page, "도면.txt", "drawing")
         browser.close()
 

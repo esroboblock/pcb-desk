@@ -188,9 +188,9 @@ function comboCells(items){
     const rows=items.filter(other=>other.combo_id===i.combo_id)
     return rows[0]===i?`<td class="comboCell" rowspan="${rows.length}">${content(rows)}</td>`:''
   }
-  const pickCell=(i,p)=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
+  const pickCell=i=>i.combo_id?comboCell(i,rows=>`<em>${rows.length}종조합</em>
       <button type="button" class="release" data-release="${i.combo_id}">조합 해제</button>`):
-    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(p.name)} 조합 선택"></td>`
+    `<td class="pick"><input type="checkbox" data-pick value="${i.id}" data-draft="pick/${i.id}/" aria-label="${safe(i.name)} 조합 선택"></td>`
   const kitCell=i=>{
     if(!combined)return ''
     if(!i.combo_id)return `<td>${kitSizeText(i)}</td>`
@@ -204,7 +204,7 @@ function comboCells(items){
 function bindCombos(panel,request,saveCombo){
   const picked=()=>[...panel.querySelectorAll('[data-pick]:checked')].map(box=>Number(box.value))
   const combine=panel.querySelector('.combine')
-  panel.onchange=()=>{combine.disabled=!can('quotes')||request.status==='취소'||picked().length<2}
+  panel.onchange=()=>{combine.disabled=!can('quotes')||!['접수','분석 중'].includes(request.status)||picked().length<2}
   combine.onclick=()=>saveCombo({action:'create',items:picked()},'제품을 조합했습니다. KIT 사이즈를 확인해 주세요.')
   // 표 안의 폼은 조합의 KIT 사이즈뿐이다.
   panel.onsubmit=e=>{

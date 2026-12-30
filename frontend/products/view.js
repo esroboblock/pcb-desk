@@ -8,7 +8,7 @@ let data=[]
 const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
 
 const {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}=createProductEditor({
-  app,safe,can,setKeys,customers,getProduct:id=>getProduct(id),getProducts:()=>data,getQuoteItems,getCombos,
+  app,safe,can,setKeys,customers,getProduct:id=>getProduct(id),getProducts:()=>data,getCombos,
   reason,redrawHere,reread,openSaved,tell,quoteScreen,findItem:(...args)=>findItem(...args),nameKey,productFacts:p=>productFacts(p)})
 const customerLink=(id,name)=>customers.link(id,name)
 const ownerName=p=>customers.get(p.customer_id).name
@@ -91,7 +91,7 @@ function findItem(screen,words=''){
     const hits=list.filter(p=>matchesProduct(text,p)),name=text.trim(),used=screen.used()
     return hits.slice(0,foundLimit).map(p=>`<div class="hit item"><div><b>${safe(p.name)}</b><small>${productFacts(p)}</small>
         ${p.note?`<small>${safe(p.note.split('\n')[0])}</small>`:''}<small>${lastText(p)}</small></div>
-        ${used.has(p.id)?'<em>이미 들어 있음</em>':''}${used.has(p.id)&&!screen.repeat?'':`<button type="button" data-add="${p.id}">추가</button>`}</div>`).join('')+moreFound(hits.length)
+        ${used.has(p.id)?'<em>이미 들어 있음</em>':''}<button type="button" data-add="${p.id}">${used.has(p.id)&&screen.variant?'다른 사양 추가':'추가'}</button></div>`).join('')+moreFound(hits.length)
       ||`<small>${name?`${safe(having(name))}제품이 이 고객사에 없습니다.`:'이 고객사에 등록된 제품이 없습니다.'}</small>${can('products')?'<button type="button" class="newProduct">＋ 제품 등록</button>':''}`
   },'<div role="status"></div><div class="productActions"><small>지난 ARRAY와 KIT 크기를 함께 넣습니다.</small><button type="button">닫기</button></div>')
   const found=form.querySelector('.found'),status=form.querySelector('[role=status]'),search=form.elements.words
@@ -106,7 +106,12 @@ function findItem(screen,words=''){
     adding=found.inert=true
     try{
       const {array_none,array_cols,array_rows,kit_width,kit_height}=last||{array_none:false,array_cols:1,array_rows:1,kit_width:null,kit_height:null}
-      const message=await screen.add(getProduct(pid),{array_none,array_cols,array_rows,kit_width,kit_height})
+      const array={array_none,array_cols,array_rows,kit_width,kit_height}
+      if(screen.variant&&screen.used().has(pid)){
+        finder.close()
+        return screen.variant({...getProduct(pid),...array})
+      }
+      const message=await screen.add(getProduct(pid),array)
       if(message){
         tell(status,message)
         return

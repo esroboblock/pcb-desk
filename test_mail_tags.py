@@ -12,7 +12,7 @@ import identity
 from backend.mail import tags
 from database import connect
 from test_history import actions, reject
-from test_migrations import CONFIG, shape
+from test_migrations import CONFIG, legacy_quote_snapshot, shape
 from test_permissions import client, snapshot
 from test_transactions import simultaneous
 from test_virtual_mail import draft
@@ -96,7 +96,7 @@ def mails(monkeypatch, db, quote):
 
 def test_attach(db, mails, send):
     """받은 메일과 보낸 메일에 여러 개를 붙이고 뗀다. 업무는 바뀌지 않고, 이미 그 상태면 이력도 늘지 않는다."""
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1)
     business = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("mail_tag", "business_history", "sequences")}  # noqa: E731
     before = business()
     act = lambda action, mail, tag: send("/mail-tags", action=action, mail=mail, tag=tag)  # noqa: E731
@@ -117,7 +117,7 @@ def test_attach(db, mails, send):
     # 가상 고객과 메일 목록에는 태그를 싣지 않는다.
     for path in ("/messages/a@example.test", "/messages/staff", "/data"):
         answer = mails.get(path)
-        assert "발주요청" not in answer.text and not any("tag" in key for row in answer.json for key in row)
+        assert "발주요청" not in answer.text and not any(key.startswith("tag") for row in answer.json for key in row)
 
 
 def test_together(db, mails, web):
@@ -174,10 +174,21 @@ def test_deleted_mail(db, mails):
 def test_migration(db, mails, migrate):
     """0031을 내리면 태그와 연결만 지워지고, 다시 올리면 빈 표가 생긴다."""
     assert mails.post("/mail-tags", json=dict(action="add", mail=1, tag=1)).status_code == 204
-    new, before = shape(db), snapshot(db)
+    # 기존 초안의 분석 근거를 이관한 상태에서 비교한다.
+    command.downgrade(CONFIG, "0034")
+    migrate()
+    new = shape(db)
+    command.downgrade(CONFIG, "0035")
+    before = snapshot(db)
     rest = lambda rows: {name: value for name, value in rows.items() if name not in ("tag", "mail_tag", "saved_filter", "estimate_unsend", "alembic_version", "sequences")}  # noqa: E731
     command.downgrade(CONFIG, "0030")
-    assert rest(snapshot(db)) == rest(before) and not {"tag", "mail_tag"} & snapshot(db).keys()
+    legacy = legacy_quote_snapshot(rest(before))
+    assert not legacy.pop("quote_item_spec_review")
+    for item, in legacy["quote_item"]:
+        assert item.pop("spec")["name"]
+    assert rest(snapshot(db)) == legacy and not {"tag", "mail_tag"} & snapshot(db).keys()
+    migrate("0035")
+    assert rest(snapshot(db)) == rest(before)
     migrate()
     app.check_database()
-    assert shape(db) == new and shown(mails) == ([], {}) and rest(snapshot(db)) == rest(before)
+    assert shape(db) == new and shown(mails) == ([], {})

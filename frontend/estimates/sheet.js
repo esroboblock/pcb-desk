@@ -65,6 +65,12 @@ function kitsNeeded(row){
 }
 // 병합으로 덮인 줄에도 맨 위 칸의 숫자를 채워 줄마다 돌려준다.
 const spreadOf=(rows,key)=>blocksOf(rows,key).flatMap(([start,end])=>Array(end-start).fill(toNumber(cellOf(rows[start],key),key)))
+// 개별 단가는 이 줄에 직접 적은 PCS가 없으면 KIT를 쓴다. 공통 단가는 같은 KIT 수에 한 번만 곱한다.
+function priceQuantity(rows,start,end,kits){
+  if(end-start>1)return new Set(kits.slice(start,end)).size===1?kits[start]:null
+  const pcs=cellOf(rows[start],'pcs')
+  return pcs?toNumber(pcs,'pcs'):kits[start]
+}
 function fill(row,key,value){
   if(value===null)delete row.cells[key]
   else row.cells[key]=String(value)
@@ -79,9 +85,7 @@ function calculateSheet(rows){
   }
   const kits=spreadOf(rows,'kit'),sums=new Map()
   for(const [start,end] of blocksOf(rows,'price')){
-    const price=toNumber(cellOf(rows[start],'price')),pcs=cellOf(rows[start],'pcs')
-    // 단가를 병합하면 KIT 수에 한 번만 곱한다. 줄마다 KIT 수가 다르면 어느 수량인지 정할 수 없다.
-    const quantity=end-start>1?(new Set(kits.slice(start,end)).size===1?kits[start]:null):pcs?toNumber(pcs,'pcs'):kits[start]
+    const price=toNumber(cellOf(rows[start],'price')),quantity=priceQuantity(rows,start,end,kits)
     sums.set(start,price===null||quantity===null?null:price*quantity)
   }
   for(const [start,end] of blocksOf(rows,'amount')){
@@ -101,11 +105,11 @@ function sheetSums(rows){
 }
 // 수주할 수 없는 이유를 '2번 줄 단가'처럼 돌려준다.
 function missingOf(rows){
-  const values=Object.fromEntries(numberKeys.map(key=>[key,spreadOf(rows,key)]))
+  const kits=spreadOf(rows,'kit'),prices=spreadOf(rows,'price'),amounts=spreadOf(rows,'amount')
+  const quantities=blocksOf(rows,'price').flatMap(([start,end])=>Array(end-start).fill(priceQuantity(rows,start,end,kits)))
   return rows.flatMap((row,r)=>{
     if(isBlank(row,rows[r+1]))return []
-    const has=key=>values[key][r]!==null
-    const name=!row.fee&&!(values.pcs[r]||values.kit[r])?'수량':!row.fee&&!has('price')?'단가':has('amount')?'':'공급가액'
+    const name=!row.fee&&!quantities[r]?'수량':!row.fee&&prices[r]===null?'단가':amounts[r]===null?'공급가액':''
     return name?[`${r+1}번 줄 ${name}`]:[]
   })
 }
@@ -118,6 +122,8 @@ function setCell(row,key,value){
   // 모델명을 바꾸면 그 제품과 수주 모델이 아닐 수 있으므로 연결을 끊는다.
   if(key==='model'&&value!==cellOf(row,'model')){
     delete row.product
+    delete row.quote_item
+    delete row.spec
     delete row.order_model
   }
   if(key==='type')delete row.revised
@@ -181,6 +187,7 @@ function releaseCombo(rows,start,end){
     const row=rows[r],own=row.own||''
     if(r>start)row.merged=[]
     delete row.combo
+    delete row.combo_id
     delete row.own
     setCell(row,'array',own)
   }
@@ -207,6 +214,7 @@ function combineRows(rows,start,end){
         setCell(row,'kit_size','')
       }
     }
+    delete row.combo_id
     row.combo=tag
     row.own=own[i]
     setCell(row,'array','')
@@ -477,6 +485,56 @@ function parseTabs(text){
 const cellColors={red:['빨강','#c22a35'],orange:['주황','#c25a00'],green:['초록','#067556'],blue:['파랑','#1b4fc0'],gray:['회색','#697990']}
 const cellSizes=['9','10','11','12','14','16','18']
 
+const priceNote='단가는 같은 조합 전체에만 병합할 수 있습니다.'
+const itemOf=row=>row.quote_item?'id'+row.quote_item:row.item_key?'key'+row.item_key:null
+const fullCombo=(rows,start,end)=>!!rows[start].combo&&rows[start-1]?.combo!==rows[start].combo&&
+  rows[end]?.combo!==rows[start].combo&&rows.slice(start,end).every(row=>row.combo===rows[start].combo)
+
+// 같은 품목의 가격별로 달라진 사양은 한 번만 입력한다. 서로 다른 값을 동시에 붙여 넣으면 거절한다.
+function shareSpecs(rows,before,newKey){
+  const targets=new Map(),combos=new Map()
+  for(const [start,end] of combosOf(rows)){
+    const members=rows.slice(start,end).map(itemOf)
+    if(members.every(Boolean))combos.set(rows[start].combo,members.join('/'))
+  }
+  for(const [r,row] of rows.entries()){
+    const item=itemOf(before[r])||itemOf(row)
+    if(!item||row.legacy_price)continue
+    const key=combos.get(row.combo)
+    for(const field of ['model','type',...specKeys]){
+      if(isMerged(row,field))continue
+      const group=key&&comboKeys.includes(field)?'combo'+key:item
+      const id=group+':'+field
+      if(!targets.has(id))targets.set(id,{field,members:[],values:new Set()})
+      const {members,values}=targets.get(id)
+      members.push(row)
+      if(cellOf(row,field)!==cellOf(before[r],field))values.add(cellOf(row,field))
+    }
+  }
+  for(const {field,members,values} of targets.values()){
+    if(values.size>1)return false
+    if(!values.size)continue
+    const [value]=values
+    const local=field==='model'&&members.length>1?newKey():null
+    for(const row of members){
+      if(cellOf(row,field)!==value)setCell(row,field,value)
+      if(local)row.item_key=local
+    }
+  }
+  return true
+}
+
+// 단가 병합을 바꾸면 한 ID를 두 가격에 보내거나 다른 가격 대상으로 옮기지 않는다.
+function keepPriceIds(rows){
+  const seen=new Set()
+  for(const [start,end] of blocksOf(rows,'price')){
+    const group=rows.slice(start,end),id=rows[start].price_id
+    if(seen.has(id)||group.some(row=>row.price_id!==id)){
+      for(const row of group)delete row.price_id
+    }else if(id)seen.add(id)
+  }
+}
+
 // 엑셀처럼 쓰는 입력 표다. 바뀔 때마다 onchange를 부른다.
 function sheetGrid(host,tools,source,onchange,memoDialog){
   const last=sheetKeys.length-1
@@ -484,12 +542,13 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
   const pad=()=>{while(rows.length<leastRows)rows.push(blank())}
   let rows=source.map(row=>({...structuredClone(row),merged:row.merged||[],manual:row.manual||[]}))
   let at={r:0,c:0},to={r:0,c:0},editing=null,dragging=null,copied=null
-  let past=[],future=[]
+  let past=[],future=[],nextItem=1
+  let prices=new Set(source.map(row=>row.price_id).filter(Boolean))
   pad()
   calculateSheet(rows)
 
   tools.innerHTML=`<div role="group"><button type="button" data-act="undo" title="Ctrl+Z">되돌리기</button><button type="button" data-act="redo" title="Ctrl+Y">다시 하기</button></div>
-    <div role="group"><button type="button" data-act="more">줄 5개 더하기</button><button type="button" data-act="remove">고른 줄 지우기</button><button type="button" data-act="fee">별도 비용 행 추가</button></div>
+    <div role="group"><button type="button" data-act="addPrice">수량별 가격 추가</button><button type="button" data-act="more">줄 5개 더하기</button><button type="button" data-act="remove">고른 줄 지우기</button><button type="button" data-act="fee">별도 비용 행 추가</button></div>
     <div role="group"><button type="button" data-act="down" title="Ctrl+D">아래로 채우기</button><button type="button" data-act="memo">견적 메모</button></div>
     <div role="group"><select data-format="size" aria-label="글자 크기"><option value="">크기</option>${cellSizes.map(size=>`<option>${size}</option>`).join('')}</select>
       <select data-format="color" aria-label="글자 색"><option value="">글자 색</option>${Object.entries(cellColors).map(([key,[name]])=>`<option value="${key}">${name}</option>`).join('')}</select>
@@ -568,18 +627,41 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     paint()
     cellAt(r,c).scrollIntoView({block:'nearest',inline:'nearest'})
     const {r1,r2,c1,c2}=picked()
-    say(extend&&(r1!==r2||c1!==c2)?`${r2-r1+1}줄 × ${c2-c1+1}칸 고름`:'')
+    const row=rows[at.r],item=itemOf(row)
+    if(extend&&(r1!==r2||c1!==c2))say(`${r2-r1+1}줄 × ${c2-c1+1}칸 고름`)
+    else if(row.legacy_price)say('이전 견적의 단가 병합입니다. 기존 값과 위치를 유지합니다.')
+    else if(item&&['model','type',...specKeys].includes(sheetKeys[at.c])){
+      const shared=rows.flatMap((line,r)=>itemOf(line)===item?r+1:[])
+      say(shared.length>1?`사양을 고치면 ${shared.join(', ')}번 줄에 함께 적용됩니다.`:'')
+    }else say('')
   }
   // 줄을 바꾸는 일은 모두 여기를 거쳐 한 번에 되돌릴 수 있다. false를 돌려주면 없던 일로 한다.
   // 칸에 값을 넣는 일이면 넣은 칸 이름을 written으로 준다. 구분을 함께 넣었으면 그 값을 둔다.
-  function change(action,written=['type']){
+  function change(action,written=['type'],insert=false){
     const before=JSON.stringify(rows)
     if(action()===false){
       rows=JSON.parse(before)
       return false
     }
+    const original=JSON.parse(before)
+    if(original.some((row,r)=>row.legacy_price&&JSON.stringify(rows[r])!==JSON.stringify(row))){
+      rows=original
+      return say('이전 견적의 병합 가격은 원래 줄과 값을 유지해야 합니다.',true)
+    }
+    const invalid=blocksOf(rows,'price').some(([a,b])=>b-a>1&&!fullCombo(rows,a,b)&&!rows[a].legacy_price)
+    if(invalid){
+      rows=original
+      return say(priceNote,true)
+    }
+    if(rows.length===original.length&&!insert){
+      if(!written.includes('type'))reviseTypes(rows,original)
+      if(!shareSpecs(rows,original,()=>nextItem++)){
+        rows=original
+        return say('같은 품목의 사양을 서로 다르게 입력할 수 없습니다.',true)
+      }
+    }
+    keepPriceIds(rows)
     settleSheet(rows)
-    if(!written.includes('type'))reviseTypes(rows,JSON.parse(before))
     pad()
     if(JSON.stringify(rows)!==before){
       past.push(before)
@@ -593,6 +675,8 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     if(!from.length)return
     into.push(JSON.stringify(rows))
     rows=JSON.parse(from.pop())
+    // 저장으로 없어진 가격을 다시 넣을 때는 서버에서 ID를 새로 받는다.
+    for(const row of rows)if(!prices.has(row.price_id))delete row.price_id
     draw()
     onchange()
     say('')
@@ -618,7 +702,7 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     editing=null
     input.value=''
     if(value.replace(/\r\n?/g,'\n').trim()===cellOf(rows[r],key))return paint()
-    change(()=>setCell(rows[r],key,value),[key])
+    if(change(()=>setCell(rows[r],key,value),[key])===false)paint()
   }
   function cancel(){
     editing=null
@@ -650,7 +734,7 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
   function clear(){
     let count=0
     eachCell((row,key)=>{if(typed(row,key))count++})
-    if(count)change(()=>eachCell((row,key)=>setCell(row,key,'')),pickedKeys())
+    if(count&&change(()=>eachCell((row,key)=>setCell(row,key,'')),pickedKeys())===false)return
     say(count?`${count}칸을 비웠습니다.`:'')
   }
   function fillDown(){
@@ -775,13 +859,42 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
 
   function remove(){
     const {r1,r2}=picked()
-    change(()=>{
+    const done=change(()=>{
       // 지우는 줄에서 시작한 병합은 바로 아래 줄이 값을 받는다.
       if(rows[r2+1])cutAbove(rows,r2+1,sheetKeys.filter((key,c)=>top(r2+1,c)>=r1))
       rows.splice(r1,r2-r1+1)
     })
+    if(done===false)return
     go(r1,at.c)
     say(`${r2-r1+1}줄을 지웠습니다.`)
+  }
+  function addPrice(){
+    const first=at.r
+    const start=rows[first].combo?top(first,sheetKeys.indexOf('kit')):first
+    const end=rows[start].combo?bottom(start,sheetKeys.indexOf('kit'))+1:start+1
+    const group=rows.slice(start,end)
+    if(group.some(row=>row.fee||row.legacy_price||!cellOf(row,'model')))return say('모델명을 적은 일반 품목이나 조합을 골라 주세요.',true)
+    if(rows.findLastIndex((row,r)=>!isBlank(row,rows[r+1]))+1+group.length>sheetLimit.rows)return say('가격을 추가할 줄이 부족합니다.',true)
+    const tag=Math.max(0,...rows.map(row=>row.combo||0))+1
+    const done=change(()=>{
+      const added=group.map((row,i)=>{
+        if(!row.quote_item&&!row.item_key)row.item_key=nextItem++
+        const copy=structuredClone(row)
+        delete copy.price_id
+        if(copy.combo)copy.combo=tag
+        for(const key of numberKeys)setCell(copy,key,'')
+        for(const key of sheetKeys){
+          if(!i||!['price','amount',...comboKeys].includes(key))setMerged(copy,key,false)
+          if(isMerged(row,key)&&!isMerged(copy,key)&&!numberKeys.includes(key))setCell(copy,key,cellOf(rows[top(start+i,sheetKeys.indexOf(key))],key))
+        }
+        return copy
+      })
+      rows.splice(end,0,...added)
+      if(rows.length>sheetLimit.rows)rows.length=sheetLimit.rows
+    },[],true)
+    if(done===false)return
+    go(end,sheetKeys.indexOf(group.length>1&&isMerged(group[1],'price')?'kit':'pcs'))
+    say('수량과 단가를 입력하세요. 사양은 같은 품목의 모든 가격에 적용됩니다.')
   }
   function addFee(){
     let r=rows.findLastIndex((row,r)=>!isBlank(row,rows[r+1]))+1
@@ -800,6 +913,7 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     // 단가를 병합하면 공급가액도 같은 줄로 병합한다.
     if(ranges.has('price')){
       const [a,b]=ranges.get('price'),[x,y]=reach(sheetKeys.indexOf('amount'))
+      if(b-a>1&&!fullCombo(rows,a,b))return say(priceNote,true)
       ranges.set('amount',[Math.min(a,x),Math.max(b,y)])
     }
     if([...ranges.values()].every(([start,end])=>end-start<2))return say('위아래로 두 줄 이상 골라 주세요. 옆 칸끼리는 병합하지 않습니다.',true)
@@ -837,14 +951,16 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     if(group.some(row=>row.fee))return say('별도 비용 행은 조합할 수 없습니다.',true)
     if(combosOf(rows).some(([start,end])=>start===r1&&end===r2+1))return say('이미 조합한 줄입니다.',true)
     let lost=0
-    change(()=>{lost=combineRows(rows,r1,r2+1)})
+    if(group.some((row,i)=>itemOf(row)&&group.slice(0,i).some(other=>itemOf(other)===itemOf(row))))return say('같은 품목의 수량별 가격은 서로 조합할 수 없습니다.',true)
+    if(change(()=>{lost=combineRows(rows,r1,r2+1)})===false)return
     go(r1,sheetKeys.indexOf('kit'))
     say(`${group.length}종조합으로 묶었습니다.`+(lost?` KIT SIZE와 KIT는 맨 위의 값만 남겼습니다. 버린 값 ${lost}개.`:''),!!lost)
   }
   function release(){
     const {r1,r2}=picked(),found=combosOf(rows).filter(([start,end])=>start<=r2&&end>r1)
     if(!found.length)return say('고른 줄에 조합이 없습니다.',true)
-    change(()=>found.forEach(([start,end])=>releaseCombo(rows,start,end)))
+    if(found.some(([a,b])=>rows.slice(a+1,b).some(row=>isMerged(row,'price'))))return say('먼저 공통 단가 병합을 풀어 주세요.',true)
+    if(change(()=>found.forEach(([start,end])=>releaseCombo(rows,start,end)))===false)return
     say('조합을 풀었습니다. 그 줄의 병합도 풀었습니다.')
   }
   function setFormat(row,key,format){
@@ -871,7 +987,7 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     memoDialog.showModal()
   }
 
-  const acts={undo:()=>travel(past,future),redo:()=>travel(future,past),remove,fee:addFee,down:fillDown,memo,merge,unmerge,combine,release,
+  const acts={addPrice,undo:()=>travel(past,future),redo:()=>travel(future,past),remove,fee:addFee,down:fillDown,memo,merge,unmerge,combine,release,
     more(){
       const count=Math.min(5,sheetLimit.rows-rows.length)
       change(()=>{for(let i=0;i<count;i++)rows.push(blank())})
@@ -992,6 +1108,18 @@ function sheetGrid(host,tools,source,onchange,memoDialog){
     commit,
     // 빈 줄을 뺀 지금 값이다. 저장할 때는 화면의 빈 줄도 함께 정리해 줄 번호를 맞춘다.
     rows:()=>rows.filter((row,r)=>!isBlank(row,rows[r+1])),
+    // 저장 중 찾기 창에서 추가한 품목은 보낸 줄에 포함되지 않는다.
+    savedRows(submitted,stored){
+      prices=new Set(stored.map(row=>row.price_id).filter(Boolean))
+      submitted.forEach((row,r)=>{
+        const saved=stored[r]
+        delete row.item_key
+        for(const key of ['quote_item','price_id','combo_id','spec']){
+          if(key in saved)row[key]=saved[key]
+          else delete row[key]
+        }
+      })
+    },
     tidy(){
       rows=this.rows()
       pad()

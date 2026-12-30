@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 def estimate(db, quote):
     """메일 1은 견적요청의 메일, 2는 견적서에 더 이은 메일, 3은 아직 잇지 않은 메일이다."""
     db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     assert links(db, eid) == [(1, "")]
     app.link_mail(db, {"estimate": eid, "action": "link", "mail": 2})
     return eid
@@ -29,7 +29,7 @@ def links(db, eid):
 
 
 def current_link(db, estimate, mid):
-    version = db.execute("SELECT xmin::text FROM estimate_mail WHERE estimate_id=%s AND mid=%s",
+    version = db.execute("SELECT xmin::text FROM quote_mail WHERE quote_id=%s AND mid=%s",
                          (estimate, mid)).fetchone()[0]
     return dict(estimate=estimate, mail=mid, version=version)
 
@@ -39,12 +39,13 @@ def test_linked_mails(db, quote, estimate):
     app.link_mail(db, {"estimate": estimate, "action": "link", "mail": 3, "note": " 납기 확인 "})
     app.link_mail(db, {**current_link(db, estimate, 2), "action": "update", "note": "도면"})
     assert links(db, estimate) == [(1, ""), (2, "도면"), (3, "납기 확인")]
-    # 견적요청의 메일도 다른 메일처럼 메모를 적고, 빼고, 다시 잇는다.
+    # 원본은 메모만 고칠 수 있고 해제할 수 없다.
     app.link_mail(db, {**current_link(db, estimate, 1), "action": "update", "note": "처음 문의"})
     assert links(db, estimate)[0] == (1, "처음 문의")
-    for mid in (1, 2):
-        app.link_mail(db, dict(current_link(db, estimate, mid), action="remove"))
-    assert links(db, estimate) == [(3, "납기 확인")]
+    with pytest.raises(app.Conflict):
+        app.link_mail(db, dict(current_link(db, estimate, 1), action="remove"))
+    app.link_mail(db, dict(current_link(db, estimate, 2), action="remove"))
+    assert links(db, estimate) == [(1, "처음 문의"), (3, "납기 확인")]
     # 견적서 내용이 아니므로 버전이 그대로여서 다른 화면에서 고치던 견적서를 저장할 수 있다.
     assert db.execute("SELECT version,sheet FROM estimate").fetchone() == before
     for wrong, error in (
@@ -57,16 +58,12 @@ def test_linked_mails(db, quote, estimate):
         with pytest.raises(error), db.transaction():
             app.link_mail(db, {"estimate": estimate, "action": "link", **wrong})
 
-    # 복사한 견적서에는 견적요청의 메일만 이어지고 더 이은 메일은 따라가지 않는다.
     copy = app.copy_estimate(db, estimate)
-    assert links(db, copy) == [(1, "")]
-    # 견적서에서 뺐어도 견적요청이 있는 동안에는 그 메일을 삭제할 수 없다.
-    assert app.delete_record(db, "mail", 1, 0)[1]["links"] == [{"kind": "quotes", "id": quote}, {"kind": "estimates", "id": copy}]
-    # 연결한 메일은 삭제할 수 없고, 견적서를 삭제하면 연결만 사라진다.
+    assert not links(db, copy)
+    assert app.delete_record(db, "mail", 1, 0)[1]["links"] == [{"kind": "quotes", "id": quote}]
     assert app.delete_record(db, "mail", 3, 0)[1]["links"] == [{"kind": "estimates", "id": estimate}]
-    count = app.deletion_info(db, "estimates", estimate)["count"]
-    assert app.delete_record(db, "estimates", estimate, count)[0] == 200
-    assert links(db, estimate) == []
+    assert app.delete_record(db, "estimates", estimate, 2)[0] == 409
+    app.link_mail(db, dict(current_link(db, estimate, 3), action="remove"))
     assert app.delete_record(db, "mail", 3, 0) == (200, {})
 
 
@@ -74,7 +71,7 @@ def test_links_need_a_draft(db, estimate):
     db.execute("UPDATE estimate SET canceled=true")
     with pytest.raises(app.Conflict, match="취소"), db.transaction():
         app.link_mail(db, {"estimate": estimate, "action": "link", "mail": 3})
-    db.execute("""UPDATE estimate SET canceled=false,drafting=false""")
+    db.execute("""UPDATE quote SET canceled=false,drafting=false,stage='발행 완료'""")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,completed) SELECT id,1,sheet,now() FROM estimate")
     link = current_link(db, estimate, 1)
     for change in ({"mail": 3}, dict(link, action="remove"), dict(link, action="update", note="변경")):
@@ -98,11 +95,12 @@ def test_link_and_delete_together(db, estimate, web):
     assert links(db, estimate) == [(1, ""), (2, "같은 메모")]
 
 
-def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
+def test_quote_single_kit_cannot_become_pcs(db, quote, web):
+    estimate = app.create_estimate(db, {"customer": 1})
     # 예전 요청이거나 나중에 제품 크기를 지웠다면 잘못된 단품 견적서를 만들지 않는다.
     db.execute("UPDATE quote_item SET array_none=true,kit_width=60,kit_height=45 WHERE product_id=1")
     with pytest.raises(app.Invalid, match="PCS 크기"):
-        app.create_estimate(db, {"quote": quote})
+        app.estimates.draft_from_items(db, quote, record=app.record)
     with pytest.raises(HTTPError) as error:
         urlopen(f"{web}/estimate-rows/{estimate}/1", timeout=5)
     assert error.value.code == 400 and "PCS 크기" in json.load(error.value)["message"]
@@ -111,7 +109,7 @@ def test_quote_single_kit_cannot_become_pcs(db, quote, estimate, web):
     app.save_combo(db, {"quote": quote, "action": "create", "items": [1, 2]})
     app.save_combo(db, {"quote": quote, "action": "size", "combo": 1, "kit_width": 90, "kit_height": 70})
     app.update_item(db, {"quote": quote, "action": "update", "item": 1, "name": "제어", "array_none": True, "seen": seen(db, item=1)})
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     rows = db.execute("SELECT sheet->'rows' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
     assert rows[0]["cells"]["kit_size"] == "90*70" and "kit_size" in rows[1]["merged"]
 
@@ -160,6 +158,10 @@ def test_delayed_note_cannot_relink(db, estimate, web, mid):
     url = web + "/estimate-mails"
     link = dict(estimate=estimate, mail=mid)
     old = current_link(db, estimate, mid)
+    if mid == 1:
+        assert post(url, dict(old, action="remove")) == 409
+        assert mid in dict(links(db, estimate))
+        return
     delayed = dict(old, action="update", note="늦은 메모")
     assert post(url, dict(old, action="remove")) == 204
     assert post(url, delayed) == 409
@@ -172,10 +174,10 @@ def test_delayed_note_cannot_relink(db, estimate, web, mid):
 @pytest.mark.parametrize("new_note", ["B 새 메모", ""])
 def test_old_screen_cannot_change_reconnected_mail(db, estimate, web, new_note):
     url = web + "/estimate-mails"
-    link = dict(estimate=estimate, mail=1)
-    old = current_link(db, estimate, 1)
+    link = dict(estimate=estimate, mail=2)
+    old = current_link(db, estimate, 2)
     assert post(url, dict(old, action="remove")) == 204
     assert post(url, dict(link, action="link", note=new_note)) == 204
     assert post(url, dict(old, action="update", note="A 이전 화면")) == 409
     assert post(url, dict(old, action="remove")) == 409
-    assert dict(links(db, estimate))[1] == new_note
+    assert dict(links(db, estimate))[2] == new_note

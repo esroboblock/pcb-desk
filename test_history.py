@@ -59,14 +59,14 @@ def test_acceptance(db, quote):
     user = identity.Actor("A", "변경", identity.ALL_PERMISSIONS)
     for canceled, code in ((True, 204), (True, 409), (False, 204)):
         assert client.post("/quote-status", json=dict(quote=1, canceled=canceled, reason="중복")).status_code == code
-    assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 200
-    assert not db.execute("SELECT 1 FROM quote").fetchone()
+    assert client.delete("/records/quotes/1", headers={"X-Item-Count": "2"}).status_code == 409
+    assert db.execute("SELECT 1 FROM quote").fetchone()
     assert len(calls) == 13
     assert db.execute("""SELECT actor_id,display_name,action FROM business_history
                          WHERE target_kind='quote' AND target_id='1' AND actor_kind='user' ORDER BY id""").fetchall() == [
         ("A", "처음", "memo"), ("B", "작성자", "memo"), ("A", "변경", "cancel"),
-        ("A", "변경", "resume"), ("A", "변경", "delete")]
-    assert len(actions(db)) == 5
+        ("A", "변경", "resume")]
+    assert len(actions(db)) == 4
 
 
 def test_concurrent_users(db, quote):
@@ -112,7 +112,7 @@ def test_products_and_quotes(db, quote):
     post("quote-items", quote=1, item=3, action="remove")
     post("quote-items", quote=1, action="add", product=5)
     assert actions(db) == ["create", "save", "edit", "save", "combo_create", "combo_size", "combo_release",
-                           "create", "item_add", "edit", "item_edit", "item_remove", "item_add"]
+                           "create", "item_add", "item_edit", "item_remove", "item_add"]
     assert db.execute("SELECT DISTINCT actor_id,display_name FROM business_history").fetchall() == [
         ("standalone", "기본 사용자")]
 
@@ -125,9 +125,9 @@ def test_orders(db, quote):
     for version, models in enumerate([edits, [model("변경", 1, id=1)]], 2):
         assert client.post("/order-models", json=dict(order=1, version=version, models=models)).status_code == 204
     assert actions(db) == ["create", "mail_link", "model_add", "copy", "model_add",
-                           "model_remove", "edit", "model_edit"]
+                           "model_remove", "model_edit"]
     assert db.execute("SELECT target_id,action FROM business_history WHERE area='products' ORDER BY id").fetchall() == [
-        ("4", "copy"), ("1", "edit")]
+        ("4", "copy")]
 
 
 def test_model_status_actions(db, quote):
@@ -141,8 +141,10 @@ def test_model_status_actions(db, quote):
 
 
 def test_estimate_workflow(db, kit_estimate):
+    from test_estimate import finish_reanalysis
     client = app.create_app().test_client()
-    for version in (1, 2):
+    client.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
+    for version in (2, 3):
         data = dict(estimate=1, version=version, lines=[dict(kit_id=2, quantity=5, price=3)])
         assert client.post("/prices", json=data).status_code == 204
     assert client.post("/estimates", json=dict(customer=1)).status_code == 201
@@ -156,14 +158,15 @@ def test_estimate_workflow(db, kit_estimate):
         data = dict(estimate=2, version=version, head=head, rows=priced())
         assert client.post("/estimate-sheet", json=data).status_code == 204
         assert client.post("/estimate-sheet", json=data).status_code == 409
+    finish_reanalysis(db, 2)
     for action in ("cancel", "resume", "complete", "send", "revise", "discard", "revise", "complete"):
         version, = db.execute("SELECT version FROM estimate WHERE id=2").fetchone()
-        assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version)).status_code == 204
-    undo = dict(estimate=2, action="unsend", revision=1, undone=0, orders=[], reason="잘못 누름")
+        assert client.post("/estimate-status", json=dict(estimate=2, action=action, version=version, reason="중복", revision=1)).status_code == 204
+    undo = dict(estimate=2, action="unsend", revision=1, send_id=1, orders=[], reason="잘못 누름")
     assert [client.post("/estimate-status", json=undo).status_code for _ in range(2)] == [204, 409]
     assert client.post("/estimates", json=dict(copy=2)).status_code == 201
     assert actions(db) == ["prices", "create", "mail_link", "mail_note", "mail_remove", "sheet", "cancel",
-                           "resume", "complete", "send", "revise", "discard", "revise", "complete", "unsend", "copy"]
+                           "resume", "complete", "send", "revise", "discard", "revise", "complete", "unsend", "analysis_inherit", "copy"]
 
 
 def send(client):
@@ -210,6 +213,7 @@ def stored():
 
 @pytest.mark.parametrize("action", ["create", "memo", "delete", "item_add", "model_add", "send", "collect"])
 def test_rejected_insert(db, quote, external, action, caplog):
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES(1,'DEL','삭제 대상')")
     reject(db, action)
     before = stored()
     client = app.create_app().test_client()
@@ -218,7 +222,7 @@ def test_rejected_insert(db, quote, external, action, caplog):
         with pytest.raises(psycopg.errors.CheckViolation):
             mail_sync.register(db, **LETTER)
     elif action == "delete":
-        response = client.delete("/records/quotes/1", headers={"X-Item-Count": "2"})
+        response = client.delete("/records/products/4", headers={"X-Item-Count": "0"})
     else:
         path, payload = {
             "create": ("products", dict(customer_id=1, name="신규")),
@@ -292,9 +296,14 @@ def test_reconcile_savepoint(db, external):
 def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     # 자료는 지금 버전에서 넣고 내린다. 사양서와 공정 기록이 있으면 내릴 수 없다.
     migrate()
-    monkeypatch.setattr(samples, "insert_sheets", lambda db: None)
-    with database.connect() as db:
-        samples.insert(db)
+    # 0016의 자료 보존을 대조할 수 있도록 계산표만 쓰던 방식으로 예제를 준비한다.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(samples, "insert_sheets", lambda db: None)
+        legacy.setattr(app.estimates, "sync", lambda *args, **kwargs: None)
+        with database.connect() as db:
+            samples.insert(db)
+            # 0016 예제에는 분석 완료 근거 문서가 없었다. 견적·발행본 연결은 그대로 검사한다.
+            db.execute("UPDATE order_model SET analysis_source=NULL")
     command.downgrade(Config("alembic.ini"), "0016")
     migrate("0017_sent")
     with database.connect() as db:
@@ -310,8 +319,7 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
         command.downgrade(Config("alembic.ini"), "0016")
     with pytest.raises(SystemExit, match="버전"):
         database.check_database()
-    migrate()
-    database.check_database()
+    migrate("0035")
     after = stored()
     assert not after.pop("business_history")
     for state in (before, after):
@@ -321,11 +329,18 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
     assert {row.pop("cancel_reason") for row, in after["quote"]} == {""}
     assert {row.pop("version") for row, in after["customer"]} == {1}
     assert {row.pop("contact_id") for name in ("quote", "sales_order") for row, in after[name]} == {None}
+    from test_migrations import legacy_quote_snapshot, remove_price_refs
+
+    remove_price_refs(row for row, in after["order_model"])
+    after = legacy_quote_snapshot(after)
+    assert all(row.pop("spec")["name"] for row, in after["quote_item"])
     assert {row.pop("specs") for row, in after["estimate_revision"]} == {None}
     assert all(bool(row.pop("analyzed")) == bool(row["quote_id"]) for row, in after["estimate"])
     for row in [row for row, in before["product"]] + [row["spec"] for row, in before["order_model"]]:
         row.pop("silk_method", None)
     assert {name: after[name] for name in before} == before
+    migrate()
+    database.check_database()
     client = app.create_app().test_client()
     assert client.post("/products", json=dict(customer_id=1, name="신규")).status_code == 201
     saved = stored()

@@ -183,7 +183,7 @@ def change_contact(db, data, *, record=None):
 # 공통 삭제 API의 기존 직접 참조 순서와 SQL을 보존한다.
 _DELETION_CHECKS = (
     ("mail", "SELECT id FROM mail WHERE sender_company_id=%s"),
-    ("quotes", "SELECT id FROM quote WHERE customer_id=%s"),
+    ("quotes", "SELECT id FROM quote WHERE customer_id=%s AND mid IS NOT NULL"),
     ("estimates", "SELECT id FROM estimate WHERE customer_id=%s"),
     ("orders", "SELECT id FROM sales_order WHERE customer_id=%s"),
     ("products", "SELECT id FROM product WHERE customer_id=%s"),

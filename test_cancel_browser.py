@@ -2,6 +2,7 @@
 import pytest
 
 import app
+from conftest import handoff_data
 import identity
 
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -87,7 +88,7 @@ def test_read_reason(desk, db, monkeypatch, who):
     desk.on("request", lambda request: sent.append(request.url) if request.method != "GET" else None)
     quotes = {2: (number(db, 2), "적어 둔 사유가 없습니다."), 3: (number(db, 3), LONG)}
     model = "<i>둘째</i> 보드", LONG
-    for route, why, (name, reason) in (("quotes", "quote/2", quotes[2]), ("quotes", "quote/3", quotes[3]), ("quotes/3", "quote/3", quotes[3]),
+    for route, why, (name, reason) in (("quotes", "quote/2", quotes[2]), ("quotes", "quote/3", quotes[3]), ("quote/3", "quote/3", quotes[3]),
                                        ("orders", "model/2", model), ("orders/1", "model/2", model)):
         desk.visit(route)
         badge, dialog = desk.locator(f'[data-why="{why}"]'), box(desk)
@@ -182,7 +183,7 @@ def test_cancel_and_resume(desk, db, kind):
 @both
 def test_canceled_somewhere_else(desk, db):
     """다른 화면에서 먼저 취소했거나 견적서를 만들었으면 창에 까닭을 보이고 먼저 적은 사유와 적던 사유를 모두 남긴다."""
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     dialog = box(desk)
     start(desk, "state", 1)
     app.set_canceled(db, {"quote": 1, "canceled": True, "reason": "먼저 적은 사유"})
@@ -193,12 +194,12 @@ def test_canceled_somewhere_else(desk, db):
     desk.reload()
     desk.locator('[data-why="quote/1"]').click()
     expect(dialog.locator("p")).to_have_text("먼저 적은 사유")
-    desk.visit("quotes/3")
+    desk.visit("quote/3")
     start(desk, "state", 3)
     app.update_item(db, {"action": "add", "quote": 3, "product": 1})
-    app.create_estimate(db, {"quote": 3})
+    app.create_estimate(db, handoff_data(db, 3))
     give_reason(desk)
-    expect(dialog.locator("[role=status]")).to_have_text("이미 견적서를 만들어 취소할 수 없습니다.")
+    expect(dialog.locator("[role=status]")).to_have_text("이미 영업에 인계한 견적입니다. 영업 단계에서 처리해 주세요.")
     assert len(written(db)[0]) == 2 and not desk.asked
 
 
@@ -253,13 +254,13 @@ def test_late_answer(desk, db, kind, answer, then):
     if "다른 화면" in then:
         desk.evaluate(f"location.hash='{route}'")
     canceled = answer == "취소"
-    expect(state(desk, button, rid)).to_have_text("취소" if canceled else "접수" if kind is QUOTE else "대기")
+    expect(state(desk, button, rid)).to_have_text("취소" if canceled else "분석 중" if kind is QUOTE and rid == 1 else "접수" if kind is QUOTE else "대기")
     assert ((rid, "보낸 사유") in written(db)[kind is MODEL]) == canceled and len(desk.asked) == (not canceled)
 
 
 def test_memo_is_asked_first(desk, db):
     """적던 업무 메모가 있으면 창을 열기 전에 묻는다. 그만두거나 창을 닫으면 메모는 그대로다."""
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     memo = desk.locator("#memoText")
     memo.fill("적던 메모")
     desk.agree = False

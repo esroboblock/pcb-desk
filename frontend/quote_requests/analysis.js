@@ -4,7 +4,7 @@ const wanted={material:'재질',layers:'층수',thickness:'두께',cu_outer:'외
 
 export function createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText,stateBadge,backLink,
   memoPanel,bindMemo,memoOf,letterEntry,keepLetters,reason,redrawHere,setUnsaved}){
-// 분석을 받은 적이 있는 모델. 사양을 전에 확인한 모델과 반복, 수정은 받지 않는다.
+// 분석 대상과 분석 이력이 있는 모델만 모은다.
 const targetsOf=o=>o.models.filter(m=>m.analysis)
 // 발주의 상태는 저장하지 않고 분석할 모델로 정한다.
 function stateOf(targets){
@@ -24,21 +24,24 @@ function lines(){
 function modelRow(m){
   const {modelBadge,modelControl,quantityText}=getOrders()
   // 분석을 마친 모델의 상태는 수주에서 바꾼다.
+  const update=m.status==='분석'&&m.type!=='신규'&&can('quotes')&&can('products')
   const open=m.status==='분석'||m.status==='취소'&&m.analysis==='분석'
   return `<tr><td class="name"><button type="button" class="textButton" data-open="${m.id}">${safe(m.spec.name)}</button></td><td>${m.type}</td>
     <td>${products.sizeText(m.spec)}</td><td>${arrayText(m.spec)}</td><td>${quantityText(m.quantity)}</td><td>${m.due_date||'미정'}</td>
     <td>${open?modelControl(m):modelBadge(m)}</td>
-    <td>${m.status==='분석'?`<button type="button" data-finish="${m.id}" aria-label="${safe(m.spec.name)} 분석 완료" ${can('quotes')?'':'disabled'}>분석 완료</button>`:m.analysis==='완료'?'<small>분석 마침</small>':'—'}</td></tr>`
+    <td>${update?`<label><input type="checkbox" data-update-product="${m.id}"> 제품 기본 사양 갱신</label>`:''}${m.status==='분석'?`<button type="button" data-finish="${m.id}" aria-label="${safe(m.spec.name)} 분석 완료" ${can('quotes')?'':'disabled'}>분석 완료</button>`:m.analysis==='완료'?'<small>분석 마침</small>':'—'}</td></tr>`
 }
 // 화면이 읽은 사양과 구분(seen)을 함께 보내 그사이 다른 사람이 바꾼 모델을 덮어쓰지 않는다.
 const request=(m,spec,type,done)=>({model:m.id,seen:{spec:m.spec,type:m.type},spec,type,done})
 async function finish(m,button){
   const empty=Object.keys(wanted).filter(key=>m.spec[key]===null).map(key=>wanted[key])
   if(empty.length&&!confirm(`아직 적지 않은 사양이 있습니다: ${empty.join(', ')}. 분석을 마칠까요?`))return
-  const redraw=redrawHere()
+  const redraw=redrawHere(),update=host.querySelector(`[data-update-product="${m.id}"]`)
   button.disabled=true
+  if(update)update.disabled=true
   try{
-    const result=await fetch('./order-analysis',{method:'POST',body:JSON.stringify(request(m,m.spec,m.type,true))})
+    const result=await fetch('./order-analysis',{method:'POST',body:JSON.stringify({...request(m,m.spec,m.type,true),
+      update_product:!!update?.checked})})
     if(!result.ok){
       const message=await reason(result,'분석을 마치지 못했습니다. 새로고침해 확인해 주세요.')
       if(result.status===409)await redraw().catch(()=>{})
@@ -46,7 +49,7 @@ async function finish(m,button){
     }
     if(await redraw())host.querySelector('#products>[role=status]').textContent=`‘${m.spec.name}’ 모델의 분석을 마쳤습니다. 이제 수주 대기입니다.`
   }catch(error){alert(error.saved||'새로고침해 모델의 상태를 확인해 주세요.')}
-  finally{button.disabled=false}
+  finally{button.disabled=false;if(update)update.disabled=false}
 }
 // 제품 창이 사양을 저장할 곳이다. 제품을 고칠 수 없으면 구분과 이 발주에만 있는 값만 바꾼다.
 const screen={analysis:true,

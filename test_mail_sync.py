@@ -37,7 +37,7 @@ def external(monkeypatch):
 
 
 def test_register(db, quote):
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     def collect(_):
         with connect() as conn:
             return register(conn, **LETTER)
@@ -324,7 +324,10 @@ def test_old_mismatched_dispatch_is_not_sent(external, web, db):
 def test_acceptance_without_uid(external, web, db, quote, reply):
     url = web + "/messages/staff"
     parent = register(db, **LETTER)
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
+    stale = draft("visitor@example.test", mode="external", channel=CONFIG, estimate_id=eid)
+    assert app.create_app().test_client().post("/messages/staff", json=stale).status_code == 409
+    assert db.execute("SELECT count(*) FROM mail_dispatch").fetchone() == (0,)
     key = submit(web, estimate_id=eid, **({"reply_to": parent} if reply else {}))
     with claim(*CHANNEL) as job:
         assert finish(key, 1, "success") is None
@@ -495,8 +498,9 @@ def test_upgrade_legacy_dispatch(empty_database, migrate):
                       VALUES ('sample','staff-1','Inbox','1',1,true,false)""")
         db.execute("INSERT INTO mailbox_entry(mailbox,mid,sent) VALUES('staff',1,false)")
         db.execute("INSERT INTO customer(name) VALUES ('합성')")
-        qid = app.create_quote(db, parent, 1)
-        eid = app.insert_estimate(db, qid, None)
+        qid, = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(1,1,'Q1') RETURNING id").fetchone()
+        eid, = db.execute("INSERT INTO estimate(quote_id,number) VALUES(1,'E1') RETURNING id").fetchone()
+        db.execute("INSERT INTO estimate_mail(estimate_id,mid) VALUES(1,1)")
         letter = dict(LETTER, sent=True, folder="Sent", uid="7", sender_address="sales@example.test",
                       recipients=["buyer@example.test"], original_id=None)
         mid = db.execute("""INSERT INTO mail(source,message_id,sender,sender_address,recipients,cc,title,body,reply_to)
@@ -562,18 +566,19 @@ def test_work_is_part_of_dispatch_identity(external, web, db, quote):
 
 
 def test_completed_estimate_requires_manual_send_record(external, web, db, quote):
-    from test_estimate import change, priced, save, status
+    from test_estimate import finish_reanalysis, change, priced, save, status
 
-    eid = app.create_estimate(db, {"quote": quote})
+    eid = app.estimates.draft_from_items(db, quote, record=app.record)
     save(db, priced())
+    finish_reanalysis(db)
     change(db, "complete")
     key = submit(web, estimate_id=eid)
     with claim(*CHANNEL) as job:
         finish(key, 1, "success")
     register(db, **sent_letter(job))
-    assert status(db) == "완료"
+    assert status(db) == "발행 완료"
     change(db, "send")
-    assert status(db) == "발신"
+    assert status(db) == "발송 완료"
 
 
 def test_order_reference_is_read_only(external, web, db, quote):

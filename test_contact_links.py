@@ -94,6 +94,12 @@ def test_estimate(db, quote):
     """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다."""
     def head(**data):
         with db.transaction():
+            if "quote" in data:
+                # 같은 문의에서 연락처만 달라지는 세 경우를 서로 독립적으로 확인한다.
+                with db.transaction(force_rollback=True):
+                    eid = app.estimates.draft_from_items(db, data["quote"])
+                    head, = db.execute("SELECT sheet->'head' FROM estimate WHERE id=%s", (eid,)).fetchone()
+                return (head["person"], head["contact"])
             eid = app.create_estimate(db, data)
         return db.execute("SELECT sheet->'head'->>'person',sheet->'head'->>'contact' FROM estimate WHERE id=%s", (eid,)).fetchone()
 

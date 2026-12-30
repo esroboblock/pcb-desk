@@ -1,15 +1,15 @@
 # 견적서 모듈
 
-견적서의 작성과 복사, 표와 단가, 상태와 리비전, 인쇄, 삭제를 `backend/estimates`와
+견적서의 작성과 복사, 표와 단가, 상태와 리비전, 인쇄를 `backend/estimates`와
 `frontend/estimates`로 나눈 기록이다(#68). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
-DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validation.md)에 있다.
+가격과 발행본 자료는 [수량별 가격](../ENTITIES.md#수량별-가격)을 참고한다. 실행한 검사는 [검증 기록](estimates-validation.md)에 있다.
 
 ## 맡는 것
 
 | 자료와 일 | 주인 |
 |---|---|
-| estimate, estimate_revision, estimate_unsend, estimate_item, estimate_counter의 작성·저장·상태·삭제 | estimates |
-| estimate_mail과 order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
+| quote, quote_revision, quote_send, quote_unsend, estimate_item, estimate_counter의 작성·저장·상태 | estimates |
+| quote_mail과 order_mail에 메일을 잇고 메모를 고치고 빼는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 제품을 견적서의 줄로 바꾸기 | estimates. 제품은 읽기만 한다 |
 | 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 SQL로 읽고 잠그기만 한다 |
 | 모델이 어느 견적서에 이어졌는지, 발주에 넣을 수 있는 견적서인지 | [수주](orders-module.md) 화면 |
@@ -25,15 +25,15 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](estimates-validat
 
 | HTTP | 함수 | 응답 |
 |---|---|---|
-| POST /estimates | `create` | 201과 주소. 견적요청, 고객사, 복사, 발주 모델 가운데 하나로 만든다. 취소했거나 분석 중인 모델이 있으면 409 |
-| POST /estimate-sheet | `save_sheet` | 204. 먼저 저장한 사람이 있으면 409 |
+| POST /estimates | `create` | 201과 `#quote/{id}` 주소. 견적의뢰는 같은 견적을 인계하며 고객사, 복사, 발주 모델로 시작하면 새 번호를 발급한다. 취소했거나 분석 중인 모델이 있으면 409 |
+| POST /estimate-sheet | `save_sheet` | 기본 204. `return_rows: true`이면 200과 저장한 행(품목·가격 ID 포함). 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
 | POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |
 | POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404, 분석 중인 모델이면 409 |
 | GET /estimate-models/번호?revision=n | `models` | 200. `revision`이 없으면 마지막으로 보낸 것, 없으면 마지막으로 완료한 것. 완료한 리비전이 없거나 취소한 견적서면 409, 번호가 잘못되면 400 |
-| GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 공통 삭제 경로(desk.py)가 부른다 |
+| GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 삭제 요청은 발행 전에도 409로 거절한다 |
 
 POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그인한 사람이면 읽는다.
 
@@ -47,14 +47,12 @@ POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그�
 `lock_estimate`, `lock_editable`, `lock_draft`이다.
 
 지켜야 하는 차례
-- 고치기: 견적요청 잠금(FOR SHARE) → 견적서 잠금(FOR UPDATE) → 상태와 버전 확인 → 저장 → 이력.
+- 고치기: 견적 잠금(FOR UPDATE) → 상태와 버전 확인 → 저장 → 이력.
 - 발주 모델로 만들기: 고른 모델의 발주를 번호 순서로 잠근 뒤 모델을 읽는다.
 - 메일 연결: 문서 잠금 → 연결의 버전 확인 → 저장 → 이력. 새로 이을 때만 메일도 FOR SHARE로 잠근다.
   연결은 견적서의 내용이 아니므로 견적서의 버전을 올리지 않는다.
-- 발신 기록 되돌리기: 견적서 잠금 → 화면에서 본 되돌린 횟수와 같은지 확인 → 이 리비전으로 올린 발주를 읽어 화면에서
-  본 것과 비교(더 있으면 409와 지금의 발주) → 되돌린 기록 저장 → 발신 시각 비우기
-  → 이력. 견적서의 내용이 아니므로 버전을 보지도 올리지도 않는다.
-- 삭제: 견적서 잠금 → 발주와의 연결 → 줄과 리비전의 수, 발신한 기록과 되돌린 기록 → 삭제 → 이력.
+- 발신은 대상 `revision`과 현재 견적 버전을 확인한다. 정정은 발행본과 `send_id`가 일치하는 유효 기록만 받는다. 화면에서 확인하지 못한 발주가 있으면 409와 현재 발주를 반환한다. 정정 후에는 남은 유효 발신 시각을 다시 계산한다. 이전 발행본과 개정 중인 초안의 상태에는 영향을 주지 않는다.
+- 원본 메일과 견적은 해제하거나 삭제할 수 없다.
 
 ## 계산이 두 곳에 있는 까닭
 

@@ -57,7 +57,7 @@ def test_every_width(long_mail, desk, db):
     mail = db.execute("SELECT mid FROM mailbox_entry WHERE mailbox='staff' AND NOT sent ORDER BY mid DESC LIMIT 1").fetchone()[0]
     wrong = []
     guest = "guest?box=a@example.test#"
-    for route, start in (*((name, "#") for name in (*LISTS, f"mail/{mail}", "write", "orders/1", "orders/new", "products/1", f"estimates/{drafted}", "process", "specs/1")),
+    for route, start in (*((name, "#") for name in (*LISTS, f"mail/{mail}", "write", "orders/1", "orders/new", "products/1", f"quote/{drafted}", "process", "specs/1")),
                          (f"sent/{long_mail}", guest), ("write", guest)):
         desk.visit(route, start)
         desk.wait_for_load_state("networkidle")
@@ -66,7 +66,7 @@ def test_every_width(long_mail, desk, db):
             desk.set_viewport_size({"width": width, "height": 900})
             now = desk.evaluate(MEASURE)
             buttons = buttons or now["buttons"]
-            full = route == "process" or route.startswith("estimates/")
+            full = route == "process" or route.startswith("quote/")
             checks = {
                 "페이지가 옆으로 밀림": now["over"] > 0,
                 "단추가 달라짐": now["buttons"] != buttons,
@@ -82,7 +82,7 @@ def test_every_width(long_mail, desk, db):
 
 def test_resize_keeps_work(desk, db):
     """창 크기를 바꿔도 적던 값과 고른 칸이 남고, 고른 칸의 테두리가 칸을 따라간다."""
-    desk.visit(f"estimates/{db.execute('SELECT max(id) FROM estimate').fetchone()[0]}")
+    desk.visit(f"quote/{db.execute('SELECT max(id) FROM estimate').fetchone()[0]}")
     notice, cell = desk.locator("#sheetForm [name=notice]"), desk.locator(".grid tbody tr").nth(1).locator("[data-key=model]")
     notice.fill("적던 안내")
     cell.click()

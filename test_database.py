@@ -64,6 +64,11 @@ def test_empty_migrations_and_restarts(db, migrate):
         "kit_product",
         "quote_item",
         "estimate_counter",
+        "legacy_estimate_map",
+        "quote_revision",
+        "quote_send",
+        "quote_unsend",
+        "quote_mail",
         "estimate",
         "estimate_item",
         "order_counter",
@@ -95,7 +100,7 @@ def test_existing_quotes_get_numbers(empty_database, migrate):
         db.execute("""INSERT INTO estimate_item(estimate_id, kit_id, quantity, code, name, composition, parts)
                       VALUES (1, 1, 10, 'K-0001', '기존 키트', '1×1', '[{"product": 1, "quantity": 1}]')""")
         migrate()
-        assert db.execute("SELECT number, canceled FROM quote ORDER BY id").fetchall() == [
+        assert db.execute("SELECT legacy_number, canceled FROM quote ORDER BY id").fetchall() == [
             ("Q2612230002", False),
             ("Q2612230001", False),
             ("Q2612220001", False),
@@ -121,7 +126,7 @@ def test_existing_estimates_get_numbers(empty_database, migrate):
         for created in ("2026-12-23 09:00+09", "2026-12-22 15:00+00", "2026-12-22 14:59+00"):
             db.execute("INSERT INTO estimate(quote_id, created) VALUES (1, %s)", (created,))
         migrate()
-        assert db.execute("SELECT number FROM estimate ORDER BY id").fetchall() == [
+        assert db.execute("SELECT q.number FROM legacy_estimate_map m JOIN quote q ON m.quote_id=q.id ORDER BY m.estimate_id").fetchall() == [
             ("E-2612230002",),
             ("E-2612230001",),
             ("E-2612220001",),

@@ -14,7 +14,7 @@ pytestmark = pytest.mark.browser
 
 @pytest.mark.parametrize('web', ['/', '/next/'], indirect=True)
 def test_module_start_and_navigation(web, db, quote):
-    app.create_estimate(db, {'quote': quote})
+    app.create_estimate(db, {"customer": 1})
     errors, failed, requests = [], [], []
     with playwright.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv('CHROMIUM'))
@@ -43,7 +43,7 @@ def test_module_start_and_navigation(web, db, quote):
                     counts = Counter(url.rsplit('/', 1)[-1] for method, url in requests[start:] if method == 'GET')
                     assert counts['products'] == counts['overview'] == 1
             # A single save after repeated navigation must issue a single POST.
-            page.goto(web + '/#quotes/1')
+            page.goto(web + '/#quote/1')
             memo = page.locator('#memoText')
             expect(memo).to_be_visible()
             memo.fill('합성 메모')
@@ -57,11 +57,11 @@ def test_module_start_and_navigation(web, db, quote):
             page.once('dialog', lambda dialog: dialog.dismiss())
             page.locator('nav a[href="#customers"]').click()
             expect(memo).to_have_value('저장하지 않은 입력')
-            page.wait_for_function("location.hash === '#quotes/1'")
+            page.wait_for_function("location.hash === '#quote/1'")
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('nav a[href="#customers"]').click()
             desk_wait(page, "desk=>desk.shownHash === '#customers'")
-            page.goto(web + '/#estimates/1')
+            page.goto(web + '/#quote/2')
             expect(page.locator('.sheet')).to_be_visible()
             page.goto(web + '/#orders/new')
             expect(page.locator('#app h1')).to_be_visible()

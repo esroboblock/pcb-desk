@@ -28,3 +28,13 @@ input[type=number]{appearance:textfield}
 .moreSpecs summary{margin:0;list-style:none;width:fit-content}.moreSpecs summary::-webkit-details-marker{display:none}
 .moreSpecs summary i{display:inline-block;font-style:normal;margin-left:3px;transition:transform .15s}.moreSpecs[open] summary i{transform:rotate(180deg)}
 .moreSpecs .specFields{margin-top:14px}
+
+#products .review>div{display:flex;align-items:center;gap:8px}
+#products .review select{min-width:130px}
+#products .review small,.review label:not([hidden]){display:block;margin-top:5px;white-space:normal}
+#products .review input{width:16px;height:16px;vertical-align:middle}
+
+#products .defaultSpecs{min-width:0;margin-top:16px;padding:12px 16px;border:1px solid var(--border);border-radius:var(--radius-control)}
+#products .defaultSpecs legend{padding:0 6px;font-weight:600;overflow-wrap:anywhere}
+#products .defaultSpecs label{display:flex;gap:8px;align-items:baseline;margin-top:8px;cursor:pointer;overflow-wrap:anywhere}
+#products .defaultSpecs input{flex:none;width:16px;height:16px;align-self:center;margin:0}

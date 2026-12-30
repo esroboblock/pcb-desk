@@ -8,7 +8,7 @@ import history
 import identity
 
 from .documents import Conflict, Invalid
-from .responses import empty_response, fail
+from .responses import empty_response, fail, json_response
 
 
 def connect():
@@ -34,6 +34,12 @@ def require_change(area):
         abort(fail(403, "변경 권한이 없습니다. 권한을 확인해 주세요."))
 
 
+def require_quote_identity():
+    """전환 전 열린 탭은 같은 ID와 버전으로도 다른 고객의 견적을 가리킬 수 있다."""
+    if request.headers.get("X-Quote-Identity") != "unified-v1":
+        abort(fail(409, "견적 번호 체계가 변경되었습니다. 새로고침한 뒤 견적을 다시 선택해 주세요."))
+
+
 def current_actor():
     """바꾸는 사람. 요청 밖 샘플 생성에는 없다."""
     return identity.current_user() if has_request_context() else None
@@ -49,7 +55,7 @@ def save(action, resource, area, *, created=False, duplicate="이미 저장된 �
          target=None, header=None):
     """업무 함수 action(db, data)로 JSON 요청 한 건을 저장하고 응답을 만든다.
 
-    area는 필요한 변경 권한이다. None이면 권한을 보지 않으며, 자기만 쓰는 저장 필터에만 쓴다.
+    area는 필요한 변경 권한이다. None이면 자기만 쓰는 필터이거나 처리 함수가 입력에 따라 권한을 확인한다.
     created면 돌려받은 번호의 주소를 201로 알린다. duplicate는 이미 있는 값을 다시 넣었을 때의 안내다.
     target은 고칠 문서로, 이 이름의 번호만 받는다. header는 돌려받은 값을 담을 응답 헤더의 이름이다."""
     if area is not None:
@@ -72,6 +78,8 @@ def save(action, resource, area, *, created=False, duplicate="이미 저장된 �
         abort(400)
     if created and result is not None:
         return empty_response(201, Location=url_for("desk.index", _anchor=f"{resource}/{result}"))
+    if isinstance(result, dict) and header is None:
+        return json_response(result)
     response = empty_response(204)
     if header is not None and result is not None:
         response.headers[header] = result

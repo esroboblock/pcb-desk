@@ -411,7 +411,7 @@ def test_width(tagged, today, db):  # noqa: F811
 def test_find_by_tag(tagged, db):  # noqa: F811
     """견적서에 메일을 이을 때도 태그 이름으로 찾는다. 다시 읽기가 늦게 끝나도 태그 창에서 옮긴 초점이 남는다."""
     change_mail_tag(db, {"action": "add", "mail": 3, "tag": 3})
-    tagged.visit("estimates/1")
+    tagged.visit("quote/1")
     tagged.get_by_role("button", name="메일 찾기").click()
     tagged.locator("#finder [name=words]").fill("#납기문의")
     expect(tagged.locator("#finder .hit")).to_have_count(1)

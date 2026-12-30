@@ -1,5 +1,6 @@
 """Playwright 인수 검사. 각 경로에 별도 빈 테스트 DB를 지정한다."""
 import os
+import re
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -160,9 +161,10 @@ def run(browser, path, port):
         staff.locator(".item").filter(has_text=title).click()
         staff.locator("#customer").select_option(label="한빛전자")
         staff.locator("#register").click()
-        quote = staff.locator('footer a[href^="#quotes/"]')
+        quote = staff.locator('footer a[href^="#quote/"]')
         quote.wait_for()
         number = quote.inner_text().split()[0]
+        assert re.fullmatch(r"E-[0-9]{10,}", number), number
         guest.locator(".mailbar a").first.click()
         guest.locator(".draft").wait_for(state="hidden")
         staff.get_by_text("답장", exact=True).click()
@@ -178,11 +180,11 @@ def run(browser, path, port):
         reply_url = staff.url
         staff.locator(".item").filter(has=staff.get_by_text(title, exact=True)).click()
         quote.click()
-        staff.locator(".linked summary").filter(has_text="연결 메일").wait_for()
+        staff.locator(".linked summary").filter(has_text="원본 메일").wait_for()
         request_url = staff.url
     with server(path, port):
         staff.reload()
-        open_letter(staff, "연결 메일", original)
+        open_letter(staff, "원본 메일", original)
         check(staff, original, b"v1\0")
         quote.click()
         assert staff.url == request_url
@@ -197,7 +199,7 @@ def run(browser, path, port):
         search(guest, revised)
         staff.goto(request_url)
         expect(staff.locator(".linked summary")).to_have_count(1)
-        expect(staff.locator(".linked summary").filter(has_text="연결 메일")).to_have_count(1)
+        expect(staff.locator(".linked summary").filter(has_text="원본 메일")).to_have_count(1)
         check_retries(guest)
         assert not errors, errors
         print(browser.version, request_url, number, "PASS")

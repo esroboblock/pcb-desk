@@ -33,10 +33,10 @@ def test_memo(db, quote, web):
     assert post(web + "/quote-status", {"quote": quote, "canceled": True, "reason": "중복"}) == 204
     assert save("취소한 뒤", memo()) == 409
     assert post(web + "/quote-status", {"quote": quote, "canceled": False}) == 204
-    app.create_estimate(db, {"quote": quote})
+    app.estimates.draft_from_items(db, quote, record=app.record)
     assert "가가" not in db.execute("SELECT sheet::text FROM estimate").fetchone()[0]
-    assert save("", memo()) == 204
-    assert memo() == ""
+    assert save("", memo()) == 409
+    assert memo() == "가" * 5000
 
 
 def test_existing_requests_and_estimates(empty_database, migrate):
@@ -55,7 +55,7 @@ def test_existing_requests_and_estimates(empty_database, migrate):
         """)
         kept = "SELECT quote_id,product_id,array_cols,array_rows,type FROM quote_item ORDER BY id"
         before = db.execute(kept).fetchall(), db.execute("SELECT * FROM estimate ORDER BY id").fetchall()
-        migrate()
+        migrate("0035")
         # 견적서에는 견적요청에서 분석한 제품만 더해진다.
         estimates = db.execute("SELECT * FROM estimate ORDER BY id").fetchall()
         assert (db.execute(kept).fetchall(), [row[:-1] for row in estimates]) == before

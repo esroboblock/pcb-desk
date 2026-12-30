@@ -11,7 +11,7 @@ from conftest import has_malgun
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_estimate import change, row, save  # noqa: E402
+from test_estimate import change, finish_reanalysis, row, save  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -21,14 +21,14 @@ COMBO = ["array", "kit_size", "kit"]
 
 @pytest.fixture
 def paper(page, web, db):  # noqa: F811
-    """견적서 1은 견적요청 없이 고객사 1로 만든 빈 견적서다."""
-    app.create_estimate(db, {"customer": 1})
+    """인쇄할 견적서는 견적요청 없이 고객사 1로 만든 빈 견적서다."""
+    page.eid = app.create_estimate(db, {"customer": 1})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
     def visit(route, ready="#papers .paper"):
         page.goto("about:blank")
-        page.goto(f"{web}/#print/{route}")
+        page.goto(f"{web}/#quote-print/{route}")
         expect(page.locator(ready).first).to_be_visible()
 
     page.visit = visit
@@ -73,13 +73,13 @@ def test_one_page(paper, db):
             row(model="통신", pcs=200, price=170, combo=1, own="2*1", kit_size="180*40"),
             row(COMBO, model="센서", pcs=100, price=7, combo=1, own="무"),
             row(model="운송비", amount=30000, manual=["amount"], fee=True, memo="양식에 넣지 않는 메모")]
-    save(db, rows, date="2027-01-02", company="검사 <전자>", person="합성 담당", contact="01000000000", valid_days="15", notice="빨간 안내\n둘째 줄")
-    number, = db.execute("SELECT number FROM estimate").fetchone()
-    paper.visit(1)
+    save(db, rows, eid=paper.eid, date="2027-01-02", company="검사 <전자>", person="합성 담당", contact="01000000000", valid_days="15", notice="빨간 안내\n둘째 줄")
+    number, = db.execute("SELECT number FROM quote WHERE id=%s", (paper.eid,)).fetchone()
+    paper.visit(paper.eid)
     assert paper.title() == "견적서_검사 <전자>_2027-01-02"
     bar = paper.locator(".printBar")
     expect(bar.locator("b")).to_have_text(number)
-    expect(bar.locator("em")).to_have_text("작성중")
+    expect(bar.locator("em")).to_have_text("작성 중")
     sheet = paper.locator(".paper")
     expect(sheet).to_have_count(1)
     for key, text in (("date", "2027-01-02"), ("company", "검사 <전자>"), ("person", "합성 담당"), ("contact", "010-0000-0000"),
@@ -141,9 +141,10 @@ def value_rows():
 def test_where_values_break(paper, db):
     """붙인 값은 / 와 + 뒤에서만 줄을 바꾸게 표시한다. 너비는 글꼴마다 달라 여기서는 표시와 너비의 합만 본다. 적힌 글과 화면의 표는 그대로다."""
     typed = "<GREEN&/빈칸없이아주길게적은값이라칸을넘을수있는값"
-    save(db, [*value_rows(), row(model="보드/가+나", pcs=1, price=1, psr=typed, note="특이/사항")])
-    change(db, "complete")
-    paper.visit(1)
+    save(db, [*value_rows(), row(model="보드/가+나", pcs=1, price=1, psr=typed, note="특이/사항")], eid=paper.eid)
+    finish_reanalysis(db, paper.eid)
+    change(db, "complete", paper.eid)
+    paper.visit(paper.eid)
     widths = paper.locator(".paper").first.locator(".sheetItems col").evaluate_all("cols => cols.map(col => parseFloat(col.style.width))")
     assert len(widths) == 19 and abs(sum(widths) - 100) < .001
     for key, sign in (("psr", "/"), ("silk", "/"), ("finish", "+")):
@@ -157,7 +158,7 @@ def test_where_values_break(paper, db):
     assert paper.locator(".paper [data-key=psr]", has_text="빈칸없이").evaluate("cell => cell.scrollWidth <= cell.clientWidth")
     words = paper.locator(".paper .words:not(:empty)")
     assert set(words.evaluate_all("cells => cells.map(cell => getComputedStyle(cell).wordBreak + cell.children.length)")) == {"normal0"}
-    paper.evaluate("location.hash='estimates/1'")
+    paper.evaluate(f"location.hash='quote/{paper.eid}'")
     expect(paper.locator(".paper")).to_have_count(0)
     expect(paper.locator(".sheetItems [data-key=psr]").first).to_have_text("GREEN")
     assert paper.locator(".sheetItems [data-key=psr]").first.evaluate("cell => getComputedStyle(cell).wordBreak") == "normal"
@@ -168,11 +169,11 @@ def test_values_fit(paper, db):
     """맑은 고딕으로 인쇄하면 고를 수 있는 값, 1억 원대의 금액, 조합의 ARRAY, 표의 머리글이 낱말 가운데에서 나뉘지 않는다."""
     if not has_malgun(paper):
         pytest.skip("맑은 고딕이 없어 칸의 너비를 확인하지 못했다. 글꼴이 있는 곳에서 돌린다.")
-    save(db, [*value_rows(), *(row(COMBO if n else (), model=f"조합 {n}", pcs=10, price=1, combo=1, own="무") for n in range(12))])
+    save(db, [*value_rows(), *(row(COMBO if n else (), model=f"조합 {n}", pcs=10, price=1, combo=1, own="무") for n in range(12))], eid=paper.eid)
     address = paper.url.split("#")[0]
     # 화면의 배율이 1이면 글자를 화소에 맞춰 넓히는 환경이 있다. 종이에는 그런 맞춤이 없으므로 배율을 높여 잰다.
     sharp = paper.context.browser.new_page(device_scale_factor=2)
-    sharp.goto(f"{address}#print/1")
+    sharp.goto(f"{address}#quote-print/{paper.eid}")
     expect(sharp.locator("#papers .paper").first).to_be_visible()
     sharp.emulate_media(media="print")
     expect(sharp.locator(".paper [data-key=array]", has_text="12종조합")).to_have_count(1)
@@ -203,8 +204,8 @@ def drawn_with(paper, widths):
 
 def shown(paper, db, rows):
     """저장하고 인쇄 화면을 연다. 미리보기의 쪽 수와 PDF의 쪽 수가 같은지 보고, 쪽 수와 칸의 너비(%)를 돌려준다."""
-    save(db, rows)
-    paper.visit(1)
+    save(db, rows, eid=paper.eid)
+    paper.visit(paper.eid)
     pages = check_pages(paper, rows)
     assert pages == pdf_pages(paper)
     tables = paper.locator(".paper .sheetItems").evaluate_all("tables => tables.map(table => [...table.querySelectorAll('col')].map(col => parseFloat(col.style.width)))")
@@ -304,8 +305,8 @@ def test_room_goes_to_long_values(paper, db):
     assert widths[3] <= base[3] and widths[1] > base[1]
     # 여러 장이거나 조합과 병합한 칸이 있어도 다른 칸의 줄은 늘지 않고 머리글도 칸을 넘지 않는다.
     rows = [*value_rows(), *(row(COMBO if n % 3 else (), pcs=10, price=1, combo=n // 3 + 1, own="무") for n in range(12))]
-    for line in rows:
-        line["cells"].update(model="가나다라 12V 전원 제어 보드 REV2 (2차)", note="임피던스 50옴 관리, 납기 전에 연락")
+    for index, line in enumerate(rows):
+        line["cells"].update(model=f"가나다라 12V 전원 제어 보드 REV2 ({index}차)", note="임피던스 50옴 관리, 납기 전에 연락")
     others = ".paper .sheetItems :is(tbody td:not([data-key=model],[data-key=note]),#papers .paper:first-child th)"
     with drawn_with(paper, "printWidths"):
         shown(paper, db, rows)
@@ -323,14 +324,14 @@ def test_never_more_pages(paper, db):
     choices = ("printWidths", "formerWidths", *(f"drawPages(host,sheet,printWidths).shared[{n}]" for n in (0, 1)))
     counts = []
     for cells, length in ((wide, 9), (wide, 13), (wide, 18), *(({"model": name * 2, "material": "FR-4 High-TG 할로겐 프리 자재"}, n) for n in (10, 13))):
-        save(db, [row(COMBO if n else (), pcs=1, price=1, combo=1, own="무", **cells) for n in range(length)])
-        paper.visit(1)
+        save(db, [row(COMBO if n else (), pcs=1, price=1, combo=1, own="무", **{**cells,"model":str(n)+cells.get("model","")}) for n in range(length)], eid=paper.eid)
+        paper.visit(paper.eid)
         pages = paper.locator(".paper").count()
         assert pages == pdf_pages(paper)
         drawn = []
         for widths in choices:
             with drawn_with(paper, widths):
-                paper.visit(1)
+                paper.visit(paper.eid)
                 drawn.append(paper.locator(".paper").count())
         counts.append((pages, *drawn))
     assert all(pages == min(drawn) for pages, *drawn in counts), counts
@@ -351,14 +352,14 @@ def test_never_more_pages(paper, db):
 def test_empty_values(paper, db):
     """단가가 없으면 합계를 비우고, 유효기간을 적지 않기로 하면 그 칸도 비운다."""
     for head, valid in (({"valid_days": "3"}, "작성일로부터 3일"), ({"valid_days": "3", "valid_off": True}, ""), ({"valid_days": "", "valid_off": False}, "")):
-        save(db, [row(model="보드", pcs=3)], date="", contact="합성 연락처", **head)
-        paper.visit(1)
+        save(db, [row(model="보드", pcs=3)], eid=paper.eid, date="", contact="합성 연락처", **head)
+        paper.visit(paper.eid)
         expect(paper.locator("[data-head=valid]")).to_have_text(valid)
     expect(paper.locator(".sheetTotal td")).to_have_text(["", "₩"])
     expect(paper.locator("[data-head=contact]")).to_have_text("합성 연락처")
     assert paper.title() == "견적서_테스트 전자"
-    save(db, [])
-    paper.visit(1)
+    save(db, [], eid=paper.eid)
+    paper.visit(paper.eid)
     expect(paper.locator(".sheetItems tbody tr")).to_have_count(10)
     assert check_pages(paper, []) == 1
 
@@ -369,16 +370,16 @@ def test_many_pages(paper, db):
     rows = []
     for tag in range(1, 13):
         rows += [row(COMBO if i else (), model=f"조합 {tag}-{i}", pcs=10, price=3, combo=tag, own="무") for i in range(3)]
-        rows += [row(["price", "amount"] if i else (), model=f"병합 {tag}-{i}", array="무", pcs=10, **({} if i else {"price": 5})) for i in range(2)]
-    save(db, rows)
-    paper.visit(1)
+        rows += [row([*COMBO, "price", "amount"] if i else (), model=f"병합 {tag}-{i}", combo=tag+12, own="무", pcs=10, **({} if i else {"price": 5})) for i in range(2)]
+    save(db, rows, eid=paper.eid)
+    paper.visit(paper.eid)
     count = check_pages(paper, rows)
     assert count > 1 and pdf_pages(paper) == count
     expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩1,680")  # 12 × (3 × 30 + 50)
     # 한 쪽보다 긴 조합은 나누고, 이어진 쪽에서 병합한 칸을 비워 둔다.
     long = [row(COMBO if i else (), model=f"조합 {i}", pcs=10, combo=1, own="무") for i in range(60)]
-    save(db, long)
-    paper.visit(1)
+    save(db, long, eid=paper.eid)
+    paper.visit(paper.eid)
     count = check_pages(paper, [{"merged": []}] * 60)
     assert count > 1 and pdf_pages(paper) == count
     shared = paper.locator(".sheetItems tbody [data-key=array]")
@@ -390,8 +391,8 @@ def test_every_length(paper, db):
     counts = []
     for length in range(12, 46):
         rows = [row(model=f"보드 {n}", pcs=1, price=1) for n in range(length)]
-        save(db, rows)
-        paper.visit(1)
+        save(db, rows, eid=paper.eid)
+        paper.visit(paper.eid)
         counts.append(check_pages(paper, rows))
         assert paper.locator(".sheetItems tbody tr").count() == length
     assert counts == sorted(counts) and {1, 2, 3} <= set(counts)
@@ -399,12 +400,13 @@ def test_every_length(paper, db):
 
 @both
 def test_revisions(paper, db):
-    save(db, [row(model="처음", pcs=1, price=100)], company="처음 회사")
-    change(db, "complete")
-    change(db, "revise")
-    save(db, [row(model="고친 것", pcs=1, price=200)], company="고친 회사")
-    number, = db.execute("SELECT number FROM estimate").fetchone()
-    for route, title, state, model, total in (("1/1", number + " 리비전 1", None, "처음", "₩100"), ("1", number, "작성중", "고친 것", "₩200")):
+    save(db, [row(model="처음", pcs=1, price=100)], eid=paper.eid, company="처음 회사")
+    finish_reanalysis(db, paper.eid)
+    change(db, "complete", paper.eid)
+    change(db, "revise", paper.eid)
+    save(db, [row(model="고친 것", pcs=1, price=200)], eid=paper.eid, company="고친 회사")
+    number, = db.execute("SELECT number FROM quote WHERE id=%s", (paper.eid,)).fetchone()
+    for route, title, state, model, total in ((f"{paper.eid}/1", number + " R1", None, "처음", "₩100"), (str(paper.eid), number, "작성 중", "고친 것", "₩200")):
         paper.visit(route)
         expect(paper.locator(".printBar b")).to_have_text(title)
         expect(paper.locator(".printBar em")).to_have_text([state] if state else [])
@@ -423,9 +425,43 @@ def test_revisions(paper, db):
 
 def test_not_found(paper, db, kit_estimate):
     """없는 번호와 리비전, 표가 없는 이전 키트 견적서는 찾을 수 없다고 알린다."""
-    for route in ("99", "1/1", "글", str(kit_estimate)):
+    for route in ("99", f"{paper.eid}/1", "글", str(kit_estimate)):
         paper.visit(route, ready="#app .empty")
         expect(paper.locator("#app .empty")).to_contain_text("견적서를 찾을 수 없습니다.")
         expect(paper.locator("#papers")).to_have_count(0)
     paper.locator("#app .empty a").click()
     expect(paper.locator("#app h1")).to_contain_text("견적서 목록")
+
+
+@both
+def test_published_legacy_price_print_survives_new_prices(paper, db):
+    """이관 전 비조합 병합 단가가 있는 R1의 내용과 모양은 새 가격으로 R2를 발행해도 그대로다."""
+    from psycopg.types.json import Jsonb
+
+    legacy = [
+        row(manual=["kit", "amount"], model="구형 A", kit=100, price=5000, amount=500000),
+        row(["price", "amount"], manual=["kit"], model="구형 B", kit=100),
+    ]
+    save(db, [row(model="구형 A", pcs=100, price=5000)], eid=paper.eid)
+    finish_reanalysis(db, paper.eid)
+    change(db, "complete", paper.eid)
+    # 이미 발행했던 문서의 구조를 재현한다. 옛 발행본에는 가격 행 ID가 없다.
+    db.execute("""UPDATE quote_revision SET sheet=jsonb_build_object('head',sheet->'head','rows',%s::jsonb)
+                  WHERE quote_id=%s AND revision=1""", (Jsonb(legacy), paper.eid))
+
+    def printed():
+        paper.visit(f"{paper.eid}/1")
+        assert check_pages(paper, legacy) == pdf_pages(paper) == 1
+        expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩500,000")
+        expect(paper.locator(".sheetItems tbody [data-key=price]")).to_have_attribute("rowspan", "2")
+        return paper.locator("#papers").screenshot()
+
+    first = printed()
+    change(db, "revise", paper.eid)
+    latest = save(db, [row(model="수정", pcs=n, price=300) for n in (100, 500, 1000)], eid=paper.eid)
+    assert len({line["price_id"] for line in latest}) == 3
+    finish_reanalysis(db, paper.eid)
+    change(db, "complete", paper.eid)
+    paper.visit(f"{paper.eid}/2")
+    expect(paper.locator(".sheetTotal td").nth(1)).to_have_text("₩480,000")
+    assert printed() == first

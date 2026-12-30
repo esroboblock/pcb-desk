@@ -192,10 +192,14 @@ def insert_orders(db):
         quote = app.create_quote(db, asked, owner)
         for model, product in zip(QUOTED, register(db, owner, QUOTED)):
             app.update_item(db, {"quote": quote, "action": "add" if product else "create", "product": product, "type": model["type"], **model["spec"]})
-        estimate = app.create_estimate(db, {"quote": quote})
+        for item in app.quote_requests.review_items(db, quote):
+            version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (quote,)).fetchone()
+            app.quote_requests.review_item(db, dict(quote=quote, version=version, item=item["id"], decision="완료"), record=app.record)
+        version, = db.execute("SELECT review_version FROM quote WHERE id=%s", (quote,)).fetchone()
+        estimate = app.create_estimate(db, {"quote": quote, "version": version})
         fill_prices(db, estimate, QUOTED)
         for action in ("complete", "send"):
-            app.change_status(db, {"estimate": estimate, "action": action, "version": version_of(db, estimate)})
+            app.change_status(db, {"estimate": estimate, "action": action, "revision": 1, "version": version_of(db, estimate)})
         ordered = add_mail(db, owner, "김지훈", "[발주] 전원 분배 보드와 표시 보드 2종",
                            letter("보내 주신 견적서로 발주합니다. 표시 보드는 수량을 500개로 늘렸습니다.", QUOTED, "납기를 확인해 회신 부탁드립니다."), "16:20")
         place(db, owner, [ordered], [{**read, "quantity": model["quantity"], "due_date": model["due_date"]}
@@ -240,7 +244,8 @@ def with_products(db, owner, models):
 def place(db, owner, mails, models):
     return app.create_order(db, {"customer": owner, "memo": "", "mails": [{"mail": mid, "note": ""} for mid in mails], "models": [
         {"id": None, "product": model["product_id"], "type": model["type"], "spec": model["spec"], "quantity": model["quantity"],
-         "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision")}
+         "due_date": model["due_date"], "changed": False, "estimate": model.get("estimate_id"), "revision": model.get("revision"),
+         "quote_item_id": model.get("quote_item_id"), "price_id": model.get("price_id"), "analysis_required": False}
         for model in models]})
 
 

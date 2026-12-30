@@ -9,7 +9,7 @@ from backend.processes import service as processes
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import type_cell  # noqa: E402
-from test_product_dialog import page  # noqa: E402,F401
+from test_product_dialog import page, review_items  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 
@@ -31,8 +31,8 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     page.goto(f"{web}/#mail/{mid}")
     page.locator("#customer").select_option(label="테스트 전자")
     page.locator("#register").click()
-    page.locator('#app a[href="#quotes/2"]').click()
-    expect(page).to_have_url(f"{web}/#quotes/2")
+    page.locator('#app a[href="#quote/2"]').click()
+    expect(page).to_have_url(f"{web}/#quote/2")
     page.locator("#products .newProduct").click()
     dialog = page.locator("#productDialog")
     for name, value in dict(name="흐름 보드", material="FR-4", layers="4", thickness="1.6", width="50", height="40").items():
@@ -42,18 +42,22 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     expect(dialog).to_be_hidden()
 
     # 견적요청 → 견적서
+    review_items(page)
     page.locator("#issue").click()
-    expect(page).to_have_url(f"{web}/#estimates/1")
+    expect(page).to_have_url(f"{web}/#quote/2")
+    expect(page.locator("#estimateState")).to_contain_text("견적 대기")
+    page.locator("[data-act=start]").click()
+    expect(page.locator("#estimateState")).to_contain_text("작성 중")
     expect(page.locator(".grid [data-key=model]").first).to_have_text("흐름 보드")
     for key, value in (("pcs", "100"), ("price", "1500")):
         type_cell(page, value, key)
     page.locator("#sheetForm [type=submit]").click()
     expect(page.locator("#sheetForm footer [role=status]")).to_have_text("저장했습니다.")
     page.locator("[data-act=complete]").click()
-    expect(page.locator("#estimateState em")).to_have_text("완료")
+    expect(page.locator("#estimateState em")).to_have_text("발행 완료")
 
     # 견적서 → 발주
-    page.locator('.linkedOrders a[href="#orders/new?estimate=1"]').click()
+    page.locator('.linkedOrders a[href="#orders/new?quote=2"]').click()
     expect(page.locator("#orderForm [name=quantity]")).to_have_value("100")
     page.locator("#orderForm [name=due_date]").fill("2027-02-10")
     page.locator("#orderForm footer button").click()
@@ -84,19 +88,19 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     # 처음 적은 사양과 수량이 끝까지 같은 문서로 이어졌다.
     page.goto(f"{web}/#mail/{mid}")
     expect(page.locator(".linkedEstimates a")).to_have_count(0)
-    expect(page.locator('#app a[href="#quotes/2"]')).to_be_visible()
+    expect(page.locator('#app a[href="#quote/2"]')).to_be_visible()
     spec, quantity, due, status, estimate, sheet, customer = db.execute(
         """SELECT m.spec,m.quantity,m.due_date::text,m.status,m.estimate_id,sheet_id,o.customer_id
            FROM order_model m JOIN sales_order o ON o.id=m.order_id""").fetchone()
     assert {key: spec[key] for key in ("name", "material", "layers")} == {"name": "흐름 보드", "material": "FR-4", "layers": 4}
-    assert (quantity, due, status, estimate, sheet, customer) == (100, "2027-02-10", "투입", 1, 1, 1)
+    assert (quantity, due, status, estimate, sheet, customer) == (100, "2027-02-10", "투입", 2, 1, 1)
     assert db.execute("SELECT quote_id FROM estimate").fetchone() == (2,)
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
-            ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add"), ("estimates", "create sheet complete"),
+            ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add item_review"), ("estimates", "create"), ("quotes", "handoff"), ("estimates", "start sheet complete"),
             ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("processes", "enter"),
         ] for action in names.split()]
-    assert not errors and asked == ['완료하면 이 내용이 리비전 1로 남고 고칠 수 없습니다. 완료할까요?']
+    assert not errors and asked == ['발행하면 이 내용이 R1로 남고 고칠 수 없습니다. 발행할까요?']
 
 
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
@@ -135,15 +139,15 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
 
     # 제품 분석 → 견적서. 만들어도 모델의 상태는 그대로다.
     page.locator("#quoteOrder").click()
-    expect(page).to_have_url(f"{web}/#estimates/1")
+    expect(page).to_have_url(f"{web}/#quote/2")
     expect(page.locator(".grid [data-key=model]").first).to_have_text("흐름 보드")
     type_cell(page, "1500", "price")
     page.locator("#sheetForm [type=submit]").click()
     expect(page.locator("#sheetForm footer [role=status]")).to_have_text("저장했습니다.")
     page.locator("[data-act=complete]").click()
-    expect(page.locator("#estimateState em")).to_have_text("완료")
+    expect(page.locator("#estimateState em")).to_have_text("발행 완료")
     page.goto(f"{web}/#mail/{mid}")
-    expect(page.locator(".linkedEstimates a")).to_have_attribute("href", "#estimates/1")
+    expect(page.locator(".linkedEstimates a")).to_have_attribute("href", "#quote/2")
 
     # 발주 → 사양서
     page.locator("#specNav").click()
@@ -159,4 +163,4 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
     assert rest == [300, "신규", "투입", "완료", 1]
     assert [action for action, in db.execute("SELECT action FROM business_history WHERE target_kind='sales_order' ORDER BY id")] == [
         "create", "mail_link", "model_add", "model_edit", "model_analyze", "model_release"]
-    assert not errors and len(asked) == 1 and asked[0].startswith("완료하면")
+    assert not errors and len(asked) == 1 and asked[0].startswith("발행하면")

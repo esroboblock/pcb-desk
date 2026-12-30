@@ -6,8 +6,10 @@ import identity
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
+from conftest import handoff_data  # noqa: E402
+from test_estimate import change  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
-from test_product_dialog import give_reason, page  # noqa: E402,F401
+from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
 from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
@@ -48,7 +50,7 @@ def test_from_mail_to_memo(desk, db):
     assert db.execute("SELECT count(*) FROM quote").fetchone() == (1,)
     desk.locator("#customer").select_option(label="테스트 전자")
     desk.locator("#register").click()
-    link = desk.locator('.detail a[href="#quotes/2"]')
+    link = desk.locator('.detail a[href="#quote/2"]')
     expect(link).to_contain_text("테스트 전자")
     expect(desk.locator("#count")).to_have_text("2")
     link.click()
@@ -82,6 +84,7 @@ def test_from_mail_to_memo(desk, db):
     combine.click()
     said(desk, "제품을 조합했습니다. KIT 사이즈를 확인해 주세요.")
     expect(items(desk).locator("[data-open]")).to_have_text(["제어", "복사한 보드", "새 보드"])
+    review_items(desk)
     desk.locator("#products [name=kit_width]").fill("120")
     desk.locator("#products [name=kit_height]").fill("90")
     desk.locator("#issue").click()
@@ -92,6 +95,7 @@ def test_from_mail_to_memo(desk, db):
     items(desk).filter(has_text="복사한 보드").locator(".remove").click()
     said(desk, "아이템을 삭제했습니다.")
     expect(desk.locator("#products [name=kit_width]")).to_have_count(0)
+    review_items(desk)
     # 메모를 적은 채로는 견적서를 만들지 않는다.
     expect(desk.locator("#memoText")).to_have_value("급한 요청\n둘째 줄")
     desk.locator("#issue").click()
@@ -101,7 +105,7 @@ def test_from_mail_to_memo(desk, db):
     desk.reload()
     expect(items(desk).locator("[data-open]")).to_have_text(["제어", "새 보드"])
     expect(desk.locator("#memoText")).to_have_value("급한 요청\n둘째 줄")
-    desk.locator('.detail > .detailActions a[href="#quotes"]').click()
+    desk.locator('.detail > a[href="#quotes"]').click()
     row = desk.locator("#list tr", has_text="새 요청 <메일>")
     expect(row).to_contain_text("2개")
     expect(row.locator(".memoLine")).to_have_text("급한 요청")
@@ -112,8 +116,8 @@ def test_from_mail_to_memo(desk, db):
     expect(row.locator(".state em")).to_have_text("취소")
     expect(row.locator("[data-state]")).to_be_focused()
     desk.locator(".search input").fill("새 보드")
-    expect(desk.locator("#list td a[href='#quotes/2']")).to_have_count(2)
-    expect(desk.locator("#list td a[href='#quotes/1']")).to_have_count(0)
+    expect(desk.locator("#list td a[href='#quote/2']")).to_have_count(2)
+    expect(desk.locator("#list td a[href='#quote/1']")).to_have_count(0)
 
 
 @pytest.mark.parametrize("answer", ["거절", "끊김"])
@@ -124,7 +128,7 @@ def test_failure_keeps_input(desk, db, act, url, answer):
     for name in ("셋째", "넷째"):
         app.update_item(db, {"action": "create", "quote": 1, "name": name})
     app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     width, memo, picks = desk.locator("#products [name=kit_width]"), desk.locator("#memoText"), desk.locator("#products [data-pick]")
     width.fill("150")
     desk.locator("#products [name=kit_height]").fill("70")
@@ -191,7 +195,7 @@ def test_closed_request(desk, db, monkeypatch, why):
         app.set_canceled(db, {"quote": 1, "canceled": True, "reason": "중복"})
     else:
         monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "독자", set()))
-    desk.visit("quotes/1")
+    desk.visit("quote/1")
     expect(items(desk)).to_have_count(2)
     for control in desk.locator("#products input, #products button:not([data-open])").all():
         expect(control).to_be_disabled()
@@ -212,12 +216,47 @@ def test_closed_request(desk, db, monkeypatch, why):
 
 
 @both
-def test_requests_on_other_screens(desk, db, kit_estimate):
+def test_review_saved_before_read_failure(desk, db):
+    """저장 응답을 받은 뒤 읽기만 실패하면 같은 검토를 다시 보내지 않고 복구한다."""
+    desk.visit("quote/1")
+    sent = []
+    desk.on("request", lambda req: sent.append(req) if req.url.endswith("/quote-review") else None)
+    desk.route("**/products", lambda route: route.abort(), times=1)
+    desk.locator('[data-review="1"]').select_option("완료")
+    desk.locator('[data-save-review="1"]').click()
+    expect(desk.locator("#products [role=status]")).to_contain_text("저장했습니다.")
+    desk.locator("#products").get_by_role("button", name="다시 불러오기").click()
+    expect(desk.locator('[data-review="1"] option[selected]')).to_have_attribute("value", "완료")
+    expect(desk.locator('[data-save-review="1"]')).to_be_disabled()
+    assert len(sent) == 1
+
+
+@both
+def test_canceled_draft_keeps_confirmed_items_locked(desk, db):
+    app.save_combo(db, {"action": "create", "quote": 1, "items": [1, 2]})
+    app.create_estimate(db, handoff_data(db, 1))
+    change(db, "cancel")
+    desk.visit("quote/1/analysis")
+    expect(desk.locator('#issue, [data-review], [data-state]')).to_have_count(0)
+    expect(desk.locator('footer a[href="#quote/1"]')).to_be_visible()
+    for control in desk.locator('#products input, #products button:not([data-open])').all():
+        expect(control).to_be_disabled()
+    desk.locator('[data-open="1"]').click()
+    expect(desk.locator('#productDialog [name=thickness]')).to_be_disabled()
+    expect(desk.locator('#productDialog [type=submit]')).to_have_count(0)
+
+
+@both
+def test_requests_on_other_screens(desk, db):
     """고객사, 제품, KIT 상세에 이어진 요청이 같은 표로 보인다. 그 표에는 상태를 바꾸는 단추가 없다."""
     mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('합성 담당','둘째 요청','본문') RETURNING id").fetchone()
     app.create_quote(db, mid, 1)
     app.update_item(db, {"action": "add", "quote": 2, "product": 1})
     app.save_memo(db, {"quote": 1, "memo": "첫 줄\n둘째 줄", "before": ""})
+    db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES (1,'테스트',1,1)")
+    db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES (1,2,3,1)")
+    app.create_estimate(db, handoff_data(db, 1))
+    app.insert_line(db, 1, 2, 10)
     made, received = (n for n, in db.execute("SELECT number FROM quote ORDER BY id"))
     heads = ["요청 번호", "고객사", "제목", "제품 종류", "업무 메모", "등록 일시", "상태"]
     for route, numbers in (("customers/1", [received, made]), ("products/1", [received, made]), ("kits/2", [made])):
@@ -225,7 +264,7 @@ def test_requests_on_other_screens(desk, db, kit_estimate):
         table = desk.locator("#app table", has_text="요청 번호")
         expect(table.locator("th")).to_have_text(heads)
         expect(table.locator("td:first-child")).to_have_text(numbers)
-        shown = {made: ["2개", "첫 줄", "완료"], received: ["1개", "", "접수"]}
+        shown = {made: ["2개", "첫 줄", "견적 대기"], received: ["1개", "", "분석 중"]}
         for number in numbers:
             cells = table.locator("tr", has_text=number).locator("td")
             expect(cells.nth(1)).to_have_text("테스트 전자")
@@ -238,5 +277,82 @@ def test_requests_on_other_screens(desk, db, kit_estimate):
     # 이어진 요청이 없는 제품과 없는 번호
     desk.visit("products/2")
     expect(desk.locator("#app")).to_contain_text("연결된 견적요청이 없습니다.")
-    desk.visit("quotes/99")
+    desk.visit("quote/99")
     expect(desk.locator("#app h1")).to_have_text("제품 분석 목록")
+
+
+@both
+def test_item_permissions(desk, db, monkeypatch):
+    """제품 변경 권한 없이 요청 사양을 저장하고, 제품만 고칠 수 있는 사람은 요청 사양을 읽는다."""
+    actor = identity.DEFAULT_USER.actor_id
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "접수자", {"quotes"}))
+    desk.visit("quote/1")
+    desk.locator('[data-open="1"]').click()
+    dialog = desk.locator("#productDialog")
+    thickness = dialog.locator("[name=thickness]")
+    thickness.fill("2")
+    dialog.locator("[type=submit]").click()
+    expect(dialog).to_be_hidden()
+    assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == (None,)
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(actor, "제품 담당", {"products"}))
+    desk.visit("quote/1")
+    desk.locator('[data-open="1"]').click()
+    expect(thickness).to_have_value("2")
+    expect(dialog.locator("[type=submit]")).to_have_count(0)
+
+
+@both
+def test_item_conflict(desk, db):
+    """같은 품목을 연 두 탭에서 먼저 저장한 두께를 알리고 나중 입력도 확인할 수 있다."""
+    other = desk.context.browser.new_page()
+    other.goto(desk.url)
+    for tab, value in ((desk, "2"), (other, "3")):
+        tab.locator('[data-open="1"]').click()
+        tab.locator("#productDialog [name=thickness]").fill(value)
+    desk.locator("#productDialog [type=submit]").click()
+    expect(desk.locator("#productDialog")).to_be_hidden()
+    dialog = other.locator("#productDialog")
+    with other.expect_response("**/quote-items") as response:
+        dialog.locator("[type=submit]").click()
+    assert response.value.status == 409
+    expect(dialog.locator("[role=status]")).to_contain_text("두께")
+    expect(dialog.locator("[name=thickness]")).to_have_value("3")
+    other.reload()
+    other.locator('[data-open="1"]').click()
+    expect(dialog.locator("[name=thickness]")).to_have_value("2")
+    other.close()
+
+
+@both
+def test_same_product_different_specs(desk, db):
+    """같은 기본 사양은 거절하고, 두께만 바꿔 다시 넣으면 견적서에 두 줄로 옮긴다."""
+    from test_estimate import sheet_of, values
+
+    mid, = db.execute("INSERT INTO mail(sender,title,body) VALUES ('담당','추가 요청','본문') RETURNING id").fetchone()
+    app.create_quote(db, mid, 1)
+    db.execute("UPDATE product SET thickness=1.6 WHERE id=1")
+    desk.visit("quote/2")
+    add = desk.locator('#finder [data-add="1"]')
+    desk.locator("#products .findItem").click()
+    add.click()
+    expect(add).to_have_text("다른 사양 추가")
+    add.click()
+    dialog = desk.locator("#productDialog")
+    thickness = dialog.locator("[name=thickness]")
+    save = dialog.locator("[type=submit]")
+    expect(thickness).to_have_value("1.6")
+    thickness.fill("1.60")
+    save.click()
+    expect(dialog.locator("[role=status]")).to_contain_text("같은 제품과 사양의 품목이 이미 있습니다.")
+    expect(thickness).to_have_value("1.60")
+    thickness.fill("2")
+    save.click()
+    expect(dialog).to_be_hidden()
+    expect(items(desk)).to_have_count(2)
+    review_items(desk, "불필요")
+    desk.locator("#issue").click()
+    expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/2")
+    expect(desk.locator("#estimateState")).to_contain_text("견적 대기")
+    assert values(sheet_of(db, 2)["rows"], "model", "thickness") == [
+        ("제어", "1.6"), ("제어", "2.0")
+    ]

@@ -65,7 +65,7 @@ def test_together(db, web):
 
 def test_rename(db, send):
     """이름을 고쳐도 이미 만든 견적서와 사양서에 적힌 이름은 그대로다. 화면이 읽은 뒤에 바뀌었거나 다른 고객사의 이름이면 고치지 않는다."""
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     app.create_order(db, new_order(model("제어", 1)))
     with db.transaction():
         app.save_spec(db, body(db, 1, head={"cells": {"company": "테스트 전자"}, "manual": []}))

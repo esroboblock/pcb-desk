@@ -3,7 +3,7 @@ from functools import partial
 
 from flask import Blueprint
 
-from backend.common.request import record, require_change, save
+from backend.common.request import record, require_change, require_quote_identity, save
 
 from . import service
 
@@ -15,9 +15,15 @@ def create_blueprint():
         change = partial(save, partial(action, record=record), resource, area, **options)
         web.add_url_rule("/" + resource, resource, change, methods=["POST"])
 
+    def write_models(action, db, data, *, record):
+        if isinstance(data.get("models"), list) and any(
+                isinstance(row, dict) and row.get("estimate") is not None for row in data["models"]):
+            require_quote_identity()
+        return action(db, data, authorize=require_change, record=record)
+
     # 제품 창에서 고치거나 새로 적은 제품은 수주와 함께 저장하므로 제품 변경 권한도 확인한다.
-    add("orders", partial(service.create, authorize=require_change), created=True)
-    add("order-models", partial(service.save, authorize=require_change))
+    add("orders", partial(write_models, service.create), created=True)
+    add("order-models", partial(write_models, service.save))
     add("order-status", service.change_model)
     # 발주 모델의 분석은 제품 분석을 하는 사람이 한다.
     add("order-analysis", partial(service.analyze, authorize=require_change), "quotes")

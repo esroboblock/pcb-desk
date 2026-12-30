@@ -1,6 +1,6 @@
 # 견적요청 모듈
 
-견적요청의 접수, 품목, 업무 메모, 상태, 삭제를 `backend/quote_requests`와
+견적요청의 접수, 품목, 업무 메모, 상태를 `backend/quote_requests`와
 `frontend/quote_requests`로 나눈 기록이다(#67). 화면, HTTP 주소와 응답, 권한, 이력, 잠금 순서,
 DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-validation.md)에 있다.
 
@@ -8,9 +8,9 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 
 | 자료와 일 | 주인 |
 |---|---|
-| quote, quote_item, quote_counter의 접수·품목·메모·상태·삭제, `/quote-combos` 경로 | quote_requests |
+| quote, quote_item, estimate_counter의 접수·품목·메모·상태, `/quote-combos` 경로 | quote_requests |
 | quote_combo의 저장과 KIT 크기 계산 | kits |
-| 품목 창에서 함께 고친 제품 값 | products의 저장 함수를 부른다 |
+| 품목별 사양 | quote_requests가 제품의 입력 검사를 공유하고 품목에 저장한다 |
 | 발주에 올린 신규 모델의 분석 | 화면은 이 모듈의 `analysis.js`, 저장과 상태는 [수주](orders-module.md)의 `/order-analysis` |
 | 견적서 만들기, 요청 상세의 견적서 칸 | 아직 옮기지 않은 견적서 업무(#68). 화면에는 함수로 넘긴다 |
 | 메일 목록에 실려 오는 요청 정보와 상태 계산 | [메일](mail-module.md)의 mail_store. SQL로 읽는 것을 그대로 두었다 |
@@ -24,19 +24,19 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 | HTTP | 함수 | 응답 |
 |---|---|---|
 | POST /quotes | `register` | 204. 번호를 만들어도 돌려주지 않는다 |
-| POST /quote-items | `update_item` | 204. 같은 제품을 또 넣거나, 고칠 품목이나 제품이 화면이 읽은 뒤에 바뀌었으면 409 |
+| POST /quote-items | `update_item` | 204. 동일 제품과 사양이 중복되거나 고칠 품목이 화면이 읽은 뒤에 바뀌었으면 409 |
+| POST /quote-review | `review_item` | 품목별 분석 판단과 제품 반영 선택을 저장한다. 승계는 화면의 `source`(kind, id)를 함께 보낸다. 의뢰 이후 또는 버전·근거 불일치 시 409 |
+| POST /estimates (quote, version) | `confirm_items` → `draft_from_items` | quotes 권한으로 전체 검토·사양 확정·제품 반영·초안과 이력을 한 번에 저장한다. 성공 시 201 |
 | POST /quote-combos | `save_combo` | 204 |
 | POST /quote-memo | `save_memo` | 204. `quote`만 받고 `order`나 `estimate`가 함께 오면 400 |
 | POST /quote-status | `set_canceled` | 204. 취소에는 `reason`이 있어야 하고(없으면 400), 이미 취소했으면 409로 먼저 적은 사유를 남긴다. 재개하면 사유를 지운다 |
-| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 공통 삭제 경로(desk.py)가 부른다 |
+| GET·DELETE /records/quotes/번호 | `deletion_info`, `delete_quote` | 삭제 요청은 발행 전에도 409로 거절한다 |
 
-다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 제품을 등록하거나 제품 값이
-실제로 바뀔 때만 `authorize("products")`로 제품 권한을 한 번 더 본다.
+다섯 경로는 모두 견적요청(quotes) 변경 권한을 본다. `update_item`은 새 제품을 등록할 때만 `authorize("products")`로 제품 권한을 한 번 더 본다.
 
 품목을 고칠 때(`update`)와 `POST /product-specs`, `id`가 있는 `POST /kits`는 화면이 읽은 행을 `seen`으로 함께 받는다.
 - 보낸 값이 모두 지금 값과 같으면 그대로 성공이다. 답을 받지 못해 다시 보낸 저장을 거절하지 않는다. 일부만 같으면 다시 보낸 저장이 아니다.
-- 저장할 칸의 `seen`이 지금 값과 다르면 아무것도 저장하지 않고 409로 바뀐 칸과 지금 값을 알린다. 제품과 품목 가운데 하나만 바뀌었어도
-  둘 다 저장하지 않는다. 품목만 보내면 제품은 견주지 않는다.
+- 저장할 칸의 `seen`이 지금 값과 다르면 아무것도 저장하지 않고 409로 바뀐 칸과 지금 값을 알린다. 품목 편집은 품목의 사양과 배열을 비교한다. 제품의 변경에는 영향을 받지 않는다.
 - 조합하지 않은 품목으로 읽었는데(`seen.combo_id`가 비었음) 그사이 조합했으면, 새로 적은 KIT 크기는 저장할 곳이 없으므로 같은 방식으로
   거절한다. KIT 크기를 고치지 않았거나 조합인 것을 보고 연 화면은 그대로 저장한다.
 - `seen`이 없으면 이 규칙이 생기기 전에 열어 둔 화면이므로 새로고침하라고 알린다.
@@ -52,7 +52,7 @@ DB는 바뀌지 않았다. 실행한 검사는 [검증 기록](quote-requests-va
 `lock_open_quote`(견적서를 만들 때도 쓴다), `list_items`(통합 조회의 품목)이다.
 
 지켜야 하는 차례
-- 품목 저장: 요청 잠금 → 품목 → 제품 잠금 → 화면이 읽은 값과 견주기 → 제품 저장(바뀌었을 때만) → 품목. 이력은 제품, 품목 순이다.
+- 품목 저장은 요청을 잠그고 품목의 사양과 화면이 읽은 값을 견준 다음 품목과 이력을 함께 남긴다. 등록된 제품을 추가할 때는 제품을 읽기 잠금하고 사양을 복사한다.
 - 품목 삭제: 이력을 남긴 다음 하나만 남은 조합을 푼다.
 - 접수: 메일 잠금 → 이미 접수했으면 그 번호 → 수주에 이어진 메일이면 409 → 번호 매기기.
 

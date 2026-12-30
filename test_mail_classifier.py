@@ -39,7 +39,7 @@ def test_read_and_change(db, mails, send):  # noqa: F811
     assert send("/tags", action="edit", tag=3, version=1, name="납기", description="출고일을 물은 메일")[0] == 204
     assert send("/tags", action="deactivate", tag=2, version=1)[0] == 204
     assert active_tags(db) == [{"id": 3, "name": "납기", "description": "출고일을 물은 메일"}, {"id": 1, "name": "발주요청", "description": ""}]
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     business = lambda: {name: rows for name, rows in snapshot(db).items() if name not in ("mail_tag", "business_history", "sequences")}  # noqa: E731
     before = business()
     assert change(4, add=[1]) == {"added": [1], "removed": []}

@@ -15,7 +15,9 @@ pytestmark = pytest.mark.common
 
 def client(*areas):
     actor = identity.Actor("tester", "검사", set(areas))
-    return app.create_app(user_provider=lambda: actor).test_client()
+    desk = app.create_app(user_provider=lambda: actor).test_client()
+    desk.environ_base["HTTP_X_QUOTE_IDENTITY"] = "unified-v1"
+    return desk
 
 
 def snapshot(db):
@@ -63,17 +65,18 @@ def test_registered_actions(db, kit_estimate):
         "quotes": {
             "quotes": dict(id=2, customer="테스트 전자"),
             "quote-items": dict(quote=2, action="add", product=4),
-            "quote-combos": dict(quote=1, action="create", items=[1, 2]),
+            "quote-review": dict(quote=2, item=3, version=2, decision="완료"),
+            "quote-combos": dict(quote=2, action="create", items=[3, 4]),
             "quote-memo": dict(quote=2, before="", memo="참고"),
             "quote-status": dict(quote=2, canceled=True, reason="중복"),
             "order-analysis": None,
         },
         "estimates": {
-            "estimates": dict(quote=1),
+            "estimates": dict(customer=1),
             "estimate-sheet": None,
-            "estimate-mails": dict(estimate=2, action="link", mail=3),
-            "estimate-status": dict(estimate=2, version=2, action="cancel"),
-            "prices": dict(estimate=kit_estimate, version=1, lines=[dict(kit_id=2, quantity=1, price=20)]),
+            "estimate-mails": dict(estimate=3, action="link", mail=3),
+            "estimate-status": dict(estimate=3, version=2, action="cancel", reason="중복"),
+            "prices": dict(estimate=kit_estimate, version=2, lines=[dict(kit_id=2, quantity=1, price=20)]),
         },
         "orders": {
             "orders": new_order(model("제어", 1)),
@@ -107,8 +110,10 @@ def test_registered_actions(db, kit_estimate):
         "/saved-filters"}
     for area, group in actions.items():
         for key, data in group.items():
+            if key == "quote-combos":
+                app.update_item(db, dict(quote=2, action="add", product=1))
             if key == "estimate-sheet":
-                data = dict(estimate=2, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=2").fetchone()[0])
+                data = dict(estimate=3, version=1, **db.execute("SELECT sheet FROM estimate WHERE id=3").fetchone()[0])
             if key == "product-specs":
                 data["seen"] = seen(db, product=4)
             if key == "order-analysis":
@@ -128,9 +133,9 @@ def test_registered_actions(db, kit_estimate):
         (area, action) for area, names in [
             ("customers", "add rename contact_remove"),
             ("products", "create edit resize save"),
-            ("quotes", "receive item_add combo_create memo cancel"),
+            ("quotes", "receive item_add item_review combo_create memo cancel"),
             ("orders", "model_analyze"),
-            ("estimates", "create sheet mail_link cancel prices"),
+            ("estimates", "create mail_link cancel prices"),
             ("orders", "create model_add model_edit memo mail_link contact model_release"),
             ("specifications", "create"),
             ("orders", "model_release"),
@@ -146,7 +151,7 @@ def test_registered_actions(db, kit_estimate):
 
 
 def test_delete(db, quote):
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     app.create_order(db, new_order(model("제어", 1)))
     with db.transaction():
         app.save_spec(db, new_sheet(db, 1))
@@ -154,9 +159,12 @@ def test_delete(db, quote):
     areas = {"kits": "products", "specs": "specifications"}
     assert {*kinds} == app.RECORDS.keys()
     db.execute("INSERT INTO customer(name) VALUES ('미사용')")
+    db.execute("INSERT INTO mail(title) VALUES ('삭제 가능')")
+    db.execute("INSERT INTO product(customer_id,code,name) VALUES(1,'DEL','삭제 가능')")
     for kind in kinds:
         area = areas.get(kind, kind)
-        path = f"/records/{kind}/{3 if kind == 'customers' else 1}"
+        rid = {"customers": 3, "mail": 2, "products": 4}.get(kind, 1)
+        path = f"/records/{kind}/{rid}"
         info = client().get(path)
         assert info.status_code == 200
         headers = {"X-Item-Count": str(info.json["count"])}
@@ -164,6 +172,10 @@ def test_delete(db, quote):
         for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area}))):
             assert user.delete(path, headers=headers).status_code == 403
         assert snapshot(db) == before
+        if kind in ("quotes", "estimates"):
+            assert client(area).delete(path, headers=headers).status_code == 409
+            assert snapshot(db) == before
+            continue
         assert client(area).delete(path, headers=headers).status_code == 200
         assert client(area).delete(path, headers=headers).status_code == 404
         assert db.execute("""SELECT area,target_kind,target_id,actor_id FROM business_history
@@ -171,11 +183,11 @@ def test_delete(db, quote):
             area, app.RECORDS[kind][0], path.split("/")[-1], "tester")
     # 사양서를 삭제하면 넣은 모델이 대기로 돌아간다.
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
-        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds)]
+        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds if kind not in ("quotes", "estimates"))]
 
 
 def test_shared_targets(db, quote):
-    app.create_estimate(db, {"quote": 1})
+    app.estimates.draft_from_items(db, 1, record=app.record)
     app.create_order(db, new_order(model("제어", 1)))
     before = snapshot(db)
     for action, pair in (("memo", ("quote", "order")), ("mails", ("estimate", "order"))):
@@ -191,7 +203,7 @@ def test_shared_targets(db, quote):
 def test_item_normalizes_product_once(db, quote):
     data = dict(quote=quote, action="update", item=1, name="제어", cu_outer="1 oz oz", seen=seen(db, item=1))
     assert client("quotes", "products").post("/quote-items", json=data).status_code == 204
-    assert db.execute("SELECT cu_outer FROM product WHERE id=1").fetchone() == ("1 oz",)
+    assert db.execute("SELECT spec->>'cu_outer' FROM quote_item WHERE id=1").fetchone() == ("1 oz",)
     assert client("quotes").post("/quote-items", json=data).status_code == 204
 
 
@@ -202,26 +214,27 @@ def test_product_writes(db, quote):
         assert quotes.post("/quote-items", json=dict(item, **change, seen=seen(db, item=1))).status_code == 204
     item["seen"] = seen(db, item=1)
     before = snapshot(db)
-    for change in (dict(item, name="수정"), dict(quote=1, action="create", name="신규")):
-        for user in (quotes, client("products")):
-            assert user.post("/quote-items", json=change).status_code == 403
+    assert client("products").post("/quote-items", json=dict(item, name="수정")).status_code == 403
+    change = dict(quote=1, action="create", name="신규")
+    for user in (quotes, client("products")):
+        assert user.post("/quote-items", json=change).status_code == 403
     assert snapshot(db) == before
     assert client("quotes", "products").post("/quote-items", json=change).status_code == 204
     orders = client("orders")
     line = model("전원", 3)
     edited = dict(model("수정", 1), initial={"name": "제어"})
-    for other in (model("신제품"), edited):
-        data = new_order(line, other, mails=[1])
-        before = snapshot(db)
-        assert orders.post("/orders", json=data).status_code == 403
-        assert snapshot(db) == before
-    assert orders.post("/orders", json=new_order(line)).status_code == 201
+    before = snapshot(db)
+    assert orders.post("/orders", json=new_order(line, model("신제품"), mails=[1])).status_code == 403
+    assert snapshot(db) == before
+    # 발주에서 바꾼 값은 그 수주 품목만의 사양이다. 제품 등록과 기본값 갱신은 여전히 별도 권한이다.
+    assert orders.post("/orders", json=new_order(line, edited)).status_code == 201
     change = dict(order=1, version=2, models=[line, model("새 이름", 3, id=1)])
     before = snapshot(db)
-    assert orders.post("/order-models", json=change).status_code == 403
+    assert orders.post("/order-models", json=dict(change, models=[model("신제품")])).status_code == 403
     assert snapshot(db) == before
-    assert client("orders", "products").post("/order-models", json=change).status_code == 204
-    assert db.execute("SELECT name FROM product WHERE id=3").fetchone() == ("새 이름",)
+    assert orders.post("/order-models", json=change).status_code == 204
+    assert db.execute("SELECT spec->>'name' FROM order_model WHERE id=1").fetchone() == ("새 이름",)
+    assert db.execute("SELECT name FROM product WHERE id=3").fetchone() == ("전원",)
 
 
 def test_virtual_mail(db, monkeypatch):

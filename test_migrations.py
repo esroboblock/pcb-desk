@@ -43,9 +43,35 @@ def read(db, tables):
     return {name: [row[0] for row in db.execute(f"SELECT to_jsonb(t) FROM {name} t ORDER BY to_jsonb(t)::text")] for name in tables}
 
 
+def remove_price_refs(models):
+    for model in models:
+        for key in ("quote_item_id", "price_id", "analysis_source"):
+            assert model.pop(key, None) is None
+
+
+def remove_review_fields(tables):
+    for row in tables.get("quote", []):
+        row.pop("review_version", None)
+    for row in tables.get("quote_item", []):
+        for key in ("analysis_required", "analysis_result", "analysis_source", "update_product", "confirmed_at"):
+            del row[key]
+
+
+def legacy_quote_snapshot(tables):
+    legacy = dict(tables)
+    for table in ("quote", "quote_item"):
+        legacy[table] = [(dict(row),) for row, in tables[table]]
+    remove_review_fields({name: [row for row, in legacy[name]] for name in ("quote", "quote_item")})
+    return legacy
+
+
 def without_0021(tables):
     """0021까지 내린 모양. 제품과 발주 모델에 SILK 방식의 빈 칸이 생기고 취소 사유와 고객사의 버전, 이은 담당자가 없어지는 것 말고는 그대로다."""
     tables = json.loads(json.dumps(tables))
+    remove_review_fields(tables)
+    remove_price_refs(tables.get("order_model", []))
+    for row in tables.get("quote_item", []):
+        del row["spec"]
     for row in tables.get("customer", []):
         del row["version"]
     for row in [*tables.get("quote", []), *tables.get("sales_order", [])]:
@@ -120,7 +146,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0033"] and shape(db) == new
+        assert version(db) == ["0040"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -143,7 +169,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0033"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -151,7 +177,7 @@ def test_one_side_back(db, migrate):
     command.downgrade(CONFIG, "0018@0016")
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
     migrate()
-    assert version(db) == ["0033"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0040"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -204,6 +230,7 @@ def test_order_analysis(empty_database, migrate):
         before = read(db, tables)
         migrate()
         new, now = shape(db), read(db, tables)
+        remove_price_refs(now["order_model"])
         assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""]
         assert now["sales_order"][0].pop("contact_id") is None and now == before
         # 분석 중인 모델은 취소할 수 있지만 투입할 수 없다.
@@ -234,11 +261,12 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0033"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
     """0024는 이미 완료한 리비전의 사양을 비워 두고 내용은 그대로 둔다."""
+    command.downgrade(CONFIG, "0035")
     new = shape(db)
     add_order(db)
     db.execute("INSERT INTO estimate(customer_id,number,sheet,drafting) VALUES (1,'E-1','{\"rows\": []}',false)")
@@ -246,19 +274,20 @@ def test_quoted_specs(db, migrate):
     kept = read(db, ["estimate", "estimate_revision"])
     db.execute("UPDATE estimate_revision SET specs='{\"1\": {}}'")
     command.downgrade(CONFIG, "0023")
-    migrate()
+    migrate("0035")
     assert shape(db) == new and read(db, ["estimate", "estimate_revision"]) == kept
 
 
 def test_undone_sends(db, migrate):
     """0033은 되돌린 기록이 없을 때만 되돌리고, 있으면 아무것도 바꾸지 않고 멈춘다. 견적서를 지우면 함께 지워진다."""
+    command.downgrade(CONFIG, "0035")
     new = shape(db)
     db.execute("INSERT INTO customer(name) VALUES ('테스트')")
     db.execute("INSERT INTO estimate(customer_id,number,sheet,drafting) VALUES (1,'E-1','{\"rows\": []}',false)")
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,sent) VALUES (1,1,'{\"rows\": []}',now())")
     kept = read(db, ["estimate", "estimate_revision"])
     command.downgrade(CONFIG, "0032")
-    migrate()
+    migrate("0035")
     assert shape(db) == new and read(db, ["estimate", "estimate_revision"]) == kept
     for reason, error in (("", psycopg.errors.CheckViolation), (None, psycopg.errors.NotNullViolation)):
         with pytest.raises(error):
@@ -267,36 +296,40 @@ def test_undone_sends(db, migrate):
     before = read(db, ["estimate_unsend"])
     with pytest.raises(RuntimeError, match="되돌린 발신 기록이 1건"):
         command.downgrade(CONFIG, "0031")
-    assert version(db) == ["0033"] and shape(db) == new and read(db, ["estimate_unsend"]) == before
+    assert version(db) == ["0035"] and shape(db) == new and read(db, ["estimate_unsend"]) == before
     db.execute("DELETE FROM estimate WHERE id=1")
     assert not read(db, ["estimate_unsend"])["estimate_unsend"]
 
 
 def test_analyzed_products(db, quote, migrate):
     """0027은 전에 만든 견적서에 지금 표와 모든 리비전의 제품을 적는다. 견적요청의 지금 제품은 적지 않는다."""
+    command.downgrade(CONFIG, "0035")
     new = shape(db)
     lines = ['{"rows": [{"product": 3}, {"product": 2}, {"cells": {}}]}', '{"rows": [{"product": 2}, {"fee": true}]}', '{"rows": [{"cells": {}}]}']
     for number, (source, sheet) in enumerate(((1, lines[0]), (1, lines[2]), (1, None), (None, lines[0]))):
         db.execute("INSERT INTO estimate(quote_id,customer_id,number,sheet) VALUES (%s,%s,%s,%s)", (source, None if source else 1, number, sheet))
     db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet) VALUES (1,1,%s), (1,2,'{\"rows\": [{\"product\": 1}]}')", (lines[1],))
     command.downgrade(CONFIG, "0026")
-    migrate()
+    migrate("0035")
     assert shape(db) == new
     assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1, 2, 3],), ([],), ([],), ([],)]
 
 
 def test_analyzed_products_of_a_kit_estimate(db, quote, migrate):
-    """이전 키트 견적서는 그때의 제품만 분석한 것으로 본다. 그 뒤 견적요청에서 바꾼 제품과, 근거가 없는 견적서의 제품은 분석을 받는다."""
+    """이전 키트의 구성 제품 번호는 보존하되 분석을 완료했다는 근거로 쓰지 않는다."""
+    command.downgrade(CONFIG, "0035")
     kit, = db.execute("INSERT INTO kit(customer_id,name,cols,rows) VALUES (1,'제어 키트',1,1) RETURNING id").fetchone()
     db.execute("INSERT INTO kit_product(customer_id,kit_id,product_id,quantity) VALUES (1,%s,1,1)", (kit,))
-    app.insert_line(db, app.insert_estimate(db, quote, None), kit, 10)
-    app.insert_estimate(db, quote, {"head": {}, "rows": [{"cells": {"model": "전원"}}]})
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet)
+                  VALUES (1,'E-1',NULL),(1,'E-2','{"head":{},"rows":[{"cells":{"model":"전원"}}]}')""")
+    app.insert_line(db, 1, kit, 10)
     db.execute("DELETE FROM quote_item WHERE product_id=1")
     command.downgrade(CONFIG, "0026")
-    migrate()
+    migrate("0035")
     assert db.execute("SELECT analyzed FROM estimate ORDER BY id").fetchall() == [([1],), ([],)]
+    migrate()
     app.create_order(db, new_order(model("제어", 1, type="신규"), model("전원", 3, type="신규")))
-    assert db.execute("SELECT product_id,analysis FROM order_model ORDER BY id").fetchall() == [(1, ""), (3, "분석")]
+    assert db.execute("SELECT product_id,analysis FROM order_model ORDER BY id").fetchall() == [(1, "분석"), (3, "분석")]
 
 
 def test_same_customer_names(db, migrate):
@@ -327,7 +360,7 @@ def test_contact_links(db, migrate):
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0033"] and shape(db) == new
+    assert version(db) == ["0040"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -378,7 +411,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0033"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0040"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -404,3 +437,221 @@ def test_back_waits_for_writers(db, target, reason):
         with pytest.raises(RuntimeError, match=reason):
             back.result(20)
     assert db.execute(f"SELECT count(*) FROM {'process_place' if target == '0017' else 'spec_sheet'}").fetchone() == (1,)
+
+
+def test_quote_item_specs(db, migrate):
+    new = shape(db)
+    command.downgrade(CONFIG, "0033")
+    db.execute("INSERT INTO customer(name) VALUES ('가 전자')")
+    db.execute("INSERT INTO mail(title) VALUES ('접수')")
+    db.execute("INSERT INTO quote(mid,customer_id,number) VALUES (1,1,'Q1')")
+    db.execute("""INSERT INTO product(customer_id,code,name,thickness)
+                  SELECT 1,'P-'||n,'제품'||n,2 FROM generate_series(1,4) n""")
+    db.execute("INSERT INTO quote_item(quote_id,product_id) SELECT 1,id FROM product ORDER BY id")
+    db.execute("UPDATE quote_item SET array_none=true,array_cols=NULL,array_rows=NULL WHERE id=1")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting)
+                  VALUES (1,'E-1','{"rows":[]}',false)""")
+    sheet = {"rows": [{"product": n} for n in (1, 2, 3)]}
+    sheet["rows"][0]["cells"] = {"thickness": "2.0T", "kit_size": "50×60", "array": "무"}
+    sheet["rows"].extend([{"product": 2, "cells": {"thickness": "3.0"}}, {"cells": {"model": "제품4"}}])
+    for revision, thickness in enumerate((1.2, 1.6), 1):
+        specs = {"1": {"name": "원본", "thickness": 1.6, "via": "오픈"},
+                 "2": {"name": "제품2", "thickness": thickness}}
+        db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet,specs,sent)
+                      VALUES (1,%s,%s,%s,now())""", (revision, json.dumps(sheet), json.dumps(specs)))
+    kept = read(db, ["product", "estimate_revision", "quote_item"])
+    migrate()
+    assert shape(db) == new
+    assert db.execute("""SELECT spec->>'name',spec->'thickness',spec->>'via'
+                         FROM quote_item ORDER BY id""").fetchall() == [
+        ("원본", 2, "오픈"), ("제품2", None, None), ("제품3", None, None), ("제품4", None, None)]
+    assert db.execute("SELECT item_id FROM quote_item_spec_review ORDER BY 1").fetchall() == [(2,), (3,), (4,)]
+    assert db.execute("SELECT spec->'width',spec->'height' FROM quote_item WHERE id=1").fetchone() == (50, 60)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("INSERT INTO quote_item(quote_id,product_id,spec,array_none) SELECT 1,1,spec,true FROM quote_item WHERE id=1")
+    command.downgrade(CONFIG, "0033")
+    assert read(db, kept) == kept
+
+
+def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
+    command.downgrade(CONFIG, "0033")
+    db.execute("UPDATE product SET thickness=1.6,via='IVH' WHERE id=1")
+    migrate()
+    assert db.execute("SELECT spec->'thickness',spec->>'via' FROM quote_item WHERE id=1").fetchone() == (1.6, "IVH")
+    assert not db.execute("SELECT * FROM quote_item_spec_review").fetchall()
+    db.execute("UPDATE product SET thickness=2 WHERE id=1")
+    db.execute("INSERT INTO quote_item(quote_id,product_id) VALUES (1,1)")
+    kept = read(db, ["quote_item", "product"])
+    with pytest.raises(DBAPIError) as error:
+        command.downgrade(CONFIG, "0033")
+    assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
+    assert version(db) == ["0040"] and read(db, kept) == kept
+
+
+def issued_items(db, *revisions):
+    """0033의 요청에 제품별 발행본을 넣는다. 요청의 기존 배열과 개별 KIT는 1×1, 10×10이다."""
+    from backend.estimates.service import check_complete
+
+    command.downgrade(CONFIG, "0033")
+    db.execute("UPDATE quote_item SET array_cols=1,array_rows=1,kit_width=10,kit_height=10")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting)
+                  VALUES (1,'E-1','{"rows":[]}',false)""")
+    specs = {"1": {"name": "제어"}, "3": {"name": "전원"}}
+    for revision, rows in enumerate(revisions, 1):
+        check_complete(rows)
+        db.execute("""INSERT INTO estimate_revision(estimate_id,revision,sheet,specs,sent)
+                      VALUES (1,%s,%s,%s,now())""", (revision, json.dumps({"rows": rows}), json.dumps(specs)))
+
+
+@pytest.mark.parametrize("other", [None, (3, 30), (2, 30), (3, 20)])
+def test_issued_item_array_and_kit(db, quote, migrate, other):
+    from test_estimate import row
+
+    def revision(cols, width):
+        return [row(product=1, model="제어", array=f"{cols}*1", kit_size=f"{width}*10", pcs=6, price=100, amount=600)]
+
+    issued_items(db, revision(2, 20), revision(*(other or (2, 20))))
+    migrate()
+    review = db.execute("SELECT item_id FROM quote_item_spec_review WHERE item_id=1").fetchall()
+    if other is None:
+        assert not review
+        db.execute("UPDATE quote SET stage='분석 중' WHERE id=1")
+        eid = app.estimates.draft_from_items(db, quote)
+        sheet, = db.execute("SELECT sheet FROM estimate WHERE id=%s", (eid,)).fetchone()
+        cells = next(line["cells"] for line in sheet["rows"] if line["product"] == 1)
+        assert (cells["array"], cells["kit_size"]) == ("2*1", "20*10")
+        assert db.execute("SELECT array_cols,array_rows,kit_width,kit_height FROM quote_item WHERE id=1").fetchone() == (2, 1, 20, 10)
+    else:
+        assert review == [(1,)]
+
+
+def test_issued_combo_own_array(db, quote, migrate):
+    from test_estimate import combo_rows
+
+    rows = combo_rows(kit=100, kit_size="180*40", manual=["kit"])
+    for line, pid in zip(rows, (1, 3)):
+        line["product"] = pid
+        line["cells"].update(price="100", amount=str(int(line["cells"]["pcs"]) * 100))
+    issued_items(db, rows)
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,180,40)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    migrate()
+    assert not db.execute("SELECT * FROM quote_item_spec_review").fetchall()
+    assert db.execute("SELECT array_cols,array_rows,kit_width,kit_height FROM quote_item ORDER BY id").fetchall() == [
+        (2, 1, 10, 10), (1, 1, 10, 10)]
+
+
+@pytest.mark.parametrize("length", [100, 101])
+def test_issued_material_limit(db, quote, migrate, length):
+    from conftest import seen
+    from test_estimate import row
+
+    material = "가" * length
+    issued_items(db, [row(product=1, model="제어", material=material, array="1*1", kit_size="10*10",
+                          pcs=1, price=100, amount=100)])
+    original = read(db, ["estimate_revision"])
+    migrate()
+    # 의뢰한 요청은 잠기므로 원본을 남기고 같은 사양의 새 요청에서 편집한다.
+    db.execute("INSERT INTO mail(title) VALUES ('추가 접수')")
+    db.execute("INSERT INTO quote(mid,customer_id,number) SELECT max(id),1,'Q2' FROM mail")
+    item, = db.execute("""INSERT INTO quote_item(quote_id,product_id,spec,array_cols,array_rows)
+                  SELECT 2,product_id,spec,1,1 FROM quote_item WHERE id=1 RETURNING id""").fetchone()
+    app.update_item(db, dict(action="update", quote=2, item=item, array_cols=1, array_rows=1,
+                             thickness=2, seen=seen(db, item=item)))
+    assert seen(db, item=item)["thickness"] == 2
+    assert seen(db, item=item)["material"] == (material if length == 100 else None)
+    assert db.execute("SELECT item_id FROM quote_item_spec_review WHERE item_id=1").fetchall() == (
+        [] if length == 100 else [(1,)])
+    assert read(db, original) == original
+
+
+def test_uneditable_product_without_revision(db, quote, migrate):
+    command.downgrade(CONFIG, "0033")
+    db.execute("UPDATE product SET material=repeat('가',101),width=50,height=40 WHERE id=1")
+    db.execute("UPDATE quote_item SET array_none=true,kit_width=80,kit_height=60 WHERE id=1")
+    migrate()
+    assert "PCS" in db.execute("SELECT reason FROM quote_item_spec_review WHERE item_id=1").fetchone()[0]
+    assert db.execute("SELECT length(material) FROM product WHERE id=1").fetchone() == (101,)
+
+
+def test_quote_item_analysis(db, quote, migrate):
+    new = shape(db)
+    command.downgrade(CONFIG, "0034")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting)
+                  VALUES (1,'E-1','{"rows":[]}',true)""")
+    kept = read(db, ["quote", "quote_item", "estimate"])
+    migrate()
+    assert shape(db) == new
+    assert db.execute("""SELECT analysis_result,analysis_source,confirmed_at=e.created
+                         FROM quote_item i JOIN estimate e ON e.quote_id=i.quote_id""").fetchall() == [
+        ("기존", {"kind": "quote", "id": 1}, True)] * 2
+    command.downgrade(CONFIG, "0034")
+    assert read(db, kept) == kept
+
+
+def test_review_version(db, quote):
+    def version():
+        return db.execute("SELECT review_version FROM quote WHERE id=1").fetchone()[0]
+
+    before = version()
+    assert db.execute("SELECT analysis_required,analysis_result FROM quote_item WHERE id=1").fetchone() == (True, "미검토")
+    db.execute("INSERT INTO quote_combo(quote_id) VALUES (1)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    assert version() > before
+    db.execute("""UPDATE quote_item SET analysis_result='완료',confirmed_at=now(),
+                  analysis_source='{}',update_product=true""")
+    before = version()
+    db.execute("UPDATE quote_combo SET kit_width=10,kit_height=20")
+    assert version() > before
+    assert db.execute("""SELECT analysis_result,analysis_source,confirmed_at,update_product
+                         FROM quote_item""").fetchall() == [("미검토", None, None, False)] * 2
+    before = version()
+    db.execute("UPDATE quote SET canceled=true")
+    assert version() > before
+    db.execute("UPDATE quote_item SET type='반복',combo_id=NULL")
+    assert db.execute("SELECT analysis_required FROM quote_item").fetchall() == [(None,), (None,)]
+
+
+def test_combo_membership_invalidates_other_members(db, quote):
+    db.execute("INSERT INTO quote_combo(quote_id) VALUES (1)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    db.execute("UPDATE quote_item SET analysis_result='완료',confirmed_at=now()")
+    db.execute("UPDATE quote_item SET combo_id=NULL WHERE id=1")
+    assert db.execute("SELECT analysis_result FROM quote_item ORDER BY id").fetchall() == [("미검토",)] * 2
+
+
+@pytest.mark.parametrize("thickness", [1.6, 2.0])
+def test_legacy_draft_cannot_confirm_new_analysis(db, quote, migrate, thickness):
+    """0034 초안의 제품 번호는 기존 의뢰만 보존하고 새 견적·발주의 완료 근거가 되지 않는다."""
+    from backend.quote_requests.service import list_items
+    from test_order import model, new_order
+    from test_quote_requests import client
+
+    command.downgrade(CONFIG, "0034")
+    db.execute("UPDATE quote_item SET spec=spec || '{\"thickness\":1.6}',array_cols=1,array_rows=1 WHERE id=1")
+    db.execute("""INSERT INTO estimate(quote_id,number,sheet,drafting,analyzed)
+                  SELECT 1,'E-1',jsonb_build_object('rows',jsonb_build_array(
+                      jsonb_build_object('product',product_id,'spec',spec,'cells','{}'::jsonb))),true,ARRAY[product_id]
+                  FROM quote_item WHERE id=1""")
+    kept = read(db, ["estimate"])
+    migrate("0037")
+    assert read(db, kept)["estimate"] == [{**row, "stage": "견적 대기"} for row in kept["estimate"]]
+    assert db.execute("""SELECT analysis_result,analysis_source,confirmed_at=e.created
+                         FROM quote_item i JOIN estimate e ON e.quote_id=i.quote_id WHERE i.id=1""").fetchone() == (
+        "기존", {"kind": "quote", "id": 1}, True)
+
+    migrate()
+    converted = read(db, ["estimate"])
+    assert converted["estimate"][0]["sheet"]["rows"][0]["spec"]["thickness"] == 1.6
+    db.execute("INSERT INTO mail(title) VALUES ('신규 접수')")
+    app.create_quote(db, 2, 1)
+    app.update_item(db, dict(action="add", quote=2, product=1, type="신규", thickness=thickness,
+                             array_cols=1, array_rows=1))
+    item = next(line for line in list_items(db) if line["quote_id"] == 2)
+    assert item["thickness"] == thickness
+    payload = dict(quote=2, version=item["review_version"], item=item["id"], decision="승계", update_product=False)
+    response = client("quotes").post("/quote-review", json=payload)
+    app.create_order(db, new_order(model("제어", product=1, type="신규", thickness=thickness, array_cols=1, array_rows=1)))
+    assert (item["available_source"], response.status_code, db.execute("SELECT analysis FROM order_model").fetchone()) == (
+        None, 409, ("분석",))
+    assert read(db, converted) == converted

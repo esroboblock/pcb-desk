@@ -19,3 +19,7 @@
 .models .pick{width:1%;padding-right:0}
 .models .name small{margin-top:2px}
 .models .name small a{color:inherit;font-weight:400}
+
+#orderForm .name select{display:block;width:100%;max-width:300px;margin-top:6px}
+#orderForm .name small{display:block;white-space:normal;overflow-wrap:anywhere}
+#orderForm tr.spotted>td{background:var(--warning-subtle)}

@@ -191,7 +191,10 @@ def list_products(db):
 
 _DELETION_CHECKS = [
         ("kits", "SELECT kit_id FROM kit_product WHERE product_id=%s"),
-        ("quotes", "SELECT quote_id FROM quote_item WHERE product_id=%s"),
+        ("quotes", """SELECT DISTINCT i.quote_id FROM quote_item i JOIN quote q ON q.id=i.quote_id
+                      WHERE i.product_id=%s AND q.stage IN ('접수','분석 중')"""),
+        ("estimates", """SELECT DISTINCT i.quote_id FROM quote_item i JOIN quote q ON q.id=i.quote_id
+                         WHERE i.product_id=%s AND q.stage NOT IN ('접수','분석 중')"""),
         ("estimates", """SELECT DISTINCT estimate_id FROM estimate_item
                          WHERE parts @> jsonb_build_array(jsonb_build_object('product', %s::bigint))"""),
         ("estimates", """SELECT DISTINCT estimate_id FROM (SELECT id AS estimate_id,sheet FROM estimate
@@ -205,10 +208,9 @@ def deletion_info(db, rid, *, lock=False):
     with db.cursor(row_factory=tuple_row) as cursor:
         if not cursor.execute(f"SELECT 1 FROM product WHERE id=%s{clause}", (rid,)).fetchone():
             return None
-        links = [{"kind": target, "id": row[0]} for target, sql in _DELETION_CHECKS
-                 for row in cursor.execute(sql, (rid,) * sql.count("%s"))]
-        count = 0
-    return {"links": links, "count": count}
+        links = dict.fromkeys((target, ref) for target, sql in _DELETION_CHECKS
+                              for ref, in cursor.execute(sql, (rid,) * sql.count("%s")))
+    return {"links": [{"kind": kind, "id": ref} for kind, ref in links], "count": 0}
 
 
 def _remove(db, rid):

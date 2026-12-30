@@ -4,13 +4,14 @@ from datetime import date
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from backend.common import documents
+from backend.common import documents, quote_prices
+from . import prices
 from backend.common.documents import Conflict, Invalid, next_number, read_cancel_reason, read_memo
 from backend.customers import service as customers
 from backend.kits.service import check_single_size, item_array, kit_size
 from backend.mail import service as mail
 from backend.products import service as products
-from backend.products.service import (ITEM_GONE, MAX_INTEGER, MODEL_FIELDS, item_type, model_edits, product_name, product_note,
+from backend.products.service import (ITEM_GONE, MAX_INTEGER, MODEL_FIELDS, item_type, product_name, product_note,
                                       product_specs)
 from mail_store import incoming_sender
 
@@ -54,7 +55,11 @@ def read_model(raw):
     """발주 모델 한 줄."""
     values, kind, pid, due = raw["spec"], item_type(raw), raw["product"], raw["due_date"]
     estimate, revision = raw.get("estimate"), raw.get("revision")
-    if not kind or any(n is not None and type(n) is not int for n in (raw.get("id"), pid, estimate, revision)):
+    iid, price_id = raw.get("quote_item_id"), raw.get("price_id")
+    required = raw.get("analysis_required")
+    if "analysis_required" in raw and type(required) is not bool:
+        raise ValueError
+    if not kind or any(n is not None and type(n) is not int for n in (raw.get("id"), pid, estimate, revision, iid, price_id)):
         raise ValueError
     initial = raw.get("initial")
     if initial is not None and not isinstance(initial, dict):
@@ -70,7 +75,8 @@ def read_model(raw):
     if type(quantity) is not int or not 1 <= quantity <= MAX_INTEGER:
         raise Invalid(f"‘{name}’ 수량을 1 이상의 정수로 적어 주세요.")
     return {"id": raw.get("id"), "product": pid, "type": kind, "spec": read_spec(values), "quantity": quantity, "due": due,
-            "initial": initial, "copy": raw.get("copy") is True, "estimate": estimate, "revision": revision}
+            "quote_item_id": iid, "price_id": price_id, "analysis_required": required,
+            "copy": raw.get("copy") is True, "estimate": estimate, "revision": revision}
 
 
 def prepare_models(db, owner, oid, raws, *, authorize=None):
@@ -79,43 +85,43 @@ def prepare_models(db, owner, oid, raws, *, authorize=None):
     if not isinstance(raws, list):
         raise ValueError
     models = [read_model(raw) for raw in raws]
-    # 같은 제품을 고치는 다른 발주와 서로 기다리지 않도록 번호 순서로 잠근다.
+    # 한 주문에 두 번 고른 제품도 번호 순서로 한 번만 잠근다.
     chosen = {model["product"] for model in models} - {None}
     with db.cursor(row_factory=dict_row) as cursor:
-        current = {row["id"]: row for row in cursor.execute(
-            f"SELECT id,{','.join(MODEL_FIELDS)} FROM product WHERE id=ANY(%s) AND customer_id=%s ORDER BY id FOR UPDATE",
+        current = {row["id"] for row in cursor.execute(
+            "SELECT id FROM product WHERE id=ANY(%s) AND customer_id=%s ORDER BY id FOR UPDATE",
             (list(chosen), owner))}
     if len(current) != len(chosen):
         raise Conflict(ITEM_GONE)
     estimates = {model["estimate"] for model in models} - {None}
-    found = db.execute("""SELECT e.id FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
-                          WHERE e.id=ANY(%s) AND coalesce(q.customer_id,e.customer_id)=%s ORDER BY 1 FOR KEY SHARE OF e""",
+    found = db.execute("""SELECT e.id,e.sheet IS NOT NULL,e.canceled FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+                          WHERE e.id=ANY(%s) AND coalesce(q.customer_id,e.customer_id)=%s ORDER BY 1 FOR SHARE OF e""",
                        (list(estimates), owner)).fetchall()
     if len(found) != len(estimates):
         raise Conflict("다른 화면에서 삭제한 견적서의 모델이 있습니다. 새로고침해 확인해 주세요.")
-    waiting = {mid: (pid, spec) for mid, pid, spec in db.execute(
-        "SELECT id,product_id,spec FROM order_model WHERE order_id=%s AND status='대기'", (oid,))}
+    with db.cursor(row_factory=dict_row) as cursor:
+        waiting = {r["id"]: r for r in cursor.execute(
+            "SELECT * FROM order_model WHERE order_id=%s AND status='대기' ORDER BY id FOR UPDATE", (oid,))}
+    lines = quote_prices.load(db, estimates | {r["estimate_id"] for r in waiting.values() if r["estimate_id"]})
+    indexed = {(eid, rev) for eid, rev, _, _ in lines}
+    sheets = {eid for eid, sheet, _ in found if sheet}
+    canceled = {eid for eid, _, stopped in found if stopped}
     kept = [model["id"] for model in models if model["id"] is not None]
     if len(set(kept)) != len(kept) or set(kept) - waiting.keys():
         raise ValueError
-    edits = {}
     for model in models:
-        spec, pid = model["spec"], model["product"]
-        # 기존 줄은 잠근 발주의 사양, 새 줄은 화면에 처음 담은 사양이 비교 기준이다.
-        before = model["initial"]
-        if model["id"] is not None:
-            old_pid, before = waiting[model["id"]]
-            if old_pid != pid:
-                raise ValueError
-        if pid is None:
+        before = waiting.get(model["id"])
+        if before and before["product_id"] != model["product"]:
+            raise ValueError
+        if model["product"] is None:
             allow("products")
-        elif before is not None:
-            changes = model_edits(current[pid], before, spec)
-            if changes:
-                allow("products")
-                current[pid].update(changes)
-                edits.setdefault(pid, {}).update(changes)
-    return models, list(waiting.keys() - set(kept)), edits
+        if not before and model["estimate"] in sheets and model["revision"] is None:
+            raise Invalid("발행본을 선택해 주세요.")
+        prices.bind(model, before, lines, indexed)
+        if not before and model["estimate"] in canceled:
+            raise Conflict("취소한 견적입니다. 새로고침해 확인해 주세요.")
+        model["previous"] = before
+    return models, list(waiting.keys() - set(kept))
 
 
 def save_models(db, order, raws, *, authorize=None, record=None):
@@ -124,42 +130,37 @@ def save_models(db, order, raws, *, authorize=None, record=None):
     write_models(db, order, *prepared, authorize=authorize, record=record)
 
 
-def first_analysis(db, model, pid):
-    """새로 올리거나 신규로 바꾼 모델의 분석. 견적요청에서 분석해 견적서까지 만든 제품과 다른 발주에서 분석을 마친 제품은 다시 받지 않는다."""
-    if model["type"] != "신규":
-        return ""
-    # 요청의 제품은 견적서를 만든 뒤에도 더하고 뺄 수 있으므로 견적서를 만들 때 있던 제품(analyzed)으로 본다.
-    done, = db.execute("""SELECT EXISTS(SELECT 1 FROM estimate e JOIN quote q ON q.id=e.quote_id
-                                        WHERE %s=ANY(e.analyzed) AND NOT q.canceled AND NOT e.canceled)
-                              OR EXISTS(SELECT 1 FROM order_model WHERE product_id=%s AND analysis='완료')""", (pid, pid)).fetchone()
-    return "" if done else "분석"
-
-
-def write_models(db, order, models, removed, edits, *, authorize=None, record=None):
+def write_models(db, order, models, removed, *, authorize=None, record=None):
     oid, owner = order["id"], order["customer_id"]
     for mid, in db.execute("DELETE FROM order_model WHERE id=ANY(%s) RETURNING id", (removed,)):
         if record is not None:
             record(db, "sales_order", oid, "model_remove", related=mid)
-    for pid, changes in edits.items():
-        products.write_product_fields(db, pid, changes, record=record)
     for model in models:
         spec, pid = model["spec"], model["product"]
         if pid is None:
             pid = products.insert_product(db, owner, spec["name"], spec, spec["note"], copy=model["copy"], authorize=authorize, record=record)
         values = (pid, model["type"], Jsonb(spec), model["quantity"], model["due"])
-        analysis = first_analysis(db, model, pid)
+        analysis, source = prices.analysis(db, model, pid)
+        evidence = Jsonb(source) if source else None
         if model["id"] is None:
-            mid, = db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,analysis,order_id,estimate_id,revision)
-                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                              (*values, analysis, oid, model["estimate"], model["revision"])).fetchone()
+            mid, = db.execute("""INSERT INTO order_model(product_id,type,spec,quantity,due_date,analysis,order_id,
+                                 estimate_id,revision,quote_item_id,price_id,analysis_source)
+                          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                              (*values, analysis, oid, model["estimate"], model["revision"],
+                               model["quote_item_id"], model["price_id"], evidence)).fetchone()
+            # 발행본 표가 없던 키트 견적에서 발주를 받으면 기존 완료 상태를 유지한다.
+            if model["estimate"] and model["revision"] is None:
+                db.execute("""UPDATE quote SET stage='발행 완료',drafting=false,version=version+1
+                              WHERE id=%s AND sheet IS NULL AND NOT canceled
+                                AND stage IN ('견적 대기','작성 중')""", (model["estimate"],))
             if record is not None:
                 record(db, "sales_order", oid, "model_add", related=mid)
         else:
-            # 분석이 필요한지는 신규로 바꿀 때만 정한다. 전부터 신규인 모델은 그대로 두고, 신규가 아니게 바꾸면 분석을 푼다.
+            # 기존 분석 결과는 같은 제작 사양에만 유효하다. 수량·납기·이름·비고 변경은 제외한다.
             changed, = db.execute("""UPDATE order_model SET product_id=%s,type=%s,spec=%s,quantity=%s,due_date=%s,
-                                         analysis=CASE WHEN analysis='완료' OR type='신규' AND %s THEN analysis ELSE %s END
+                                         analysis=%s,analysis_source=%s
                                      WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
-                                  (*values, model["type"] == "신규", analysis, model["id"])).fetchone()
+                                  (*values, analysis, evidence, model["id"])).fetchone()
             if changed and record is not None:
                 record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():
@@ -268,17 +269,22 @@ def analyze(db, data, *, authorize=None, record=None):
         if (seen["spec"], seen["type"]) != (model["spec"], model["type"]):
             raise Conflict("다른 화면에서 이 모델을 먼저 바꿨습니다. 적은 값을 따로 복사해 두고 새로고침해 확인해 주세요.")
         product = cursor.execute(f"SELECT {','.join(MODEL_FIELDS)} FROM product WHERE id=%s FOR UPDATE", (model["product_id"],)).fetchone()
-    changes = model_edits(product, model["spec"], spec)
-    if changes:
-        if authorize is not None:
-            authorize("products")
-        products.write_product_fields(db, model["product_id"], changes, record=record)
+    selected = data.get("update_product", False)
+    if type(selected) is not bool or selected and (not done or kind == "신규"):
+        raise Invalid("반복·수정 분석 완료 시에만 기본 사양 갱신을 선택해 주세요.")
+    if done and (kind == "신규" or selected):
+        values = {key: spec[key] for key in products.PRODUCT_SPECS}
+        if any(product[k] != v for k, v in values.items()):
+            if authorize is not None:
+                authorize("products")
+            products.write_product_fields(db, model["product_id"], values, record=record)
     edited = (spec, kind) != (model["spec"], model["type"])
-    # 마치지 않고 구분을 신규가 아니게 바꾸면 수주 화면에서 바꾼 것처럼 분석을 푼다.
-    analysis = "완료" if done else "분석" if kind == "신규" else ""
+    analysis = "완료" if done else "분석"
     if not edited and analysis == "분석":
         return
-    db.execute("UPDATE order_model SET type=%s,spec=%s,analysis=%s WHERE id=%s", (kind, Jsonb(spec), analysis, mid))
+    ref = Jsonb(dict(kind="order_model", id=mid)) if done else None
+    db.execute("UPDATE order_model SET type=%s,spec=%s,analysis=%s,analysis_source=%s WHERE id=%s",
+               (kind, Jsonb(spec), analysis, ref, mid))
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=%s", (order["id"],))
     if record is not None:
         if edited:
@@ -312,12 +318,19 @@ def link_mail(db, data, *, record=None):
 
 def catalog(db):
     """화면이 처음에 읽는 수주와 모델, 이어 둔 메일. 바깥에서 dict_row를 정한다."""
-    return {
+    result = {
         "orders": db.execute("SELECT id,customer_id,contact_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
         # 올린 날은 DB 연결의 시간대와 상관없이 한국 날짜로 보낸다.
         "order_models": db.execute(f"SELECT m.*,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
         "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
     }
+    models = result["order_models"]
+    lines = quote_prices.load(db, {m["estimate_id"] for m in models if m["price_id"]})
+    for model in models:
+        key = tuple(model[k] for k in ("estimate_id", "revision", "quote_item_id", "price_id"))
+        if key in lines:
+            model["price_line"] = quote_prices.display(lines[key])
+    return result
 
 
 def deletion_info(db, oid, *, lock=False):

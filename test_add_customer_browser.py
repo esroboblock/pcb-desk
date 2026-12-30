@@ -41,7 +41,7 @@ def test_from_a_mail(desk, db):
     expect(desk.locator(".contactSave")).to_have_text("이 주소(kim@example.test)를 새 <b>업체</b>의 담당자로 저장")
     expect(desk.locator("article")).to_have_attribute("data-same", "그대로")
     desk.locator("#register").click()
-    expect(desk.locator('.detail a[href="#quotes/2"]')).to_be_visible()
+    expect(desk.locator('.detail a[href="#quote/2"]')).to_be_visible()
     assert db.execute("SELECT c.name,k.name FROM quote q JOIN customer c ON c.id=customer_id JOIN customer_contact k ON k.customer_id=c.id WHERE q.id=2").fetchone() == ("새 <b>업체</b>", "김담당")
     assert desk.asked == []
 
@@ -66,7 +66,7 @@ def test_first_customer(web, db):
             tab.goto(f"{web}/#mail/1")
             tab.locator("#customer").select_option(label="첫 업체")
             tab.locator("#register").click()
-            expect(tab.locator('.detail a[href="#quotes/1"]')).to_be_visible()
+            expect(tab.locator('.detail a[href="#quote/1"]')).to_be_visible()
         finally:
             browser.close()
     assert db.execute("SELECT c.name FROM quote JOIN customer c ON c.id=customer_id").fetchone() == ("첫 업체",)
