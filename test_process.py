@@ -29,7 +29,8 @@ def sheets(db, models):  # noqa: F811
     """모델 둘을 넣은 사양서 1과 모델 하나씩 넣은 사양서 2, 3."""
     for chosen in (models[:2], models[2:3], models[3:]):
         with db.transaction():
-            app.save_spec(db, body(db, *chosen))
+            sid = app.save_spec(db, body(db, *chosen))
+            app.save_spec(db, dict(sheet=sid, version=1, action="issue"))
     return [row[0] for row in db.execute("SELECT number FROM spec_sheet ORDER BY id")]
 
 
@@ -145,10 +146,10 @@ def test_sheet_as_saved_now(db, models, sheets, web):  # noqa: F811
     for special in ("", "고친 특이사항\n둘째 줄"):
         data = body(db, *models[:2], sheet=1, version=listed()["version"])
         data["head"]["cells"]["special"] = special
-        assert send(web + "/specs", data)[0] == 204
+        assert send(web + "/specs", data)[0] == 409
         for answer in (send(web + "/process-find/" + sheets[0])[1], scan(web, sheets[0], "P1")[1]):
             assert {key: answer[key] for key in ("number", "made", "head", "rows")} == {key: listed()[key] for key in ("number", "made", "head", "rows")}
-            assert answer["head"]["cells"].get("special", "") == special
+            assert answer["head"]["cells"].get("special", "") == ""
 
 
 def test_qr(db, sheets, web):
@@ -235,9 +236,9 @@ def test_delete(db, sheets, web):
     send(web + "/process-removal", {"scan": 1})
     # 뺀 뒤에도 찍은 기록이 남아 있으므로 지우지 않는다.
     code, info = app.delete_record(db, "specs", 1, 0)
-    assert code == 409 and "공정에서 찍은 기록" in info["blocked"]
-    assert app.delete_record(db, "specs", 2, 0) == (200, {})
-    assert send(web + "/process-find/" + sheets[1])[0] == 400
+    assert code == 409 and "발행" in info["blocked"]
+    assert app.delete_record(db, "specs", 2, 0)[0] == 409
+    assert send(web + "/process-find/" + sheets[1])[0] == 200
 
 
 def test_board_version(db, sheets, web):
@@ -269,36 +270,13 @@ def test_locked_sheet_keeps_models(db, models, sheets, web):  # noqa: F811
     scan(web, sheets[0], "P1")
     db.execute("UPDATE spec_sheet SET rows=jsonb_set(rows,'{0,cells,quantity}','\"100\"') WHERE id=1")
 
-    def save(*chosen, version=1, **cells):
-        data = body(db, *chosen, sheet=1, version=version)
-        data["rows"][0]["cells"].update(cells)
-        return send(url, data)
-
-    first, second = models[:2]
-    for code, answer in (save(first, quantity="100"), save(first, second, spare, quantity="100"), save(first, second, quantity="99"), save(first, second),
-                         save(first, second, quantity="100", kit="17")):
-        assert code == 409 and "모델을 더하거나 빼거나 수량을 바꿀 수 없습니다" in answer["message"]
-    assert db.execute("SELECT version FROM spec_sheet WHERE id=1").fetchone() == (1,)
-    assert save(first, second, quantity="100", finish="금도금")[0] == 204
-    assert db.execute("SELECT rows->0->'cells'->>'finish',version FROM spec_sheet WHERE id=1").fetchone() == ("금도금", 2)
-    # 한 공정이라도 지나갔으면 마지막에 빼도 잠긴 채다. 찍지 않은 사양서는 바꿀 수 있다.
-    scan(web, sheets[0], "P2")
-    assert send(web + "/process-removal", {"scan": 2})[0] == 204
-    assert places(db) == [] and save(first, version=2)[0] == 409
-    assert send(url, body(db, spare, sheet=2, version=1))[0] == 204
-
-
-def test_mistaken_scan_unlocks(db, models, sheets, web):  # noqa: F811
-    """잘못 찍은 것을 모두 빼면 모델을 바꿀 수 있고, 삭제는 그대로 막는다. 다시 들어가면 다시 잠긴다."""
-    save = lambda version, *chosen: send(web + "/specs", body(db, *chosen, sheet=1, version=version))[0]  # noqa: E731
-    for turn in (1, 2):
-        scan(web, sheets[0], "P1")
-        assert save(1, models[0]) == 409
-        send(web + "/process-removal", {"scan": turn})
-    assert save(1, models[0]) == 204
-    assert "공정에서 찍은 기록" in app.deletion_info(db, "specs", 1)["blocked"]
-    scan(web, sheets[0], "P1")
-    assert save(2, models[0], models[1]) == 409
+    for selected in (models[:1], models[:2], [*models[:2], spare]):
+        data = body(db, *selected, sheet=1, version=2)
+        assert send(url, data)[0] == 409
+    assert send(web + "/process-removal", {"scan": 1})[0] == 204
+    assert places(db) == []
+    assert send(url, body(db, models[0], sheet=1, version=2))[0] == 409
+    assert app.delete_record(db, "specs", 1, 0)[0] == 409
 
 
 def test_scan_and_save_together(db, models, sheets, web):  # noqa: F811
@@ -339,12 +317,12 @@ def test_scan_remove_and_save_together(db, models, sheets, web):  # noqa: F811
                 assert take_out() == 204
             else:
                 freed += 1
-            assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 204
+            assert save(*(models[:1] if len(rows) == 2 else models[:2])) == 409
     assert kept and kept + freed == 20
 
 
 def recall(web, sheet, version, moves=0):
-    return send(web + "/spec-recall", {"sheet": sheet, "version": version, "moves": moves, "reason": "고객이 취소"})[0]
+    return send(web + "/spec-recall", {"sheet": sheet, "version": version+1, "moves": moves, "reason": "고객이 취소"})[0]
 
 
 def moves(web, sheet):
@@ -378,7 +356,7 @@ def test_recall_from_an_old_screen(db, models, sheets, web):  # noqa: F811
     # 찍기가 먼저 시작했으면 끝나기를 기다렸다가 거절한다.
     with ThreadPoolExecutor(1) as pool, database.connect() as first:
         process.scan(first, {"text": sheets[0], "process": "P1"}, record=app.record)
-        waiting = pool.submit(send, web + "/spec-recall", {"sheet": 1, "version": 1, "moves": 0, "reason": "중단"})
+        waiting = pool.submit(send, web + "/spec-recall", {"sheet": 1, "version": 2, "moves": 0, "reason": "중단"})
         while not db.execute("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid)))", (first.info.backend_pid,)).fetchone()[0]:
             assert not waiting.done()
         first.commit()
@@ -386,7 +364,7 @@ def test_recall_from_an_old_screen(db, models, sheets, web):  # noqa: F811
     assert places(db) == [(1, "P1")] and db.execute("SELECT status,sheet_id FROM order_model WHERE id=%s", (models[0],)).fetchone() == ("투입", 1)
     # 찍었다가 뺀 것도 바뀐 것이다. 같은 공정에서 다시 찍은 것은 아니다.
     assert send(web + "/process-removal", {"scan": 1})[0] == 204
-    code, answer = send(web + "/spec-recall", {"sheet": 1, "version": 1, "moves": 0, "reason": "중단"})
+    code, answer = send(web + "/spec-recall", {"sheet": 1, "version": 2, "moves": 0, "reason": "중단"})
     assert code == 409 and "지금 어느 공정에도 없습니다." in answer["message"]
     scan(web, sheets[1], "P2")
     scan(web, sheets[1], "P2")
@@ -410,6 +388,8 @@ def test_recall_while_scanning(db, models, sheets, web):  # noqa: F811
                 assert recall(web, sheet, 1 + (saved == 204), moves(web, sheet)) == 204
             assert places(db) == [] and db.execute("SELECT count(*) FROM order_model WHERE sheet_id=%s", (sheet,)).fetchone() == (0,)
             assert post(web + "/specs", body(db, models[0])) == 201
+            sid, = db.execute("SELECT max(id) FROM spec_sheet").fetchone()
+            assert post(web + "/specs", dict(sheet=sid, version=1, action="issue")) == 204
 
 
 def test_history(db, sheets):
@@ -441,8 +421,10 @@ def test_rejected_history(db, sheets, action):
 
 def test_migration(db, sheets, migrate):
     config = Config(str(Path(__file__).with_name("alembic.ini")))
-    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter','quote_unsend','quote_send','quote_revision','quote_mail','legacy_estimate_map','quote_item_spec_review','quote_price','quote_price_review','quote_price_conversion','order_price_review','quote_revision_price')")]
+    names = [row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT LIKE 'process%' AND tablename NOT IN ('spec_claim','publication_task','alembic_version','order_model_hold','spec_number','customer_contact','tag','mail_tag','saved_filter','quote_unsend','quote_send','quote_revision','quote_mail','legacy_estimate_map','quote_item_spec_review','quote_price','quote_price_review','quote_price_conversion','order_price_review','quote_revision_price')")]
     read = lambda: migrations.read(db, names)  # noqa: E731
+    # 0041 자료에는 발행 메타데이터가 없었다.
+    db.execute("UPDATE spec_sheet SET publication=NULL")
     command.downgrade(config, "0035")
     before = read()
     command.downgrade(config, "0017")

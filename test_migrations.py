@@ -91,8 +91,8 @@ def without_0022(tables):
     for row in tables.get("order_model", []):
         del row["analysis"]
     for row in tables.get("spec_sheet", []):
-        for column in ("recalled", "recall_reason", "recalled_from"):
-            del row[column]
+        for column in ("recalled", "recall_reason", "recalled_from", "extensions", "publication", "requested_number", "source_id"):
+            row.pop(column, None)
     return tables
 
 
@@ -146,7 +146,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0041"] and shape(db) == new
+        assert version(db) == ["0042"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -169,7 +169,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0041"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0042"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -178,7 +178,7 @@ def test_one_side_back(db, migrate):
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == {**kept, "mail": [
         {key: value for key, value in row.items() if key not in ("recipient_names", "cc_names")} for row in kept["mail"]]}
     migrate()
-    assert version(db) == ["0041"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0042"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -262,7 +262,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0041"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0042"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -361,7 +361,7 @@ def test_contact_links(db, migrate):
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0041"] and shape(db) == new
+    assert version(db) == ["0042"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -383,12 +383,18 @@ def test_used_numbers(db, migrate):
     assert shape(db) == new
     assert used() == sorted(["TEST-1", *(f"W-{day}000{turn}" for turn in (1, 2, 3)), *(f"W-260102{turn:04}" for turn in range(1, 10002))])
     user, first = client("specifications", "processes"), f"W-{day}0001"
-    assert user.post("/specs", json={**new_sheet(db, 1), "number": first}).status_code == 409
+    assert user.post("/specs", json={**new_sheet(db, 1), "number": first}).status_code == 201
+    sid, = db.execute("SELECT max(id) FROM spec_sheet").fetchone()
+    assert user.post("/specs", json=dict(action="issue",sheet=sid,version=1)).status_code == 409
+    assert app.delete_record(db,"specs",sid,0)[0] == 200
     assert user.post("/process-scan", json={"text": first, "process": "P1"}).status_code == 400
     assert user.post("/specs", json=new_sheet(db, 1)).status_code == 201
+    sid, = db.execute("SELECT max(id) FROM spec_sheet").fetchone()
+    assert user.post("/specs", json=dict(action="issue",sheet=sid,version=1)).status_code == 204
     assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (f"W-{day}0004",)
     assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
     before = used()
+    db.execute("UPDATE spec_sheet SET publication=NULL WHERE id=%s", (sid,))
     command.downgrade(CONFIG, "0024")
     migrate()
     assert used() == before and f"W-{day}0004" in before
@@ -412,7 +418,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0041"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0042"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -486,7 +492,7 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
     with pytest.raises(DBAPIError) as error:
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
-    assert version(db) == ["0041"] and read(db, kept) == kept
+    assert version(db) == ["0042"] and read(db, kept) == kept
 
 
 def issued_items(db, *revisions):
@@ -677,4 +683,21 @@ def test_mail_names(db, migrate):
     command.downgrade(CONFIG, "0040")
     assert version(db) == ["0040"] and not {"recipient_names", "cc_names"} & read(db, ["mail"])["mail"][0].keys()
     migrate()
-    assert version(db) == ["0041"] and read(db, [*before]) == before
+    assert version(db) == ["0042"] and read(db, [*before]) == before
+
+
+def test_0042_keeps_numbered_draft_and_shop_history(db, migrate):
+    command.downgrade(CONFIG, "0041")
+    add_order(db)
+    add_sheet(db)
+    db.execute("INSERT INTO quote(customer_id,number) VALUES (1,'E-LEGACY')")
+    tables = [*SPEC_TABLES, "spec_number", "quote", "quote_revision", "quote_revision_price"]
+    before = read(db, tables)
+    migrate()
+    after = read(db, tables)
+    for name, columns in (("quote", ("extensions",)), ("spec_sheet", ("extensions", "publication", "requested_number", "source_id"))):
+        for row in after[name]:
+            for column in columns:
+                assert row.pop(column) == ({} if column == "extensions" else None)
+    assert after == before
+    assert version(db) == ["0042"]

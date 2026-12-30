@@ -82,35 +82,33 @@ def test_delete_refusal_keeps_kit_items(db, kit_estimate):
 
 
 def test_concurrent_quote_numbers(db, quote, web):
-    day = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')").fetchone()[0]
-    assert db.execute("SELECT number FROM quote").fetchall() == [(f"E-{day}0001",)]
+    assert db.execute("SELECT number FROM quote").fetchall() == [(None,)]
     for _ in range(4):
         db.execute("INSERT INTO mail(sender, sender_company_id, title) VALUES ('담당자', 1, '추가 요청')")
     requests = [{"id": mid, "customer": "테스트 전자"} for mid in (2, 3, 4, 4)]
     assert simultaneous(web + "/quotes", *requests) == [204] * 4
     # 같은 메일을 두 번 등록해도 한 건만 만들고 순번을 건너뛰지 않는다.
     numbers = [n for (n,) in db.execute("SELECT number FROM quote ORDER BY number")]
-    assert numbers == [f"E-{day}{n:04}" for n in range(1, 5)]
-    last = db.execute("SELECT id FROM quote WHERE number=%s", (numbers[-1],)).fetchone()[0]
+    assert numbers == [None] * 4
+    last = db.execute("SELECT max(id) FROM quote").fetchone()[0]
     assert app.delete_record(db, "quotes", last, 0)[0] == 409
     assert post(web + "/quotes", {"id": 5, "customer": "테스트 전자"}) == 204
-    assert db.execute("SELECT number FROM quote WHERE mid=5").fetchone() == (f"E-{day}0005",)
+    assert db.execute("SELECT number FROM quote WHERE mid=5").fetchone() == (None,)
 
 
 def test_concurrent_estimate_numbers(db, quote, web):
-    day = db.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')").fetchone()[0]
     requests = [{"customer": 1}] * 3
     assert simultaneous(web + "/estimates", *requests) == [201] * 3
     numbers = "SELECT number FROM estimate ORDER BY number"
-    assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (2, 3, 4)]
-    # 삭제는 막힌다. 품목 없는 의뢰도 최초 접수 번호를 유지한다.
-    last = db.execute("SELECT id FROM estimate WHERE number=%s", (f"E-{day}0004",)).fetchone()[0]
+    assert db.execute(numbers).fetchall() == [(None,)] * 3
+    # 삭제는 막힌다. 품목 없는 의뢰도 최초 발행 전까지 번호가 없다.
+    last = db.execute("SELECT max(id) FROM estimate").fetchone()[0]
     count = app.deletion_info(db, "estimates", last)["count"]
     assert app.delete_record(db, "estimates", last, count)[0] == 409
     db.execute("INSERT INTO mail(sender_company_id) VALUES (1)")
     assert post(web + "/estimates", handoff_data(db, app.create_quote(db, 2, 1))) == 400
     assert post(web + "/estimates", {"customer": 1}) == 201
-    assert db.execute(numbers).fetchall() == [(f"E-{day}{n:04}",) for n in (2, 3, 4, 6)]
+    assert db.execute(numbers).fetchall() == [(None,)] * 4
 
 
 def test_quote_status(db, quote, web):

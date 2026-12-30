@@ -35,7 +35,7 @@ const appTitle=document.title
 // 저장하지 않은 입력이 있는 화면이 unsaved를 바꿔 둔다. 남은 것이 보내고 답을 기다리는 값뿐이면 'saving'을 돌려준다.
 let unsaved=()=>false
 let rows=[]
-const number=r=>r.number
+const number=r=>r.number||("초안 #"+(r.qid||r.id))
 let oldEstimates=new Map()
 const stateBadge=r=>`<em class="${{'분석 중':'drafting','견적 대기':'waiting','작성 중':'working','발행 완료':'done','발송 완료':'sent',작성중:'working',투입:'working',진행:'working',분석:'drafting',완료:'done',발신:'sent',취소:'canceled',회수:'canceled'}[r.status]||''}">${r.status}</em>`
 app.addEventListener('click',event=>{

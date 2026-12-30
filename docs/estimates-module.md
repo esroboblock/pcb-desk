@@ -25,7 +25,7 @@
 
 | HTTP | 함수 | 응답 |
 |---|---|---|
-| POST /estimates | `create` | 201과 `#quote/{id}` 주소. 견적의뢰는 같은 견적을 인계하며 고객사, 복사, 발주 모델로 시작하면 새 번호를 발급한다. 취소했거나 분석 중인 모델이 있으면 409 |
+| POST /estimates | `create` | 201과 `#quote/{id}` 주소. 견적의뢰는 같은 견적을 인계하며 고객사, 복사, 발주 모델로 시작하면 번호 없는 새 초안을 만든다. 최초 발행 시 번호를 발급한다. 취소했거나 분석 중인 모델이 있으면 409 |
 | POST /estimate-sheet | `save_sheet` | 기본 204. `return_rows: true`이면 200과 저장한 행(품목·가격 ID 포함). 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
 | POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |

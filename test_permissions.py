@@ -89,7 +89,7 @@ def test_registered_actions(db, kit_estimate):
         },
         "specifications": {
             "specs": None,
-            "spec-recall": dict(sheet=1, version=1, moves=2, reason="중단"),
+            "spec-recall": dict(sheet=1, version=2, moves=2, reason="중단"),
             "spec-holds": dict(screen="screen-1", models=[]),
         },
         "processes": {
@@ -108,7 +108,7 @@ def test_registered_actions(db, kit_estimate):
     assert registered == {"/" + key for group in actions.values() for key in group} | {
         app.MAILBOX_PATH, app.MAILBOX_PATH + "/<int:mid>", "/records/<kind>/<string(minlength=0):raw_id>",
         # 자기만 쓰는 설정이라 변경 권한을 보지 않는 단 하나의 저장이다. 소유자의 확인은 test_saved_filters가 본다.
-        "/saved-filters"}
+        "/saved-filters", "/documents/<kind>/editor/<name>", "/specs/<int:sid>/cancel"}
     for area, group in actions.items():
         for key, data in group.items():
             if key == "quote-combos":
@@ -127,6 +127,7 @@ def test_registered_actions(db, kit_estimate):
                 app.create_order(db, new_order(model("전원", 3)))
                 data = new_sheet(db, 3)
             if key == "process-scan":
+                checked(db, "specifications", "/specs", dict(sheet=1, version=1, action="issue"), 204)
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
             status = 201 if key in ("customers", "products", "kits", "estimates", "orders", "specs") else 200 if key in ("process-scan", "spec-holds") else 204
             # 메일 연결은 접수와 분석을 맡은 사람도 한다.
@@ -141,6 +142,7 @@ def test_registered_actions(db, kit_estimate):
             ("orders", "create model_add model_edit memo mail_link contact model_release"),
             ("specifications", "create"),
             ("orders", "model_release"),
+            ("specifications", "issue"),
             ("processes", "enter remove"),
             ("mail", "create tag_add"),
             ("specifications", "recall"),
@@ -186,7 +188,7 @@ def test_delete(db, quote):
             area, app.RECORDS[kind][0], path.split("/")[-1], "tester")
     # 사양서를 삭제하면 넣은 모델이 대기로 돌아간다.
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
-        ("orders", "model_resume"), *((areas.get(kind, kind), "delete") for kind in kinds if kind not in ("quotes", "estimates"))]
+        *((areas.get(kind, kind), "delete") for kind in kinds if kind not in ("quotes", "estimates"))]
 
 
 def test_shared_targets(db, quote):

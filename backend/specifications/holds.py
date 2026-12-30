@@ -29,7 +29,7 @@ def hold(db, data, actor):
     held = {row[0] for row in db.execute(f"""
         INSERT INTO order_model_hold(model_id,screen,actor_id,holder,until)
         SELECT id,%s,%s,%s,clock_timestamp()+{LASTS} FROM (
-            SELECT id FROM order_model WHERE id=ANY(%s::bigint[]) AND status='대기' AND analysis<>'분석' ORDER BY id FOR KEY SHARE SKIP LOCKED) m
+            SELECT id FROM order_model WHERE id=ANY(%s::bigint[]) AND NOT EXISTS (SELECT FROM spec_claim WHERE model_id=order_model.id) AND status='대기' AND analysis<>'분석' ORDER BY id FOR KEY SHARE SKIP LOCKED) m
         ON CONFLICT(model_id) DO UPDATE SET until=excluded.until
         WHERE (order_model_hold.screen,order_model_hold.actor_id)=(excluded.screen,excluded.actor_id)
         RETURNING model_id""", (screen, actor.actor_id, actor.display_name, models))}

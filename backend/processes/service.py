@@ -130,7 +130,7 @@ LOCKED = """EXISTS(SELECT 1 FROM process_scan WHERE sheet_id={} AND NOT EXISTS(S
 
 
 # 회수한 것이 아니면 모델과 수량이 잠겼을 때가 진행이다. 저장하지 않고 읽을 때마다 정한다.
-STATUS = f"CASE WHEN s.recalled IS NOT NULL THEN '회수' WHEN {LOCKED.format('s.id')} THEN '진행' ELSE '등록' END AS status"
+STATUS = f"CASE WHEN s.number IS NULL THEN '초안' WHEN s.recalled IS NOT NULL THEN '회수' WHEN {LOCKED.format('s.id')} THEN '진행' ELSE '등록' END AS status"
 
 
 # 공정이 바뀐 횟수. 찍은 기록과 뺀 기록을 센다. 화면이 본 뒤에 옮기거나 뺐는지를 이 수로 안다.

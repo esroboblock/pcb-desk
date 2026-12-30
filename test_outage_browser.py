@@ -197,6 +197,8 @@ def test_saved_but_unread(desk, db, name):  # noqa: F811
         told(desk, "견적의뢰를 저장했습니다. 새로고침해 확인해 주세요.")
     elif name in ("견적서 표", "기록 삭제"):
         told(desk, "저장했습니다." if name == "견적서 표" else "삭제했습니다. 새로고침해 목록을 확인해 주세요.")
+    elif name == "요청 등록":
+        told(desk, "견적요청 초안 #2를 등록했습니다.")
     elif save.made and name != "품목 등록":
         told(desk, made.get(name, "견적서를 만들었습니다. 견적서") + " 목록을 새로고침해 확인해 주세요.")
     else:

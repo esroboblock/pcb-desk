@@ -6,6 +6,7 @@ from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, r
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
+from backend.common import publication
 from backend.common import quote_prices as basis
 from backend.products.service import FIELD_NAMES, ITEM_TYPES, MAX_INTEGER, MODEL_FIELDS
 from backend.quote_requests.service import ITEM_ORDER, confirm_items, lock_open_quote
@@ -38,9 +39,9 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
                       WHERE id=%s AND mid IS NOT NULL ON CONFLICT DO NOTHING""", (qid,))
         eid = qid
     else:
-        eid, = db.execute("""INSERT INTO quote(customer_id,number,sheet,stage,estimate_created,copied_from)
-                             VALUES(%s,%s,%s,'작성 중',now(),%s) RETURNING id""",
-                          (customer, next_number(db, "estimate_counter", "E-"), value, copied_from)).fetchone()
+        eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from)
+                             VALUES(%s,%s,'작성 중',now(),%s) RETURNING id""",
+                          (customer, value, copied_from)).fetchone()
     if document and document.get("rows"):
         sync(db, eid, document, copying=copied_from is not None)
         if qid is None:
@@ -157,6 +158,10 @@ def transition(db, data, *, record, actor):
         return dispatch(db, data, record=record, actor=actor)
 
     if action == "complete":
+        if set(data) - {"estimate", "action", "version", "revision", "reason"}:
+            raise ValueError
+        if publication.replay(db, "estimate", eid, data["version"]):
+            return
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
@@ -197,8 +202,19 @@ def transition(db, data, *, record, actor):
         issued.pop("analysis", None)
         if proofs:
             issued["analysis"] = proofs
-        db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs) VALUES(%s,%s,%s,%s)",
-                   (eid, revision, Jsonb(issued), Jsonb(specs)))
+        extensions = publication.prepare(db, "estimate", eid, issued, issue=True)
+        number, = db.execute("SELECT number FROM quote WHERE id=%s", (eid,)).fetchone()
+        if not number:
+            number = next_number(db, "estimate_counter", "E-")
+            db.execute("UPDATE quote SET number=%s WHERE id=%s", (number, eid))
+        company, contact, details = db.execute("""SELECT c.name,cc.name,cc.phone FROM quote q
+            JOIN customer c ON c.id=q.customer_id LEFT JOIN customer_contact cc ON cc.id=q.contact_id
+            WHERE q.id=%s""", (eid,)).fetchone()
+        frozen = publication.snapshot(db, "estimate", eid, revision, data["version"], actor, number,
+                                      {"sheet": issued, "specs": specs, "customer_id": draft["customer"],
+                                       "company": company, "contact": contact, "phone": details}, extensions)
+        db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs,publication) VALUES(%s,%s,%s,%s,%s)",
+                   (eid, revision, Jsonb(issued), Jsonb(specs), frozen))
         index_revision(db, eid, revision, issued)
         db.execute("UPDATE quote SET revision_analysis=NULL,drafting=false,stage='발행 완료',version=version+1,sheet=%s WHERE id=%s", (Jsonb(draft["sheet"]), eid))
         if record is not None:
@@ -225,11 +241,13 @@ def transition(db, data, *, record, actor):
                    (action == "cancel", reason, eid))
         if action == "resume" and revision:
             # 전환 전에 취소된 발행 건만 해당한다. 진행 중이던 개정 양식을 발행본으로 간주하지 않는다.
-            db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false FROM quote_revision r
+            db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false,
+                          extensions=coalesce(r.publication->'extensions','{}'::jsonb) FROM quote_revision r
                           WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     elif action == "discard":
         reanalysis.restore_links(db, eid)
         db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false,version=version+1,
+                      extensions=coalesce(r.publication->'extensions','{}'::jsonb),
                       stage=CASE WHEN r.sent IS NULL THEN '발행 완료' ELSE '발송 완료' END
                       FROM quote_revision r WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     else:
@@ -625,6 +643,7 @@ def save_sheet(db, data, *, record=None):
                     row["spec"] = {k: spec.get(k) for k in MODEL_FIELDS}
         before = reanalysis.snapshot(db, eid)
         sync(db, eid, document, previous=draft["sheet"], prepare=reanalysis.cleared_fields)
+        publication.prepare(db, "estimate", eid, document, data.get("extensions"))
         pending = reanalysis.collect(db, eid, before, draft["reanalysis"], record=record)
         db.execute("UPDATE quote SET stage='작성 중',version=version+1,sheet=%s WHERE id=%s", (Jsonb(document), eid))
         if (draft["sheet"] != document or draft["status"] == "견적 대기") and record is not None:
@@ -692,12 +711,14 @@ def catalog(db):
     """분석 중인 요청을 제외한 영업 목록과 주소 이관 정보."""
     with db.cursor(row_factory=dict_row) as cursor:
         result = {
-            "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,e.sheet,e.canceled,
+            "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,q.extensions,e.sheet,e.canceled,
                                                 e.drafting,q.reanalysis,q.review_version,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
             "price_reviews": cursor.execute("SELECT quote_id,position,reason FROM quote_price_review ORDER BY quote_id,position").fetchall(),
             "estimate_map": cursor.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall(),
-            "revisions": cursor.execute("""SELECT quote_id AS estimate_id,revision,sheet,completed,sent FROM quote_revision
+            "revisions": cursor.execute("""SELECT quote_id AS estimate_id,revision,
+                                                   coalesce(publication#>'{document,sheet}',sheet) AS sheet,
+                                                   completed,sent,publication FROM quote_revision
                                            ORDER BY quote_id,revision DESC""").fetchall(),
             "sends": cursor.execute("SELECT id,quote_id AS estimate_id,revision,sent,sender FROM quote_send ORDER BY id").fetchall(),
             "unsends": cursor.execute("SELECT id,quote_id AS estimate_id,revision,send_id,sent,undone,reason,actor FROM quote_unsend ORDER BY id").fetchall(),

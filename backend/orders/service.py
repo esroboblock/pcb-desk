@@ -133,6 +133,9 @@ def save_models(db, order, raws, *, authorize=None, record=None):
 
 
 def write_models(db, order, models, removed, *, authorize=None, record=None):
+    if db.execute("""SELECT 1 FROM spec_claim JOIN order_model ON model_id=id
+                     WHERE order_id=%s AND model_id=ANY(%s)""", (order["id"], list(removed))).fetchone():
+        raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
     oid, owner = order["id"], order["customer_id"]
     for mid, in db.execute("DELETE FROM order_model WHERE id=ANY(%s) RETURNING id", (removed,)):
         if record is not None:
@@ -163,6 +166,8 @@ def write_models(db, order, models, removed, *, authorize=None, record=None):
                                          analysis=%s,analysis_source=%s
                                      WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
                                   (*values, analysis, evidence, model["id"])).fetchone()
+            if changed and db.execute("SELECT 1 FROM spec_claim WHERE model_id=%s", (model["id"],)).fetchone():
+                raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
             if changed and record is not None:
                 record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():
@@ -233,6 +238,8 @@ def change_model(db, data, *, record=None):
     if not found:
         raise Conflict(MODEL_GONE)
     lock_current(db, found[0], data["version"])
+    if db.execute("SELECT 1 FROM spec_claim WHERE model_id=%s", (mid,)).fetchone():
+        raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
     before, analysis, quantity, used = db.execute("""SELECT status,analysis,quantity,(SELECT number FROM spec_sheet WHERE id=sheet_id)
                                                      FROM order_model WHERE id=%s""", (mid,)).fetchone()
     if before == status or "대기" not in (before, status):
@@ -323,7 +330,7 @@ def catalog(db):
     result = {
         "orders": db.execute("SELECT id,customer_id,contact_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
         # 올린 날은 DB 연결의 시간대와 상관없이 한국 날짜로 보낸다.
-        "order_models": db.execute(f"SELECT m.*,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
+        "order_models": db.execute(f"SELECT m.*,(SELECT c.sheet_id FROM spec_claim c WHERE c.model_id=m.id) AS draft_id,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
         "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
     }
     models = result["order_models"]
@@ -342,6 +349,8 @@ def deletion_info(db, oid, *, lock=False):
     links = [{"kind": "specs", "id": sid} for sid, in db.execute(
         "SELECT DISTINCT sheet_id FROM order_model WHERE order_id=%s AND sheet_id IS NOT NULL ORDER BY 1", (oid,))]
     info = {"links": links, "count": db.execute("SELECT count(*) FROM order_model WHERE order_id=%s", (oid,)).fetchone()[0]}
+    if db.execute("SELECT 1 FROM spec_claim JOIN order_model ON model_id=id WHERE order_id=%s", (oid,)).fetchone():
+        info["blocked"] = "사양서 초안에서 모델을 먼저 빼 주세요."
     if db.execute("SELECT 1 FROM order_model WHERE order_id=%s AND status='투입'", (oid,)).fetchone():
         info["blocked"] = "투입한 모델이 있는 수주는 삭제할 수 없습니다. 대기로 되돌린 뒤 삭제해 주세요."
     return info

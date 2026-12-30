@@ -93,9 +93,9 @@ function compose(panel,url,identity,parent){
     select.add(new Option('선택 안 함'))
     select.options[0].value=''
     for(const m of links.rows().filter(m=>m.qid)){
-      select.add(new Option(`견적요청 · ${m.number} · ${m.customer}`,'quote_id/'+m.qid,false,m.id===parent?.id))
+      select.add(new Option(`견적요청 · ${m.number||("초안 #"+m.qid)} · ${m.customer}`,'quote_id/'+m.qid,false,m.id===parent?.id))
     }
-    for(const e of links.estimates().filter(e=>!e.mid))select.add(new Option(`견적서 · ${e.number} · ${e.customer}`,'estimate_id/'+e.id))
+    for(const e of links.estimates().filter(e=>!e.mid))select.add(new Option(`견적서 · ${e.number||("초안 #"+e.id)} · ${e.customer}`,'estimate_id/'+e.id))
     for(const o of links.orders())select.add(new Option(`수주 · ${links.orderNo(o)} · ${o.customer}`,'order_id/'+o.id))
     label.append(select)
     form.querySelector('output').before(label)
@@ -440,9 +440,9 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
 }
 
 function showWork(host,item){
-  if(item.quote_id)host.append(element('a','견적요청 '+links.rows().find(m=>m.qid===item.quote_id)?.number,
+  if(item.quote_id)host.append(element('a','견적요청 '+(links.rows().find(m=>m.qid===item.quote_id)?.number||("초안 #"+(item.quote_id||item.estimate_id))),
     {href:'#quote/'+item.quote_id}))
-  if(item.estimate_id)host.append(element('a','견적서 '+links.estimates().find(e=>e.id===item.estimate_id)?.number,
+  if(item.estimate_id)host.append(element('a','견적서 '+(links.estimates().find(e=>e.id===item.estimate_id)?.number||("초안 #"+(item.quote_id||item.estimate_id))),
     {href:'#quote/'+item.estimate_id}))
   if(item.order_id)host.append(element('a','수주 '+(links.orders().find(o=>o.id===item.order_id)?.number||item.order_id),
     {href:'#orders/'+item.order_id}))

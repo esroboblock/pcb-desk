@@ -302,6 +302,7 @@ def test_upgrade_and_preservation(empty_database, migrate, monkeypatch):
         legacy.setattr(app.estimates, "sync", lambda *args, **kwargs: None)
         with database.connect() as db:
             samples.insert(db)
+            db.execute("UPDATE quote_revision SET publication=NULL")
             # 0016 예제에는 분석 완료 근거 문서가 없었다. 견적·발행본 연결은 그대로 검사한다.
             db.execute("UPDATE order_model SET analysis_source=NULL")
     command.downgrade(Config("alembic.ini"), "0016")

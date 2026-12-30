@@ -3,7 +3,7 @@ import psycopg
 from flask import Blueprint, Response, abort, url_for
 
 from backend.common.documents import Conflict, Invalid
-from backend.common.request import connect, current_actor, read_json, require_change
+from backend.common.request import connect, current_actor, read_json, require_change, record
 from backend.common.responses import empty_response, fail, json_response
 
 from . import holds, service
@@ -12,6 +12,15 @@ from . import holds, service
 def create_blueprint(save, recall):
     """save와 recall은 수주 모델의 상태를 바꾸는 함수까지 이어 둔 사양서 저장과 회수 함수다."""
     blueprint = Blueprint("specifications", __name__)
+
+    @blueprint.post("/specs/<int:sid>/cancel")
+    def cancel(sid):
+        def discard(db, data):
+            if set(data) != {"version"}:
+                raise ValueError
+            service.cancel(db, sid, data["version"], record)
+        change(discard)
+        return empty_response(204)
 
     def change(action):
         """바꾸고 결과를 돌려준다. 거절하면 저장하지 않고 그 까닭을 보낸다."""

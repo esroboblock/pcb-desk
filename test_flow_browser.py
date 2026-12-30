@@ -73,6 +73,8 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     page.locator("#finder .add").click()
     page.locator(".save").click()
     # 저장한 사양서를 그릴 때까지 기다린다. 다시 읽는 중에 떠나면 공정 화면이 두 번 그려져 그사이 친 번호가 사라진다.
+    expect(page.locator("h1")).to_contain_text("초안 #")
+    page.get_by_text("발행 · 투입", exact=True).click()
     expect(page.locator("h1")).to_contain_text("사양서 W-")
     expect(page).to_have_url(f"{web}/#specs/1")
 
@@ -98,9 +100,9 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
             ("mail", "collect"), ("quotes", "receive"), ("customers", "contact_add"), ("products", "create"), ("quotes", "item_add item_review"), ("estimates", "create"), ("quotes", "handoff"), ("estimates", "start sheet complete"),
-            ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("processes", "enter"),
+            ("orders", "create model_add"), ("specifications", "create"), ("orders", "model_release"), ("specifications", "issue"), ("processes", "enter"),
         ] for action in names.split()]
-    assert not errors and asked == ['발행하면 이 내용이 R1로 남고 고칠 수 없습니다. 발행할까요?']
+    assert not errors and asked == ['발행하면 이 내용이 R1로 남고 고칠 수 없습니다. 발행할까요?', "발행하고 모델을 투입할까요?"]
 
 
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
@@ -156,6 +158,8 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
     page.locator(".waitingModels tbody tr", has_text="흐름 보드").locator("input").check()
     page.locator("#finder .add").click()
     page.locator(".save").click()
+    expect(page.locator("h1")).to_contain_text("초안 #")
+    page.get_by_text("발행 · 투입", exact=True).click()
     expect(page.locator("h1")).to_contain_text("사양서 W-")
     spec, *rest = db.execute("SELECT spec,quantity,type,status,analysis,sheet_id FROM order_model").fetchone()
     assert {key: spec[key] for key in ("name", "material", "layers", "thickness", "cu_outer", "width")} == {
@@ -163,4 +167,4 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
     assert rest == [300, "신규", "투입", "완료", 1]
     assert [action for action, in db.execute("SELECT action FROM business_history WHERE target_kind='sales_order' ORDER BY id")] == [
         "create", "mail_link", "model_add", "model_edit", "model_analyze", "model_release"]
-    assert not errors and len(asked) == 1 and asked[0].startswith("발행하면")
+    assert not errors and len(asked) == 2 and asked[0].startswith("발행하면")

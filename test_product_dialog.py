@@ -837,7 +837,7 @@ def test_confirm_order_model_once(page, db, web):
         discarded = quote_models(db, 1, 2)
         db.execute("UPDATE quote SET canceled=true WHERE id=ANY(%s)", ([canceled, discarded],))
         current = quote_models(db, 3)
-    numbers = dict(db.execute("SELECT id,number FROM estimate"))
+    numbers = dict(db.execute("SELECT id,coalesce(number,'초안 #'||id) FROM estimate"))
     visit(page, f"quote/{current}")
     notice = page.locator("#sheetForm [name=notice]")
     notice.fill("저장 전 입력")
@@ -885,9 +885,11 @@ def test_confirm_order_model_once(page, db, web):
     document = sheet_of(db, current)
     assert document["head"]["notice"] == "저장 전 입력"
     assert [row.get("order_model") for row in document["rows"]] == [3, 1, 2, None]
+    # 단가가 비어 있는 작성본은 출력할 수 없다. 입력 화면에서 검토한다.
+    expect(page.locator("#openPrint")).to_have_count(0)
     visit(page, f"quote-print/{current}")
-    for key, text in (("pcs_size", "50*40"), ("kit_size", "60*45"), ("kit", "10"), ("price", "")):
-        expect(page.locator(f'#papers [data-key={key}]').nth(1)).to_have_text(text)
+    expect(page.locator("#papers")).to_have_count(0)
+    expect(page.locator("#app .empty")).to_be_visible()
 
 
 def test_current_estimate_alone_needs_no_confirmation(page, db):

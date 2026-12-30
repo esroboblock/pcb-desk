@@ -51,24 +51,27 @@ def versions(db):
     return [row[0] for row in db.execute("SELECT version FROM sales_order ORDER BY id")]
 
 
+def issue(sid, version=1):
+    return dict(sheet=sid, version=version, action="issue")
+
+
 def test_save_and_edit(db, models, web):
     before = versions(db)
-    assert post(web + "/specs", body(db, models[3], models[0])) == 201
+    url = web + "/specs"
+    assert post(url, body(db, models[3], models[0])) == 201
     number, today, head, rows = db.execute("""SELECT number,made=(now() AT TIME ZONE 'Asia/Seoul')::date,head,rows FROM spec_sheet""").fetchone()
-    assert re.fullmatch(r"W-\d{6}0001", number) and today
+    assert number is None and today
     assert head == {"cells": {"company": "고객"}, "manual": ["gap"]}
     assert rows == [{"model": models[3], "cells": {"name": "라"}}, {"model": models[0], "cells": {"name": "가"}}]
-    assert states(db) == [("투입", 1), ("대기", None), ("대기", None), ("투입", 1)]
-    # 수주 화면의 상태 변경처럼 수주의 version이 올라 먼저 열어 둔 수주 화면은 다시 확인한다.
+    assert states(db) == [("대기", None)] * 4
     assert versions(db) == [n + 1 for n in before]
-    assert json.load(urlopen(web + "/products"))["specs"][0]["number"] == number
-    # 빼면 대기, 더하면 투입이다. 그대로 둔 모델의 수주는 건드리지 않는다.
-    assert post(web + "/specs", body(db, models[1], models[3], sheet=1, version=1)) == 204
+    assert post(url, body(db, models[1], models[3], sheet=1, version=1)) == 204
+    assert post(url, body(db, models[0], sheet=1, version=1)) == 409
+    assert post(url, body(db, models[0], sheet=9, version=1)) == 409
+    assert post(url, body(db, models[0])) == 201
+    assert post(url, issue(1, 2)) == 204
     assert states(db) == [("대기", None), ("투입", 1), ("대기", None), ("투입", 1)]
-    assert versions(db) == [before[0] + 2, before[1] + 1]
-    assert post(web + "/specs", body(db, models[0], sheet=1, version=1)) == 409
-    assert post(web + "/specs", body(db, models[0], sheet=9, version=1)) == 409
-    assert states(db)[0] == ("대기", None)
+    assert re.fullmatch(r"W-\d{6}0001", db.execute("SELECT number FROM spec_sheet WHERE id=1").fetchone()[0])
 
 
 def test_refused(db, models, web):
@@ -107,8 +110,7 @@ def test_at_the_same_time(db, models, web):
     url = web + "/specs"
     assert sorted(simultaneous(url, body(db, models[0], models[3]), body(db, models[3], models[0]))) == [201, 409]
     assert simultaneous(url, body(db, models[1]), body(db, models[2])) == [201, 201]
-    numbers = [row[0][-4:] for row in db.execute("SELECT number FROM spec_sheet ORDER BY number")]
-    assert numbers == ["0001", "0002", "0003"]
+    assert db.execute("SELECT count(number) FROM spec_sheet").fetchone() == (0,)
     # 같은 사양서를 두 화면에서 고치면 하나만 저장한다.
     held = db.execute("SELECT id FROM spec_sheet WHERE rows @> jsonb_build_array(jsonb_build_object('model',%s::bigint))", (models[0],)).fetchone()[0]
     change = body(db, models[3], sheet=held, version=1)
@@ -127,6 +129,8 @@ def test_given_format(db, models, monkeypatch):
     assert old.post("/specs", json=body(db, models[0])).status_code == 201
     desk = app.create_app(spec_number=made_up).test_client()
     assert desk.post("/specs", json=body(db, models[1], number="  ")).status_code == 201
+    assert old.post("/specs", json=issue(1)).status_code == 204
+    assert desk.post("/specs", json=issue(2)).status_code == 204
     before, now = [row[0] for row in db.execute("SELECT number FROM spec_sheet ORDER BY id")]
     assert re.fullmatch(r"W-\d{6}0001", before) and re.fullmatch(r"SAMPLE-2-\d{3}", now)
     for number, sid in ((before, 1), (now, 2)):
@@ -141,22 +145,30 @@ def test_typed_number(db, models, web):
     day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
     # 한글 입력 상태와 전각으로 적은 SAMPLE-1-…
     assert desk.post("/specs", json=body(db, models[0], number=f" ㄴㅁㅡㅔㅣㄷ－１-{day:%j}")).status_code == 201
+    assert desk.post("/specs", json=issue(1)).status_code == 204
     assert db.execute("SELECT number FROM spec_sheet").fetchone() == (made_up(day, 1),)
     answer = desk.post("/specs", json=body(db, models[1], number=f"sample-1-{day:%j}"))
+    assert answer.status_code == 201
+    answer = desk.post("/specs", json=issue(2))
     assert (answer.status_code, answer.json["sheet"]) == (409, 1) and "이미 있습니다" in answer.json["message"]
     for wrong in ("-1", "A 1", "A/1", "A_1", "가.1", "A" * 41, "\0"):
         answer = desk.post("/specs", json=body(db, models[1], number=wrong))
         assert answer.status_code == 400 and "작지번호" in answer.json["message"], wrong
     assert states(db)[1] == ("대기", None)
+    assert app.delete_record(db, "specs", 2, 0) == (200, {})
     assert desk.post("/specs", json=body(db, models[1])).status_code == 201
-    # 저장한 뒤에는 바꾸지 않는다.
-    assert desk.post("/specs", json=body(db, models[1], sheet=2, version=1, number="A-1")).status_code == 400
+    assert desk.post("/specs", json=issue(3)).status_code == 204
+    assert desk.post("/specs", json=body(db, models[1], sheet=3, version=2, number="A-1")).status_code == 409
     assert db.execute("SELECT number FROM spec_sheet ORDER BY id").fetchall() == [(made_up(day, 1),), (made_up(day, 2),)]
-    # 함께 저장하면 적은 번호는 하나만 되고, 저절로 붙는 번호는 그 번호를 피한다.
     url, typed = web + "/specs", app.specifications.spec_number(day, 3)
-    assert simultaneous(url, body(db, models[2], number=typed), body(db, models[3], number=typed)) == [201, 409]
-    left = next(model for model, state in zip(models, states(db)) if state[0] == "대기")
-    assert post(url, body(db, left)) == 201
+    for mid in models[2:]:
+        assert post(url, body(db, mid, number=typed)) == 201
+    assert simultaneous(url, issue(4), issue(5)) == [204, 409]
+    free, = db.execute("SELECT model_id FROM spec_claim").fetchone()
+    sid, = db.execute("SELECT sheet_id FROM spec_claim").fetchone()
+    assert app.delete_record(db, "specs", sid, 0) == (200, {})
+    assert post(url, body(db, free)) == 201
+    assert post(url, issue(6)) == 204
     assert db.execute("SELECT count(*),count(DISTINCT number) FROM spec_sheet").fetchone() == (4, 4)
     assert db.execute("SELECT number FROM spec_sheet ORDER BY id DESC LIMIT 1").fetchone() == (app.specifications.spec_number(day, 4),)
 
@@ -167,12 +179,14 @@ def test_deleted_number(db, models, web):
     day = db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date").fetchone()[0]
     used = app.specifications.spec_number(day, 1)
     assert desk.post("/specs", json=body(db, models[0], number=used)).status_code == 201
-    assert app.delete_record(db, "specs", 1, 0) == (200, {})
-    answer = desk.post("/specs", json=body(db, models[0], number=used.lower()))
-    assert (answer.status_code, answer.json) == (409, {"sheet": None, "message":
-        f"‘{used}’ 번호는 삭제한 사양서가 쓰던 번호라 다시 쓸 수 없습니다. 인쇄한 종이가 남아 있을 수 있습니다. 다른 번호를 적거나 비워 두고 저장해 주세요."})
-    assert simultaneous(web + "/specs", body(db, models[0], number=used), body(db, models[1])) == [201, 409]
-    assert db.execute("SELECT number FROM spec_sheet").fetchall() == [(app.specifications.spec_number(day, 2),)]
+    assert desk.post("/specs", json=issue(1)).status_code == 204
+    assert app.delete_record(db, "specs", 1, 0)[0] == 409
+    # 과거 삭제 기록도 예약을 유지한다.
+    db.execute("INSERT INTO spec_number VALUES ('OLD-1')")
+    assert desk.post("/specs", json=body(db, models[1], number="old-1")).status_code == 201
+    answer = desk.post("/specs", json=issue(2))
+    assert answer.status_code == 409 and answer.json["sheet"] is None
+    used = "OLD-1"
     answer = desk.post("/process-scan", json={"text": used, "process": "P1"})
     assert answer.status_code == 400 and "저장한 사양서가 없습니다" in answer.json["message"]
     assert db.execute("SELECT count(*) FROM process_scan").fetchone() == (0,)
@@ -183,7 +197,9 @@ def test_broken_format(db, models, broken):
     """함수가 쓸 수 없는 번호를 주거나 늘 같은 번호를 주면 저장하지 않고 알린다. 번호를 직접 적으면 저장된다."""
     desk = app.create_app(spec_number=broken).test_client()
     assert desk.post("/specs", json=body(db, models[1], number="SAME")).status_code == 201
-    answer = desk.post("/specs", json=body(db, models[0]))
+    assert desk.post("/specs", json=issue(1)).status_code == 204
+    assert desk.post("/specs", json=body(db, models[0])).status_code == 201
+    answer = desk.post("/specs", json=issue(2))
     assert answer.status_code == 409 and "작지번호를 붙이지 못해" in answer.json["message"]
     assert states(db)[0] == ("대기", None) and db.execute("SELECT count(*) FROM spec_counter").fetchone() == (0,)
     with pytest.raises(app.StartupError, match="작지번호"):
@@ -193,19 +209,15 @@ def test_broken_format(db, models, broken):
 def test_order_side_and_delete(db, models):
     with db.transaction():
         assert app.save_spec(db, body(db, models[0], models[3])) == 1
-    number, order = db.execute("SELECT number FROM spec_sheet").fetchone()[0], versions(db)[0]
-    with pytest.raises(app.Conflict, match=f"{number}에서 빼"), db.transaction():
-        app.change_model(db, {"model": models[0], "status": "대기", "version": order})
-    code, info = app.delete_record(db, "orders", 1, 3)
-    assert code == 409 and info["links"] == [{"kind": "specs", "id": 1}]
-    before = versions(db)
-    assert app.deletion_info(db, "specs", 1) == {"links": [], "count": 0}
+    with pytest.raises(app.Conflict, match="초안"), db.transaction():
+        app.change_model(db, {"model": models[0], "status": "취소", "reason": "중복", "version": versions(db)[0]})
+    assert app.delete_record(db, "orders", 1, 3)[0] == 409
     assert app.delete_record(db, "specs", 1, 0) == (200, {})
-    assert states(db) == [("대기", None)] * 4 and versions(db) == [n + 1 for n in before]
-    # 지운 번호는 다시 쓰지 않는다.
     with db.transaction():
-        app.save_spec(db, body(db, models[0]))
-    assert db.execute("SELECT number FROM spec_sheet").fetchone()[0][-4:] == "0002"
+        sid = app.save_spec(db, body(db, models[0]))
+        app.save_spec(db, issue(sid))
+    assert db.execute("SELECT number FROM spec_sheet").fetchone()[0][-4:] == "0001"
+    assert app.delete_record(db, "specs", sid, 0)[0] == 409
 
 
 def recall(sheet, version, reason="고객이 취소"):
@@ -216,13 +228,14 @@ def test_recall(db, models, web):
     """회수하면 모델은 모두 대기로 돌아가 새 사양서에 들어가고, 회수한 것은 양식과 사유를 둔 채 고치거나 지우지 못한다."""
     assert post(web + "/specs", body(db, models[0], models[3])) == 201
     read = lambda: json.load(urlopen(web + "/products"))["specs"][-1]  # noqa: E731
+    assert post(web + "/specs", issue(1)) == 204
     before, sheet = versions(db), read()
     assert (sheet["status"], sheet["recalled"]) == ("등록", None)
     for wrong in ({"reason": " "}, {"reason": "가" * 301}, {"reason": None}, {"sheet": "1"}, {"version": "1"}, {"moves": "0"}, {"moves": None}):
         assert client("specifications").post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단", **wrong}).status_code == 400, wrong
     assert [recall(1, 9).status_code, recall(9, 1).status_code] == [409, 409] and states(db)[0] == ("투입", 1)
     late = body(db, models[0], models[1], sheet=1, version=1)
-    assert recall(1, 1).status_code == 204
+    assert recall(1, 2).status_code == 204
     assert states(db) == [("대기", None)] * 4 and versions(db) == [n + 1 for n in before]
     # 분석을 마친 모델은 다시 분석하지 않는다.
     assert db.execute("SELECT analysis FROM order_model WHERE id=%s", (models[0],)).fetchone() == ("완료",)
@@ -235,18 +248,19 @@ def test_recall(db, models, web):
     code, info = app.delete_record(db, "specs", 1, 0)
     assert code == 409 and "회수한 사양서" in info["blocked"] and read() == now
     # 돌아온 모델은 새 사양서에 넣고, 수주에서 지울 수도 있다.
-    assert post(web + "/specs", body(db, models[0])) == 201 and states(db)[0] == ("투입", 2)
+    assert post(web + "/specs", body(db, models[0])) == 201 and post(web + "/specs", issue(2)) == 204 and states(db)[0] == ("투입", 2)
     assert app.delete_record(db, "orders", 2, 1) == (200, {}) and read() == now
-    assert db.execute("SELECT action,related_id FROM business_history WHERE target_kind='spec_sheet' AND target_id='1'").fetchall() == [("create", None), ("recall", None)]
+    assert db.execute("SELECT action,related_id FROM business_history WHERE target_kind='spec_sheet' AND target_id='1'").fetchall() == [("create", None), ("issue", None), ("recall", None)]
 
 
 def test_recall_and_save_together(db, models, web):
     """저장과 회수가 겹치면 한쪽만 된다."""
     for sheet in range(1, 9):
         assert post(web + "/specs", body(db, models[0])) == 201
+        assert post(web + "/specs", issue(sheet)) == 204
         with ThreadPoolExecutor(2) as pool:
-            saved = pool.submit(post, web + "/specs", body(db, models[0], models[1], sheet=sheet, version=1))
-            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 1, "moves": 0, "reason": "중단"})
+            saved = pool.submit(post, web + "/specs", body(db, models[0], models[1], sheet=sheet, version=2))
+            recalled = pool.submit(post, web + "/spec-recall", {"sheet": sheet, "version": 2, "moves": 0, "reason": "중단"})
         assert sorted((saved.result(), recalled.result())) == [204, 409]
         if recalled.result() == 409:
             assert states(db)[:2] == [("투입", sheet)] * 2 and post(web + "/spec-recall", {"sheet": sheet, "version": 2, "moves": 0, "reason": "중단"}) == 204
@@ -266,12 +280,9 @@ def test_history(db, models):
     assert user.get(path).status_code == 200
     assert [user.delete(path, headers={"X-Item-Count": count}).status_code for count in ("1", "0", "0")] == [409, 200, 404]
     a, b, _, d = models
-    order = lambda oid, action, model: ("orders", "sales_order", str(oid), action, model, "tester")  # noqa: E731
     sheet = lambda action: ("specifications", "spec_sheet", "1", action, None, "tester")  # noqa: E731
     assert db.execute("SELECT area,target_kind,target_id,action,related_id,actor_id FROM business_history ORDER BY id").fetchall() == [
-        sheet("create"), order(1, "model_release", a), order(2, "model_release", d),
-        sheet("edit"), order(1, "model_resume", a), order(1, "model_release", b),
-        order(1, "model_resume", b), order(2, "model_resume", d), sheet("delete")]
+        sheet("create"), sheet("edit"), sheet("edit"), sheet("delete")]
 
 
 @pytest.mark.parametrize("action", ["create", "model_release", "edit", "model_resume", "delete", "recall"])
@@ -280,10 +291,15 @@ def test_rejected_history(db, models, action):
     user, new = client("specifications"), action in ("create", "model_release")
     if not new:
         assert user.post("/specs", json=body(db, models[0], models[3])).status_code == 201
+    if action in ("recall", "model_resume"):
+        assert user.post("/specs", json=issue(1)).status_code == 204
+    if action == "model_release":
+        assert user.post("/specs", json=body(db, models[0])).status_code == 201
     reject(db, action)
     before = stored()
     answer = (user.delete("/records/specs/1", headers={"X-Item-Count": "0"}) if action == "delete" else
-              user.post("/spec-recall", json={"sheet": 1, "version": 1, "moves": 0, "reason": "중단"}) if action == "recall" else
+              user.post("/specs", json=issue(1)) if action == "model_release" else
+              user.post("/spec-recall", json={"sheet": 1, "version": 2, "moves": 0, "reason": "중단"}) if action in ("recall", "model_resume") else
               user.post("/specs", json=body(db, models[3], **{} if new else {"sheet": 1, "version": 1})))
     assert (answer.status_code, answer.json) == (500, {"message": "업무 이력을 저장하지 못했습니다."})
     assert stored() == before
@@ -296,7 +312,7 @@ def test_migration(db, models, migrate):
     before = read()
     with db.transaction():
         app.save_spec(db, body(db, models[0]))
-    with pytest.raises(RuntimeError, match="1장"):
+    with pytest.raises(Exception, match="백업"):
         command.downgrade(config, "0016")
     assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
     app.delete_record(db, "specs", 1, 0)

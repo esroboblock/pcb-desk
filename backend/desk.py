@@ -106,7 +106,7 @@ FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", 
                    "common/tokens.css", "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/list.js", "mail/thread.js", "mail/works.js", "mail/conditions.js", "mail/filters.js", "mail/tags.js", "mail/contacts.js",
                    "mail/guest.js", "mail/style.css",
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
-                   "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
+                   "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "common/publication.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",
                    "processes/view.js", "processes/style.css", "specifications/view.js", "specifications/holds.js", "specifications/ledger.js", "specifications/style.css")
 

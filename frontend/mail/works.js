@@ -19,7 +19,7 @@ function quotes(){
   const found=new Map()
   const add=(id,mid,row,more)=>{
     const links=estimates.mailsOf(id)
-    found.set(id,{kind:'quote',id,name:'견적',href:'#quote/'+id,number:row.number,old:row.legacy_number,customer_id:row.customer_id,customer:row.customer,
+    found.set(id,{kind:'quote',id,name:'견적',href:'#quote/'+id,number:row.number||("초안 #"+id),old:row.legacy_number,customer_id:row.customer_id,customer:row.customer,
       state:stateBadge(row),canceled:row.status==='취소',mails:!mid||links.some(l=>l.mid===mid)?links:[{mid,note:'',original:true},...links],...more})
   }
   for(const r of getRows())if(r.qid)add(r.qid,r.id,r,{created:r.created,models:[]})

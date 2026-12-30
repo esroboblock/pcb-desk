@@ -35,7 +35,7 @@ def test_saved_review_and_published_documents(db, migrate):
     assert db.execute("SELECT id,reanalysis FROM quote ORDER BY id").fetchall() == [
         (qid, [dict(item=i, state="판단", mandatory=True, before=None) for i in items])
         for qid, items in enumerate(([1, 9, 10, 11], [2], [], [], [5], []), 1)]
-    assert read(db, ["quote_revision"])["quote_revision"] == original["quote_revision"]
+    assert read(db, ["quote_revision"])["quote_revision"] == [dict(row, publication=None) for row in original["quote_revision"]]
     command.downgrade(CONFIG, "0038")
     assert read(db, original) == original
 

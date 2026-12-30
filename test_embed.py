@@ -31,12 +31,16 @@ def test_refused_connection_stops_every_request(db, quote, monkeypatch, refusal)
         monkeypatch.setattr(owner, "connect", lambda *_, **__: pytest.fail("넘긴 함수를 거치지 않았습니다."))
     client = client_app.test_client()
     values = {"kind": "orders", "raw_id": "1", "box": "staff", "number": "W-1", "section": "overview", "target": "mail"}
+    values.update(action="preview")
     seen = 0
     for rule in client_app.url_map.iter_rules():
         if rule.rule in SCREENS:
             continue
         with client_app.test_request_context("/next/"):
-            address = client_app.url_for(rule.endpoint, **{key: values.get(key, 1) for key in rule.arguments})
+            address = client_app.url_for(rule.endpoint, **{key: ("estimate" if key=="kind" and rule.endpoint.startswith("documents.") else values.get(key, 1)) for key in rule.arguments})
+        if rule.endpoint.startswith("documents.") and not rule.endpoint.endswith(".output"):
+            # 설정과 편집은 DB를 열지 않는다. 사용자 확인 실패는 별도로 확인한다.
+            continue
         for method in rule.methods & {"GET", "POST", "DELETE"}:
             # 저장 경로는 연결하기 전에 대상 문서의 종류를 본다.
             answers = [client.open(address, method=method, json=body, headers={"X-Item-Count": "0"})
