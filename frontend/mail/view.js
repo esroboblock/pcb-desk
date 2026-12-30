@@ -1,6 +1,6 @@
 // 메일함과 본문, 첨부, 발송 요청.
 import {requestJSON} from '../common/api.js'
-import {route,shownHash} from '../common/navigation.js'
+import {hashQuery,route,shownHash} from '../common/navigation.js'
 import {can,focusText,safe,shortTime} from '../common/page.js'
 import {searched,searchList} from '../common/search.js'
 import {checkThread,showThread} from './thread.js'
@@ -255,6 +255,11 @@ const isOurs=address=>{
   const {addresses,domains}=links.our(),name=address.toLowerCase()
   return addresses.includes(name)||domains.includes(name.split('@').at(-1))
 }
+// 주소로 찾을 수 있는 값인지. 서버(backend/mail/search.py의 _read_address)가 거절할 값은 링크로 만들지 않는다.
+const searchable=address=>[...address.toLowerCase()].length<=254&&/^[^@\p{C}\p{Z}]+@[^@\p{C}\p{Z}]+$/u.test(address)
+// 받은 메일과 보낸 메일을 함께 보는 목록(#all)의 주소에 남기는, 온 메일함. 보낸 메일에서 왔을 때만 적는다.
+// 조건의 이름 가운데 from은 기간의 시작일이므로 origin이라 한다.
+export const origin=()=>route()[0]==='sent'||route()[0]==='all'&&hashQuery().get('origin')==='sent'?'&origin=sent':''
 // 한 줄에 한 주소. 이름을 모르면 비워 두고 짐작하지 않는다. 이름의 글자 방향이 옆의 주소를 뒤집지 못하게 저마다 bdi로 감싼다.
 // 소속 자리(.addressOwner)는 직원 화면에만 있다. 메일 상세(edit)에서는 눌러서 연락처를 추가하거나 고치고, 업무의 연결된 메일에서는 이름만 보인다.
 const ownerHtml=(address,edit)=>isOurs(address)?'사내 주소':links.ownerHtml(address,edit)
@@ -267,7 +272,7 @@ function peopleHtml(m,tab,edit){
   const shown=rows.length>mostPeople?mostPeople-1:rows.length
   const owner=(name,address)=>!links||!address.includes('@')?'':`<span class="addressOwner" data-address="${safe(address.toLowerCase())}" data-name="${safe(name)}" ${edit?'data-edit':''}>${ownerHtml(address.toLowerCase(),edit)}</span>`
   return `<div class="people">${rows.map(({kind,name,address},i)=>`<div class="person" ${i<shown?'':'hidden'}><small>${kind}</small>
-      <bdi title="${safe(name)}">${safe(name)}</bdi><bdi class="address" title="${safe(address)}">${links&&address.includes('@')?`<a href="#all?addr=${encodeURIComponent(address.toLowerCase())}" ${tab}>${safe(address)}</a>`:safe(address)}</bdi>${owner(name,address)}</div>`).join('')}
+      <bdi title="${safe(name)}">${safe(name)}</bdi><bdi class="address" title="${safe(address)}">${links&&searchable(address)?`<a href="#all?addr=${encodeURIComponent(address.toLowerCase())}${origin()}" ${tab}>${safe(address)}</a>`:safe(address)}</bdi>${owner(name,address)}</div>`).join('')}
     ${shown<rows.length?`<button type="button" class="quiet morePeople">외 ${rows.length-shown}명 보기</button>`:''}</div>`
 }
 // 연락처를 저장했거나 자료를 새로 읽었으면 열린 메일의 소속만 다시 채운다. 본문과 스크롤은 그대로 둔다.

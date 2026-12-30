@@ -88,6 +88,7 @@ def test_attach_and_detach(tagged, db):
     settle(tagged)
     assert attached(db, 2) == [3]
     assert (tagged.locator("#customer").input_value(), detail.evaluate("el => el.scrollTop")) == ("2", 20)
+    tagged.locator("#customer").select_option("")
     tagged.reload()
     expect(shown(tagged)).to_have_text(["#납기문의×"])
     tagged.visit("mail/1")
@@ -440,6 +441,25 @@ def test_picker_stays(tagged, db):
     expect(panel).to_be_hidden()
     expect(adding).to_be_focused()
     expect(adding).to_have_attribute("aria-expanded", "false")
+    # 연 뒤에 상세를 다시 그려도 Esc나 [×]로 닫으면 지금의 단추로 돌아온다. 다른 칸을 눌러 닫으면 그 칸에 둔다.
+    words = tagged.get_by_role("searchbox", name="메일 찾기", exact=True)
+    for close in ("Escape", "×", "다른 칸"):
+        adding.focus()
+        tagged.keyboard.press("Enter")
+        expect(panel.locator("[type=search]")).to_be_focused()
+        tagged.evaluate("window.onhashchange()")
+        settle(tagged)
+        if close == "Escape":
+            tagged.keyboard.press("Escape")
+        elif close == "×":
+            panel.get_by_role("button", name="닫기").click()
+        else:
+            words.click()
+        expect(panel).to_be_hidden()
+        expect(words if close == "다른 칸" else adding).to_be_focused()
+        if close == "Escape":
+            tagged.keyboard.press("Tab")
+            expect(tagged.get_by_role("button", name="메일 삭제")).to_be_focused()
     adding.click()
     tagged.evaluate("location.hash='mail/1'")
     expect(shown(tagged)).to_have_count(3)

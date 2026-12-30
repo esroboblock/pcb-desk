@@ -554,5 +554,5 @@ function renderOrder(o){
   },()=>{status.textContent='견적서를 불러오지 못했습니다. 새로고침해 주세요.'})
 }
 
-return {replace,all:()=>orders,number:orderNo,line:orderLine,findModel,modelBadge,modelControl,toSpec,quantityText,modelTexts,estimatesOf,confirmQuoted,estimatePanel,bindEstimates,ordersOf,orderable,menu,showReason,render:renderOrders}
+return {replace,all:()=>orders,number:orderNo,line:orderLine,counts:modelCounts,findModel,modelBadge,modelControl,toSpec,quantityText,modelTexts,estimatesOf,confirmQuoted,estimatePanel,bindEstimates,ordersOf,orderable,menu,showReason,render:renderOrders}
 }

@@ -201,6 +201,6 @@ def test_register_for_another_customer(letters, db):
     if save.count():
         save.uncheck()
     letters.locator("#register").click()
-    expect(letters.locator('.linkedWork a[href^="#quote/"]').first).to_contain_text("세림전자")
+    expect(letters.locator('.linkedWork .workLine')).to_contain_text("세림전자")
     assert db.execute("SELECT customer_id FROM quote WHERE mid=2").fetchone()[0] == letters.serim
     assert saved(db) == before

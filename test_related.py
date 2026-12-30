@@ -1,4 +1,6 @@
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -67,17 +69,78 @@ def test_linked_mails(db, quote, estimate):
     assert app.delete_record(db, "mail", 3, 0) == (200, {})
 
 
-def test_links_need_a_draft(db, estimate):
-    db.execute("UPDATE estimate SET canceled=true")
-    with pytest.raises(app.Conflict, match="취소"), db.transaction():
-        app.link_mail(db, {"estimate": estimate, "action": "link", "mail": 3})
-    db.execute("""UPDATE quote SET canceled=false,drafting=false,stage='발행 완료'""")
-    db.execute("INSERT INTO estimate_revision(estimate_id,revision,sheet,completed) SELECT id,1,sheet,now() FROM estimate")
-    link = current_link(db, estimate, 1)
-    for change in ({"mail": 3}, dict(link, action="remove"), dict(link, action="update", note="변경")):
-        with pytest.raises(app.Conflict, match="완료"), db.transaction():
-            app.link_mail(db, {"estimate": estimate, "action": "link", **change})
-    assert links(db, estimate) == [(1, ""), (2, "")]
+@pytest.mark.parametrize("stage", ["접수", "분석 중", "견적 대기", "작성 중", "발행 완료", "발송 완료"])
+def test_links_in_every_stage(db, quote, stage):
+    """어느 단계에서나 메일을 잇고 메모를 고치고 뺀다. 견적의 단계와 버전, 발행본, 발신 기록은 그대로다. 취소한 견적만 막는다."""
+    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','도면 추가'), ('다른 사람','납기 문의')")
+    early = stage in ("접수", "분석 중")
+    if early:
+        db.execute("UPDATE quote SET stage=%s", (stage,))
+    else:
+        app.estimates.draft_from_items(db, quote, record=app.record)
+        db.execute("UPDATE quote SET stage=%s,drafting=%s", (stage, stage in ("견적 대기", "작성 중")))
+    if stage in ("발행 완료", "발송 완료"):
+        db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,sent) SELECT id,1,sheet,CASE WHEN stage='발송 완료' THEN now() END FROM quote")
+    if stage == "발송 완료":
+        db.execute("INSERT INTO quote_send(quote_id,revision,sender) VALUES (1,1,'가')")
+    kept = lambda: [db.execute(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1").fetchall() for table in ("quote", "quote_revision", "quote_send", "quote_item")]  # noqa: E731
+    before, first = kept(), links(db, quote)
+    assert before[0][0][0]["stage"] == stage and first == ([] if early else [(1, "")])
+    app.link_mail(db, {"estimate": quote, "action": "link", "mail": 3, "note": "추가 자료"})
+    app.link_mail(db, {**current_link(db, quote, 3), "action": "update", "note": "도면"})
+    assert links(db, quote) == [*first, (3, "도면")]
+    app.link_mail(db, {**current_link(db, quote, 3), "action": "remove"})
+    assert links(db, quote) == first and kept() == before
+    app.link_mail(db, {"estimate": quote, "action": "link", "mail": 3, "note": "도면"})
+    # 견적서를 만들기 전에는 원본 메일이 연결 표에 없지만 이미 이어진 것이다.
+    with pytest.raises(app.Conflict, match="원본"), db.transaction():
+        app.link_mail(db, {"estimate": quote, "action": "link", "mail": 1})
+    if early:
+        app.estimates.draft_from_items(db, quote, record=app.record)
+        assert links(db, quote) == [(1, ""), (3, "도면")]
+        first = [(1, "")]
+    db.execute("UPDATE quote SET canceled=true")
+    link = current_link(db, quote, 3)
+    for refused in ({"mail": 2, "action": "link"}, {**link, "action": "remove"}, {**link, "action": "update", "note": "변경"}):
+        with pytest.raises(app.Conflict, match="취소"), db.transaction():
+            app.link_mail(db, {"estimate": quote, **refused})
+    assert links(db, quote) == [*first, (3, "도면")]
+
+
+def test_link_and_order_together(db, registered_products):
+    """메일을 견적에 잇는 동안 그 메일로 그 견적의 발주를 올려도 서로를 기다리다 실패하지 않는다."""
+    from test_estimate import change, finish_reanalysis, priced, save
+    from test_order import brought, new_order
+    from test_permissions import client
+
+    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','발주')")
+    app.create_estimate(db, {"customer": 1})
+    save(db, [{**priced()[0], "product": 1}])
+    finish_reanalysis(db)
+    for action in ("complete", "revise"):
+        change(db, action)
+    issued = {**brought(app.estimate_models(db, 1)["models"][0]), "estimate": 1, "revision": 1}
+    user, answers = lambda: client("orders", "quotes", "products", "estimates"), []  # noqa: E731
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"
+    with ThreadPoolExecutor(2) as pool, connect() as first:
+        # 발주가 메일을 잠근 채 고객사를 기다리는 동안 잇는 요청이 들어온다.
+        first.execute("SELECT 1 FROM customer WHERE id=1 FOR UPDATE")
+        for count, (path, data) in enumerate((("/orders", new_order(issued, mails=[2])), ("/estimate-mails", {"estimate": 1, "action": "link", "mail": 2})), 1):
+            answers.append(pool.submit(user().post, path, json=data))
+            end = time.monotonic() + 10
+            while db.execute(waiting).fetchone()[0] < count:
+                assert time.monotonic() < end, f"{path}이 기다리지 않았습니다."
+                time.sleep(.01)
+        first.commit()
+        assert [answer.result(20).status_code for answer in answers] == [201, 204]
+    assert links(db, 1) == [(2, "")] and db.execute("SELECT mid FROM order_mail").fetchall() == [(2,)]
+
+
+def test_same_mail_together(db, estimate, web):
+    """두 사람이 같은 메일을 동시에 이으면 하나만 되고 나머지는 까닭을 받는다."""
+    link = {"estimate": estimate, "action": "link", "mail": 3}
+    assert simultaneous(web + "/estimate-mails", link, link, link) == [204, 409, 409]
+    assert links(db, estimate) == [(1, ""), (2, ""), (3, "")]
 
 
 def test_link_and_delete_together(db, estimate, web):

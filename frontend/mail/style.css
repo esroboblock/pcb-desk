@@ -157,4 +157,11 @@ section.viewer .shown img{max-width:none}
 .dispatch>button{margin-left:16px}
 .dispatch>div{max-height:32vh;overflow:auto}
 .draft select,.detail select{width:100%}
-:is(.linkedWork,.mailEntry){display:contents}
+/* 관련 업무. 업무마다 칸이 하나이고, 새로 접수하는 칸은 머리의 단추로 펼친다. */
+:is(.linkedWork,.mailEntry){display:contents}.mailEntry[hidden]{display:none}
+.workHead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-control)}.workHead h3{flex:1;margin:0}.workHead button{width:auto}.entryToggle::after{content:' ▾'}.entryToggle[aria-expanded=true]::after{content:' ▴'}
+.linkedWork footer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}.workLine{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0}.workLine .who,.mate>span{padding:0;border-radius:0;background:none;color:inherit;font:inherit}.workLine .who{min-width:0}.workLine>small{margin-left:auto}
+.mates{display:grid;gap:8px;min-width:0;padding-top:10px;border-top:1px solid var(--border)}.mates>button{width:auto;justify-self:start;min-height:28px;padding:3px 10px;font-size:var(--font-small)}
+.mate{display:grid;grid-template-columns:minmax(80px,20%) minmax(0,1fr) auto;gap:2px 12px}.mate>span{overflow:hidden;color:var(--text-muted);text-overflow:ellipsis;white-space:nowrap}.mate time{float:none;margin:0;color:var(--text-muted);font-size:var(--font-small);font-variant-numeric:tabular-nums}.mate small{grid-column:2/-1}
+#finder .kinds{display:flex;gap:var(--space-control)}#finder .kinds button{width:auto}#finder .kinds [aria-pressed=true]{border-color:var(--primary);color:var(--primary);font-weight:600}
+#finder .hit:has(:disabled){cursor:default;color:var(--text-muted)}.workState{display:grid;justify-items:end;gap:4px;padding:0;background:none;color:inherit;font:inherit}#finder form>[role=alert]:empty{display:none}

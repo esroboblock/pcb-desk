@@ -29,9 +29,10 @@ def snapshot(db):
     return rows
 
 
-def checked(db, area, path, data, status=204):
+def checked(db, area, path, data, status=204, others=()):
+    """area의 권한이 있어야 저장된다. others는 그 대신 있어도 되는 권한이다."""
     before = snapshot(db)
-    for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area}))):
+    for user in (client(), client("orders" if area == "mail" else "mail"), client(*(identity.ALL_PERMISSIONS - {area, *others}))):
         response = user.post(path, json={**data, "permissions": [area]})
         assert response.status_code == 403, path
         assert "권한" in response.json["message"]
@@ -128,7 +129,8 @@ def test_registered_actions(db, kit_estimate):
             if key == "process-scan":
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
             status = 201 if key in ("customers", "products", "kits", "estimates", "orders", "specs") else 200 if key in ("process-scan", "spec-holds") else 204
-            checked(db, area.split()[0], "/" + key, data, status)
+            # 메일 연결은 접수와 분석을 맡은 사람도 한다.
+            checked(db, area.split()[0], "/" + key, data, status, others={"quotes"} if key == "estimate-mails" else ())
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
             ("customers", "add rename contact_remove"),
@@ -144,6 +146,7 @@ def test_registered_actions(db, kit_estimate):
             ("specifications", "recall"),
             ("orders", "model_resume"),
         ] for action in names.split()]
+    assert client("quotes").post("/estimate-mails", json=dict(estimate=1, action="link", mail=2)).status_code == 204
     assert client("orders").post("/order-models", json=actions["orders"]["order-models"]).status_code == 409
     assert client("quotes").post("/quote-memo", json=actions["quotes"]["quote-memo"]).status_code == 409
     for path in ("/estimate-rows/1/1", "/estimate-rows/1/orders/1", "/estimate-models/1"):

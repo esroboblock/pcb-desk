@@ -3,7 +3,7 @@ import {reason} from '../common/api.js'
 import {route} from '../common/navigation.js'
 import {can,safe} from '../common/page.js'
 import {hasWords,having} from '../common/search.js'
-import {announceTags,mailbar,redrawList} from './view.js'
+import {announceTags,mailbar,origin,redrawList} from './view.js'
 
 export function createMailTags({host,dialog,readMessages,tell}){
   let tags=[],attached={}
@@ -94,7 +94,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
       suggested=often()
     }
     line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag" aria-haspopup="dialog" aria-expanded="false">＋ 태그</button>':''}<b role="alert"></b>`
-    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0]
+    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0],kept=box==='all'?origin():''
     // 저장하지 않은 것이 있어 떠나지 않기로 하면 비운 뒤에도 이 줄이 남는다. 그래서 누를 때 다시 넣는다.
     const here=shown={mid,adding,problem:line.querySelector('[role=alert]')}
     const spots=kind=>[...list.querySelectorAll(kind)]
@@ -109,7 +109,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
       if(!line.isConnected)return
       const own=tagsOn(mid),busy=t=>choosing.has(keyOf(mid,t.id))?'disabled':'',name=t=>safe(t.name)
       const more=adding?suggested.map(get).filter(t=>t?.active&&!own.includes(t)):[]
-      const html=own.map(t=>`<span class="tag ${t.active?'':'inactive'}"><a class="tagName" data-tag="${t.id}" href="#${box}?tags=${t.id}">#${name(t)}${t.active?'':' · 사용 안 함'}</a>${
+      const html=own.map(t=>`<span class="tag ${t.active?'':'inactive'}"><a class="tagName" data-tag="${t.id}" href="#${box}?tags=${t.id}${kept}">#${name(t)}${t.active?'':' · 사용 안 함'}</a>${
         adding?`<button type="button" class="tagOff" data-tag="${t.id}" aria-label="${name(t)} 태그 떼기" ${busy(t)}>×</button>`:''}</span>`).join('')
         +(own.length&&more.length?'<span class="tagBar"></span>':'')
         +more.map(t=>`<button type="button" class="tagOn" data-tag="${t.id}" aria-label="${name(t)} 태그 붙이기" title="${safe(t.description)}" ${busy(t)}>＋ ${name(t)}</button>`).join('')
@@ -212,7 +212,9 @@ export function createMailTags({host,dialog,readMessages,tell}){
     if(!shown?.adding)return
     shown.adding.setAttribute('aria-expanded',newState==='open')
     // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 메일 본문처럼 Tab으로 갈 수 없는 칸도 빈 곳이다. 다른 칸을 눌렀으면 그대로 둔다.
-    if(newState==='closed'&&document.activeElement.tabIndex<0)shown.adding.focus({preventScroll:true})
+    // 연 뒤에 상세를 다시 그렸으면 브라우저가 돌려줄 단추가 없어 초점이 닫힌 창 안에 남아 있다가 사라진다.
+    const at=document.activeElement
+    if(newState==='closed'&&(at.tabIndex<0||panel.contains(at)))shown.adding.focus({preventScroll:true})
   })
 
   // 태그 관리 화면(#tags). 지우지 않고 사용하지 않게 바꾼다.

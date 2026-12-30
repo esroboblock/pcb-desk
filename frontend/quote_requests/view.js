@@ -3,7 +3,7 @@
 import {createOrderAnalysis} from './analysis.js'
 
 export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,mailPanel,bindMails,mailsOf,reason,refocus,redrawHere,madeNote,
   estimates,getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
 let data=[]
 const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText:kits.arrayText,stateBadge,backLink,
@@ -313,8 +313,13 @@ function render(id){
   if(/^o\d+$/.test(id))return analysis.render(Number(id.slice(1)))
   const m=analysisRequests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
-  const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}</section>`
+  const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts(),previousMails=host.querySelector(`#linkedMails[data-quote="${m.qid}"]`)
+  const linkable=(can('quotes')||can('estimates'))&&m.status!=='취소'
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}
+    <div id="related">${mailPanel(linkable)}</div></section>`
+  // 원본 메일은 위에 따로 있으므로 추가 자료로 이은 메일만 넣는다.
+  bindMails({id:m.qid,original:m.id,mails:mailsOf(m.qid).filter(l=>!l.original)},linkable,'estimate',{previous:previousMails})
+  host.querySelector('#linkedMails').dataset.quote=m.qid
   if(!m.direct)keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   if(m.direct)setUnsaved(()=>false)
   else setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
