@@ -202,7 +202,7 @@ export function createSavedFilters({dialog,point,redraw}){
     const found=dialog.querySelector('.found'),own=dialog.querySelector('.openedFilter'),adding=dialog.querySelector('.addFilter'),{filter,waiting,stale}=opened()
     const html=(problem?`<small>${unread} <button type="button" class="readFilters">다시 시도</button></small>`:'')+
       (filters?.length?filters.map(f=>`<div class="hit"><div><a href="${safe(linkTo(f))}" data-id="${f.id}">${safe(f.name)}</a>
-        <small>${f.problem?'조건을 읽을 수 없음':f.conditions.direction==='sent'?'보낸 메일':'받은 메일'}</small></div>${f.id===filter?.id?'<em>열어 둠</em>':''}</div>`).join(''):
+        <small>${f.problem?'조건을 읽을 수 없음':{sent:'보낸 메일',both:'받은 메일과 보낸 메일'}[f.conditions.direction]||'받은 메일'}</small></div>${f.id===filter?.id?'<em>열어 둠</em>':''}</div>`).join(''):
       problem?'':`<small>${filters?'저장한 필터가 없습니다.':'불러오는 중입니다.'}</small>`)
     if(found.drawn!==html){
       const kept=found.contains(document.activeElement)&&document.activeElement.dataset.id

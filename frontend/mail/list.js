@@ -67,7 +67,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   function own(){
     const from=getMessages()
     if(ordered.from!==from||ordered.kind!==kind||ordered.oldest!==oldest){
-      const list=newestFirst(from.filter(m=>m.sent===(kind==='sent')))
+      const list=newestFirst(from.filter(m=>kind==='all'||m.sent===(kind==='sent')))
       ordered={from,kind,oldest,list:oldest?list.reverse():list}
     }
     return ordered.list
@@ -93,7 +93,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       view=failure=drawn=opened=undefined
       first=0
       back=left?.address===address()?left:undefined
-      build(box==='sent',place.savedName)
+      build(box,place.savedName)
       listenDivider(host.parentElement.querySelector('.divider'))
     }
     kind=box
@@ -121,10 +121,11 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   function returnTo(){
     if(host?.isConnected&&left?.address===address())host.parentElement.querySelector('.detail').scrollTop=left.detail
   }
-  let places
-  function build(sent,name){
-    form.innerHTML=`<input type="search" autocomplete="off" aria-label="${sent?'보낸 메일':'메일'} 찾기" placeholder="${sent?'받는':'보낸'} 사람, 고객사, 제목, 본문, 태그"><button>검색</button>
-      <div class="picks">${conditions.html(sent)}</div><div class="ends"><button type="button" class="all">초기화</button><button type="button" class="keep">조건 저장</button></div>
+  // landing은 받은 메일로 돌아가는 주소다. 누른 단추가 사라지므로 그 화면을 만들며 초점을 찾기 칸에 둔다.
+  let places,landing
+  function build(box,name){
+    form.innerHTML=`<input type="search" autocomplete="off" aria-label="${box==='sent'?'보낸 메일':'메일'} 찾기" placeholder="${{sent:'받는 사람',all:'보낸 사람, 받는 사람'}[box]||'보낸 사람'}, 고객사, 제목, 본문, 태그"><button>검색</button>
+      <div class="picks">${conditions.html(box)}</div><div class="ends"><button type="button" class="all">초기화</button><button type="button" class="keep">조건 저장</button></div>
       <div class="saved"></div>`
     host.innerHTML=`<div class="listHead"><div class="tabs" role="group" aria-label="등록 여부">${['',...states].map(s=>`<button type="button" class="filter" value="${s}">${s||'전체'} <b></b></button>`).join('')}</div>
       <select aria-label="정렬"><option value="">최신순</option><option value="oldest">오래된순</option></select>
@@ -151,7 +152,19 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       show()
       host.scrollTo(0,0)
     }
+    if(landing===location.hash)input.focus({preventScroll:true})
+    landing=undefined
+    // 받은 메일과 보낸 메일을 함께 보는 것은 주소로 찾을 때뿐이다. 주소를 빼거나 모두 풀면 받은 메일로 돌아간다.
+    const leaveBoth=next=>{location.hash=landing='#mail'+(next.size?'?'+next:'')}
     form.onclick=host.onclick=event=>{
+      if(event.target.closest('.addressPick')){
+        const next=asked()
+        next.delete('addr')
+        if(kind==='all')return leaveBoth(next)
+        change(next=>next.delete('addr'))
+        input.focus()
+      }
+      if(event.target.closest('.all')&&kind==='all')return leaveBoth(new URLSearchParams())
       if(event.target.closest('.all')){
         input.value=''
         change(next=>{for(const name of [...next.keys()])next.delete(name)})
@@ -269,8 +282,8 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       button.setAttribute('aria-pressed',button.value===state)
     }
     // 기간을 셈하지 못한 것뿐이면 나머지 조건은 그대로 두고 기간만 고칠 수 있다.
-    conditions.draw(form,{disabled:refused&&!period})
-    form.querySelector('.all').disabled=!asking&&!saved.isOpen()&&!gate
+    conditions.draw(form,{disabled:refused&&!period,kind})
+    form.querySelector('.all').disabled=kind!=='all'&&!asking&&!saved.isOpen()&&!gate
     at('.total [role=status]').textContent=!shown?.asked?'':[`${all.length}통 가운데 ${found.length}통`,
       shown.period&&rangeText(shown.conditions.period,shown.period),shown.undated&&`날짜가 없는 메일 ${shown.undated}통은 빠졌습니다.`].filter(Boolean).join(' · ')
     const pages=at('.pages')
@@ -302,7 +315,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       ${unread?'<small class="dot" title="안 읽음">안 읽음</small>':''}<b class="who" title="${safe(whole)}">${safe(who)}</b>
       <div class="headline"><b title="${safe(m.title)}">${safe(m.title)}</b>${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}</div>
       <time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time>
-      <div class="marks"><div>${tagsOf(m.id)}</div><small class="works">${safe(works||'—')}</small></div></a>`
+      <div class="marks"><div>${tagsOf(m.id)}</div><small class="works">${safe(works||'—')}</small>${kind==='all'?`<small>${m.sent?'보낸 메일':'받은 메일'}</small>`:''}</div></a>`
   }
   const failed=(refused,next)=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
     ${next?`<button type="button" class="nextDay" value="${safe(next)}">${reportDay(next)} 보고 보기</button>`:''}
@@ -316,7 +329,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   // 메일함도 필터의 조건이므로 다른 메일함으로 옮기면 연 필터를 닫는다.
   // 위쪽 메뉴의 [받은 메일]은 마지막으로 본 메일의 주소로 온다. 쓰던 답장과 새 메일은 넣지 않는다.
   function carry(){
-    if(['','mail','sent'].includes(route()[0]))nav.setAttribute('href',last=address())
+    if(['','mail','sent','all'].includes(route()[0]))nav.setAttribute('href',last=address())
     for(const box of ['mail','sent']){
       const next=box===kind?hashQuery():asked()
       if(box==='sent')for(const name of receivedOnly)next.delete(name)

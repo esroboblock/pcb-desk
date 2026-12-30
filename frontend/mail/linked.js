@@ -22,7 +22,7 @@ async function openLetter(details,tab=''){
       host.textContent='불러오는 중입니다.'
       letters.set(mid,await mailRequest('./messages/staff/'+mid,{}))
     }
-    host.innerHTML=`${letterHtml({...letters.get(mid),company:m.company,type:m.type},'./messages/staff')}
+    host.innerHTML=`${letterHtml({...letters.get(mid),company:m.company,type:m.type},'./messages/staff',tab)}
       <a href="#${m.sent?'sent':'mail'}/${mid}" ${tab}>메일에서 보기 ↗</a>`
   }catch(error){
     delete host.dataset.shown
