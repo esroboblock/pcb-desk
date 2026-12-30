@@ -195,7 +195,9 @@ function comboCells(items){
     if(!combined)return ''
     if(!i.combo_id)return `<td>${kitSizeText(i)}</td>`
     const combo=combos.find(c=>c.id===i.combo_id)
-    const field=(name,label)=>`<input name="${name}" type="number" min="0" step="any" placeholder="${label}" aria-label="조합 KIT ${label} (mm)"
+    // 숫자 칸은 적는 중인 소수점과 커서 자리를 읽을 수 없다. 표를 다시 그려도 이어 적을 수 있게 글자 칸에 숫자만 받는다.
+    const field=(name,label)=>`<input name="${name}" type="text" inputmode="decimal" autocomplete="off" maxlength="20"
+      pattern="\\s*([0-9]+[.]?[0-9]*|[.][0-9]+)?\\s*" title="숫자만 적어 주세요. 예: 120.5" placeholder="${label}" aria-label="조합 KIT ${label} (mm)"
       data-draft="combo/${combo.id}/${name}" value="${combo[name]??''}">`
     return comboCell(i,()=>`<form data-combo="${combo.id}">${field('kit_width','가로')}×${field('kit_height','세로')}<button>저장</button></form>`)
   }
@@ -210,7 +212,7 @@ function bindCombos(panel,request,saveCombo){
   panel.onsubmit=e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(e.target))
-    for(const key of ['kit_width','kit_height'])data[key]=data[key]===''?null:Number(data[key])
+    for(const key of ['kit_width','kit_height'])data[key]=data[key].trim()?Number(data[key]):null
     saveCombo({action:'size',combo:Number(e.target.dataset.combo),...data},'조합의 KIT 사이즈를 저장했습니다.')
   }
 }

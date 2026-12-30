@@ -604,6 +604,10 @@ def save_sheet(db, data, *, record=None):
         draft = lock_draft(db, eid, data["version"])
         if not draft["sheet"]:
             raise ValueError
+        # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다. 발주의 저장과 분석처럼 제품을 발주 모델보다 먼저 잠근다.
+        products = {row["product"] for row in document["rows"] if "product" in row}
+        if len(lock_products(db, draft["customer"], products)) != len(products):
+            raise ValueError
         # 그 사이 삭제한 수주 모델과의 연결은 버린다. 견적서의 내용은 그대로다.
         linked = [row["order_model"] for row in document["rows"] if "order_model" in row]
         kept = {mid: (pid, spec, status, analysis) for mid, pid, spec, status, analysis in db.execute("""
@@ -619,10 +623,6 @@ def save_sheet(db, data, *, record=None):
                     raise Conflict("취소했거나 제품 분석이 끝나지 않은 모델입니다.")
                 if row.get("product") == pid and not row.get("quote_item"):
                     row["spec"] = {k: spec.get(k) for k in MODEL_FIELDS}
-        # 제품 삭제와 겹치지 않도록 줄에 연결한 제품을 잠근다.
-        products = {row["product"] for row in document["rows"] if "product" in row}
-        if len(lock_products(db, draft["customer"], products)) != len(products):
-            raise ValueError
         before = reanalysis.snapshot(db, eid)
         sync(db, eid, document, previous=draft["sheet"], prepare=reanalysis.cleared_fields)
         pending = reanalysis.collect(db, eid, before, draft["reanalysis"], record=record)

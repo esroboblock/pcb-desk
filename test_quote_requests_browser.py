@@ -9,6 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from conftest import handoff_data  # noqa: E402
 from test_estimate import change  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
+from test_order import model, new_order  # noqa: E402
 from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
 from test_spec_page import wait_for  # noqa: E402
 
@@ -356,3 +357,104 @@ def test_same_product_different_specs(desk, db):
     assert values(sheet_of(db, 2)["rows"], "model", "thickness") == [
         ("제어", "1.6"), ("제어", "2.0")
     ]
+
+
+def test_field_pressed_while_saving(desk, db):
+    """검토를 저장하고 표를 다시 그려도 KIT 칸의 초점과 커서, 골라 둔 글자, 적던 소수점이 남아 이어서 적은 값이 그대로 저장된다."""
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,120,90)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    width, memo = desk.locator("#products [name=kit_width]"), desk.locator("#memoText")
+
+    def redrawn(act, decision):
+        """검토를 저장한 뒤 자료를 다시 읽는 답이 오기 전에 act를 한다."""
+        desk.unroute_all()
+        held = hold(desk, "**/overview", "GET")
+        desk.locator('[data-review="1"]').select_option(decision)
+        desk.locator('[data-save-review="1"]').click()
+        wait_for(desk, held)
+        act()
+        held[0].continue_()
+        said(desk, "검토 결과를 저장했습니다.")
+
+    def press(*keys):
+        width.click()
+        for key in keys:
+            desk.keyboard.press(key)
+
+    cases = ((("End", "Shift+ArrowLeft"), "7", 127), (("End", "."), "7", 120.7), (("Home", "ArrowRight"), "5", 1520),
+             (("End",), "5", 1205), (("Home", "Shift+End"), "7", 7))
+    for number, (keys, typed, saved) in enumerate(cases):
+        db.execute("UPDATE quote_combo SET kit_width=120")
+        desk.visit("quote/1")
+        redrawn(lambda: press(*keys), "분석" if number % 2 else "완료")
+        expect(width).to_be_focused()
+        desk.keyboard.type(typed)
+        desk.keyboard.press("Enter")
+        said(desk, "조합의 KIT 사이즈를 저장했습니다.")
+        assert float(db.execute("SELECT kit_width FROM quote_combo").fetchone()[0]) == saved, keys
+
+    # 다른 칸으로 옮겼으면 초점을 빼앗지 않는다.
+    redrawn(lambda: (width.click(), memo.click()), "분석")
+    expect(memo).to_be_focused()
+
+
+def test_kit_size_text(desk, db):
+    """KIT 칸은 숫자만 받는다. 틀린 글자는 저장을 보내지 않고, 앞뒤 빈칸은 빼며 비우면 미입력이 된다."""
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,120,90)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    desk.visit("quote/1")
+    size = "SELECT kit_width::float,kit_height::float FROM quote_combo"
+    width, height = desk.locator("#products [name=kit_width]"), desk.locator("#products [name=kit_height]")
+    sent = []
+    desk.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
+    for wrong in ("12a", "1,200", "-5", "1e3", "1.2.3", ".", "1 2"):
+        width.fill(wrong)
+        width.press("Enter")
+        assert width.evaluate("el => !el.validity.valid && el.title"), wrong
+    settle(desk)
+    assert not sent and db.execute(size).fetchone() == (120, 90)
+    for texts, saved in (((" 130.5 ", ".5"), (130.5, .5)), ((" ", ""), (None, None))):
+        width.fill(texts[0])
+        height.fill(texts[1])
+        height.press("Enter")
+        said(desk, "조합의 KIT 사이즈를 저장했습니다.")
+        assert db.execute(size).fetchone() == saved
+        desk.visit("quote/1")
+
+
+def test_finder_closed_late(desk, db):
+    """제품 찾기 창이 닫혔다는 신호가 늦게 와도 옮긴 화면이나 그사이 누른 칸의 초점을 빼앗지 않는다. 창만 닫으면 [제품 찾기]로 돌아온다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("제어", product=1)))
+
+    def opened():
+        desk.visit("quote/1")
+        desk.evaluate("""()=>finder.addEventListener('close',event=>{
+          if(!event.isTrusted)return
+          event.stopImmediatePropagation()
+          window.closeNow=()=>finder.dispatchEvent(new Event('close'))
+        },true)""")
+        desk.locator("#products .findItem").click()
+        expect(desk.locator("#finder")).to_be_visible()
+
+    memo, close = desk.locator("#memoText"), desk.locator("#finder .productActions button")
+    for moved in (True, False):
+        opened()
+        if moved:
+            desk.evaluate("location.hash='orders/1'")
+            expect(desk.locator("#app h1")).to_have_text("발주 상세")
+        else:
+            close.click()
+        expect(desk.locator("#finder")).to_be_hidden()
+        memo.click()
+        desk.keyboard.type("first ")
+        desk.wait_for_function("()=>window.closeNow")
+        desk.evaluate("closeNow()")
+        desk.keyboard.type("later")
+        expect(memo).to_have_value("first later")
+        memo.fill("")
+    opened()
+    close.click()
+    desk.wait_for_function("()=>window.closeNow")
+    desk.evaluate("()=>{document.activeElement.blur();closeNow()}")
+    expect(desk.locator("#products .findItem")).to_be_focused()

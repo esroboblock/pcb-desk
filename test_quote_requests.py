@@ -68,7 +68,7 @@ def test_service_without_request(db, quote):
 @pytest.mark.parametrize("path", ["/", "/next/"])
 def test_receiving_mail(db, quote, path):
     desk, url = client("quotes", path=path), path + "quotes"
-    fresh, ordered, sent = mails(db, 3)
+    fresh, ordered, sent, other = mails(db, 4)
     db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
     db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,%s)", (ordered,))
     db.execute("UPDATE mailbox_entry SET sent=true WHERE mid=%s", (sent,))
@@ -81,7 +81,8 @@ def test_receiving_mail(db, quote, path):
     response = desk.post(url, json={"id": ordered, "customer": "테스트 전자"})
     assert response.status_code == 409 and "이미 수주에 이어진 메일" in response.json["message"]
     for data in ({"id": sent, "customer": "테스트 전자"}, {"id": 999, "customer": "테스트 전자"},
-                 {"id": ordered, "customer": "없는 고객사"}, {"id": ordered}, {"customer": "테스트 전자"}):
+                 {"id": ordered, "customer": "없는 고객사"}, {"id": ordered}, {"customer": "테스트 전자"},
+                 *({"id": other, "customer": wrong} for wrong in (1.0, 1.5, True, False, None, {"id": 1}, [], [1]))):
         assert desk.post(url, json=data).status_code == 400
     assert snapshot(db) == before
 
