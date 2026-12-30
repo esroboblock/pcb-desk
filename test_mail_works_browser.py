@@ -278,3 +278,27 @@ def test_issued_quote(desk, db, monkeypatch):  # noqa: F811
     desk.visit("quote/1")
     expect(desk.locator("#linkedMails [data-mail]")).to_have_count(1)
     expect(desk.locator("#linkedMails button")).to_have_count(0)
+
+
+def test_both_boxes(desk, db):  # noqa: F811
+    """받은 메일과 보낸 메일을 함께 찾은 목록에서 연 받은 메일에도 관련 업무가 나온다. 이으면 그 목록에 남은 채 줄의 번호가 바뀌고, 같은 업무의 다른 메일도 그 목록에서 열린다."""
+    db.execute("UPDATE mail SET sender_address='kim@buyer.example' WHERE id IN (1,2)")
+    number, _ = numbers(db)
+    desk.visit("all/2?addr=kim@buyer.example")
+    line = items(desk).filter(has_text="문의")
+    expect(items(desk)).to_have_count(2)
+    expect(line).to_have_count(1)
+    expect(line).not_to_contain_text(number)
+    expect(desk.locator(".linkedWork")).to_have_text("아직 없습니다.")
+    found = finder(desk)
+    pick(found, "quote/1")
+    submit(found).click()
+    expect(found).to_be_hidden()
+    expect(works(desk)).to_contain_text(number)
+    expect(line).to_contain_text(number)
+    expect(items(desk)).to_have_count(2)
+    assert desk.evaluate("location.hash.split('?')[0]") == "#all/2"
+    works(desk).locator('[data-mate="1"]').click()
+    expect(desk.locator(".detail h2")).to_have_text("견적 요청")
+    assert desk.evaluate("location.hash.split('?')[0]") == "#all/1" and "addr=kim" in desk.url
+    expect(items(desk)).to_have_count(2)
