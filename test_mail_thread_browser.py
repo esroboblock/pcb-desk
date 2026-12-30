@@ -8,7 +8,7 @@ import pytest
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import hold, settle  # noqa: E402
-from test_mail_browser import both, desk, enabled, items, new_tab, virtual  # noqa: E402,F401
+from test_mail_browser import both, desk, enabled, heard, items, listen, new_tab, virtual  # noqa: E402,F401
 from test_mail_search import NOW, letter  # noqa: E402
 from test_mail_search_browser import condition, panel  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
@@ -228,6 +228,54 @@ def test_draw_again(desk, db, talk):  # noqa: F811
     desk.locator('.filter[value="미등록"]').dispatch_event("click")
     expect(turns(desk)).to_have_count(5)
     assert opened(desk) == [0, 1] and desk.evaluate("document.querySelector('.detail').scrollTop") == top
+
+
+@both
+@pytest.mark.parametrize("read", [True, False], ids=["read", "not-read"])
+def test_late_letter_of_the_last_screen(desk, db, talk, read):  # noqa: F811
+    """다시 그리기 전에 누른 [다시 시도]의 답이 늦게 와도 나머지는 한 번만 채운다. 새 화면에서 고른 고객사와 담당자가 남고, 옮길 때 묻는다."""
+    person, = db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (2,'담당','person@buyer.example') RETURNING id").fetchone()
+    mid, held = talk[2], []
+    refuse, keep = (lambda route: route.fulfill(status=503)), held.append
+    answers = [refuse, keep, *([] if read else [refuse, keep])]
+    desk.route(f"**/messages/staff/{mid}", lambda route: answers.pop(0)(route) if answers else route.fallback())
+    again = turns(desk).last.get_by_role("button", name="다시 시도")
+    rest = [desk.locator(name) for name in (".detailTop", ".deleteRecord", ".mailEntry", ".linkedWork")]
+
+    def once(count=1):
+        for part in rest:
+            expect(part).to_have_count(count)
+
+    desk.visit(f"mail/{mid}")
+    again.click()
+    wait_for(desk, held)
+    late = held.pop()
+    listen(desk)
+    other = new_tab(desk)
+    other.goto(f"{desk.base}/#customers")
+    other.evaluate("new BroadcastChannel('mail:'+new URL('./',location.href).pathname).postMessage('refresh')")
+    heard(desk)
+    if not read:
+        once(0)
+        again.click()
+        wait_for(desk, held)
+        late.continue_()
+        late = held.pop()
+    once()
+    desk.locator("#customer").select_option("2")
+    desk.locator(".contactPick select").select_option(str(person))
+    body = desk.locator(".detail article").element_handle()
+    with desk.expect_response(f"**/messages/staff/{mid}"):
+        late.continue_()
+    settle(desk)
+    once()
+    expect(desk.locator("#customer")).to_have_value("2")
+    expect(desk.locator(".contactPick select")).to_have_value(str(person))
+    assert body.evaluate("el => el.isConnected")
+    desk.agree = False
+    desk.evaluate("location.hash = 'mail/2'")
+    settle(desk)
+    assert len(desk.asked) == 1 and desk.evaluate("location.hash") == f"#mail/{mid}" and desk.errors == []
 
 
 def test_all_files(desk, db, talk):  # noqa: F811

@@ -58,8 +58,8 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   let form,host,kind,view,failure,drawn,first=0,opened,follow
   // last는 마지막으로 본 메일의 주소, left는 메일 화면을 떠날 때 그 주소와 보던 자리, back은 돌아와서 아직 되돌리지 않은 자리다.
   let last,left,back
-  // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
-  let turn=0,timer,pending=false,rereads=0,waiting=[]
+  // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다. unsettled는 새로 읽어도 끝내 어긋나 받지 않은 답의 조건이다.
+  let unsettled,turn=0,timer,pending=false,rereads=0,waiting=[]
   const saved=createSavedFilters({dialog:savedDialog,point,redraw:()=>show()}),conditions=createConditions({panel,getTags,change})
   const at=selector=>host.querySelector(selector)
   // 지금 메일함의 메일을 고른 차례로. 메일을 새로 읽거나 메일함, 차례를 바꿨을 때만 다시 줄을 세운다.
@@ -91,7 +91,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   function draw(place,box,id){
     if(place.list!==host){
       ({form,list:host}=place)
-      view=failure=drawn=opened=undefined
+      view=failure=unsettled=drawn=opened=undefined
       first=0
       back=left?.address===address()?left:undefined
       build(box,place.savedName)
@@ -172,7 +172,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
         input.focus()
       }
       if(event.target.closest('.choose'))conditions.open(form.querySelector('.condition'))
-      // 답이 오면 [다시 시도]와 [… 보고 보기]가 사라지므로 초점을 찾기 칸으로 옮긴다.
+      // 답이 오면 [다시 시도], [다시 불러오기], [… 보고 보기]가 사라지므로 초점을 찾기 칸으로 옮긴다.
       const again=event.target.closest('.retry')?update():event.target.closest('.readFilters')?saved.read():event.target.closest('.nextDay')?change(next=>next.set('day',event.target.value)):undefined
       again?.then(()=>{if(document.activeElement===document.body)input.focus({preventScroll:true})})
     }
@@ -223,12 +223,12 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   }
 
   function update(delay=0){
-    const next=asked(),whole=hashQuery(),current=++turn,place=host
+    const next=asked(),key=kind+'?'+next,whole=hashQuery(),current=++turn,place=host
     clearTimeout(timer)
     searched[kind]=whole.size?'?'+whole:''
     pending=next.size>0
     if(!pending){
-      failure=undefined
+      failure=unsettled=undefined
       rereads=0
       show()
       settle(true)
@@ -241,7 +241,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       let answer,problem
       try{
         answer=await ask(next)
-        // 가진 자료가 옛것이면 새로 읽는다. 읽으면 다시 그리며 새로 묻는다. 그사이 연결이 또 바뀌어도 세 번까지만 읽는다.
+        // 가진 자료가 옛것이면 새로 읽는다. 읽으면 다시 그리며 새로 묻는다. 그사이 또 바뀌어도 세 번까지만 읽고, 그래도 어긋나면 알린다.
         if(!stale()&&rereads<3&&outdated(answer)){
           rereads++
           await readMessages()
@@ -254,7 +254,10 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       pending=false
       rereads=0
       failure=problem
-      if(!problem)view={...answer,asked:true}
+      // 끝내 어긋난 답은 때가 다른 자료와 섞이므로 받지 않는다. 앞의 목록은 같은 조건의 것일 때만 둔다.
+      unsettled=!problem&&outdated(answer)?answer.conditions:undefined
+      if(!problem&&!unsettled)view={...answer,key,asked:true}
+      else if(unsettled&&view?.key!==key)view=undefined
       show()
       settle(true)
     },delay)
@@ -265,7 +268,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   function show(){
     const all=own(),next=asked(),state=next.get('state')||'',asking=next.size>0,answered=!pending
     if(!asking)view={ids:all.map(m=>m.id),conditions:{},counts:{'미등록':all.filter(m=>!registered(m)).length,'등록 완료':all.filter(registered).length}}
-    saved.draw(places,{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?view.conditions:undefined})
+    saved.draw(places,{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?unsettled||view.conditions:undefined})
     const gate=asking?'':saved.gate()
     const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,wanted=new Set(shown?.ids),found=all.filter(m=>wanted.has(m.id))
     if(answered&&back&&shown)first=back.first
@@ -294,7 +297,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
     pages.querySelector('[value="1"]').disabled=first+pageSize>=found.length
     carry()
 
-    const results=at('.results'),html=failure?failed(refused,period?.next):gate||(!shown?'<p class="empty">메일을 찾는 중입니다.</p>':
+    const results=at('.results'),html=failure?failed(refused,period?.next):gate||(unsettled?again:'')+(!shown?unsettled?'':'<p class="empty">메일을 찾는 중입니다.</p>':
       found.slice(first,first+pageSize).map(row).join('')||(all.length?`<p class="empty">${noneText(shown.conditions)}</p>`:'<p>메일이 없습니다.</p>'))
     if(answered)results.removeAttribute('aria-busy')
     if(html===drawn)return
@@ -318,6 +321,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       <time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time>
       <div class="marks"><div>${tagsOf(m.id)}</div><small class="works">${safe(works||'—')}</small>${kind==='all'?`<small>${m.sent?'보낸 메일':'받은 메일'}</small>`:''}</div></a>`
   }
+  const again='<div class="refused"><p role="alert">목록이 계속 바뀌어 최신 상태로 맞추지 못했습니다.</p><button type="button" class="retry">다시 불러오기</button></div>'
   const failed=(refused,next)=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
     ${next?`<button type="button" class="nextDay" value="${safe(next)}">${reportDay(next)} 보고 보기</button>`:''}
     ${refused?`<button type="button" class="all${next?' quiet':''}">모두 보기</button>`:'<button type="button" class="retry">다시 시도</button>'}</div>`

@@ -998,6 +998,74 @@ def test_linked_every_time(tagged, db):  # noqa: F811
     expect(works).to_contain_text(number(db))
 
 
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("known", [False, True], ids=["first", "again"])
+@pytest.mark.parametrize("act", ["new", "link"])
+def test_changing_every_time(tagged, db, act, known):  # noqa: F811
+    """찾을 때마다 메일이 오거나 이어지면 어긋난 답을 보이지 않고 알린다. 같은 조건의 앞 목록과 수는 두고, 없으면 안내만 보인다. [다시 불러오기]를 누르면 맞는다."""
+    mids = [letter(db, f"문의 {n}") for n in range(4)]
+    name, before = ("미등록", 6) if act == "new" else ("등록 완료", 1)
+    results, tab, asked = tagged.locator(".results"), tagged.locator(f'.filter[value="{name}"]'), []
+    tagged.visit(f"mail/{mids[-1]}")
+    if known:
+        tab.click()
+        expect(tagged.locator(".total [role=status]")).to_have_text(f"7통 가운데 {before}통")
+    if act == "new":
+        tagged.locator("#customer").select_option("2")
+
+    def between(route):
+        """첫 검색과 새로 읽은 뒤의 검색 세 번 바로 앞에서만 바꾼다."""
+        if len(asked) < 4:
+            if act == "new":
+                letter(db, f"새 메일 {len(asked)}")
+            else:
+                link_mail(db, {"estimate": 1, "mail": mids[len(asked)], "action": "link"})
+        asked.append(route.request.url)
+        route.fallback()
+
+    tagged.route("**/search?**", between)
+    tab.click()
+    expect(results.locator("[role=alert]")).to_have_text("목록이 계속 바뀌어 최신 상태로 맞추지 못했습니다.")
+    expect(items(tagged)).to_have_count(before if known else 0)
+    expect(tab).to_have_text(f"{name} {before}" if known else name)
+    assert results.get_attribute("aria-busy") is None
+    tagged.wait_for_timeout(300)
+    settle(tagged)
+    assert len(asked) == 4
+    results.get_by_role("button", name="다시 불러오기").click()
+    expect(items(tagged)).to_have_count(before + 4)
+    expect(results.locator("[role=alert]")).to_have_count(0)
+    expect(tagged.locator(".search input")).to_be_focused()
+    if act == "new":
+        linked(tagged, "새 메일 3", "—", 10, 1)
+        expect(tagged.locator("#customer")).to_have_value("2")
+    else:
+        linked(tagged, "문의 3", number(db), 2, 5)
+        expect(tagged.locator(".linkedWork")).to_contain_text(number(db))
+    assert tagged.errors == []
+
+
+def test_notice_leaves_with_the_conditions(tagged, db):  # noqa: F811
+    """맞추지 못한 뒤에도 조건은 저장할 수 있고, 다른 조건의 답이 맞거나 조건을 풀면 안내가 사라진다."""
+    alert, asked = tagged.locator(".results [role=alert]"), []
+
+    def between(route):
+        letter(db, f"새 메일 {len(asked)}")
+        asked.append(1)
+        route.fallback()
+
+    for leave in (lambda: state(tagged, "등록 완료"), lambda: tagged.locator(".search .all").click()):
+        tagged.visit("mail")
+        tagged.route("**/search?**", between)
+        state(tagged, "미등록")
+        expect(alert).to_be_visible()
+        expect(tagged.locator(".search .keep")).to_be_enabled()
+        tagged.unroute_all()
+        leave()
+        expect(alert).to_have_count(0)
+        expect(items(tagged).first).to_be_visible()
+
+
 def test_nothing_changed(tagged):  # noqa: F811
     """연결이 그대로면 조건을 켜고 꺼도 조회만 하고 자료를 새로 읽지 않는다."""
     tagged.visit("mail")

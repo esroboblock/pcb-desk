@@ -18,9 +18,10 @@ export function address({id,sent}){
 // item은 연 메일, letter는 그 원문이다. 읽지 못했으면 letter 없이 까닭(error)과, 다시 읽은 원문을 받을 함수(whole)를 준다.
 // key는 메일함과 메일의 번호, stamp는 메일 목록이 바뀐 것을 아는 값, html은 원문을 그리는 함수다.
 // load와 find는 메일 한 통과 대화를 읽고, read는 읽음이 된 메일을 목록에 알린다.
+// whole은 원문 없이 그렸을 때 한 번만 부른다. 원문으로 그린 화면은 부른 쪽이 나머지를 이미 채웠다.
 export function showThread(host,{key,item,letter,error,whole,stamp,html,load,find,read}){
   const same=now?.key===key
-  now={key,host,item,whole,stamp,html,load,find,read,lines:new Map(),
+  now={key,host,item,whole:letter?undefined:whole,stamp,html,load,find,read,lines:new Map(),
     open:same?now.open:new Set([item.id]),letters:same?now.letters:new Map(),problems:same?now.problems:new Map(),found:same?now.found:undefined,stamped:same?now.stamped:undefined}
   now.letters.delete(item.id)
   now.problems.delete(item.id)
@@ -128,9 +129,12 @@ async function openLetter(m){
   problems.delete(m.id)
   drawLetter(m)
   if(letters.has(m.id))return
-  try{
-    letters.set(m.id,await now.load(m.id))
-  }catch(error){problems.set(m.id,problemOf(error))}
+  let letter,problem
+  try{letter=await now.load(m.id)}catch(error){problem=problemOf(error)}
+  // 기다리는 사이 다시 그린 화면이나 다른 재시도가 원문을 먼저 받았으면 늦은 답은 버린다.
+  if(letters.has(m.id))return
+  if(letter)letters.set(m.id,letter)
+  else problems.set(m.id,problem)
   if(!still())return
   drawLetter(m)
   if(m.id===now.item.id&&letters.has(m.id)){
