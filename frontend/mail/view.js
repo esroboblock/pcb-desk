@@ -250,9 +250,9 @@ export const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender
       ${reply}
       <article>${safe(m.body)}</article>
       ${m.files.length?`<div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`:''}`
-// 메일에서 찾는 곳. 고객사는 보낸 회사와 견적요청의 고객사, 이은 수주의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
+// 메일에서 찾는 곳. 고객사는 보낸 회사와 이어진 업무의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
 // 직원 메일함의 목록은 서버가 같은 곳에서 찾는다. 찾는 곳을 바꾸면 backend/mail/search.py도 함께 바꾼다.
-export const mailTexts=m=>[m.sender,m.sender_address,m.company,m.customer,...m.order_customers?.map(c=>c.name)||[],m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
+export const mailTexts=m=>[m.sender,m.sender_address,m.company,...m.works?.map(w=>w.customer.name)||[],m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
 // 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
 const bodies=new Map()
 export async function readBodies(list,url){
@@ -261,12 +261,14 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
+// 이어진 업무의 번호. 목록의 한 줄이 이미 링크라 번호는 글자로만 보인다. 가상 고객의 메일에는 업무가 없다.
+const worksText=m=>safe(m.works.map(w=>w.kind==='order'?links.orderNo(w):w.number).join(', ')||'—')
 // 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 조건이 많아 list.js가 그린다.
 function drawMessages(target,messages,url,identity){
   const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail',host=target.querySelector('.mailbox section')
   const item=m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
-      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${safe(m.status||'')} ${m.ordered?'수주':''}</small>${links?.tagsOf(m.id)||''}
+      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${m.works?worksText(m):''}</small>${links?.tagsOf(m.id)||''}
       </a>`
   if(!identity)return links.drawList(host,kind,Number(key)||0,item)
   searchList(host,{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,

@@ -99,7 +99,6 @@ def test_find_and_read(desk):
     expect(desk.locator(".detail")).to_have_text("메일을 선택하세요.")
     expect(items(desk)).to_have_count(3)
     expect(desk.locator(".filter")).to_have_text(["미등록 2", "등록 완료 1"])
-    expect(items(desk).filter(has_text="견적 요청")).to_contain_text("수주")
     expect(items(desk).filter(has_text="바깥 문의")).to_contain_text("📎 첨부")
     desk.locator(".search input").fill("센서")
     expect(items(desk)).to_have_count(1)
@@ -372,6 +371,7 @@ def test_virtual_customer(virtual, desk):
     guest.once("dialog", lambda dialog: dialog.accept())
     guest.locator('a[href="#mail"]').click()
     expect(items(guest)).to_have_count(1)
+    expect(items(guest).locator("small")).to_have_text("안 읽음")
     items(guest).click()
     expect(guest.locator("article")).to_have_text("<b>답</b>")
     guest.locator('.detail a[href^="#sent/"]').first.click()
@@ -380,6 +380,29 @@ def test_virtual_customer(virtual, desk):
     expect(guest.get_by_label("가상 고객 선택").locator("option")).to_have_text(
         ["합성 고객 선택", "새 고객 · new@example.test", "가상 고객 A · a@example.test", "가상 고객 B · b@example.test"])
     assert guest.errors == []
+
+
+@both
+def test_work_numbers(desk, db):
+    """목록에 이어진 업무의 번호가 모두 보인다. 기존 견적에 추가 자료로 이으면 미등록의 수가 줄고, 빼면 돌아온다."""
+    quote, order = (db.execute(f"SELECT number FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order"))
+    line, filters = (lambda title: items(desk).filter(has_text=title).locator("small").first), desk.locator(".filter")
+
+    def linked(works, *counts):
+        for address in ("mail", "mail?state=미등록"):
+            desk.visit(address)
+            expect(filters).to_have_text([f"미등록 {counts[0]}", f"등록 완료 {counts[1]}"])
+        expect(items(desk)).to_have_count(counts[0])
+        filters.first.click()
+        expect(line("견적 요청")).to_contain_text(f"{quote}, {order}")
+        expect(line("<새> 문의")).to_contain_text(works)
+        expect(line("바깥 문의")).to_contain_text("—")
+
+    linked("—", 2, 1)
+    app.link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    linked(quote, 1, 2)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    linked("—", 2, 1)
 
 
 def test_ordered_customer(external, desk, db):  # noqa: F811

@@ -21,6 +21,9 @@ function periodText({kind,day,from,to},range){
   return kind?`${day?`보고일 ${reportDay(day)} ·`:'보고 업무일'} ${momentText(range.from)} ~ ${momentText(range.to)}`:from===to?from:`${from} ~ ${to}`
 }
 
+// 이어진 업무가 하나라도 있으면 등록 완료다. 취소한 업무도 센다. 서버의 조회와 같은 규칙이다.
+export const registered=m=>m.works.length>0
+
 export function createMailList({dialog,savedDialog,getTags,getMessages,readMessages}){
   // host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
   let host,kind,item,view,failure,drawn,first=0,opened,follow
@@ -180,7 +183,7 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
   // 지금 주소의 답이 아직이면 앞의 목록에서 고른 메일과 태그, 링크만 새로 맞춘다.
   function show(){
     const all=own(),known=new Map(all.map(m=>[m.id,m])),next=asked(),state=next.get('state'),asking=next.size>0,answered=!pending
-    if(!asking)view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!m.qid&&!m.ordered).length,'등록 완료':all.filter(m=>m.qid||m.ordered).length}}
+    if(!asking)view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!registered(m)).length,'등록 완료':all.filter(registered).length}}
     saved.draw(at('.saved'),{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?view.conditions:undefined})
     const gate=asking?'':saved.gate()
     const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]

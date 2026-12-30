@@ -53,6 +53,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
   목록을 읽는 `mail_store.messages()`에는 넣지 않으므로 가상 고객의 응답과 `/data`에는 태그가 없다.
+- 직원 메일함의 목록에는 메일에 이어진 업무를 `works`(`[{kind,id,number,original,customer:{id,name}}]`)로 싣는다. `kind`는 `quote`나 `order`이고
+  견적부터 번호순이다. `original`은 그 견적을 접수한 원본 메일인지다. 옛 수주는 `number`가 null일 수 있다. 이어진 업무가 없으면 빈 배열이다.
+  어느 업무가 이어졌는지는 `mail_store.WORKS` 한 곳에서 정한다. 원본(`quote.mid`), 견적에 이은 메일(`quote_mail`), 수주에 이은 메일(`order_mail`)을
+  합치고, 같은 견적은 하나로 세며, 취소한 업무도 센다. **하나라도 있으면 등록 완료, 없으면 미등록이다.** 조회는 `WORKS`로, 화면은 `mail/list.js`의
+  `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다.
 - 직원 메일함의 목록에는 메일을 이은 수주의 고객사를 `order_customers`(`[{id,name}]`, 겹치지 않게)로 싣는다. 보낸 회사(`company`)나 견적요청의 고객사(`customer`)와 달리
   여럿일 수 있다. 가상 고객의 목록에는 없다.
 
@@ -64,8 +69,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | 구조 | 주소 | 뜻 |
 |---|---|---|
 | `direction`: `received`, `sent` | `box=mail`, `sent` | 받은 메일, 보낸 메일. 꼭 있어야 한다 |
-| `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사(보낸 회사, 견적요청, 이은 수주), 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
-| `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 견적요청으로 등록했거나 수주에 이은 메일이 등록 완료다 |
+| `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사(보낸 회사, 이어진 업무), 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
+| `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 이어진 업무(`works`)가 하나라도 있는 메일이 등록 완료다. 취소한 업무도 센다 |
 | `tags.all`, `tags.any` | `tags=1,4`, 여기에 `match=any` | 고른 태그가 모두 붙은 메일, 하나라도 붙은 메일. 둘을 함께 쓸 수 없다 |
 | `tags.exclude` | `without=3` | 하나라도 붙은 메일을 뺀다. 이것만 쓸 수도 있다 |
 | `tags.none`: `true` | `untagged=1` | 태그가 한 개도 없는 메일. 다른 태그 조건과 함께 쓸 수 없다 |

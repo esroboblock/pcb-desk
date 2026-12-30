@@ -6,7 +6,7 @@ const productKeys=['name','note','material','layers','thickness','cu_inner','cu_
   'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
 export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
+  memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,registered,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
 let orders=[]
 function replace(catalog){
   // 가격 행 한 개가 여러 수주 모델을 공통 출처로 가질 수 있다.
@@ -478,7 +478,7 @@ function renderOrder(o){
         lock(false)
         if(!here())return
         status.textContent=''
-        const waiting=getRows().filter(m=>!m.qid&&!m.ordered&&customers.sentBy(owner,m))
+        const waiting=getRows().filter(m=>!registered(m)&&customers.sentBy(owner,m))
         chosen=!read?await askUnread():waiting.length?await pickMails(waiting):[]
       }while(chosen==='again')
       if(!chosen)return submit.focus()

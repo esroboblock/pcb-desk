@@ -11,11 +11,13 @@ from backend.common.documents import Invalid
 from backend.common.workdays import KST
 from backend.mail import tags
 from backend.mail.search import from_address, period_range, read_conditions, search
+from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
 from mail_store import PostgresMailbox
 from test_mail_sync import LETTER
 from test_order import change, current_link, model, new_order
 from test_permissions import client
+from test_saved_filters import person
 from test_virtual_mail import draft
 
 pytestmark = pytest.mark.module
@@ -97,6 +99,52 @@ def test_order_customers(db, quote):
     db.execute("INSERT INTO mailbox_entry(mid,mailbox,sent) VALUES (%s,'guest@example.test',false)", (b,))
     row, = PostgresMailbox(db, "guest@example.test").messages()
     assert not {"order_customers", "ordered"} & set(row)
+
+
+def test_works(db, quote):
+    """이어진 업무가 하나라도 있으면 등록 완료다. 원본, 추가 자료, 수주를 가리지 않고 취소한 업무도 센다. 연결을 빼면 미등록으로 돌아온다."""
+    a, b, c, d = (letter(db, title) for title in "ABCD")
+    desk, (save, shown) = client("mail"), person("a", "mail")
+    second = app.create_quote(db, b, 2)
+    with db.transaction():
+        order = app.create_order(db, new_order(model("보드"), mails=[b, c]))
+    quotes, (number,) = dict(db.execute("SELECT id,number FROM quote").fetchall()), db.execute("SELECT number FROM sales_order").fetchone()
+    first, other = {"id": 1, "name": "테스트 전자"}, {"id": 2, "name": "다른 고객"}
+
+    def work(kind, wid, original=False):
+        return {"kind": kind, "id": wid, "number": number if kind == "order" else quotes[wid], "original": original,
+                "customer": other if (kind, wid) == ("quote", second) else first}
+
+    def known():
+        return {row["title"]: row["works"] for row in desk.get("/messages/staff/overview").json["messages"]}
+
+    def waiting():
+        """'미등록'으로 저장해 둔 필터로 찾은 메일."""
+        address = shown()[0]["address"].replace("mail?", "box=mail&")
+        return "".join(sorted(title for mid, title in db.execute("SELECT id,title FROM mail") if mid in desk.get("/messages/staff/search?" + address).json["ids"]))
+
+    assert save("add", target="mail", name="접수 전", conditions={"direction": "received", "registered": False})[0] == 204
+    # 원본은 접수만 해도, 품목을 넘겨 견적의 메일에 함께 든 뒤에도 하나다.
+    expected = {"견적 요청": [work("quote", quote, True)], "A": [], "B": [work("quote", second, True), work("order", order)], "C": [work("order", order)], "D": []}
+    assert (known(), waiting(), find(db, registered=True)) == (expected, "AD", "BC견적 요청")
+    app.estimates.draft_from_items(db, quote, record=app.record)
+    assert db.execute("SELECT mid FROM quote_mail").fetchall() == [(1,)] and known() == expected
+    # 기존 견적 둘에 추가 자료로 이은 메일. 고객사도 그 견적의 이름으로 찾는다.
+    db.execute("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s),(%s,%s)", (second, a, quote, a))
+    expected["A"] = [work("quote", quote), work("quote", second)]
+    assert (known(), waiting(), find(db, words="다른 고객"), find(db, words="테스트 다른")) == (expected, "D", "AB", "AB")
+    set_canceled(db, {"quote": second, "canceled": True, "reason": "중복"})
+    PostgresMailbox(db, "staff").detail(d)
+    tags.change_mail_tag(db, dict(action="add", mail=d, tag=tags.add_tag(db, {"name": "확인", "description": ""})))
+    db.execute("UPDATE mail SET reply_to=%s WHERE id=%s", (d, letter(db, "답", sent=True)))
+    assert (known(), waiting()) == ({**expected, "답": []}, "D")
+    db.execute("DELETE FROM quote_mail WHERE mid=%s", (a,))
+    app.link_mail(db, {**current_link(db, order, c), "action": "remove"})
+    assert (known()["A"], known()["C"], waiting()) == ([], [], "ACD")
+    # 가상 고객의 목록과 /data에는 없다.
+    db.execute("INSERT INTO mailbox_entry(mid,mailbox,sent) VALUES (%s,'guest@example.test',false)", (b,))
+    rows = PostgresMailbox(db, "guest@example.test").messages() + desk.get("/data").json
+    assert len(rows) == 6 and not any("works" in row for row in rows)
 
 
 def test_period(db, quote):

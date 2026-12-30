@@ -8,7 +8,7 @@ import {can,safe} from './common/page.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
 import {connect,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
-import {createMailList} from './mail/list.js'
+import {createMailList,registered} from './mail/list.js'
 import {createMailTags} from './mail/tags.js'
 import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
@@ -348,7 +348,7 @@ const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:can
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),
   getRows:()=>rows,getOrders:()=>orders.all(),shownHash:()=>shownHash,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,can,customers,products,estimates,
-  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,pickMails,askUnread,openFinder,foundLimit,moreFound,
+  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,pickMails,askUnread,registered,openFinder,foundLimit,moreFound,
   reason,refocus,redrawHere,reread,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})

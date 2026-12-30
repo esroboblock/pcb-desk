@@ -51,8 +51,12 @@ def test_same_words(tagged, db):  # noqa: F811
     with db.transaction():
         for customer in (1, 2):
             link_mail(db, {"order": create_order(db, new_order(model("보드"), customer=customer)), "mail": ordered, "action": "link"})
+        # 다른 고객사의 견적에 추가 자료로 이은 메일
+        extra = letter(db, "도면 보냅니다", sender="강감찬")
+        db.execute("INSERT INTO quote(customer_id,number) VALUES (2,'E-2'),(2,'E-3')")
+        db.execute("INSERT INTO quote_mail(quote_id,mid) SELECT id,%s FROM quote WHERE number IN ('E-2','E-3')", (extra,))
     tagged.visit("mail")
-    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛", "다른 고객", "고객 송부", "전자 다른"]
+    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛", "다른 고객", "고객 송부", "전자 다른", "다른 도면"]
     seen = tagged.evaluate("""async words=>{
       const [{mailTexts,readBodies},{hasWords}]=await Promise.all(['mail/view.js','common/search.js'].map(file=>import(new URL('./frontend/'+file,document.baseURI))))
       const list=(await (await fetch('messages/staff/overview')).json()).messages.filter(m=>!m.sent)
@@ -60,7 +64,7 @@ def test_same_words(tagged, db):  # noqa: F811
       return words.map(text=>list.filter(m=>hasWords(text.trim(),mailTexts(m))).map(m=>m.id))
     }""", words)
     assert [search(db, {"direction": "received", "words": text}, addresses=[], now=NOW)["ids"] for text in words] == seen
-    assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른")] == [[ordered]] * 3
+    assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른", "다른 도면")] == [[extra, ordered], [ordered], [ordered], [extra]]
     assert seen[words.index("견적 요청")] and seen[words.index("발주 옛")] == [1] and not seen[words.index("없는말")]
     # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 같은 차례로 보인다.
     asked = []

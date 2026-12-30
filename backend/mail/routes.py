@@ -206,5 +206,5 @@ def change_mail_tag():
 @web.get("/data")
 def data():
     with connect() as db:
-        rows = PostgresMailbox(db, "staff").messages()
+        rows = PostgresMailbox(db, "staff").messages(works=False)
     return json_response([r for r in rows if not r["sent"]], charset=True)
