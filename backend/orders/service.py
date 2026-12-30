@@ -229,6 +229,9 @@ def change_contact(db, data, *, record=None):
         customers.choose_contact(db, order["customer_id"], person)
     party.choose(db, "sales_order", order["id"], order["customer_id"], person)
     if record is not None:
+        # 올릴 때 고른 담당자는 이력에 번호가 없으므로 빠지는 담당자도 남긴다. 이력에 남은 담당자는 지우지 않는다.
+        if order["contact_id"] is not None:
+            record(db, "sales_order", order["id"], "contact_release", related=order["contact_id"])
         record(db, "sales_order", order["id"], "contact", related=person)
 
 
@@ -371,4 +374,10 @@ def remove(db, oid):
 
 
 def delete_order(db, oid, count, *, record=None):
-    return documents.delete_document(db, "sales_order", oid, count, inspect=deletion_info, remove=remove, record=record)
+    def remove_order(db, oid):
+        contact, = db.execute("SELECT contact_id FROM sales_order WHERE id=%s", (oid,)).fetchone()
+        remove(db, oid)
+        if contact is not None and record is not None:
+            record(db, "sales_order", oid, "contact_release", related=contact)
+
+    return documents.delete_document(db, "sales_order", oid, count, inspect=deletion_info, remove=remove_order, record=record)

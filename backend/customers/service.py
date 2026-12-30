@@ -199,10 +199,20 @@ def add_contact(db, data, *, record=None):
     return added
 
 
+def used_in_work(cursor, field, value):
+    """field(id나 customer_id)가 value인 담당자 가운데 견적이나 수주에 이었거나 이은 적이 있는 사람이 있는지. 업무에서 뺐어도 이력에 번호가 남는다.
+
+    빼는 저장이 사이에 끝나도 놓치지 않게 연결과 이력을 한 번에 읽는다."""
+    return cursor.execute(f"""SELECT 1 FROM customer_contact k WHERE k.{field}=%s AND (
+                                  EXISTS(SELECT 1 FROM quote WHERE contact_id=k.id) OR EXISTS(SELECT 1 FROM sales_order WHERE contact_id=k.id)
+                                  OR EXISTS(SELECT 1 FROM business_history WHERE related_id=k.id AND target_kind IN ('quote','sales_order')
+                                            AND action IN ('contact','contact_release'))) LIMIT 1""", (value,)).fetchone() is not None
+
+
 def change_contact(db, data, *, record=None):
     """담당자를 추가하거나(add) 고치거나(edit) 사용하지 않거나(deactivate) 다시 사용하거나(activate) 지운다(remove).
 
-    화면이 읽은 버전일 때만 바꾼다. 견적이나 발주에 이어진 담당자는 지우지 않는다. 안내에는 주소를 적지 않는다."""
+    화면이 읽은 버전일 때만 바꾼다. 견적이나 발주에 이어졌거나 이어진 적이 있는 담당자는 지우지 않는다. 안내에는 주소를 적지 않는다."""
     action = data["action"]
     if action == "add":
         return add_contact(db, data, record=record)
@@ -219,9 +229,8 @@ def change_contact(db, data, *, record=None):
             raise Conflict("다른 화면에서 고치거나 지운 담당자입니다. 새로고침해 확인해 주세요.")
         *before, active = current
         if action == "remove":
-            if cursor.execute("""SELECT 1 FROM quote WHERE contact_id=%s UNION ALL SELECT 1 FROM sales_order WHERE contact_id=%s LIMIT 1""",
-                              (contact, contact)).fetchone():
-                raise Conflict("견적이나 발주에 이어진 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요.")
+            if used_in_work(cursor, "id", contact):
+                raise Conflict("견적이나 발주에 이은 적이 있는 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요.")
             cursor.execute("DELETE FROM customer_contact WHERE id=%s", (contact,))
         elif action in ("activate", "deactivate"):
             if active == (action == "activate"):
@@ -258,9 +267,13 @@ def deletion_info(db, cid, *, lock=False):
             return None
         links = [{"kind": target, "id": row[0]} for target, sql in _DELETION_CHECKS
                  for row in cursor.execute(sql, (cid,))]
-        # 담당자는 삭제를 막지 않고 함께 지운다.
+        # 업무에 쓴 적이 없는 담당자는 삭제를 막지 않고 함께 지운다.
         contacts, = cursor.execute("SELECT count(*) FROM customer_contact WHERE customer_id=%s", (cid,)).fetchone()
-    return {"links": links, "count": contacts}
+        info = {"links": links, "count": contacts}
+        # 이어진 자료를 모두 지웠어도 업무 이력에 남은 담당자는 지키고, 고객사와 함께 남긴다.
+        if used_in_work(cursor, "customer_id", cid):
+            info["blocked"] = "견적이나 발주에 이은 적이 있는 담당자가 있어 고객사를 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요."
+    return info
 
 
 def _remove(db, cid):

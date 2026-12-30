@@ -64,7 +64,7 @@ erDiagram
 | 엔터티 | 테이블 | 저장하는 정보와 규칙 |
 |---|---|---|
 | 고객사 | `customer` | 회사명은 전체에서 고유하다. 대소문자와 띄어쓰기 개수만 다른 이름도 같은 이름으로 본다(`customer_same_name`). 이름을 고치면 `version`을 올린다. 견적서와 사양서에 적힌 이름은 그대로 둔다. `active`가 거짓이면 새 업무를 시작할 때 고를 수 없고, 이어진 업무와 담당자의 값은 그대로다. |
-| 고객사 담당자 | `customer_contact` | 고객사마다 담당자의 이름, 메일 주소, 전화번호(`phone`)를 보관한다. 주소는 앞뒤 빈칸을 없앤 소문자이고 같은 고객사의 사용 중인(`active`) 담당자 안에서 고유하다. 사용하지 않는 담당자는 새로 고를 수 없고, 견적이나 수주에 이은 담당자는 지울 수 없다. 주소와 전화번호는 비울 수 있고 주소가 빈 담당자는 여럿이어도 된다. 여러 고객사에 같은 주소가 있을 수 있다. 고치면 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사를 삭제하면 함께 지운다. |
+| 고객사 담당자 | `customer_contact` | 고객사마다 담당자의 이름, 메일 주소, 전화번호(`phone`)를 보관한다. 주소는 앞뒤 빈칸을 없앤 소문자이고 같은 고객사의 사용 중인(`active`) 담당자 안에서 고유하다. 사용하지 않는 담당자는 새로 고를 수 없고, 견적이나 수주에 이었거나 이력에 이은 기록이 있는 담당자는 지울 수 없다. 주소와 전화번호는 비울 수 있고 주소가 빈 담당자는 여럿이어도 된다. 여러 고객사에 같은 주소가 있을 수 있다. 고치면 `version`을 올려 다른 화면에서 이전 버전으로 덮어쓰지 못하게 한다. 고객사를 삭제하면 함께 지우고, 지울 수 없는 담당자가 있으면 고객사도 삭제하지 않는다. |
 | 메일 | `mail` | 발신자 이름과 주소, 선택적 소속, 수신자·참조와 그 표시 이름(모르면 비움), 제목·본문, 송수신 시각, 출처와 메시지 ID, 답장 대상 원문 ID, 선택적 구분을 보관한다. |
 | 외부 원문 | `external_mail` | 기본 키는 `(source, account, folder, uidvalidity, uid)`다. `mid`는 유일한 내부 메일 ID이며 원본 Message-ID, In-Reply-To, References와 방향을 따로 보존한다. |
 | 외부 발송 요청 | `mail_dispatch` | UUID `request_id`가 기본 키다. 요청자, 출처·계정, 작성 내용과 Base64 첨부, 답장 대상, 관련 업무(견적요청·견적서·수주 중 하나), 시도 번호, 상태, 변경 시각, 결과와 선택적인 발신 원본 ID·연결 방식을 보관한다. |
@@ -116,7 +116,7 @@ erDiagram
 | products | kit | save(등록·구성 변경), delete | |
 | quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, party(적힌 담당자 바로잡기), cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), unsend(발신 기록 되돌리기), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서, 연결 메일 또는 되돌린 기록 ID |
-| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), party(적힌 담당자 바로잡기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), contact_release(바꾸거나 빼거나 수주를 삭제해 빠진 담당자), party(적힌 담당자 바로잡기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
 | specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제), tag_add(태그 붙이기), tag_remove(태그 떼기) | 답장 대상 메일 또는 태그 ID |
