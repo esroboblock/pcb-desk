@@ -1,24 +1,42 @@
 // 직원 메일함의 목록. 어느 메일이 맞는지는 서버가 정하고, 여기서는 조건을 주소에 남기고 맞는 메일을 나누어 보인다.
 import {requestJSON} from '../common/api.js'
 import {hashQuery,setShown,shownHash} from '../common/navigation.js'
-import {safe} from '../common/page.js'
+import {remember,remembered,safe} from '../common/page.js'
 import {having,josa,searched} from '../common/search.js'
 import {createConditions,rangeText,receivedOnly,reportDay} from './conditions.js'
 import {createSavedFilters} from './filters.js'
 
-const pageSize=50,typingDelay=150
+const pageSize=50,typingDelay=150,states=['미등록','등록 완료']
 
 // 이어진 업무가 하나라도 있으면 등록 완료다. 취소한 업무도 센다. 서버의 조회와 같은 규칙이다.
 export const registered=m=>m.works.length>0
+// 목록의 시각은 'YYYY-MM-DD HH:MM:SS'(한국 시간)이다. 시각을 모르는 옛 메일은 비었거나 적힌 글 그대로다.
+const dated=m=>/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(m.time)
+function shortTime(m,today){
+  if(!dated(m))return m.time||''
+  const [day,time]=m.time.split(' '),date=day.replaceAll('-','.')
+  return day===today?time.slice(0,5):day.slice(0,4)===today.slice(0,4)?`${date.slice(5)} ${time.slice(0,5)}`:date
+}
+// 새것부터. 시각이 같거나 없으면 번호로 가르고, 시각이 없는 옛 메일은 가장 오래된 것으로 본다.
+const newestFirst=list=>list.map(m=>[dated(m)?m.time:'',m]).sort(([a,m],[b,n])=>a<b?1:a>b?-1:n.id-m.id).map(([,m])=>m)
 
-export function createMailList({panel,savedDialog,getTags,getMessages,readMessages}){
+export function createMailList({panel,savedDialog,getTags,getMessages,readMessages,tagsOf,orderNo}){
   // form은 목록 위의 조건 줄, host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
-  let form,host,kind,item,view,failure,drawn,first=0,opened,follow
+  let form,host,kind,view,failure,drawn,first=0,opened,follow
   // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
   let turn=0,timer,pending=false,reread=false,waiting=[]
   const saved=createSavedFilters({dialog:savedDialog,point,redraw:()=>show()}),conditions=createConditions({panel,getTags,change})
   const at=selector=>host.querySelector(selector)
-  const own=()=>getMessages().filter(m=>m.sent===(kind==='sent'))
+  // 지금 메일함의 메일을 고른 차례로. 메일을 새로 읽거나 메일함, 차례를 바꿨을 때만 다시 줄을 세운다.
+  let oldest=remembered('mail.order')==='oldest',ordered={}
+  function own(){
+    const from=getMessages()
+    if(ordered.from!==from||ordered.kind!==kind||ordered.oldest!==oldest){
+      const list=newestFirst(from.filter(m=>m.sent===(kind==='sent')))
+      ordered={from,kind,oldest,list:oldest?list.reverse():list}
+    }
+    return ordered.list
+  }
   // 주소의 조건. 연 필터(filter)는 조건이 아니므로 서버에 보내지 않는다.
   const asked=()=>{
     const next=hashQuery()
@@ -28,7 +46,7 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
   const settle=done=>{for(const resolve of waiting.splice(0))resolve(done)}
 
   // id는 열어 둔 메일이다. 그 메일이 있는 쪽을 보이고, 그 뒤에는 넘긴 쪽을 지킨다. 새 답까지 그리면 끝나는 약속을 돌려준다.
-  function draw(place,box,id,html){
+  function draw(place,box,id){
     if(place.list!==host){
       ({form,list:host}=place)
       view=failure=drawn=opened=undefined
@@ -36,7 +54,6 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
       build(box==='sent',place.savedName)
     }
     kind=box
-    item=html
     if(id!==opened){
       opened=id
       follow=!!id
@@ -55,7 +72,8 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
     form.innerHTML=`<input type="search" autocomplete="off" aria-label="${sent?'보낸 메일':'메일'} 찾기" placeholder="${sent?'받는':'보낸'} 사람, 고객사, 제목, 본문, 태그"><button>검색</button>
       <div class="picks">${conditions.html(sent)}</div><div class="ends"><button type="button" class="all">초기화</button><button type="button" class="keep">조건 저장</button></div>
       <div class="saved"></div>`
-    host.innerHTML=`<div class="listHead">${['미등록','등록 완료'].map(s=>`<button type="button" class="filter" value="${s}">${s} <b></b></button>`).join('')}
+    host.innerHTML=`<div class="listHead"><div class="tabs" role="group" aria-label="등록 여부">${['',...states].map(s=>`<button type="button" class="filter" value="${s}">${s||'전체'} <b></b></button>`).join('')}</div>
+      <select aria-label="정렬"><option value="">최신순</option><option value="oldest">오래된순</option></select>
       <div class="total"><small role="status"></small></div></div>
       <div class="results"></div>
       <div class="pages" hidden><button type="button" value="-1">이전</button><small></small><button type="button" value="1">다음</button></div>`
@@ -69,7 +87,16 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
     // 치는 동안 칸은 다시 그리지 않아 한글 조합과 초점이 끊기지 않는다.
     input.oninput=()=>change(next=>input.value.trim()?next.set('q',input.value):next.delete('q'),typingDelay)
     conditions.listen(form)
-    for(const button of host.querySelectorAll('.filter'))button.onclick=()=>change(next=>next.get('state')===button.value?next.delete('state'):next.set('state',button.value))
+    for(const button of host.querySelectorAll('.filter'))button.onclick=()=>change(next=>button.value?next.set('state',button.value):next.delete('state'))
+    const order=at('select')
+    order.value=oldest?'oldest':''
+    order.onchange=()=>{
+      oldest=!!order.value
+      remember('mail.order',order.value)
+      first=0
+      show()
+      host.scrollTo(0,0)
+    }
     form.onclick=host.onclick=event=>{
       if(event.target.closest('.all')){
         input.value=''
@@ -157,11 +184,11 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
 
   // 지금 주소의 답이 아직이면 앞의 목록에서 고른 메일과 태그, 링크만 새로 맞춘다.
   function show(){
-    const all=own(),known=new Map(all.map(m=>[m.id,m])),next=asked(),state=next.get('state'),asking=next.size>0,answered=!pending
-    if(!asking)view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!registered(m)).length,'등록 완료':all.filter(registered).length}}
+    const all=own(),next=asked(),state=next.get('state')||'',asking=next.size>0,answered=!pending
+    if(!asking)view={ids:all.map(m=>m.id),conditions:{},counts:{'미등록':all.filter(m=>!registered(m)).length,'등록 완료':all.filter(registered).length}}
     saved.draw(places,{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?view.conditions:undefined})
     const gate=asking?'':saved.gate()
-    const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]
+    const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,wanted=new Set(shown?.ids),found=all.filter(m=>wanted.has(m.id))
     if(answered&&follow&&shown){
       const spot=found.findIndex(m=>m.id===opened)
       if(spot>=0)first=spot-spot%pageSize
@@ -172,13 +199,13 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
     const bare=!all.length&&!asking&&!saved.isOpen()&&!gate
     form.hidden=at('.listHead').hidden=bare
     for(const button of host.querySelectorAll('.filter')){
-      button.querySelector('b').textContent=shown?shown.counts[button.value]:''
+      button.querySelector('b').textContent=!shown?'':button.value?shown.counts[button.value]:states.reduce((sum,s)=>sum+shown.counts[s],0)
       button.setAttribute('aria-pressed',button.value===state)
     }
     // 기간을 셈하지 못한 것뿐이면 나머지 조건은 그대로 두고 기간만 고칠 수 있다.
     conditions.draw(form,{disabled:refused&&!period})
     form.querySelector('.all').disabled=!asking&&!saved.isOpen()&&!gate
-    at('.total [role=status]').textContent=!shown?'':[shown.asked?`${all.length}통 가운데 ${found.length}통`:`${all.length}통`,
+    at('.total [role=status]').textContent=!shown?.asked?'':[`${all.length}통 가운데 ${found.length}통`,
       shown.period&&rangeText(shown.conditions.period,shown.period),shown.undated&&`날짜가 없는 메일 ${shown.undated}통은 빠졌습니다.`].filter(Boolean).join(' · ')
     const pages=at('.pages')
     pages.hidden=found.length<=pageSize
@@ -188,12 +215,24 @@ export function createMailList({panel,savedDialog,getTags,getMessages,readMessag
     carry()
 
     const results=at('.results'),html=failure?failed(refused,period?.next):gate||(!shown?'<p class="empty">메일을 찾는 중입니다.</p>':
-      found.slice(first,first+pageSize).map(item).join('')||(all.length?`<p class="empty">${noneText(shown.conditions)}</p>`:'<p>메일이 없습니다.</p>'))
+      found.slice(first,first+pageSize).map(row).join('')||(all.length?`<p class="empty">${noneText(shown.conditions)}</p>`:'<p>메일이 없습니다.</p>'))
     if(answered)results.removeAttribute('aria-busy')
     if(html===drawn)return
     const target=el=>el.getAttribute('href').split('?')[0],focused=results.contains(document.activeElement)&&document.activeElement.closest('.item'),kept=focused&&target(focused)
     results.innerHTML=drawn=html
     if(kept)[...results.querySelectorAll('.item')].find(el=>target(el)===kept)?.focus({preventScroll:true})
+  }
+  // 한 줄에 두 단. 윗단은 누구의 무슨 메일이 언제 왔는지, 아랫단은 태그와 이어진 업무의 번호다. 줄이 이미 링크라 번호는 글자로만 보인다.
+  function row(m){
+    const customers=[...new Set([m.company,...m.works.map(w=>w.customer.name)].filter(Boolean))].join(', '),today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
+    const [who,whole]=m.sent?[m.recipients[0]+(m.recipients.length>1?` 외 ${m.recipients.length-1}`:''),m.recipients.join(', ')]:
+      [customers||m.sender||m.sender_address||'',[customers,m.sender,m.sender_address].filter(Boolean).join(' · ')]
+    const unread=!m.sent&&!m.is_read&&m.id!==opened,works=m.works.map(w=>w.kind==='order'?orderNo(w):w.number).join(', ')
+    return `<a class="item mail ${unread?'unread':''} ${m.id===opened?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
+      ${unread?'<small class="dot" title="안 읽음">안 읽음</small>':''}<b class="who" title="${safe(whole)}">${safe(who)}</b>
+      <div class="headline"><b title="${safe(m.title)}">${safe(m.title)}</b>${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}</div>
+      <time title="${safe(m.time||'')}">${safe(shortTime(m,today))}</time>
+      <div class="marks"><div>${tagsOf(m.id)}</div><small class="works">${safe(works||'—')}</small></div></a>`
   }
   const failed=(refused,next)=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
     ${next?`<button type="button" class="nextDay" value="${safe(next)}">${reportDay(next)} 보고 보기</button>`:''}

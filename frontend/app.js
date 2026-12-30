@@ -326,9 +326,9 @@ function mailActions(panel,id){
 const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
-const mailList=createMailList({panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages})
+const mailList=createMailList({panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagsOf:mailTags.tagsOf,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),

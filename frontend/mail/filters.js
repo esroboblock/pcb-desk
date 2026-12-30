@@ -93,7 +93,8 @@ export function createSavedFilters({dialog,point,redraw}){
     // 조건이 없으면 목록 자리에서 알린다(gate).
     again.hidden=!failed||!now.asking
     alarm.textContent=!again.hidden?unread:said.at===location.hash?said.text:''
-    line.hidden=!filter&&!alarm.textContent
+    // 연 필터의 이름은 단추에 있으므로 알릴 것이 있을 때만 줄을 보인다.
+    line.hidden=!status.textContent&&!alarm.textContent
     if(line.contains(focused)&&focused.closest('[hidden]'))name.focus({preventScroll:true})
   }
   // 조건이 없는 주소에 필터만 있을 때 전체 메일 대신 보일 것. 읽을 수 없는 필터나 아직 모르는 필터가 전체 조회로 보이지 않게 한다.

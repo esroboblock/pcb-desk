@@ -91,7 +91,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 우리 주소는 `MAIL_FROM`, 가상 메일함의 직원 주소, 그 메일을 가져온 계정(주소일 때)이다. 숨은 참조로 왔거나 참조
   칸이 없던 옛 메일은 참조로만 받았는지 알 수 없으므로 직접 수신으로 본다.
 - 회신은 답장을 보낸 때를 가리지 않는다. 보내 달라고만 한 발송 요청은 회신이 아니다.
-- 응답의 `ids`는 쪽을 나누지 않은 전부이고 목록과 같은 차례다. `counts`는 등록 여부만 빼고 나머지 조건에 맞는 수다.
+- 응답의 `ids`는 쪽을 나누지 않은 전부다. 보이는 차례는 화면이 정한다. `counts`는 등록 여부만 빼고 나머지 조건에 맞는 수다.
   가상 고객의 주소에는 이 조회가 없다.
 
 ### 저장 필터
@@ -130,7 +130,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 |---|---|
 | `mail/view.js` | 메일함, 읽기, 쓰기, 첨부 창과 새 탭, 발송 요청, 원본 고르기. 직원과 가상 고객 화면이 함께 쓴다 |
 | `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
-| `mail/list.js` | 직원 메일함의 목록, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
+| `mail/list.js` | 직원 메일함의 목록, 등록 여부의 탭과 정렬, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
 | `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
@@ -158,6 +158,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 조건 줄(`.conditions`)은 `.mailbox` 앞에 있고 직원 화면에만 있다. 조건의 작은 창(`#conditionPanel`)은 `#app` 밖에 하나만 두므로 목록을 다시 그려도 고르던 것이 남는다. 다른 화면으로
   가면 app.js가 닫는다.
 - 1024px부터는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들의 높이를 숫자로 빼지 않고 `#app`을 세로 flex로 두어 남은 높이를 채운다. 낮은 창에서는 두 칸이 320px을 지키고 페이지가 움직인다.
+- 정렬은 화면에서만 한다. 시각순이고 시각이 같거나 없으면 번호순이다. 고른 차례는 `localStorage`에 두고 주소와 저장 필터에는 넣지 않는다. 읽거나 쓰지 못해도 최신순으로 그대로 쓴다
+  (`common/page.js`의 `remembered`, `remember`).
 - 답에 화면이 모르는 메일이 있으면 overview를 한 번 새로 읽은 뒤 다시 묻는다.
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을

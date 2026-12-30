@@ -197,7 +197,7 @@ def test_change(tagged, db):  # noqa: F811
     assert conditions(tagged) == {"state": "미등록", "filter": "1-3"}
 
     # 조건을 하나씩 다 빼도 필터는 열려 있지만 조건 없이 저장할 수는 없다.
-    tagged.locator('.filter[value="미등록"]').click()
+    tagged.locator('.filter[value=""]').click()
     expect(state(tagged)).to_have_text("바뀜 · 조건이 없어 저장할 수 없습니다.")
     expect(save(tagged)).to_be_disabled()
     expect(items(tagged)).to_have_count(3)
@@ -319,7 +319,7 @@ def test_changed_elsewhere(tagged, db):  # noqa: F811
     assert conditions(tagged) == {"state": "미등록", "q": "문의", "filter": "1-1"}
     items(tagged).first.click()
     expect(tagged.locator(".detail h2")).to_be_visible()
-    tagged.locator('.filter[value="미등록"]').click()
+    tagged.locator('.filter[value=""]').click()
     expect(items(tagged)).to_have_count(3)
     expect(tagged.locator(".saved")).to_be_hidden()
     assert len(asked) == 1
@@ -506,10 +506,12 @@ def test_save_button(tagged, db):  # noqa: F811
         tagged.keyboard.type(title)
         tagged.keyboard.press("Enter")
         expect(window(tagged)).to_be_hidden()
-        expect(tagged.locator(".saved b").first).to_have_text(title)
+        expect(name(tagged)).to_have_text(title)
+        expect(tagged.locator(".saved")).to_be_hidden()
         expect(save(tagged)).to_be_focused()
     tagged.locator(".search input").fill("문의")
     expect(save(tagged)).to_have_attribute("title", "‘둘째’ 필터에 저장")
+    expect(tagged.locator(".saved b").first).to_have_text("둘째")
     save(tagged).click()
     expect(state(tagged)).to_be_empty()
     expect(window(tagged)).to_be_hidden()

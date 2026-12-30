@@ -41,7 +41,7 @@ delivery.onmessage=({data})=>{
   // 태그만 바뀌었으면 적던 답장도 그대로 두고 태그만 새로 읽는다. 태그가 보이지 않는 화면과 가상 고객 화면은 읽지 않는다.
   if(data==='tags')return links&&document.querySelector('.mailbox,.tagTable')&&links.readMessages().catch(()=>{})
   if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
-     !document.querySelector('.mailbox select:valid'))window.onhashchange()
+     !document.querySelector('.detail select:valid'))window.onhashchange()
 }
 const mailSettings=document.querySelector('meta[name=delivery]')
 const mailMode=mailSettings?.content||'off'
@@ -261,16 +261,14 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-// 이어진 업무의 번호. 목록의 한 줄이 이미 링크라 번호는 글자로만 보인다. 가상 고객의 메일에는 업무가 없다.
-const worksText=m=>safe(m.works.map(w=>w.kind==='order'?links.orderNo(w):w.number).join(', ')||'—')
-// 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 조건이 많아 list.js가 그린다.
+// 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 list.js가 그린다.
 function drawMessages(target,messages,url,identity){
   const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail',host=target.querySelector('.mailbox section')
+  if(!identity)return links.drawList({form:target.querySelector('.conditions'),list:host,savedName:target.querySelector('.savedName')},kind,Number(key)||0)
   const item=m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
-      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${m.works?worksText(m):''}</small>${links?.tagsOf(m.id)||''}
+      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''}</small>
       </a>`
-  if(!identity)return links.drawList({form:target.querySelector('.conditions'),list:host,savedName:target.querySelector('.savedName')},kind,Number(key)||0,item)
   searchList(host,{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,none:'<p>메일이 없습니다.</p>',draw:found=>found.map(item).join('')})
 }

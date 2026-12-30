@@ -62,7 +62,19 @@ button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;pa
 .listHead,.conditions+.mailbox .pages{position:sticky;z-index:1;padding:8px 20px;background:var(--surface)}.listHead{top:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-bottom:1px solid var(--border-soft)}.conditions+.mailbox .pages{bottom:0;border-top:1px solid var(--border-soft)}
 .listHead[hidden],.pages[hidden]{display:none}
 .mailbox :is(.listHead,.pages) button{width:auto;min-height:28px;padding:3px 10px;border-color:var(--border);background:var(--surface);color:var(--text);font-size:var(--font-small);font-weight:400}.mailbox :is(.listHead,.pages) button:hover{background:var(--primary-subtle-2)}
-.mailbox .listHead [aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
+/* 등록 여부의 탭. 고른 것은 글자와 밑줄로 구분한다. */
+.mailbox .listHead{padding:0 20px;gap:0 8px}.tabs{display:flex;flex-wrap:wrap;gap:0 20px}
+.mailbox .tabs button{min-height:46px;padding:0 4px;border:0;border-radius:0;box-shadow:inset 0 0 var(--border);background:none;color:var(--text-muted);font-size:var(--font-body)}.tabs b{font-weight:inherit}
+.mailbox .tabs button:hover{background:none;color:var(--text)}.mailbox .tabs [aria-pressed=true]{box-shadow:inset 0 -3px var(--primary);color:var(--primary);font-weight:700}.mailbox .tabs button:focus-visible{outline-offset:-2px}
+.mailbox .listHead select{flex:none;width:auto;min-height:32px;margin-left:auto;padding:2px 4px;border-color:transparent;background:none;color:var(--text-muted);font-size:var(--font-small)}.mailbox .listHead select:hover{border-color:var(--border)}
+.mailbox .total:has(small:not(:empty)){padding-bottom:8px}
+/* 목록의 한 줄. 긴 이름과 제목은 한 줄에서 줄이고 태그는 줄을 바꾼다. */
+.item.mail{display:grid;grid-template-columns:minmax(80px,24%) minmax(0,1fr) auto;gap:6px 14px;align-items:start;position:relative}
+.mail :is(.who,.headline b){min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis;white-space:nowrap}.unread :is(.who,.headline b){font-weight:700}
+.item .headline{display:flex;gap:6px;min-width:0;margin:0}.headline i{flex:none;font-style:normal}.mail time{float:none;margin:0;line-height:inherit;font-variant-numeric:tabular-nums}
+/* 업무 번호는 제목 아래에서 시작하고, 태그가 많으면 그만큼 밀려난다. */
+.item .marks{grid-column:1/-1;display:flex;gap:14px;margin:0}.marks>div{flex:0 1 auto;min-width:max(80px,24%);margin:0}.mail .itemTags{margin:0}.marks .works{flex:1 1 0;min-width:96px;overflow-wrap:anywhere;line-height:24px}
+.dot{position:absolute;top:19px;left:7px;width:8px;height:8px;overflow:hidden;border-radius:50%;background:var(--primary);text-indent:12px;white-space:nowrap}
 /* 넓은 화면에서는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들을 뺀 높이를 두 칸이 채우고, 낮은 창에서는 320px을 지키고 페이지가 움직인다. */
 @media(min-width:1024px){
 body:has(>#app>.conditions){display:flex;flex-direction:column;height:100vh}

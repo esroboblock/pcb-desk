@@ -53,7 +53,7 @@ def conditions(page):  # noqa: F811
 
 
 def titles(page):  # noqa: F811
-    return page.locator(".results .item > div:not(.itemTags)")
+    return page.locator(".results .headline b")
 
 
 def test_same_words(tagged, db):  # noqa: F811
@@ -81,14 +81,14 @@ def test_same_words(tagged, db):  # noqa: F811
     assert [search(db, {"direction": "received", "words": text}, addresses=[], now=NOW)["ids"] for text in words] == seen
     assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른", "다른 도면")] == [[extra, ordered], [ordered], [ordered], [extra]]
     assert seen[words.index("견적 요청")] and seen[words.index("발주 옛")] == [1] and not seen[words.index("없는말")]
-    # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 같은 차례로 보인다.
+    # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 보인다.
     asked = []
     tagged.on("request", lambda request: asked.append(request.url))
     tagged.visit("mail")
     whole = search(db, {"direction": "received"}, addresses=[], now=NOW)
     expect(items(tagged)).to_have_count(len(whole["ids"]))
-    assert items(tagged).evaluate_all("rows => rows.map(row => row.hash)") == [f"#mail/{mid}" for mid in whole["ids"]]
-    expect(tagged.locator(".filter b")).to_have_text([str(count) for count in whole["counts"].values()])
+    assert set(items(tagged).evaluate_all("rows => rows.map(row => row.hash)")) == {f"#mail/{mid}" for mid in whole["ids"]}
+    expect(tagged.locator(".filter b")).to_have_text([str(len(whole["ids"])), *(str(count) for count in whole["counts"].values())])
     assert not [url for url in asked if "/search?" in url]
 
 
@@ -169,7 +169,7 @@ def test_choose(tagged, today, db):  # noqa: F811
     window.get_by_label("시작일").fill("2026-12-21")
     window.get_by_label("종료일").fill("2026-12-22")
     apply.click()
-    expect(titles(tagged)).to_have_text(["E", "D"])
+    expect(titles(tagged)).to_have_text(["D", "E"])
     expect(chosen(tagged)).to_have_text(["12/21 ~ 12/22", "태그 없음"])
     # 시각을 모르는 옛 메일은 기간을 고르면 빠진다. 메일 2에는 태그가 없다.
     expect(tagged.locator(".total [role=status]")).to_have_text("8통 가운데 2통 · 날짜가 없는 메일 1통은 빠졌습니다.")
@@ -192,8 +192,8 @@ def test_each_condition(tagged, today, db):  # noqa: F811
         expect(condition(tagged, name)).to_be_focused()
         expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
         assert conditions(tagged) == {"q": "문의", **wanted}
-        found, pressed = titles(tagged).all_text_contents(), tagged.locator(".filter[aria-pressed=true]")
-        expect(pressed).to_have_count(int(name == "state"))
+        found = titles(tagged).all_text_contents()
+        expect(tagged.locator(".filter[aria-pressed=true]")).to_have_text(f"{option if name == 'state' else '전체'} {len(found)}")
         tagged.reload()
         expect(titles(tagged)).to_have_text(found)
         expect(chosen(tagged)).to_have_text([option])
@@ -202,6 +202,66 @@ def test_each_condition(tagged, today, db):  # noqa: F811
         assert conditions(tagged) == {"q": "문의"}
     tagged.locator('.filter[value="등록 완료"]').click()
     expect(condition(tagged, "state")).to_have_text("등록 완료")
+
+
+def test_rows(tagged, db):  # noqa: F811
+    """한 줄에 고객사(없으면 이름, 주소)와 제목, 시각, 태그, 업무 번호가 있다. 안 읽은 메일은 점과 굵은 글자로 구분하고 읽으면 사라진다."""
+    tagged.clock.set_fixed_time("2026-12-22T00:00:00Z")
+    db.execute("UPDATE mail SET received_at='2026-12-22 08:05+09' WHERE id=1")
+    db.execute("UPDATE mail SET received_at='2026-12-21 23:59+09' WHERE id=2")
+    letter(db, "작년", sender="작년 담당", received_at=datetime(2025, 12, 28, 9, tzinfo=KST), files=[("도면.txt", b"a")])
+    letter(db, "주소뿐", sender="", received_at=datetime(2026, 1, 3, 9, 7, tzinfo=KST))
+    db.execute("INSERT INTO mail(sender,title,time) VALUES ('옛 담당','시각 모름','어제')")
+    letter(db, "보낸 하나", sent=True, recipients=["a@example.test", "b@example.test", "c@example.test"])
+    letter(db, "보낸 둘", sent=True, recipients=["a@example.test"])
+    tagged.visit("mail")
+    row = lambda title: items(tagged).filter(has=tagged.get_by_text(title, exact=True))  # noqa: E731
+    for title, who, time in (("견적 요청", "테스트 전자", "08:05"), ("<새> 문의", "테스트 전자", "12.21 23:59"), ("작년", "작년 담당", "2025.12.28"),
+                             ("주소뿐", "visitor@example.test", "01.03 09:07"), ("시각 모름", "옛 담당", "어제")):
+        expect(row(title).locator(".who")).to_have_text(who)
+        expect(row(title).locator("time")).to_have_text(time)
+    expect(row("<새> 문의").locator("time")).to_have_attribute("title", "2026-12-21 23:59:00")
+    expect(row("<새> 문의").locator(".who")).to_have_attribute("title", "테스트 전자 · 둘째 담당")
+    expect(row("작년").get_by_label("첨부")).to_have_count(1)
+    expect(row("주소뿐").get_by_label("첨부")).to_have_count(0)
+    weight = "el => getComputedStyle(el).fontWeight"
+    expect(row("작년").get_by_text("안 읽음")).to_have_count(1)
+    assert [row("작년").locator(part).evaluate(weight) for part in (".who", ".headline b")] == ["700", "700"]
+    row("작년").click()
+    expect(row("작년").get_by_text("안 읽음")).to_have_count(0)
+    assert [row("작년").locator(part).evaluate(weight) for part in (".who", ".headline b")] == ["400", "400"]
+    tagged.locator(".mailbar a", has_text="보낸 메일").click()
+    expect(tagged.locator(".results .who")).to_have_text(["a@example.test", "a@example.test 외 2"])
+    expect(tagged.locator(".results .who").last).to_have_attribute("title", "a@example.test, b@example.test, c@example.test")
+    expect(tagged.locator(".results").get_by_text("안 읽음")).to_have_count(0)
+
+
+def test_order(tagged, db):  # noqa: F811
+    """시각순으로 보이고, 시각이 같거나 없으면 번호순이다. 고른 정렬은 새로고침과 초기화, 다른 메일함에도 남고 주소에는 없다."""
+    for title, hours in (("늦게", 0), ("일찍", 5), ("같은 앞", 2), ("같은 뒤", 2)):
+        letter(db, title, received_at=NOW - timedelta(hours=hours))
+    newest = ["바깥 문의", "늦게", "같은 뒤", "같은 앞", "일찍", "<새> 문의", "견적 요청"]
+    db.execute("UPDATE mail SET received_at=%s WHERE id=3", (NOW + timedelta(hours=1),))
+    tagged.visit("mail")
+    order = tagged.get_by_label("정렬")
+    expect(titles(tagged)).to_have_text(newest)
+    order.select_option("오래된순")
+    expect(titles(tagged)).to_have_text(newest[::-1])
+    assert conditions(tagged) == {}
+    tagged.locator(".search input").fill("같은")
+    expect(titles(tagged)).to_have_text(["같은 앞", "같은 뒤"])
+    tagged.locator(".search .all").click()
+    tagged.reload()
+    expect(titles(tagged)).to_have_text(newest[::-1])
+    tagged.visit("sent")
+    tagged.visit("mail")
+    expect(order).to_have_value("oldest")
+    order.select_option("최신순")
+    expect(titles(tagged)).to_have_text(newest)
+    # 저장된 값을 읽을 수 없으면 최신순이다.
+    tagged.evaluate("localStorage.setItem('desk.mail.order','없는 차례')")
+    tagged.reload()
+    expect(titles(tagged)).to_have_text(newest)
 
 
 def test_panel(tagged):  # noqa: F811
@@ -493,16 +553,17 @@ def test_pages(tagged, db):  # noqa: F811
 
 
 def test_width(tagged, today, db):  # noqa: F811
-    """긴 태그를 여럿 골라도 1024, 1366, 1920에서 옆으로 밀리지 않고 목록이 보이며, 창의 [적용]도 보인다."""
+    """이름과 제목이 길고 긴 태그를 여럿 골라도 1024, 1366, 1440, 1920에서 옆으로 밀리지 않고 목록이 보이며, 창의 [적용]도 보인다."""
     many = [add_tag(db, {"name": f"{'가나다라마바사아자차' * 3}"[:-1] + str(n), "description": "긴 설명 " * 40}) for n in range(9)]
     for tag in many:
         change_mail_tag(db, {"action": "add", "mail": 2, "tag": tag})
-    db.execute("UPDATE mail SET received_at=%s WHERE id=2", (NOW,))
-    for width in (1024, 1366, 1920):
+    db.execute("UPDATE mail SET received_at=%s,title=title||repeat('긴제목',60) WHERE id=2", (NOW,))
+    db.execute("UPDATE customer SET name=repeat('긴고객사',20) WHERE id=1")
+    for width in (1024, 1366, 1440, 1920):
         tagged.set_viewport_size({"width": width, "height": 700})
         tagged.visit("mail/2?q=문의&period=report&day=2026-12-22&receipt=direct&replied=no&tags=" + ",".join(map(str, many)))
         expect(chosen(tagged)).to_have_count(4)
-        over = """() => [document.documentElement, ...document.querySelectorAll('.mailbox section, .search, .mailbar, .total, .picks, #conditionPanel, #conditionPanel *')]
+        over = """() => [document.documentElement, ...document.querySelectorAll('.mailbox section, .item, .marks, .search, .mailbar, .total, .picks, #conditionPanel, #conditionPanel *')]
             .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)"""
         assert tagged.evaluate(over) == [], width
         bar, first, listed = (tagged.locator(name).first.bounding_box() for name in (".search", ".results .item", ".mailbox section"))
