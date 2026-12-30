@@ -13,6 +13,7 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 | 메일 삭제, 견적서와 수주에 메일을 잇는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
 | 직원 메일함의 조회 조건과 조회 | `backend/mail/search.py`. Flask를 쓰지 않는다. 오늘과 보고 업무일, 보고일의 구간, 근무일 달력은 `backend/common/workdays.py` |
+| 답장으로 이어진 대화, 첨부를 zip 하나로 묶기 | `backend/mail/thread.py`, `backend/mail/archive.py`. Flask를 쓰지 않는다 |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
 | 바깥의 분류 프로그램이 태그를 읽고 붙이고 떼기 | `mail_tags.py`. 규칙은 `backend/mail/tags.py`의 함수를 그대로 부른다 |
@@ -34,6 +35,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | GET /messages/주소/bodies | 찾을 때 쓰는 본문 |
 | POST /messages/주소/번호 | 메일 하나. 직원이 읽은 것으로 표시한다 |
 | GET /messages/주소/번호/첨부 | 내려받기. 뒤에 `/view`를 붙이면 미리 보기 |
+| GET /messages/주소/번호/thread | 그 메일이 든 대화(`messages`)를 오래된 순서로. 읽은 것으로 표시하지 않는다 |
+| GET /messages/주소/번호/files.zip | 그 메일의 첨부를 zip 하나로 |
 | POST /messages/주소 | 보내기, 답장, 다시 보내기(`retry`), 원본 견주기(`compare`)와 잇기(`link`) |
 | GET /messages/staff/overview, progress, requests, history | 직원 화면의 메일과 발송 요청 |
 | GET /messages/staff/search | 조건에 맞는 메일 모두의 번호와 등록 여부마다의 수, 실제 기간. [아래](#조회-조건) |
@@ -49,6 +52,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 예외를 응답으로 바꾸는 차례. `LinkConflict`는 `RetryConflict`를 이어받으므로 먼저 잡아야 까닭을 알린다.
 - 가상 메일을 쓰는지, 발신 계정이 무엇인지는 앱마다 다르므로 요청 때 `current_app.config`에서 읽는다.
 - 실행 파일은 내려받기도 막는다. 미리 보기의 종류는 서버가 정하고 `nosniff`를 붙인다.
+- 대화는 저장된 답장 관계(`mail.reply_to`)와 메일 머리글로 잇는다. 머리글은 같은 계정(`source`, `account`)에서 가져온 메일끼리만 견주고, Message-ID,
+  In-Reply-To, References 가운데 하나라도 같으면 같은 대화다. 꺾쇠로 묶은 값만 견주고 괄호 안의 주석과 설명하는 낱말은 버린다. 꺾쇠가 없으면 @가 든 한 덩어리일 때만 본다. 가운데 메일이 없어도 이어진다. 제목은 보지 않는다. 그 메일함에 있는 메일만
+  찾고 보인다. 200통이 넘으면 연 메일과 최근 메일을 합쳐 200통만 싣고 `more`를 true로 한다.
+- zip에서도 실행 파일은 뺀다. 화면은 상세의 `files`에서 `kind`가 `blocked`인 것으로 빠진 파일을 안다. 남는 것이 없으면 403, 첨부가 없는 메일은 404다.
+  폴더 밖으로 풀리는 이름과 윈도우가 쓰지 못하는 글자는 `_`로 바꾸고, 같은 이름(대소문자만 다른 것도)에는 `(2)`를 붙인다.
 - 삭제는 메일을 잠그고 직원이 받은 메일인지, 이어진 견적요청·견적서·수주와 답장이 있는지 본다. 바깥 메일과
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
@@ -133,6 +141,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/view.js` | 메일함, 읽기, 쓰기, 첨부 창과 새 탭, 발송 요청, 원본 고르기. 직원과 가상 고객 화면이 함께 쓴다 |
 | `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
 | `mail/list.js` | 직원 메일함의 목록, 등록 여부의 탭과 정렬, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
+| `mail/thread.js` | 메일 상세의 대화. 직원과 가상 고객 화면이 함께 쓴다. 원문을 그리고 읽는 함수는 `view.js`가 넘긴다 |
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
 | `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
@@ -164,6 +173,10 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 메일 화면을 떠나거나 다시 그리기 전에 `leave`가 쪽과 두 칸의 스크롤을 적어 둔다. 바로 앞에 보던 것과 주소가 같을 때만 되돌리고, 다르면 고른 메일이 있는 쪽을 처음부터 보인다. 조건이 있으면
   답이 온 뒤에 되돌린다. 위쪽 메뉴의 링크는 목록을 그릴 때마다 마지막 메일의 주소로 맞추며 `#reply`와 `#write`는 넣지 않는다.
 - 상세의 맨 위는 `.detailTop` 한 줄이다. 태그의 자리(`.mailTags`)는 `showTags`가 채우고 [메일 삭제]는 records.js가 넣는다. 글자가 '답장'인 것은 화면에 하나만 둔다.
+- 상세는 연 메일 한 통을 먼저 그리고 대화(`/thread`)를 뒤에 읽어 앞뒤에 넣는다. 연 메일의 줄은 옮기지 않고, 내려 읽던 중이면 본문의 자리를 지킨다. 접힌 메일은 펼칠 때 읽으며
+  그 전에는 `article`을 만들지 않는다. 펼친 메일과 읽은 원문은 같은 메일을 다시 그리는 동안 남는다. 늦게 온 답은 연 메일(`key`)과 메일 목록(`stamp`)이 그대로일 때만 쓴다.
+- 연 메일을 읽지 못해도 제목과 시각은 목록의 값으로, 대화는 따로 읽어 보인다. 답장, 태그, 삭제, 업무, 발송 정보는 원문을 읽은 뒤에 넣으며, 다시 읽어 되면 그 답으로 채운다(`whole`).
+- 메일 목록이 바뀌면(새 메일이 오거나 지움) 상세를 다시 그리지 않아도 대화를 새로 읽는다(`checkThread`). 펼쳐서 읽은 것은 목록의 자료에 바로 적고 다시 묻지 않는다.
 - 정렬은 화면에서만 한다. 시각순이고 시각이 같거나 없으면 번호순이다. 고른 차례는 `localStorage`에 두고 주소와 저장 필터에는 넣지 않는다. 읽거나 쓰지 못해도 최신순으로 그대로 쓴다
   (`common/page.js`의 `remembered`, `remember`).
 - 답에 화면이 모르는 메일이 있거나 답의 `works_version`이 가진 것과 다르면 새로 읽은 뒤 다시 묻는다(세 번까지). 조건을 풀 때는 가진 메일을 바로 보이고,
