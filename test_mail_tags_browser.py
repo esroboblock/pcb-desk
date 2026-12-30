@@ -481,6 +481,15 @@ def test_other_page(tagged, db):
     expect(panel).to_be_hidden()
     settle(tagged)
     assert sent == [] and attached(db, 2) == []
+    # 받은 메일과 보낸 메일을 함께 보는 목록에서 연 상세에서도 고른다.
+    tagged.visit("all/2")
+    adding.click()
+    box(tagged, "발주요청").click()
+    expect(tagged.locator('.tagName[data-tag="1"]')).to_be_visible()
+    settle(tagged)
+    assert len(sent) == 1 and attached(db, 2) == [1]
+    expect(panel).to_be_visible()
+    change_mail_tag(db, {"action": "remove", "mail": 2, "tag": 1})
 
     db.execute("INSERT INTO mail(sender,title) SELECT '담당자','문의 '||n FROM generate_series(1,2) n")
     for mid, in db.execute("SELECT id FROM mail WHERE title LIKE '문의 _'").fetchall():

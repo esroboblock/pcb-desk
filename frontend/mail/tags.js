@@ -76,7 +76,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
   // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 두고, 상세를 떠나면(leave) 비운다.
   let shown,suggested=[]
   // 주소가 그 메일의 상세인지. 다른 화면에도 같은 번호가 있으므로 화면까지 본다. 뒤에 붙은 조건은 보지 않는다.
-  const details=['mail','sent'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
+  const details=['mail','sent','all'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
   function leave(){
     panel.hidePopover()
     shown=undefined
