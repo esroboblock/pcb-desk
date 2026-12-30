@@ -761,6 +761,69 @@ def test_by_address(tagged, db):  # noqa: F811
     assert tagged.url.endswith("#all?addr=kim%40buyer.example") and tagged.errors == []
 
 
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("box,name", [("mail", "받은 메일"), ("sent", "보낸 메일")])
+def test_back_to_the_box(tagged, db, box, name):  # noqa: F811
+    """주소를 빼거나 초기화하면 주소를 누른 메일함으로 돌아간다. 조건을 더하고, 메일을 열고, 다른 주소를 누르고, 새로고침해도 그 메일함을 잊지 않는다."""
+    got = letter(db, "받은 문의", sender_address="User+1@Example.test", cc=["other@example.test"], received_at=NOW)
+    sent = letter(db, "보낸 답", sent=True, recipients=["User+1@Example.test"], cc=["other@example.test"], sent_at=NOW)
+    own, title = {"mail": (got, "받은 문의"), "sent": (sent, "보낸 답")}[box]
+    change_mail_tag(db, {"action": "add", "mail": own, "tag": 1})
+    asked = []
+    tagged.on("request", lambda request: asked.append(request.url) if "/search?" in request.url else None)
+    search, pick = tagged.locator(".conditions [type=search]"), tagged.locator(".addressPick")
+
+    def start():
+        tagged.visit(f"{box}/{own}")
+        tagged.locator(".people").get_by_role("link", name="User+1@Example.test").click()
+        expect(items(tagged)).to_have_count(2)
+
+    def returned(left):
+        expect(tagged.locator(".mailbar .chosen").first).to_have_text(name)
+        expect(titles(tagged).filter(has_text=title)).to_have_count(1)
+        expect(search).to_be_focused()
+        assert tagged.url.partition("#")[2].partition("?")[0] == box and conditions(tagged) == left
+
+    start()
+    pick.click()
+    returned({})
+    # 조건을 더한 뒤 다른 메일함의 메일을 열고, 거기서 다른 주소를 눌러도 처음 메일함이다.
+    start()
+    items(tagged).filter(has_text="보낸 답" if box == "mail" else "받은 문의").click()
+    tagged.locator(".people").get_by_role("link", name="other@example.test").click()
+    expect(pick).to_have_text("주소 other@example.test")
+    tagged.locator('.filter[value="미등록"]').click()
+    expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
+    items(tagged).filter(has_text=title).click()
+    expect(tagged.locator(".detail h2")).to_have_text(title)
+    tagged.reload()
+    expect(tagged.locator(".detail h2")).to_have_text(title)
+    expect(tagged.locator('.tagName[data-tag="1"]')).to_have_attribute("href", "#all?tags=1" + ("&origin=sent" if box == "sent" else ""))
+    pick.click()
+    returned({"state": "미등록"})
+    # 직접 정한 기간의 시작일과 함께 써도 어느 쪽도 바뀌지 않는다.
+    start()
+    choose(tagged, "period", "직접 지정")
+    panel(tagged).locator("[name=from]").fill("2026-12-01")
+    panel(tagged).locator("[name=to]").fill("2026-12-31")
+    panel(tagged).get_by_role("button", name="적용").click()
+    expect(tagged.locator(".total")).to_contain_text("통 가운데 2통")
+    tagged.locator(".conditions .all").click()
+    returned({})
+    assert asked and not any("origin" in url for url in asked) and tagged.errors == []
+
+
+def test_not_an_address(tagged, db):  # noqa: F811
+    """서버가 주소로 받지 않을 값은 링크가 아니라 글자로 보인다."""
+    mid = letter(db, "이상한 주소", cc=["buyer+1@example.test"])
+    db.execute("UPDATE mail SET cc=%s WHERE id=%s", (["a@@b.example", "not-an-address", "a@b", "buyer+1@example.test"], mid))
+    tagged.visit(f"mail/{mid}")
+    people = tagged.locator(".people .address")
+    for text, count in (("a@@b.example", 0), ("not-an-address", 0), ("a@b", 1), ("buyer+1@example.test", 1)):
+        expect(people.get_by_text(text, exact=True)).to_have_count(1)
+        expect(tagged.locator(".people a").get_by_text(text, exact=True)).to_have_count(count)
+
+
 def linked(page, title, text, waiting, done):  # noqa: F811
     """그 메일의 줄에 업무 번호(text)가 있고, 미등록과 등록 완료의 수가 맞다."""
     expect(items(page).filter(has_text=title)).to_contain_text(text)

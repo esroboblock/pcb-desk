@@ -135,9 +135,12 @@ def _read_words(words):
 
 
 def _read_address(address):
-    """대소문자를 가리지 않는 주소 전체다. 비었거나 주소가 될 수 없는 값은 조건을 빼지 않고 거절한다."""
+    """대소문자를 가리지 않는 주소 전체다. 비었거나 주소가 될 수 없는 값은 조건을 빼지 않고 거절한다.
+
+    @가 하나이고 앞뒤에 글자가 있으면 받는다. 화면은 같은 규칙(view.js의 searchable)으로 링크를 만든다.
+    """
     address = address.strip().lower() if type(address) is str else ""
-    if not 0 < len(address) <= 254 or any(c.isspace() or not c.isprintable() for c in address):
+    if len(address) > 254 or address.count("@") != 1 or not all(address.split("@")) or any(c.isspace() or not c.isprintable() for c in address):
         raise _unreadable("주소")
     return address
 
