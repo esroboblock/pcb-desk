@@ -10,6 +10,7 @@ from urllib.request import urlopen
 
 import pytest
 
+from backend.common.workdays import KST
 from backend.mail import thread as module
 from backend.mail.thread import thread
 from test_mail_search import NOW, letter
@@ -38,7 +39,7 @@ def test_headers(db):
     assert found["more"] is False
     assert {k: v for k, v in found["messages"][1].items() if k != "id"} == {
         "title": "둘", "sender": "합성", "sent": True, "is_read": True, "attached": False,
-        "time": db.execute("SELECT to_char(sent_at,'YYYY-MM-DD HH24:MI:SS') FROM mail WHERE id=%s", (second,)).fetchone()[0]}
+        "time": f"{(NOW + timedelta(hours=1)).astimezone(KST):%Y-%m-%d %H:%M:%S}"}
     # 대화를 보는 것만으로는 읽음이 되지 않는다.
     assert db.execute("SELECT is_read FROM mailbox_entry WHERE mid=%s", (third,)).fetchone() == (False,)
     remove(db, second)
