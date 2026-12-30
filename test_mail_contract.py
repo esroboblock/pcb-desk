@@ -90,6 +90,9 @@ def test_names(db):
         with pytest.raises(ValueError, match="names"):
             letters(**wrong)
     assert db.execute("SELECT count(*) FROM mail").fetchone() == (1,)
+    # 머리글을 못 읽어 생긴 글자 때문에 메일을 잃지 않는다.
+    broken = mail_sync.register(db, **{**LETTER, "uid": "3"}, recipient_names=["영업\udceb팀"], cc_names=["\ud800"])
+    assert db.execute("SELECT recipient_names,cc_names FROM mail WHERE id=%s", (broken,)).fetchone() == (["영업 팀"], None)
     # 새 메일은 처음부터 이름과 함께 저장한다.
     other = mail_sync.register(db, **{**LETTER, "uid": "2", "recipients": ["a@example.test", "b@example.test"], "cc": ()}, recipient_names=["", "나"])
     assert db.execute("SELECT recipient_names,cc_names FROM mail WHERE id=%s", (other,)).fetchone() == (["", "나"], None)

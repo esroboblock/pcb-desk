@@ -48,8 +48,8 @@ def _names(field, names, addresses):
         raise ValueError(f"{field}에는 문자열 목록(list 또는 tuple)이 필요합니다.")
     if names and len(names) != len(addresses):
         raise ValueError(f"{field}의 수가 주소의 수와 다릅니다. 이름이 없는 자리에는 빈 글자를 넣으세요.")
-    # 제어 문자와 줄바꿈은 빈칸으로 바꾼다. 너무 긴 이름 때문에 메일을 잃지 않도록 잘라 저장한다.
-    clean = ["".join(" " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c for c in name).strip()[:200].rstrip() for name in names]
+    # 제어 문자와 줄바꿈, 머리글을 못 읽어 생긴 글자(Cs)는 빈칸으로 바꾼다. 너무 긴 이름 때문에 메일을 잃지 않도록 잘라 저장한다.
+    clean = ["".join(" " if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") else c for c in name).strip()[:200].rstrip() for name in names]
     return clean if any(clean) else None
 
 
