@@ -73,11 +73,17 @@ export function createMailTags({host,dialog,readMessages,tell}){
     })()
   }
 
-  // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 둔다.
+  // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 두고, 상세를 떠나면(leave) 비운다.
   let shown,suggested=[]
+  // 주소가 그 메일의 상세인지. 다른 화면에도 같은 번호가 있으므로 화면까지 본다. 뒤에 붙은 조건은 보지 않는다.
+  const details=['mail','sent'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
+  function leave(){
+    panel.hidePopover()
+    shown=undefined
+  }
   const often=()=>tags.filter(t=>t.active&&t.count).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'ko')).slice(0,5).map(t=>t.id)
   const say=(mid,message)=>{
-    if(panelOpen()&&shown.mid===mid)tell(panel.querySelector('[role=alert]'),message)
+    if(panelOpen()&&shown?.mid===mid)tell(panel.querySelector('[role=alert]'),message)
     else if(shown?.mid===mid)tell(shown.problem,message)
     else alert(message)
   }
@@ -89,7 +95,8 @@ export function createMailTags({host,dialog,readMessages,tell}){
     }
     line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag" aria-haspopup="dialog" aria-expanded="false">＋ 태그</button>':''}<b role="alert"></b>`
     const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0]
-    shown={mid,adding,problem:line.querySelector('[role=alert]')}
+    // 저장하지 않은 것이 있어 떠나지 않기로 하면 비운 뒤에도 이 줄이 남는다. 그래서 누를 때 다시 넣는다.
+    const here=shown={mid,adding,problem:line.querySelector('[role=alert]')}
     const spots=kind=>[...list.querySelectorAll(kind)]
     // 누른 것이 사라지면 같은 종류의 그 자리로, 없으면 [＋ 태그]로 옮긴다.
     const focusAt=({kind,tag,at})=>(list.querySelector(`${kind}[data-tag="${tag}"]`)||spots(kind)[at]||adding)?.focus({preventScroll:true})
@@ -120,7 +127,8 @@ export function createMailTags({host,dialog,readMessages,tell}){
       const button=event.target.closest('button')
       if(!button)return
       const spot=spotOf(button)
-      shown.problem.textContent=''
+      shown=here
+      here.problem.textContent=''
       await choose(mid,Number(spot.tag),spot.kind==='.tagOn',message=>say(mid,message))
       // 막힌 단추는 초점을 잃는다. 그사이 다른 곳을 누르지 않았으면 그 자리로 돌려준다.
       if(line.isConnected&&document.activeElement===document.body)focusAt(spot)
@@ -132,6 +140,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
     adding.onclick=()=>{
       const again=pressed||panelOpen()
       pressed=false
+      shown=here
       if(again)panel.hidePopover()
       else openPanel()
     }
@@ -155,7 +164,8 @@ export function createMailTags({host,dialog,readMessages,tell}){
     panel.querySelector('header button').onclick=()=>panel.hidePopover()
     panel.querySelector('input').oninput=find
     panel.querySelector('.choices').onchange=({target})=>{
-      const {mid}=shown
+      const mid=shown?.mid
+      if(!viewing(mid))return leave()
       panel.querySelector('[role=alert]').textContent=''
       choose(mid,Number(target.value),target.checked,message=>say(mid,message))
     }
@@ -168,7 +178,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
   }
   // 목록이 그대로면 체크만 바꿔 초점과 찾던 말이 남게 한다.
   function drawPanel(){
-    if(!panelOpen())return
+    if(!panelOpen()||!shown)return
     const list=panel.querySelector('.choices'),html=tags.filter(t=>t.active)
       .map(t=>`<label><input type="checkbox" value="${t.id}"><b>#${safe(t.name)}</b><small>${safe(t.description)}</small></label>`).join('')
     if(html!==rows){
@@ -188,7 +198,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
   }
   // 단추 바로 아래에 두고, 오른쪽 끝에서는 안쪽으로 당긴다. 상세나 페이지가 움직이면 따라간다.
   function place(){
-    if(!panelOpen()||!shown.adding.isConnected)return
+    if(!panelOpen()||!shown?.adding.isConnected)return
     const box=shown.adding.getBoundingClientRect(),top=Math.max(8,box.bottom+4)
     panel.style.maxHeight=Math.max(220,innerHeight-top-12)+'px'
     panel.style.left=Math.max(8,Math.min(box.left,document.documentElement.clientWidth-panel.offsetWidth-8))+'px'
@@ -196,13 +206,13 @@ export function createMailTags({host,dialog,readMessages,tell}){
   }
   addEventListener('resize',place)
   addEventListener('scroll',event=>{if(!panel.contains(event.target))place()},true)
-  // 다른 화면이나 다른 메일로 옮기면 닫는다.
-  addEventListener('hashchange',()=>{if(route()[1]!==String(shown?.mid))panel.hidePopover()})
+  // 다른 화면이나 다른 메일로 옮기면 닫는다. 다시 열면 후보를 새로 정한다.
+  addEventListener('hashchange',()=>{if(shown&&!viewing(shown.mid))leave()})
   panel.addEventListener('toggle',({newState})=>{
-    if(!shown.adding)return
+    if(!shown?.adding)return
     shown.adding.setAttribute('aria-expanded',newState==='open')
-    // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 다른 칸을 눌렀으면 그대로 둔다.
-    if(newState==='closed'&&document.activeElement===document.body)shown.adding.focus({preventScroll:true})
+    // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 메일 본문처럼 Tab으로 갈 수 없는 칸도 빈 곳이다. 다른 칸을 눌렀으면 그대로 둔다.
+    if(newState==='closed'&&document.activeElement.tabIndex<0)shown.adding.focus({preventScroll:true})
   })
 
   // 태그 관리 화면(#tags). 지우지 않고 사용하지 않게 바꾼다.

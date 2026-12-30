@@ -324,39 +324,69 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
     const id=Number(key)
     const item=messages.find(m=>m.id===id&&(page==='reply'||m.sent===sent))
     if(!item)throw Error('메일이 없습니다.')
-    const m=await mailRequest(url+'/'+id,{})
-    if(!panel.isConnected)return
-    const from=m.provider?await accountText(m):''
+    let m,error
+    try{m=await mailRequest(url+'/'+id,{})}
+    catch(reason){
+      // 연 메일을 읽지 못해도 대화는 보인다. 그사이 지워진 메일은 없다고만 알린다.
+      if(page==='reply'||reason.status===404)throw reason
+      error=reason
+    }
     if(!panel.isConnected)return
     const replyNotice=canSend?'현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.':sendLabel
     if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
-    panel.innerHTML=`<div class="detailTop">${links?'<div class="mailTags"></div>':''}${m.can_reply?`<a href="#reply/${id}">답장</a>`:''}</div>
-      <div class="mailTitle"><h2>${safe(m.title)}</h2><time title="${safe(item.time||'')}">${safe(shortTime(item.time))}</time></div>${m.can_reply?'':`<small>${replyNotice}</small>`}
-      <div class="thread"></div>
-      ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
-      ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
-        ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}`
-    showThread(panel.querySelector('.thread'),{key:url+'/'+id,item,letter:m,
+    const sender=async m=>m.provider?await accountText(m):'',from=m&&await sender(m)
+    if(!panel.isConnected)return
+    panel.innerHTML=`<div class="mailTitle"><h2>${safe(item.title)}</h2><time title="${safe(item.time||'')}">${safe(shortTime(item.time))}</time></div>
+      <div class="thread"></div>`
+    // 원문을 읽어야 아는 것. 답장, 태그, 업무, 발송 정보를 대화의 앞뒤에 넣는다.
+    const complete=(m,from)=>{
+      const title=panel.querySelector('.mailTitle')
+      title.insertAdjacentHTML('beforebegin',`<div class="detailTop">${links?'<div class="mailTags"></div>':''}${m.can_reply?`<a href="#reply/${id}">답장</a>`:''}</div>`)
+      if(!m.can_reply)title.insertAdjacentHTML('afterend',`<small>${replyNotice}</small>`)
+      panel.insertAdjacentHTML('beforeend',`${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
+        ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
+        ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}`)
+      if(sent&&actions&&m.provider){
+        showWork(panel,m)
+        if(!m.request_id)manualLink(panel,url,m,dispatch.requests)
+      }
+      if(!sent&&actions)actions(panel,id)
+      links?.showTags(panel.querySelector('.mailTags'),id)
+    }
+    if(m)complete(m,from)
+    const thread=panel.querySelector('.thread')
+    showThread(thread,{key:url+'/'+id,item,letter:m,error,
+      // 다시 읽어 되면 나머지를 채운다. 내려 읽던 중이면 대화의 자리를 지킨다.
+      async whole(m){
+        const from=await sender(m)
+        if(!thread.isConnected)return
+        const top=thread.getBoundingClientRect().top
+        complete(m,from)
+        // 다른 화면으로 옮기는 중이면 주소가 이 메일이 아니다.
+        if(location.hash===shownHash)links?.addDeletion()
+        if(panel.scrollTop)panel.scrollTop+=thread.getBoundingClientRect().top-top
+      },
       // 메일이 새로 왔거나 지워졌으면 값이 달라진다.
       stamp:()=>latest().length+'/'+latest().reduce((last,m)=>Math.max(last,m.id),0),
       html:letter=>{
         const {company,type}=letter.id===id?{}:latest().find(m=>m.id===letter.id)||{}
         return letterHtml({...letter,company,type},url)
       },
-      load:id=>mailRequest(url+'/'+id,{}),find:()=>mailRequest(`${url}/${id}/thread`),
+      async load(mid){
+        try{return await mailRequest(url+'/'+mid,{})}
+        catch(error){
+          if(mid===id&&error.status===404&&thread.isConnected)panel.textContent=error.message
+          throw error
+        }
+      },
+      find:()=>mailRequest(`${url}/${id}/thread`),
       read(id){
         const m=latest().find(m=>m.id===id)
         if(m)m.is_read=true
         links?links.drawRows():drawList()
       }})
     panel.scrollTop=top
-    if(sent&&actions&&m.provider){
-      showWork(panel,m)
-      if(!m.request_id)manualLink(panel,url,m,dispatch.requests)
-    }
-    if(!sent&&actions)actions(panel,id)
-    links?.showTags(panel.querySelector('.mailTags'),id)
   }catch(error){panel.textContent=error.message}
 }
 

@@ -453,3 +453,56 @@ def test_picker_stays(tagged, db):
     tagged.visit("mail/2")
     tagged.locator(".addTag").click()
     expect(panel.locator(".noTag")).to_have_text("사용하는 태그가 없습니다. 태그 관리에서 추가해 주세요.")
+
+
+@both
+def test_other_page(tagged, db):
+    """다른 화면에 같은 번호가 있어도 창은 그 메일의 상세에서만 열려 있고 거기서만 저장한다. 나갔다 오면 후보를 새로 정하고, 떠나지 않기로 하면 그대로 쓴다."""
+    sent = []
+    tagged.on("request", lambda request: request.url.endswith("/mail-tags") and sent.append(request.url))
+    adding, panel, offered = tagged.locator(".addTag"), picker(tagged), tagged.locator(".tagOn")
+    go = lambda place: tagged.evaluate("place => {location.hash = place}", place)  # noqa: E731
+    tagged.visit("customers/2")
+    go("mail/2")
+    expect(offered).to_have_text(["＋ 납기문의", "＋ 발주요청"])
+    adding.click()
+    expect(panel).to_be_visible()
+    tagged.go_back()
+    expect(adding).to_have_count(0)
+    expect(panel).to_be_hidden()
+    go("mail/2")
+    adding.click()
+    go("reply/2")
+    expect(panel).to_be_hidden()
+    # 주소가 먼저 바뀐 짧은 사이에 체크해도 보내지 않는다.
+    go("mail/2")
+    adding.click()
+    tagged.evaluate("history.replaceState(null, '', '#customers/2')")
+    box(tagged, "발주요청").click()
+    expect(panel).to_be_hidden()
+    settle(tagged)
+    assert sent == [] and attached(db, 2) == []
+
+    db.execute("INSERT INTO mail(sender,title) SELECT '담당자','문의 '||n FROM generate_series(1,2) n")
+    for mid, in db.execute("SELECT id FROM mail WHERE title LIKE '문의 _'").fetchall():
+        change_mail_tag(db, {"action": "add", "mail": mid, "tag": 1})
+    tagged.visit("mail/2")
+    expect(offered).to_have_text(["＋ 발주요청", "＋ 납기문의"])
+    db.execute("DELETE FROM mail_tag WHERE tag_id=1")
+    tagged.evaluate("window.onhashchange()")
+    settle(tagged)
+    expect(offered).to_have_text(["＋ 발주요청", "＋ 납기문의"])
+    go("mail?q=")
+    expect(adding).to_have_count(0)
+    go("mail/2")
+    expect(offered).to_have_text(["＋ 납기문의"])
+
+    # 저장하지 않은 것이 있어 떠나지 않기로 하면 주소만 되돌아오고 화면은 그대로다.
+    tagged.evaluate("window.onhashchange = () => history.replaceState(null, '', '#mail/2')")
+    go("customers/2")
+    tagged.wait_for_function("location.hash === '#mail/2'")
+    adding.click()
+    box(tagged, "발주요청").click()
+    expect(shown(tagged)).to_have_text(["#발주요청×"])
+    offered.first.click()
+    expect(shown(tagged)).to_have_text(["#납기문의×", "#발주요청×"])
