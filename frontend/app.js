@@ -176,12 +176,23 @@ function keepMessages(overview){
   mailTags.replace(overview)
 }
 async function readData(){
-  const version=++loadVersion,kept=messagesKept
-  const [overview,catalog]=await Promise.all(['./messages/staff/overview','./products']
-    .map(url=>requestJSON(url,undefined,'자료를 불러오지 못했습니다.')))
-  if(version!==loadVersion)return false
-  // 읽는 사이 메일만 따로 읽어 넣었으면 그 목록이 더 새것이다.
-  if(kept===messagesKept)keepMessages(overview)
+  const version=++loadVersion
+  let catalog
+  // 메일은 overview에서, 업무는 products에서 온다. 그사이 연결이 바뀌면 목록과 상세가 달라지므로 표시값이 같을 때까지 세 번 읽는다.
+  for(let times=1;;times++){
+    const kept=messagesKept,answers=await Promise.all(['./messages/staff/overview','./products']
+      .map(url=>requestJSON(url,undefined,'자료를 불러오지 못했습니다.')))
+    if(version!==loadVersion)return false
+    // 읽는 사이 메일만 따로 읽어 넣었으면 그 목록이 더 새것이다.
+    const [overview]=answers,fresh=kept===messagesKept
+    catalog=answers[1]
+    const matched=(fresh?overview.works_version:worksVersion)===catalog.works_version
+    if(!matched&&times<3)continue
+    if(fresh)keepMessages(overview)
+    // 끝내 다르면 표시값을 비워 둔다. 다음에 메일을 조회할 때 다르다고 보고 다시 읽는다.
+    if(!matched)worksVersion=undefined
+    break
+  }
   products.replace(catalog.products)
   kits.replace(catalog.kits,catalog.combos)
   quoteRequests.replace(catalog.items)

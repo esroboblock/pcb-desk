@@ -18,6 +18,7 @@ from test_mail_search import NOW, letter  # noqa: E402
 from test_mail_tags_browser import tagged  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
+from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
@@ -520,6 +521,70 @@ def test_linked_while_writing(tagged, db):  # noqa: F811
     state(tagged, "등록 완료")
     expect(items(tagged).filter(has_text="바깥 문의")).to_contain_text(number(db))
     expect(tagged.locator(".draft [name=body]")).to_have_value("적던 답장")
+
+
+def opened(page, mid):  # noqa: F811
+    """메일함에서 그 메일을 연다. 메일과 업무를 새로 읽는다."""
+    page.evaluate("mid => {location.hash = 'mail/' + mid}", mid)
+
+
+def test_linked_between_answers(tagged, db):  # noqa: F811
+    """메일의 답과 업무의 답 사이에 연결이 바뀌면 둘을 다시 읽어 목록과 상세가 같은 연결을 보인다. 어느 답이 늦어도 같다."""
+    works = tagged.locator(".linkedEstimates")
+    tagged.visit("mail")
+    held = hold(tagged, "**/messages/staff/overview", "GET")
+    with tagged.expect_response("**/products"):
+        opened(tagged, 2)
+    wait_for(tagged, held)
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    held[0].continue_()
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+
+    tagged.unroute_all()
+    tagged.visit("mail")
+    held = hold(tagged, "**/products", "GET")
+    with tagged.expect_response("**/messages/staff/overview"):
+        opened(tagged, 2)
+    wait_for(tagged, held)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    held[0].continue_()
+    expect(works).to_contain_text("아직 없습니다.")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+
+
+def test_linked_every_time(tagged, db):  # noqa: F811
+    """읽을 때마다 연결이 바뀌면 세 번에서 멈춘다. 어긋난 것을 알고 있으므로 조건을 고르면 새로 읽어 맞춘다."""
+    works, pair, times = tagged.locator(".linkedEstimates"), {}, []
+    tagged.visit("mail")
+
+    def between(route):
+        """메일의 답을 받은 뒤 연결을 바꾸고 업무를 읽게 한다."""
+        pair[route.request.url.rpartition("/")[2]] = route
+        if len(pair) < 2:
+            return
+        overview, products = pair.pop("overview"), pair.pop("products")
+        answer = overview.fetch()
+        times.append(answer)
+        if len(times) % 2:
+            link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+        else:
+            db.execute("DELETE FROM quote_mail WHERE mid=2")
+        products.fulfill(response=products.fetch())
+        overview.fulfill(response=answer)
+
+    tagged.route("**/products", between)
+    tagged.route("**/messages/staff/overview", between)
+    opened(tagged, 2)
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    assert len(times) == 3
+    tagged.unroute_all()
+    state(tagged, "등록 완료")
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    clear(tagged)
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    expect(works).to_contain_text(number(db))
 
 
 def test_nothing_changed(tagged):  # noqa: F811

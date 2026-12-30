@@ -28,7 +28,7 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,
   // host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
   let host,kind,item,view,failure,drawn,first=0,opened,follow
   // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
-  let turn=0,timer,pending=false,reread=false,waiting=[]
+  let turn=0,timer,pending=false,rereads=0,waiting=[]
   const saved=createSavedFilters({dialog:savedDialog,point,redraw:()=>show()})
   const at=selector=>host.querySelector(selector)
   const own=()=>getMessages().filter(m=>m.sent===(kind==='sent'))
@@ -164,7 +164,7 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,
     pending=next.size>0
     if(!pending){
       failure=undefined
-      reread=false
+      rereads=0
       show()
       settle(true)
       return Promise.resolve(true)
@@ -176,9 +176,9 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,
       let answer,problem
       try{
         answer=await ask(next)
-        // 가진 자료가 옛것이면 한 번만 새로 읽는다. 읽으면 다시 그리며 새로 묻는다.
-        if(!stale()&&!reread&&outdated(answer)){
-          reread=true
+        // 가진 자료가 옛것이면 새로 읽는다. 읽으면 다시 그리며 새로 묻는다. 그사이 연결이 또 바뀌어도 세 번까지만 읽는다.
+        if(!stale()&&rereads<3&&outdated(answer)){
+          rereads++
           await readMessages()
         }
       }catch(error){problem=error}
@@ -186,7 +186,8 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,
         if(current===turn)settle(false)
         return
       }
-      pending=reread=false
+      pending=false
+      rereads=0
       failure=problem
       if(!problem)view={...answer,asked:true}
       show()
