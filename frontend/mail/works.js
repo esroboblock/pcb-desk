@@ -1,7 +1,7 @@
 // 받은 메일 상세의 관련 업무. 이어진 견적과 수주, 같은 업무의 다른 메일을 보이고, 새로 접수하거나 기존 업무에 잇는다.
 import {quoteRequest,reason} from '../common/api.js'
 import {foundLimit,moreFound,openFinder} from '../common/finder.js'
-import {can,dated,safe,shortTime} from '../common/page.js'
+import {can,dated,focusText,safe,shortTime} from '../common/page.js'
 import {having,hasWords} from '../common/search.js'
 import {address} from './thread.js'
 import {redrawList} from './view.js'
@@ -45,49 +45,63 @@ function workHtml(w,id,whole){
 }
 
 // 새로 접수하는 칸. leaving은 고른 값을 가지고 발주 화면으로 갈 때, sending은 접수를 보내고 답을 기다릴 때 알린다.
+// 돌려주는 refresh는 고른 값을 둔 채 할 수 있는 접수와 까닭만 새 자료로 맞춘다.
 function drawEntry(panel,m,{leaving,sending}){
-  // 이 메일을 이은 발주가 있으면 서버가 같은 메일로 발주를 더 받지 않는다. 그 발주로 가게 한다.
-  const made=orders.all().filter(o=>joined(o,m.id)),ordering=can('orders')&&!made.length
   // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.
   const id=m.id,known=m.qid?{}:customers.suggest(m)
   const barred=(on,name)=>on?'':`disabled title="${name} 변경할 권한이 없습니다."`
-  panel.innerHTML=`<footer>${m.qid?`<small>이미 견적요청으로 접수한 메일이라 다시 등록할 수 없습니다.${made.length?'':' 발주 메일이면 발주 모델을 추가할 수 있습니다.'}</small>`:
-    `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
-    <option value="">거래 고객사 선택</option>${customers.options(known.id)}
-    </select>${can('quotes')||ordering?customers.addButton():''}<div class="contactPick" hidden></div><button id="register" ${barred(can('quotes'),'견적요청을')}>＋ 견적요청 등록</button>`}${made.length?
-    `<small>이 메일을 이은 발주가 있습니다. 발주 모델은 그 발주에 추가해 주세요.　${made.map(o=>`<a href="#orders/${o.id}">${safe(orders.number(o))} ↗</a>`).join('　')}</small>`:
-    `<button id="receive" ${barred(can('orders'),'수주를')}>＋ 발주 모델 추가</button>`}</footer>`
-  const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
-  let contact,person
-  if(select){
-    select.disabled=!can('quotes')&&!ordering
-    const note=panel.querySelector('.contactNote small')
-    contact=customers.contactChoice(panel.querySelector('.contactSave'),m)
-    const chosenOwner=()=>select.disabled?undefined:Number(select.value)||undefined
-    const drawContact=()=>contact.show(chosenOwner(),!!person.value())
-    person=customers.contactPicker(panel.querySelector('.contactPick'),{mail:m,changed:drawContact})
-    note.textContent=known.note
-    select.onchange=()=>{
-      // 골라 둔 까닭이나 후보는 고객사를 바꾸면 맞지 않는다.
-      note.hidden=!known.note||(Number(select.value)||undefined)!==known.id
-      person.show(chosenOwner())
-      drawContact()
-    }
+  panel.innerHTML=`<footer><small class="entryNote"></small><div class="entryOwner"><div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div>
+    <select id="customer" required aria-label="거래 고객사"><option value="">거래 고객사 선택</option>${customers.options(known.id)}
+    </select>${can('quotes')||can('orders')?customers.addButton():''}<div class="contactPick" hidden></div></div>
+    <button id="register" ${barred(can('quotes'),'견적요청을')}>＋ 견적요청 등록</button><button id="receive" ${barred(can('orders'),'수주를')}>＋ 발주 모델 추가</button></footer>`
+  const [why,owner,select,enroll,receive]=['.entryNote','.entryOwner','#customer','#register','#receive'].map(name=>panel.querySelector(name))
+  select.disabled=!can('quotes')&&!can('orders')
+  const note=panel.querySelector('.contactNote small')
+  const contact=customers.contactChoice(panel.querySelector('.contactSave'),m)
+  const chosenOwner=()=>select.disabled?undefined:Number(select.value)||undefined
+  const drawContact=()=>contact.show(chosenOwner(),!!person.value())
+  const person=customers.contactPicker(panel.querySelector('.contactPick'),{mail:m,changed:drawContact})
+  note.textContent=known.note
+  select.onchange=()=>{
+    // 골라 둔 까닭이나 후보는 고객사를 바꾸면 맞지 않는다.
+    note.hidden=!known.note||(Number(select.value)||undefined)!==known.id
+    person.show(chosenOwner())
+    drawContact()
+  }
+  select.onchange()
+  customers.bindAdd(panel,()=>'',added=>{
+    select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
     select.onchange()
-    customers.bindAdd(panel,()=>'',added=>{
-      select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
-      select.onchange()
-      select.focus()
-    })
-    panel.querySelector('#register').onclick=()=>{
-      if(select.reportValidity())sending(quoteRequests.register(id,Number(select.value),contact.value(),person.value()))
-    }
+    select.focus()
+  })
+  enroll.onclick=()=>{
+    if(select.reportValidity())sending(quoteRequests.register(id,Number(select.value),contact.value(),person.value()))
   }
-  if(receive)receive.onclick=()=>{
-    const picked=contact?.picked()??null,chosen=person?.picked()??null
+  receive.onclick=()=>{
+    const picked=contact.picked(),chosen=person.picked()
     leaving()
-    location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))+(chosen===null?'':'&person='+chosen)
+    location.hash=`orders/new?mail=${id}`+(select.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))+(chosen===null?'':'&person='+chosen)
   }
+  // 서버와 같은 규칙이다. 견적요청은 접수한 적도 이은 발주도 없는 메일로만, 발주는 이은 발주가 없는 메일로만 접수한다.
+  // offered는 고객사를 고르게 한 적이 있는지다. 견적요청으로 접수한 메일을 새로 열면 고르게 하지 않는다.
+  let offered=false,said
+  function refresh(m){
+    const made=orders.all().filter(o=>joined(o,m.id)),focused=panel.contains(document.activeElement)&&document.activeElement
+    enroll.hidden=!!m.qid||made.length>0
+    receive.hidden=made.length>0
+    if(!enroll.hidden)offered=true
+    owner.hidden=enroll.hidden&&(receive.hidden||receive.disabled||!offered)
+    const links=made.map(o=>`<a href="#orders/${o.id}">${safe(orders.number(o))} ↗</a>`).join('　')
+    const text=m.qid?`이미 견적요청으로 접수한 메일이라 다시 등록할 수 없습니다. ${made.length?`이 메일을 이은 발주가 있습니다. 발주 모델은 그 발주에 추가해 주세요.　${links}`:'발주 메일이면 발주 모델을 추가할 수 있습니다.'}`:
+      made.length?`수주에 이은 메일이라 견적요청으로 새로 등록할 수 없습니다. 견적서와 발주 모델은 그 발주에서 추가해 주세요.　${links}　이미 있는 견적에는 [기존 업무 연결]로 이어 주세요.`:''
+    // 글이 그대로면 다시 쓰지 않아 링크에 있던 초점이 남는다.
+    if(text!==said)why.innerHTML=said=text
+    why.hidden=!text
+    // 누른 단추나 고르던 칸이 사라지면 까닭으로 초점을 옮긴다. 숨기면 초점이 바로 빠지므로 앞에서 적어 둔다.
+    if(focused&&focused.closest('[hidden]'))focusText(why)
+  }
+  refresh(m)
+  return refresh
 }
 
 // 이을 업무를 찾는 창. 고른 업무와 메모는 자료를 새로 읽거나 잇지 못해도 남는다.
@@ -166,7 +180,7 @@ function openLink(id){
   }
 }
 
-// 지금 그린 상세를 새 자료로 다시 그린다. 이어진 업무는 늘 새로, 접수 칸은 고르거나 적은 것과 초점, 열린 창이 없을 때만 새로 그린다.
+// 지금 그린 상세를 새 자료로 다시 그린다. 이어진 업무와 할 수 있는 접수는 늘 새로, 고객사를 고르는 칸은 고르거나 적은 것과 초점, 열린 창이 없을 때만 새로 그린다.
 let redrawDetail=()=>{}
 function show(panel,id){
   const m=mailOf(id),title=panel.querySelector('.mailTitle')
@@ -177,8 +191,8 @@ function show(panel,id){
     <div class="mailEntry" id="mailEntry"></div><div class="linkedWork"></div>`)
   const linked=panel.querySelector('.linkedWork'),entry=panel.querySelector('.mailEntry'),toggle=panel.querySelector('.entryToggle')
   const written=()=>JSON.stringify([...entry.querySelectorAll('select,input')].map(el=>[el.value,el.checked]))
-  // first는 처음 값, waiting은 접수의 답을 기다리는 중인지, whole은 다른 메일을 모두 펼친 업무다.
-  let first,waiting=false,registered
+  // first는 처음 값, waiting은 접수의 답을 기다리는 중인지, refused는 접수가 거절됐는지, whole은 다른 메일을 모두 펼친 업무다.
+  let first,waiting=false,refused=false,registered,refresh
   const whole=new Set()
   const drawLinked=()=>{
     const works=[...quotes(),...received()].filter(w=>joined(w,id))
@@ -191,11 +205,15 @@ function show(panel,id){
   }
   function draw(m,fresh){
     const now=drawLinked()
-    if(!fresh)return
-    drawEntry(entry,m,{leaving:()=>setUnsaved(()=>false),async sending(done){
+    if(!fresh)return refresh(m)
+    refresh=drawEntry(entry,m,{leaving:()=>setUnsaved(()=>false),async sending(done){
       waiting=true
-      await done
+      const clashed=await done
       waiting=false
+      if(!clashed||!panel.isConnected)return
+      // 먼저 접수하거나 이은 업무를 보인다. 고른 값은 둔다. 읽지 못해도 까닭은 이미 알렸다.
+      refused=true
+      await reread().then(()=>redrawList()).catch(()=>{})
     }})
     first=written()
     // 이어진 업무가 없으면 펼쳐 두고 있으면 접는다. 그 뒤에 사람이 펼치거나 접은 것은 지킨다.
@@ -215,11 +233,11 @@ function show(panel,id){
   }
   redrawDetail=()=>{
     const m=mailOf(id)
-    if(panel.isConnected&&m)draw(m,written()===first&&!entry.contains(document.activeElement)&&!openDialog())
+    if(panel.isConnected&&m)draw(m,written()===first&&!refused&&!entry.contains(document.activeElement)&&!openDialog())
   }
   draw(m,true)
-  // 메일이 저절로 골라 둔 고객사와 담당자는 적은 것이 아니다.
-  setUnsaved(()=>panel.isConnected&&(waiting?'saving':written()!==first))
+  // 메일이 저절로 골라 둔 고객사와 담당자는 적은 것이 아니다. 접수할 수 없게 되어 숨긴 값도 묻지 않는다.
+  setUnsaved(()=>panel.isConnected&&(waiting?'saving':written()!==first&&!entry.querySelector('.entryOwner').hidden))
 }
 function redraw(){
   redrawDetail()
