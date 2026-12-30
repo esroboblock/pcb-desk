@@ -998,11 +998,63 @@ def test_linked_every_time(tagged, db):  # noqa: F811
     expect(works).to_contain_text(number(db))
 
 
+def withheld(page):  # noqa: F811
+    """목록과 탭의 수, 찾은 수, 쪽 넘김을 모두 보이지 않는다."""
+    expect(items(page)).to_have_count(0)
+    expect(page.locator(".filter b")).to_have_text(["", "", ""])
+    expect(page.locator(".total [role=status]")).to_be_empty()
+    expect(page.locator(".pages")).to_be_hidden()
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("width", [1440, 900, 700])
+def test_notice_where_the_list_was_read(tagged, db, width):  # noqa: F811
+    """목록을 맨 아래까지 내려 읽던 중에 맞추지 못해도 안내와 [다시 불러오기]가 화면 안에 보인다. 다시 부르면 그사이 이어진 메일이 미등록에서 빠진다."""
+    mids, asked = [letter(db, f"문의 {n}", body="본문\n" * 100) for n in range(34)], []
+    tagged.set_viewport_size({"width": width, "height": 800})
+    tagged.visit(f"mail/{mids[-1]}?state=미등록")
+    expect(items(tagged)).to_have_count(36)
+    tagged.locator("#customer").select_option("2")
+    tagged.locator("#customer").focus()
+    # 좁은 화면에서는 페이지도 내려가 목록의 끝만 보인다.
+    items(tagged).last.evaluate("el => el.scrollIntoView({block: 'start'})")
+    settle(tagged)
+    assert tagged.evaluate("document.querySelector('.mailbox section').scrollTop") > 500
+    assert tagged.evaluate("scrollY > 200") == (width < 1024)
+
+    def between(route):
+        if len(asked) < 4:
+            link_mail(db, {"estimate": 1, "mail": mids[len(asked)], "action": "link"})
+        asked.append(1)
+        route.fallback()
+
+    tagged.route("**/search?**", between)
+    # 누르느라 화면을 옮기지 않게 한다.
+    tagged.locator('.filter[value="미등록"]').evaluate("el => el.click()")
+    alert, again = tagged.locator(".results [role=alert]"), tagged.get_by_role("button", name="다시 불러오기")
+    expect(alert).to_be_visible()
+    withheld(tagged)
+    settle(tagged)
+    for part in (alert, again):
+        expect(part).to_be_in_viewport(ratio=1)
+        assert part.evaluate("el => {const {left, top, width, height} = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(left + width / 2, top + height / 2))}")
+    expect(tagged.locator("#customer")).to_be_focused()
+    expect(tagged.locator("#customer")).to_have_value("2")
+    again.click()
+    expect(items(tagged)).to_have_count(32)
+    expect(tagged.locator('.filter[value="미등록"]')).to_have_text("미등록 32")
+    expect(tagged.locator('.filter[value="등록 완료"]')).to_have_text("등록 완료 5")
+    shown = titles(tagged).all_text_contents()
+    assert not {f"문의 {n}" for n in range(4)} & set(shown) and "문의 4" in shown
+    expect(tagged.locator("#customer")).to_have_value("2")
+    assert tagged.errors == []
+
+
 @pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
 @pytest.mark.parametrize("known", [False, True], ids=["first", "again"])
 @pytest.mark.parametrize("act", ["new", "link"])
 def test_changing_every_time(tagged, db, act, known):  # noqa: F811
-    """찾을 때마다 메일이 오거나 이어지면 어긋난 답을 보이지 않고 알린다. 같은 조건의 앞 목록과 수는 두고, 없으면 안내만 보인다. [다시 불러오기]를 누르면 맞는다."""
+    """찾을 때마다 메일이 오거나 이어지면 어긋난 답도 앞의 목록과 수도 보이지 않고 알린다. [다시 불러오기]를 누르면 맞는다."""
     mids = [letter(db, f"문의 {n}") for n in range(4)]
     name, before = ("미등록", 6) if act == "new" else ("등록 완료", 1)
     results, tab, asked = tagged.locator(".results"), tagged.locator(f'.filter[value="{name}"]'), []
@@ -1026,8 +1078,7 @@ def test_changing_every_time(tagged, db, act, known):  # noqa: F811
     tagged.route("**/search?**", between)
     tab.click()
     expect(results.locator("[role=alert]")).to_have_text("목록이 계속 바뀌어 최신 상태로 맞추지 못했습니다.")
-    expect(items(tagged)).to_have_count(before if known else 0)
-    expect(tab).to_have_text(f"{name} {before}" if known else name)
+    withheld(tagged)
     assert results.get_attribute("aria-busy") is None
     tagged.wait_for_timeout(300)
     settle(tagged)
@@ -1043,6 +1094,28 @@ def test_changing_every_time(tagged, db, act, known):  # noqa: F811
         linked(tagged, "문의 3", number(db), 2, 5)
         expect(tagged.locator(".linkedWork")).to_contain_text(number(db))
     assert tagged.errors == []
+
+
+def test_notice_while_reading_the_letter(tagged, db):  # noqa: F811
+    """좁은 화면에서 목록이 보이지 않게 내려 상세를 읽던 중이면 맞추지 못해도 페이지를 목록으로 끌어올리지 않는다."""
+    mid, asked = letter(db, "긴 문의", body="본문\n" * 200), []
+    tagged.set_viewport_size({"width": 700, "height": 800})
+    tagged.visit(f"mail/{mid}?state=미등록")
+    expect(items(tagged)).to_have_count(3)
+    tagged.evaluate("scrollTo(0, 2000)")
+    settle(tagged)
+    assert tagged.evaluate("scrollY") == 2000
+
+    def between(route):
+        letter(db, f"새 메일 {len(asked)}")
+        asked.append(1)
+        route.fallback()
+
+    tagged.route("**/search?**", between)
+    tagged.locator('.filter[value="미등록"]').evaluate("el => el.click()")
+    expect(tagged.locator(".results [role=alert]")).to_have_count(1)
+    settle(tagged)
+    assert tagged.evaluate("scrollY") == 2000
 
 
 def test_notice_leaves_with_the_conditions(tagged, db):  # noqa: F811

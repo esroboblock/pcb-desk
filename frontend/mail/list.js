@@ -223,7 +223,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   }
 
   function update(delay=0){
-    const next=asked(),key=kind+'?'+next,whole=hashQuery(),current=++turn,place=host
+    const next=asked(),whole=hashQuery(),current=++turn,place=host
     clearTimeout(timer)
     searched[kind]=whole.size?'?'+whole:''
     pending=next.size>0
@@ -254,11 +254,13 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       pending=false
       rereads=0
       failure=problem
-      // 끝내 어긋난 답은 때가 다른 자료와 섞이므로 받지 않는다. 앞의 목록은 같은 조건의 것일 때만 둔다.
+      // 끝내 어긋난 답은 때가 다른 자료와 섞이므로 받지 않는다. 앞의 목록도 새로 읽은 메일과 섞이므로 수와 함께 비운다.
       unsettled=!problem&&outdated(answer)?answer.conditions:undefined
-      if(!problem&&!unsettled)view={...answer,key,asked:true}
-      else if(unsettled&&view?.key!==key)view=undefined
+      if(!problem)view=unsettled?undefined:{...answer,asked:true}
+      const box=host.getBoundingClientRect(),seen=box.bottom>0&&box.top<innerHeight
       show()
+      // 목록을 내려 읽던 중이면 안내가 화면 위로 벗어난다. 목록이 보이지 않게 상세를 읽던 중이면 페이지를 끌어올리지 않는다.
+      if(unsettled&&seen)at('.retry')?.parentElement.scrollIntoView({block:'nearest'})
       settle(true)
     },delay)
     return new Promise(resolve=>waiting.push(resolve))
@@ -277,7 +279,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       if(spot>=0)first=spot-spot%pageSize
       follow=false
     }
-    first=Math.max(0,Math.min(first,Math.floor((found.length-1)/pageSize)*pageSize))
+    if(shown)first=Math.max(0,Math.min(first,Math.floor((found.length-1)/pageSize)*pageSize))
     // 메일이 없는 메일함에서도 다른 메일함의 필터는 열 수 있다.
     const bare=!all.length&&!asking&&!saved.isOpen()&&!gate
     form.hidden=at('.listHead').hidden=bare
@@ -297,13 +299,13 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
     pages.querySelector('[value="1"]').disabled=first+pageSize>=found.length
     carry()
 
-    const results=at('.results'),html=failure?failed(refused,period?.next):gate||(unsettled?again:'')+(!shown?unsettled?'':'<p class="empty">메일을 찾는 중입니다.</p>':
+    const results=at('.results'),html=failure?failed(refused,period?.next):gate||(!shown?unsettled?again:'<p class="empty">메일을 찾는 중입니다.</p>':
       found.slice(first,first+pageSize).map(row).join('')||(all.length?`<p class="empty">${noneText(shown.conditions)}</p>`:'<p>메일이 없습니다.</p>'))
     if(answered)results.removeAttribute('aria-busy')
     if(html===drawn)return
     const target=el=>el.getAttribute('href').split('?')[0],focused=results.contains(document.activeElement)&&document.activeElement.closest('.item'),kept=focused&&target(focused)
     results.innerHTML=drawn=html
-    if(kept)[...results.querySelectorAll('.item')].find(el=>target(el)===kept)?.focus({preventScroll:true})
+    if(kept)([...results.querySelectorAll('.item')].find(el=>target(el)===kept)||results.querySelector('.retry'))?.focus({preventScroll:true})
     if(answered&&back&&shown){
       host.scrollTop=back.top
       back=undefined
