@@ -16,6 +16,8 @@ def create_blueprint():
 
     def add(resource, action, area="estimates", **options):
         def write(db, data):
+            if resource == "estimate-sheet" and set(data) - {"estimate", "version", "head", "rows", "return_rows", "extensions"}:
+                raise ValueError
             require_quote_identity()
             return action(db, data, record=record)
 

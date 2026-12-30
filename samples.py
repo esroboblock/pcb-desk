@@ -280,7 +280,9 @@ def make_sheet(db, models):
     _, first, _, _, company = found[0]
     head = {"company": company, "layers": str(first["layers"]), "thickness": str(first["thickness"]), "cu_outer": first["cu_outer"] + "oz",
             "cu_inner": first["cu_inner"] + "oz" if first["cu_inner"] else "", "due": min(row[3] for row in found)}
-    return app.save_spec(db, {"head": {"cells": head, "manual": []}, "rows": rows})
+    sheet = app.save_spec(db, {"head": {"cells": head, "manual": []}, "rows": rows})
+    app.issue_spec(db, sheet)
+    return sheet
 
 
 def insert_sheets(db):

@@ -43,7 +43,7 @@ def test_receipt_number_and_immutable_origin(db, quote, web):
     body = {"id": mid, "customer": "테스트 전자"}
     assert simultaneous(web + "/quotes", body, body) == [204, 204]
     qid, number = db.execute("SELECT id,number FROM quote WHERE mid=%s", (mid,)).fetchone()
-    assert number.startswith("E-") and number.endswith("0002")
+    assert number is None
     assert qid not in sales()
     desk = client("quotes")
     assert desk.post("/quote-status", json=dict(quote=qid, canceled=True, reason="중복")).status_code == 204
@@ -119,15 +119,15 @@ def test_one_number_concurrent_issue_and_independent_copy(db, quote, web):
     act(quote, "start")
     draft(db, quote)
     payload = dict(estimate=quote, version=sales()[quote]["version"], action="complete")
-    assert simultaneous(web + "/estimate-status", payload, payload) == [204, 409]
+    assert simultaneous(web + "/estimate-status", payload, payload) == [204, 204]
     assert db.execute("SELECT quote_id,revision FROM quote_revision").fetchall() == [(quote, 1)]
     act(quote, "cancel", reason="발행 뒤", code=409)
     act(quote, "send", revision=1)
     assert client("quotes").post("/estimates", json={"copy": quote}).status_code == 403
     assert client("estimates").post("/estimates", json={"copy": quote}).status_code == 201
     original, copy = sorted(sales().values(), key=lambda line: line["id"])
-    assert original["number"] == number and original["status"] == "발송 완료"
-    assert copy["copied_from"] == quote and copy["number"] != number and copy["mid"] is None
+    assert number is None and original["number"].startswith("E-") and original["status"] == "발송 완료"
+    assert copy["copied_from"] == quote and copy["number"] is None and copy["mid"] is None
     assert copy["quote_id"] is None and copy["stage"] == "작성 중"
     assert not db.execute("SELECT revision FROM quote_revision WHERE quote_id=%s", (copy["id"],)).fetchall()
     assert not db.execute("SELECT id FROM quote_send WHERE quote_id=%s", (copy["id"],)).fetchall()
@@ -180,7 +180,7 @@ def test_direct_entry_and_stale_sales_version(db, quote):
     assert client("estimates").post("/estimates", json={"customer": 1}).status_code == 201
     qid, = set(sales()) - before
     direct = sales()[qid]
-    assert direct["status"] == "작성 중" and direct["number"].startswith("E-")
+    assert direct["status"] == "작성 중" and direct["number"] is None
     assert direct["mid"] is None and direct["quote_id"] is None and direct["copied_from"] is None
     assert client("quotes").post("/quote-status", json=dict(quote=qid, canceled=True, reason="오접수")).status_code in (403, 409)
     act(qid, "cancel", reason="오접수")
@@ -241,6 +241,7 @@ def test_pre_unification_tab_cannot_overwrite_another_customer(db, quote, migrat
     from test_migrations import CONFIG
     from test_order import model, new_order
 
+    db.execute("UPDATE quote SET number=concat('OLD-',id) WHERE number IS NULL")
     command.downgrade(CONFIG, "0035")
     # 이미 쓴 요청 번호 2는 새 견적에 다시 쓰지 않는다.
     db.execute("SELECT nextval(pg_get_serial_sequence('quote','id'))")

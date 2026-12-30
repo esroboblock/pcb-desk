@@ -133,6 +133,9 @@ def save_models(db, order, raws, *, authorize=None, record=None):
 
 
 def write_models(db, order, models, removed, *, authorize=None, record=None):
+    if db.execute("""SELECT 1 FROM spec_claim JOIN order_model ON model_id=id
+                     WHERE order_id=%s AND model_id=ANY(%s)""", (order["id"], list(removed))).fetchone():
+        raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
     oid, owner = order["id"], order["customer_id"]
     for mid, in db.execute("DELETE FROM order_model WHERE id=ANY(%s) RETURNING id", (removed,)):
         if record is not None:
@@ -163,6 +166,8 @@ def write_models(db, order, models, removed, *, authorize=None, record=None):
                                          analysis=%s,analysis_source=%s
                                      WHERE id=%s RETURNING old.* IS DISTINCT FROM new.*""",
                                   (*values, analysis, evidence, model["id"])).fetchone()
+            if changed and db.execute("SELECT 1 FROM spec_claim WHERE model_id=%s", (model["id"],)).fetchone():
+                raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
             if changed and record is not None:
                 record(db, "sales_order", oid, "model_edit", related=model["id"])
     if not db.execute("SELECT 1 FROM order_model WHERE order_id=%s", (oid,)).fetchone():
@@ -233,6 +238,8 @@ def change_model(db, data, *, record=None):
     if not found:
         raise Conflict(MODEL_GONE)
     lock_current(db, found[0], data["version"])
+    if db.execute("SELECT 1 FROM spec_claim WHERE model_id=%s", (mid,)).fetchone():
+        raise Conflict("사양서 초안에서 모델을 먼저 빼 주세요.")
     before, analysis, quantity, used = db.execute("""SELECT status,analysis,quantity,(SELECT number FROM spec_sheet WHERE id=sheet_id)
                                                      FROM order_model WHERE id=%s""", (mid,)).fetchone()
     if before == status or "대기" not in (before, status):

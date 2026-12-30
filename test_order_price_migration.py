@@ -31,6 +31,8 @@ def test_only_matching_issued_tier(db, migrate):
         revision["publication"] = None
     assert read(db, ["quote_revision"])["quote_revision"] == original["quote_revision"]
     command.downgrade(CONFIG, "0039")
+    for revision in original["quote_revision"]:
+        del revision["publication"]
     assert read(db, original) == original
 
 

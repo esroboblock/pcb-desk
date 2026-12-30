@@ -151,6 +151,12 @@ def save_spec(db, data, make_number=specifications.spec_number):
     return specifications.save(db, data, lock_models=orders.lock_models, move_models=move_models, record=record, actor=current_actor(), make_number=make_number)
 
 
+def issue_spec(db, sheet):
+    """샘플 자료도 화면과 같은 순서로 초안을 발행한다."""
+    version, = db.execute("SELECT version FROM spec_sheet WHERE id=%s", (sheet,)).fetchone()
+    save_spec(db, dict(sheet=sheet, version=version, action="issue"))
+
+
 def recall_spec(db, data):
     return specifications.recall(db, data, lock_models=orders.lock_models, move_models=move_models, record=record)
 

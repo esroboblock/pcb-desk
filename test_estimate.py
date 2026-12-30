@@ -432,7 +432,7 @@ def test_simultaneous_status_changes(db, request_items, web):
         return {"estimate": 1, "action": action, "version": base + version - 2, "revision": 1}
 
     url = web + "/estimate-status"
-    assert simultaneous(url, ask("complete", 2), ask("complete", 2)) == [204, 409]
+    assert simultaneous(url, ask("complete", 2), ask("complete", 2)) == [204, 204]
     assert simultaneous(url, ask("send", 3), ask("send", 3)) == [204, 409]
     assert post(url, ask("revise", 3)) == 409
     assert simultaneous(url, ask("revise", 4), ask("revise", 4)) == [204, 409]

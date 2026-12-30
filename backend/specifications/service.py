@@ -8,6 +8,7 @@ import segno
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from backend.common import publication
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_turn, read_reason, read_text
 from backend.processes import service as processes
 
@@ -83,20 +84,14 @@ def read_new_number(text):
     return number
 
 
-def insert_sheet(db, number, head, rows):
-    """새 사양서의 id. 한 번이라도 쓴 번호면 저장하지 않고 None이다. 같은 번호를 저장하는 중인 요청이 있으면 끝나기를 기다린다."""
-    # 지운 사양서의 번호도 남겨 둔다. 인쇄한 종이가 남아 있으면 옛 종이가 새 사양서로 찍힌다.
-    if not db.execute("INSERT INTO spec_number(number) VALUES(%s) ON CONFLICT DO NOTHING RETURNING number", (number,)).fetchone():
-        return None
-    return db.execute("""INSERT INTO spec_sheet(number,made,head,rows)
-                         VALUES(%s,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,%s,%s)
-                         RETURNING id""", (number, Jsonb(head), Jsonb(rows))).fetchone()[0]
+def reserve_number(db, number):
+    return db.execute("""INSERT INTO spec_number(number) VALUES(%s)
+                         ON CONFLICT DO NOTHING RETURNING number""", (number,)).fetchone()
 
 
-def create_sheet(db, number, head, rows, make_number):
-    """직접 적은 번호나 make_number(날짜, 그날의 순번)가 만든 번호로 새 사양서를 저장한다."""
+def issue_number(db, number, make_number):
     if number:
-        created = insert_sheet(db, number, head, rows)
+        created = reserve_number(db, number)
         if created is None:
             sheet = db.execute("SELECT id FROM spec_sheet WHERE number=%s", (number,)).fetchone()
             why = (f"‘{number}’ 번호의 사양서가 이미 있습니다." if sheet else
@@ -104,7 +99,7 @@ def create_sheet(db, number, head, rows, make_number):
             taken = NumberTaken(why + " 다른 번호를 적거나 비워 두고 저장해 주세요.")
             taken.sheet = sheet and sheet[0]
             raise taken
-        return created
+        return created[0]
     tried = set()
     while True:
         turn, made = next_turn(db, "spec_counter"), None
@@ -118,9 +113,9 @@ def create_sheet(db, number, head, rows, make_number):
             logging.getLogger(__name__).error("작지번호를 만드는 함수의 결과를 쓸 수 없습니다: %r", made)
             raise Conflict("작지번호를 붙이지 못해 저장하지 않았습니다. 번호를 직접 적어 저장하거나 관리자에게 알려 주세요.")
         # 이미 쓴 번호면 다음 순번으로 넘어간다.
-        created = insert_sheet(db, made, head, rows)
+        created = reserve_number(db, made)
         if created is not None:
-            return created
+            return created[0]
         tried.add(made)
 
 
@@ -162,52 +157,90 @@ def refused_model(raw, found):
         return f"‘{name}’ 모델은 불러온 뒤에 수주의 내용이 바뀌었습니다."
 
 
-def save(db, data, *, lock_models, move_models, record, actor=None, make_number=spec_number):
-    """사양서를 저장하고 새로 넣은 모델은 투입으로, 뺀 모델은 대기로 바꾼다. 새 사양서면 번호를 붙이고 id를 돌려준다.
-
-    lock_models와 move_models는 수주 업무가 모델의 수주를 잠그고 상태를 바꾸는 함수, record는 업무 이력을 남기는 함수다.
-    actor는 저장하는 사람이다. 다른 화면이 쓰고 있는 모델은 넣지 않는다.
-    """
-    head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
-    # 인쇄한 종이와 찍은 기록이 번호로 이어지므로 저장한 뒤에는 바꾸지 않는다.
-    if sid is not None and "number" in data:
-        raise ValueError
-    number = read_new_number(data.get("number", ""))
-    screen = holds.read_screen(data["screen"]) if "screen" in data else None
-    wanted, before = {row["model"] for row in rows}, set()
-    if sid is not None:
-        stored = lock_sheet(db, sid, data["version"])
-        before = set(models_in(db, sid))
-        # 찍기는 사양서 행을 기다리므로 여기서 본 뒤에 잠기지 않는다. 빼기는 겹쳐도 풀기만 한다.
-        if processes.locked(db, sid) and amounts(rows) != amounts(stored):
-            raise Conflict("공정에 들어간 사양서는 모델을 더하거나 빼거나 수량을 바꿀 수 없습니다. 모델과 수량을 되돌리고 저장해 주세요.")
-    added, removed = wanted - before, before - wanted
-    # 수주 화면의 저장, 상태 변경과 같은 행을 번호 순서로 잠근 뒤 모델을 읽는다.
-    lock_models(db, added | removed)
-    if added:
-        holds.lock(db)
-    holders = holds.others(db, added, screen, actor)
+def check_targets(db, sid, raws, holders):
+    wanted = [raw["model"] for raw in raws]
     with db.cursor(row_factory=dict_row) as cursor:
         models = {model["id"]: {**model, "holder": holders.get(model["id"])} for model in cursor.execute("""
             SELECT m.id,CASE WHEN m.status='대기' AND m.analysis='분석' THEN '분석' ELSE m.status END AS status,
-                   m.spec,m.quantity,m.due_date,s.number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
-            WHERE m.id=ANY(%s)""", (list(added),))}
-    refused = [reason for raw in data["rows"] if raw["model"] in added and (reason := refused_model(raw, models.get(raw["model"])))]
+                   m.spec,m.quantity,m.due_date,coalesce(s.number,case when c.sheet_id<>%s then concat('초안 #',c.sheet_id) end) as number FROM order_model m LEFT JOIN spec_sheet s ON s.id=m.sheet_id
+            LEFT JOIN spec_claim c ON c.model_id=m.id WHERE m.id=ANY(%s)""", (sid or 0, list(wanted)))}
+    refused = [reason for raw in raws if raw["model"] in wanted and (reason := refused_model(raw, models.get(raw["model"])))]
     if refused:
         raise Conflict("\n".join([*refused, "줄을 빼고 저장하거나, 뺀 뒤 다시 불러와 주세요."]))
+
+
+def save(db, data, *, lock_models, move_models, record, actor=None, make_number=spec_number):
+    if data.get("action") == "issue":
+        return issue(db, data, lock_models, move_models, record, actor, make_number)
+    if set(data) - {"head", "rows", "sheet", "version", "number", "screen", "extensions", "source"}:
+        raise ValueError
+    if set(data["head"]) - {"cells", "manual"} or any(set(row) - {"model", "cells", "seen"} for row in data["rows"]):
+        raise ValueError
+    head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
+    number = read_new_number(data.get("number", ""))
+    screen = holds.read_screen(data["screen"]) if "screen" in data else None
+    wanted = {row["model"] for row in rows}
+    before = set()
+    created = None
+    if sid is not None:
+        lock_sheet(db, sid, data["version"])
+        if db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sid,)).fetchone()[0]:
+            raise Conflict("발행한 사양서는 복사해 정정해 주세요.")
+        if "source" in data or "number" in data:
+            raise ValueError
+        before = {mid for mid, in db.execute("SELECT model_id FROM spec_claim WHERE sheet_id=%s", (sid,))}
+    if sid is not None:
+        earlier = dict(db.execute("SELECT model_id,evidence FROM spec_claim WHERE sheet_id=%s", (sid,)).fetchall())
+        if any(raw["model"] in earlier and earlier[raw["model"]] != raw["seen"] for raw in data["rows"]):
+            raise Conflict("확보한 모델의 수주 내용이 바뀌었습니다.")
+    lock_models(db, wanted | before)
+    holds.lock(db)
+    check_targets(db, sid, data["rows"], holds.others(db, wanted - before, screen, actor))
     if sid is None:
-        created = create_sheet(db, number, head, rows, make_number)
-        record(db, "spec_sheet", created, "create")
+        source = data.get("source")
+        if source is not None and not db.execute("SELECT id FROM spec_sheet WHERE id=%s AND number IS NOT NULL", (source,)).fetchone():
+            raise ValueError
+        sid, = db.execute("""INSERT INTO spec_sheet(requested_number,made,head,rows,source_id)
+                             VALUES(%s,(now() AT TIME ZONE 'Asia/Seoul')::date,%s,%s,%s) RETURNING id""",
+                          (number, Jsonb(head), Jsonb(rows), source)).fetchone()
+        created = sid
+        record(db, "spec_sheet", sid, "create")
     else:
-        created = None
-        changed, = db.execute("""UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s
-                                 RETURNING (old.head,old.rows) IS DISTINCT FROM (new.head,new.rows)""", (Jsonb(head), Jsonb(rows), sid)).fetchone()
-        if changed:
-            record(db, "spec_sheet", sid, "edit")
-    move_models(db, removed, "대기", None)
-    move_models(db, added, "투입", created or sid)
-    holds.release(db, added, screen, actor)
+        db.execute("UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s",
+                   (Jsonb(head), Jsonb(rows), sid))
+        record(db, "spec_sheet", sid, "edit")
+    publication.prepare(db, "spec", sid, dict(head=head, rows=rows), data.get("extensions"))
+    db.execute("DELETE FROM spec_claim WHERE sheet_id=%s", (sid,))
+    for raw in data["rows"]:
+        db.execute("INSERT INTO spec_claim VALUES (%s,%s,%s)", (raw["model"], sid, Jsonb(raw["seen"])))
+    holds.release(db, wanted - before, screen, actor)
     return created
+
+
+def issue(db, data, lock_models, move_models, record, actor, make_number):
+    if set(data) != {"action", "sheet", "version"}:
+        raise ValueError
+    sid, version = data["sheet"], data["version"]
+    if publication.replay(db, "spec", sid, version):
+        return
+    rows = lock_sheet(db, sid, version)
+    number, requested, head = db.execute("SELECT number,requested_number,head FROM spec_sheet WHERE id=%s", (sid,)).fetchone()
+    if number:
+        raise Conflict("이미 발행한 사양서입니다.")
+    claims = dict(db.execute("SELECT model_id,evidence FROM spec_claim WHERE sheet_id=%s", (sid,)).fetchall())
+    if claims.keys() != {row["model"] for row in rows} or not claims:
+        raise Conflict("모델 확보 상태를 확인해 주세요.")
+    lock_models(db, claims)
+    check_targets(db, sid, [dict(row, seen=claims[row["model"]]) for row in rows], {})
+    document = dict(head=head, rows=rows, models={str(k): v for k, v in claims.items()})
+    extensions = publication.prepare(db, "spec", sid, document, issue=True)
+    number = issue_number(db, requested, make_number)
+    frozen = publication.snapshot(db, "spec", sid, 1, version, actor and actor.actor_id, number, document, extensions)
+    db.execute("""UPDATE spec_sheet SET number=%s,publication=%s,version=version+1,
+                  made=(now() AT TIME ZONE 'Asia/Seoul')::date WHERE id=%s""", (number, frozen, sid))
+    move_models(db, claims, "투입", sid)
+    db.execute("DELETE FROM spec_claim WHERE sheet_id=%s", (sid,))
+    record(db, "spec_sheet", sid, "edit")
 
 
 def models_in(db, sid):
@@ -223,6 +256,8 @@ def recall(db, data, *, lock_models, move_models, record):
     processes.lock_board(db)
     lock_sheet(db, sid, data["version"])
     # 찍기는 사양서의 version을 올리지 않으므로 옛 화면의 회수가 방금 찍은 공정을 지우지 않게 따로 본다.
+    if not db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sid,)).fetchone()[0]:
+        raise Conflict("초안은 작성 취소를 이용해 주세요.")
     processes.check_moves(db, sid, moves)
     place = processes.take_out(db, "sheet_id", sid)
     db.execute("""UPDATE spec_sheet SET recalled=clock_timestamp(),recall_reason=%s,recalled_from=%s,version=version+1 WHERE id=%s""",
@@ -235,12 +270,14 @@ def recall(db, data, *, lock_models, move_models, record):
 
 def deletion_info(db, sid, *, lock=False):
     clause = " FOR UPDATE" if lock else ""
-    found = db.execute(f"SELECT recalled FROM spec_sheet WHERE id=%s{clause}", (sid,)).fetchone()
+    found = db.execute(f"SELECT recalled,number FROM spec_sheet WHERE id=%s{clause}", (sid,)).fetchone()
     if not found:
         return None
     info = {"links": [], "count": 0}
     if found[0]:
         info["blocked"] = "회수한 사양서는 멈춘 기록으로 남기므로 삭제할 수 없습니다."
+    elif found[1]:
+        info["blocked"] = "발행한 사양서는 삭제할 수 없습니다."
     elif processes.recorded(db, sid):
         info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info

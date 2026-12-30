@@ -4,7 +4,7 @@ from psycopg.types.json import Jsonb
 
 from backend.common import documents
 from backend.common.analysis import EVIDENCE, ITEM_SPECS, lock_sources
-from backend.common.documents import Conflict, changed_fields, changed_first, next_number, read_cancel_reason, read_seen, shown
+from backend.common.documents import Conflict, changed_fields, changed_first, read_cancel_reason, read_seen, shown
 from backend.customers import service as customers
 from backend.kits import service as kits
 from backend.kits.service import check_single_size, item_array, kit_size
@@ -30,8 +30,8 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
     if person is not None:
         customers.choose_contact(db, customer_id, person)
-    qid = db.execute("INSERT INTO quote(mid,customer_id,number) VALUES(%s,%s,%s) RETURNING id",
-                      (mid, customer_id, next_number(db, "estimate_counter", "E-"))).fetchone()[0]
+    qid = db.execute("INSERT INTO quote(mid,customer_id) VALUES(%s,%s) RETURNING id",
+                      (mid, customer_id)).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
     if contact:
@@ -67,7 +67,7 @@ def register(db, data, *, record=None):
         SELECT q.number,q.customer_id,q.contact_id,c.name FROM quote q JOIN customer c ON c.id=q.customer_id WHERE q.id=%s
     """, (qid,)).fetchone()
     if saved != [owner, person]:
-        raise Conflict(f"이미 견적 {number}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")
+        raise Conflict(f"이미 견적 {number or qid}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")
 
 
 def lock_quote(db, qid):

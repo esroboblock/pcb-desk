@@ -29,7 +29,7 @@ function replace(catalog){
 const mailsOf=id=>mailLinks.get(id)||[]
 // 메일 연결은 견적서의 내용이 아니므로 취소한 견적만 막고, 접수와 분석을 맡은 사람도 바꾼다.
 const linkable=e=>(can('estimates')||can('quotes'))&&e.status!=='취소'
-const estimateNo=e=>e.number
+const estimateNo=e=>e.number||("초안 #"+e.id)
 const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
 // 견적서는 작성을 마치기 전에만 취소할 수 있다. 새 리비전을 쓰던 중이면 그 작성분만 버리고 앞 리비전으로 돌아간다.

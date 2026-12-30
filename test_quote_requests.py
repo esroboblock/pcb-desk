@@ -93,8 +93,7 @@ def test_simultaneous_receipts(db, quote, web):
     payloads = [{"id": mid, "customer": "테스트 전자"} for mid in (first, first, *others)]
     assert simultaneous(web + "/quotes", *payloads) == [204] * 6
     numbers = [number for number, in db.execute("SELECT number FROM quote ORDER BY number")]
-    assert len(numbers) == len(set(numbers)) == 6
-    assert [number[-4:] for number in numbers] == [f"{n:04}" for n in range(1, 7)]
+    assert numbers == [None] * 6
     assert db.execute("SELECT count(*) FROM business_history WHERE action='receive'").fetchone() == (5,)
 
 
@@ -105,7 +104,7 @@ def test_different_receipts(db, quote, web):
     (number, winner, name), = db.execute("SELECT number,customer_id,name FROM quote JOIN customer c ON c.id=customer_id WHERE mid=%s", (mid,)).fetchall()
     before, desk = snapshot(db), client("quotes")
     answer = desk.post("/quotes", json={"id": mid, "customer": 3 - winner})
-    assert answer.status_code == 409 and number in answer.json["message"] and name in answer.json["message"]
+    assert answer.status_code == 409 and number is None and "견적" in answer.json["message"] and name in answer.json["message"]
     assert post(web + "/quotes", {"id": mid, "customer": winner}) == 204 and snapshot(db) == before
     assert db.execute("SELECT count(*) FROM business_history WHERE action='receive'").fetchone() == (1,)
 
