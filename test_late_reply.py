@@ -392,6 +392,8 @@ def test_same_screen_as_before(desk, db, name):
 def test_status_button_gets_focus_back(desk, route, button, menu, url, name):
     """상태를 바꾼 뒤 초점은 누른 자리로 돌아온다."""
     visit(desk, route)
+    # 메뉴는 스크롤하면 닫히므로 단추를 먼저 화면 안에 둔다.
+    desk.locator(button).scroll_into_view_if_needed()
     desk.locator(button).click()
     desk.get_by_role("menuitem", name=menu, exact=True).click()
     if url in ("quote-status", "estimate-status"):

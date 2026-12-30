@@ -102,7 +102,7 @@ def catalog():
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
-FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/search.js",
+FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/party.js", "common/search.js",
                    "common/tokens.css", "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/list.js", "mail/thread.js", "mail/works.js", "mail/conditions.js", "mail/filters.js", "mail/tags.js", "mail/contacts.js",
                    "mail/guest.js", "mail/style.css",
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",

@@ -61,7 +61,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
   목록을 읽는 `mail_store.messages()`에는 넣지 않으므로 가상 고객의 응답과 `/data`에는 태그가 없다.
-- 직원 메일함의 목록에는 메일에 이어진 업무를 `works`(`[{kind,id,number,original,customer:{id,name}}]`)로 싣는다. `kind`는 `quote`나 `order`이고
+- 직원 메일함의 목록에는 메일에 이어진 업무를 `works`(`[{kind,id,number,original,customer:{id,name}}]`)로 싣는다. `name`은 업무에 적힌 고객사명이고, 그 뒤에 이름을 고쳤으면 지금 이름을 `customer.now`에 함께 싣는다. `kind`는 `quote`나 `order`이고
   견적부터 번호순이다. `original`은 그 견적을 접수한 원본 메일인지다. 옛 수주는 `number`가 null일 수 있다. 이어진 업무가 없으면 빈 배열이다.
   어느 업무가 이어졌는지는 `mail_store.WORKS` 한 곳에서 정한다. 원본(`quote.mid`), 견적에 이은 메일(`quote_mail`), 수주에 이은 메일(`order_mail`)을
   합치고, 같은 견적은 하나로 세며, 취소한 업무도 센다. **하나라도 있으면 등록 완료, 없으면 미등록이다.** 조회는 `WORKS`로, 화면은 `mail/list.js`의

@@ -77,7 +77,8 @@ def test_registered_actions(db, kit_estimate):
             "estimates": dict(customer=1),
             "estimate-sheet": None,
             "estimate-mails": dict(estimate=3, action="link", mail=3),
-            "estimate-status": dict(estimate=3, version=2, action="cancel", reason="중복"),
+            "quote-party": dict(quote=3, version=2, person="합성", email="", phone=""),
+            "estimate-status": dict(estimate=3, version=3, action="cancel", reason="중복"),
             "prices": dict(estimate=kit_estimate, version=2, lines=[dict(kit_id=2, quantity=1, price=20)]),
         },
         "orders": {
@@ -87,6 +88,7 @@ def test_registered_actions(db, kit_estimate):
             "order-mails": dict(order=2, action="link", mail=3),
             "order-contacts": dict(order=2, version=3, contact_id=2),
             "order-status": dict(model=2, version=4, status="투입"),
+            "order-party": dict(order=2, version=5, person="", email="", phone="02"),
         },
         "specifications": {
             "specs": None,
@@ -131,16 +133,18 @@ def test_registered_actions(db, kit_estimate):
                 checked(db, "specifications", "/specs", dict(sheet=1, version=1, action="issue"), 204)
                 data = dict(text=db.execute("SELECT number FROM spec_sheet").fetchone()[0], process="P1")
             status = 201 if key in ("customers", "products", "kits", "estimates", "orders", "specs") else 200 if key in ("process-scan", "spec-holds") else 204
-            # 메일 연결은 접수와 분석을 맡은 사람도 한다.
-            checked(db, area.split()[0], "/" + key, data, status, others={"quotes"} if key == "estimate-mails" else ())
+            # 메일 연결과 담당자 바로잡기는 접수와 분석을 맡은 사람도 한다.
+            checked(db, area.split()[0], "/" + key, data, status, others={"quotes"} if key in ("estimate-mails", "quote-party") else ())
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
             ("customers", "add rename deactivate contact_remove"),
             ("products", "create edit resize save"),
             ("quotes", "receive item_add item_review combo_create memo cancel"),
             ("orders", "model_analyze"),
-            ("estimates", "create mail_link cancel prices"),
-            ("orders", "create model_add model_edit memo mail_link contact model_release"),
+            ("estimates", "create mail_link"),
+            ("quotes", "party"),
+            ("estimates", "cancel prices"),
+            ("orders", "create model_add model_edit memo mail_link contact model_release party"),
             ("specifications", "create"),
             ("orders", "model_release"),
             ("specifications", "issue"),

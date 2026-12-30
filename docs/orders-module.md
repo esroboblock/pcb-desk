@@ -15,6 +15,7 @@
 | 발주 모델을 견적서의 줄로, 견적서를 발주 모델로 바꾸기 | estimates. 수주 테이블은 읽고 잠그기만 한다 |
 | 발주에 올린 신규 모델의 분석 | 서버와 상태는 orders, 화면은 `frontend/quote_requests/analysis.js`. [견적요청](quote-requests-module.md)의 목록에 함께 보인다 |
 | 업무 메모 칸 | `frontend/common/memo.js`. 견적요청과 수주가 함께 쓴다 |
+| 적힌 담당자 칸 | `frontend/common/party.js`. 견적과 수주가 함께 쓴다 |
 | 취소 사유를 적고 보는 창 | `frontend/common/cancel.js`. 견적요청과 수주가 함께 쓴다 |
 
 의존은 `orders → products, kits, customers, mail → common`이다. orders는 견적요청, 견적서, 사양서를

@@ -860,8 +860,8 @@ def test_estimate_from_orders(db, ordered, web):
         {"cells": {"model": "나", "type": "신규", "array": "무", "kit_size": "50*40", "kit": "15", "note": "급함"},
          "product": 4, "order_model": 2, "manual": ["kit"]},
         {"cells": {"model": "다", "type": "신규", "pcs": "7"}, "product": 5, "order_model": 3}]
-    # 담당자는 받은 메일 가운데 먼저 이은 메일의 보낸 사람이다. 메일은 모두 잇는다.
-    assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "다른 사람")
+    # 담당자를 적지 않은 발주이므로 메일을 보낸 사람이 있어도 비어 있다. 메일은 모두 잇는다.
+    assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "")
     assert db.execute("SELECT quote_id,customer_id,number LIKE 'E-%%' FROM estimate").fetchone() == (None, 1, None)
     assert db.execute("SELECT mid,note FROM estimate_mail ORDER BY mid").fetchall() == [(2, ""), (3, "")]
     # 다시 불러오면 같은 사양과 수량이 된다.

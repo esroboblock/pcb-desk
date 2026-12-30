@@ -3,6 +3,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from backend.common.documents import MAX_TEXT, Conflict, Invalid, next_number, read_cancel_reason, read_reason
+from backend.customers import party
 from backend.customers import service as customers
 from backend.kits.service import kit_snapshot, parts
 from backend.mail import service as mail
@@ -28,8 +29,8 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert(db, qid, document, customer=None, *, contact=None, copied_from=None, record=None):
-    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다. contact는 새 견적에 남길 담당자다."""
+def insert(db, qid, document, customer=None, *, written=None, copied_from=None, record=None):
+    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다. written은 독립 견적에 남길 거래처(party)다."""
     value = Jsonb(document) if document is not None else None
     if qid is not None:
         lock_open_quote(db, qid)
@@ -41,7 +42,7 @@ def insert(db, qid, document, customer=None, *, contact=None, copied_from=None, 
     else:
         eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from,party)
                              VALUES(%s,%s,'작성 중',now(),%s,%s) RETURNING id""",
-                          (customer, value, copied_from, Jsonb(customers.party(db, customer, contact)))).fetchone()
+                          (customer, value, copied_from, Jsonb(written or customers.party(db, customer)))).fetchone()
     if document and document.get("rows"):
         sync(db, eid, document, copying=copied_from is not None)
         if qid is None:
@@ -207,12 +208,12 @@ def transition(db, data, *, record, actor):
         if not number:
             number = next_number(db, "estimate_counter", "E-")
             db.execute("UPDATE quote SET number=%s WHERE id=%s", (number, eid))
-        company, contact, details = db.execute("""SELECT c.name,cc.name,cc.phone FROM quote q
-            JOIN customer c ON c.id=q.customer_id LEFT JOIN customer_contact cc ON cc.id=q.contact_id
-            WHERE q.id=%s""", (eid,)).fetchone()
+        # 주소록이 아니라 이 견적에 적힌 거래처를 남긴다.
+        written, = db.execute("SELECT party FROM quote WHERE id=%s", (eid,)).fetchone()
         frozen = publication.snapshot(db, "estimate", eid, revision, data["version"], actor, number,
                                       {"sheet": issued, "specs": specs, "customer_id": draft["customer"],
-                                       "company": company, "contact": contact, "phone": details}, extensions)
+                                       "company": written["customer"], "contact": written["person"], "phone": written["phone"],
+                                       "email": written["email"]}, extensions)
         db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs,publication) VALUES(%s,%s,%s,%s,%s)",
                    (eid, revision, Jsonb(issued), Jsonb(specs), frozen))
         index_revision(db, eid, revision, issued)
@@ -269,7 +270,7 @@ def copy(db, eid, *, record=None):
     """저장한 내용을 새 번호의 견적서로 복사한다. 작성일은 오늘로 바꾼다."""
     if type(eid) is not int:
         raise ValueError
-    source = db.execute("""SELECT sheet,customer_id FROM quote WHERE id=%s AND NOT canceled
+    source = db.execute("""SELECT sheet,customer_id,party FROM quote WHERE id=%s AND NOT canceled
                            AND stage NOT IN ('접수','분석 중') FOR SHARE""", (eid,)).fetchone()
     if not source or not source[0]:
         raise Conflict("복사할 수 없는 견적입니다.")
@@ -285,7 +286,7 @@ def copy(db, eid, *, record=None):
         row.pop("order_model", None)
         if row.get("quote_item") in kinds:
             row["_copied_type"] = kinds[row["quote_item"]]
-    return insert(db, None, document, source[1], copied_from=eid, record=record)
+    return insert(db, None, document, source[1], written=party.carry(db, *source[1:]), copied_from=eid, record=record)
 
 
 def lock_linkable(db, eid):
@@ -297,6 +298,19 @@ def lock_linkable(db, eid):
         raise Conflict("견적을 찾을 수 없습니다.")
     if found[0]:
         raise Conflict("취소한 견적의 메일 연결은 바꿀 수 없습니다. 새로고침해 확인해 주세요.")
+
+
+def correct_party(db, data, *, record=None):
+    """견적에 적힌 담당자 정보만 바로잡는다. 접수부터 발송까지 할 수 있고 이미 발행한 견적서는 바뀌지 않는다."""
+    qid, version = data["quote"], data["version"]
+    if type(qid) is not int or type(version) is not int:
+        raise ValueError
+    found = db.execute("SELECT canceled,version FROM quote WHERE id=%s FOR UPDATE", (qid,)).fetchone()
+    if not found or found[1] != version:
+        raise Conflict("다른 화면에서 이 견적을 먼저 바꿨습니다. 새로고침해 확인해 주세요.")
+    if found[0]:
+        raise Conflict("취소한 견적의 담당자는 고칠 수 없습니다. 새로고침해 확인해 주세요.")
+    party.correct(db, "quote", qid, data, record=record)
 
 
 def link_mail(db, data, *, record=None):
@@ -394,10 +408,14 @@ def order_model_row(db, eid, mid):
     return order_rows([model])[0]
 
 
-def linked_person(db, kind, ids):
-    """견적요청(quote)이나 발주(sales_order)에 이은 담당자의 이름과 전화. 여럿이면 먼저 만든 것이고, 이름을 적지 않은 담당자는 쓰지 않는다."""
-    return db.execute(f"""SELECT k.name,k.phone FROM {kind} d JOIN customer_contact k ON k.id=d.contact_id
-                          WHERE d.id=ANY(%s) AND k.name<>'' ORDER BY d.id LIMIT 1""", (ids,)).fetchone()
+def ordered_party(db, customer, ids):
+    """발주로 만드는 견적에 남길 거래처. 담당자 이름, 이메일, 전화는 하나라도 적힌 발주 가운데 먼저 올린 것의 묶음이다.
+
+    다른 발주의 값과 섞지 않고, 적힌 발주가 없으면 비워 둔다. 메일의 보낸 사람으로 채우지 않는다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        found = cursor.execute("""SELECT party->>'person' AS person,party->>'email' AS email,party->>'phone' AS phone FROM sales_order
+                                  WHERE id=ANY(%s) AND concat(party->>'person',party->>'email',party->>'phone')<>'' ORDER BY id LIMIT 1""", (ids,)).fetchone()
+    return party.carry(db, customer, found) if found else customers.party(db, customer)
 
 
 def from_orders(db, ids, *, record=None):
@@ -426,16 +444,9 @@ def from_orders(db, ids, *, record=None):
     models = eligible
     lines = basis.load(db, {m["estimate_id"] for m in models if m["price_id"]})
     orders = list({model["order_id"] for model in models})
-    # 담당자는 발주에 이은 담당자고, 없으면 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름과 전화를 쓴다.
-    person = linked_person(db, "sales_order", orders) or db.execute("""
-        SELECT coalesce(nullif(k.name,''),m.sender),coalesce(k.phone,'') FROM order_mail l JOIN mail m ON m.id=l.mid
-        LEFT JOIN (customer_contact k JOIN customer c ON c.id=k.customer_id AND c.active AND k.active)
-               ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address)) AND k.address<>''
-        WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
-        AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
-    """, (models[0]["customer_id"], orders)).fetchone()
-    eid = insert(db, None, new_document(db, companies[0], *(person or ("", "")), order_rows(models, lines)),
-                 models[0]["customer_id"], record=record)
+    written = ordered_party(db, models[0]["customer_id"], orders)
+    eid = insert(db, None, new_document(db, written["customer"], written["person"], written["phone"], order_rows(models, lines)),
+                 models[0]["customer_id"], written=written, record=record)
     db.execute("INSERT INTO quote_mail(quote_id,mid) SELECT DISTINCT %s::bigint,mid FROM order_mail WHERE order_id=ANY(%s)",
                (eid, orders))
     return eid
@@ -557,7 +568,7 @@ def create(db, data, *, record=None, authorize=None):
         # 고른 담당자는 견적서에 글자로만 남긴다.
         person = data.get("contact_id")
         named = ("", "") if person is None else customers.choose_contact(db, customer, person)
-        return insert(db, None, new_document(db, company["name"], *named, []), customer, contact=person, record=record)
+        return insert(db, None, new_document(db, company["name"], *named, []), customer, written=customers.party(db, customer, person), record=record)
     with db.transaction():
         pending = confirm_items(db, data, record=record, authorize=authorize)
         if pending:
@@ -574,7 +585,7 @@ def draft_from_items(db, qid, *, record=None):
     """확정한 요청의 품목을 영업 양식에 복사한다. 의뢰와 권한 검사는 호출자가 맡는다."""
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 표에 보이지 않는 세부 사양도 품목별로 남긴다.
-    # 업체명과 담당자는 요청의 고객사와 이은 담당자로 채워 두고 견적서에서 고친다. 이은 담당자가 없으면 보낸 사람(담당자로 저장했으면 그 이름과 전화)이다.
+    # 업체명과 담당자는 견적에 적힌 거래처 그대로 채워 두고 견적서에서 고친다. 적힌 담당자가 없으면 비워 둔다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT i.product_id AS id,i.id AS quote_item,i.spec,i.type,
@@ -588,11 +599,8 @@ def draft_from_items(db, qid, *, record=None):
         item.update(item["spec"])
     if not items:
         raise Invalid("견적요청에 제품을 추가해 주세요.")
-    company, *sender = db.execute("""
-        SELECT c.name,coalesce(nullif(k.name,''),m.sender,''),coalesce(k.phone,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid
-        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) AND k.address<>'' AND k.active AND c.active WHERE q.id=%s
-    """, (qid,)).fetchone()
-    return insert(db, qid, new_document(db, company, *(linked_person(db, "quote", [qid]) or sender), sheet.product_rows(items)), record=record)
+    written, = db.execute("SELECT party FROM quote WHERE id=%s", (qid,)).fetchone()
+    return insert(db, qid, new_document(db, written["customer"], written["person"], written["phone"], sheet.product_rows(items)), record=record)
 
 
 def display_prices(prices, rows=()):
@@ -712,7 +720,7 @@ def catalog(db):
     with db.cursor(row_factory=dict_row) as cursor:
         result = {
             "estimates": cursor.execute(f"""SELECT e.id,e.quote_id,e.created,e.version,e.number,q.extensions,e.sheet,e.canceled,
-                                                e.drafting,q.reanalysis,q.review_version,q.customer_id,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
+                                                e.drafting,q.reanalysis,q.review_version,q.customer_id,q.party,e.analyzed,e.stage,q.mid,q.legacy_number,q.copied_from,q.cancel_reason,{STATUS}
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
             "price_reviews": cursor.execute("SELECT quote_id,position,reason FROM quote_price_review ORDER BY quote_id,position").fetchall(),
             "estimate_map": cursor.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall(),

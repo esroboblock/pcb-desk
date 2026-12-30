@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from backend.common import documents, quote_prices
 from . import prices
 from backend.common.documents import Conflict, Invalid, next_number, read_cancel_reason, read_memo
+from backend.customers import party
 from backend.customers import service as customers
 from backend.kits.service import check_single_size, item_array, kit_size
 from backend.mail import service as mail
@@ -219,19 +220,24 @@ def create(db, data, *, authorize=None, record=None):
 
 
 def change_contact(db, data, *, record=None):
-    """발주에 이은 담당자를 바꾸거나 뺀다(null). 이미 만든 견적서는 그대로다."""
+    """발주에 이은 담당자를 바꾸거나 뺀다(null). 발주에 적힌 담당자도 다시 적고, 이미 만든 견적서는 그대로다."""
     order, person = lock_current(db, data["order"], data["version"]), data["contact_id"]
     # 이은 뒤에 사용하지 않게 된 담당자도 그대로 두는 것은 거절하지 않는다.
     if type(person) in (int, type(None)) and person == order["contact_id"]:
         return
     if person is not None:
         customers.choose_contact(db, order["customer_id"], person)
-    db.execute("UPDATE sales_order SET contact_id=%s,version=version+1 WHERE id=%s", (person, order["id"]))
+    party.choose(db, "sales_order", order["id"], order["customer_id"], person)
     if record is not None:
         # 올릴 때 고른 담당자는 이력에 번호가 없으므로 빠지는 담당자도 남긴다. 이력에 남은 담당자는 지우지 않는다.
         if order["contact_id"] is not None:
             record(db, "sales_order", order["id"], "contact_release", related=order["contact_id"])
         record(db, "sales_order", order["id"], "contact", related=person)
+
+
+def correct_party(db, data, *, record=None):
+    """발주에 적힌 담당자 정보만 바로잡는다."""
+    party.correct(db, "sales_order", lock_current(db, data["order"], data["version"])["id"], data, record=record)
 
 
 def change_model(db, data, *, record=None):
@@ -333,7 +339,7 @@ def link_mail(db, data, *, record=None):
 def catalog(db):
     """화면이 처음에 읽는 수주와 모델, 이어 둔 메일. 바깥에서 dict_row를 정한다."""
     result = {
-        "orders": db.execute("SELECT id,customer_id,contact_id,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
+        "orders": db.execute("SELECT id,customer_id,contact_id,party,number,memo,version,created FROM sales_order ORDER BY id DESC").fetchall(),
         # 올린 날은 DB 연결의 시간대와 상관없이 한국 날짜로 보낸다.
         "order_models": db.execute(f"SELECT m.*,(SELECT c.sheet_id FROM spec_claim c WHERE c.model_id=m.id) AS draft_id,to_char(m.created AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS created_day,{STATUS} FROM order_model m ORDER BY m.id").fetchall(),
         "order_mails": db.execute("SELECT *, xmin::text AS version FROM order_mail ORDER BY order_id,linked,mid").fetchall(),
