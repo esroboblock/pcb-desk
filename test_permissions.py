@@ -55,6 +55,7 @@ def test_registered_actions(db, kit_estimate):
         "customers": {
             "customers": dict(name="새 고객사"),
             "customer-names": dict(customer=3, version=1, name="고친 고객사"),
+            "customer-states": dict(customer=3, version=2, active=False),
             "customer-contacts": dict(contact=1, version=1, action="remove"),
         },
         "products": {
@@ -134,7 +135,7 @@ def test_registered_actions(db, kit_estimate):
             checked(db, area.split()[0], "/" + key, data, status, others={"quotes"} if key == "estimate-mails" else ())
     assert db.execute("SELECT area,action FROM business_history ORDER BY id").fetchall() == [
         (area, action) for area, names in [
-            ("customers", "add rename contact_remove"),
+            ("customers", "add rename deactivate contact_remove"),
             ("products", "create edit resize save"),
             ("quotes", "receive item_add item_review combo_create memo cancel"),
             ("orders", "model_analyze"),

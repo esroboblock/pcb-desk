@@ -4,6 +4,7 @@ import pytest
 import app
 import identity
 from backend.customers import service as customers
+from backend.quote_requests import service as quotes
 from test_order import model, new_order
 from test_transactions import post, simultaneous
 
@@ -23,7 +24,7 @@ def history(db):
 
 
 def test_save_while_registering(db, quote, web):
-    """견적요청이나 발주로 올리며 고른 고객사에 저장한다. 같은 주소는 한 번만 저장하고 이름을 덮어쓰지 않는다. 고르지 않았거나 주소가 없으면 저장하지 않는다."""
+    """견적요청이나 발주로 올리며 고른 고객사에 저장한다. 같은 주소는 한 번만 저장하고 이름을 덮어쓰지 않는다. 고르지 않았거나 주소가 없으면 저장하지 않는다. 이름을 모르면 주소를 이름으로 적는다."""
     register = lambda mid, customer="테스트 전자", **data: post(web + "/quotes", {"id": mid, "customer": customer, **data})  # noqa: E731
     first, again = letter(db, " Kim@Example.test "), letter(db, "kim@example.TEST", "다른 이름")
     assert simultaneous(web + "/quotes", {"id": first, "customer": "테스트 전자", "contact": True},
@@ -39,7 +40,7 @@ def test_save_while_registering(db, quote, web):
     mid, other = letter(db, "KIM@example.test", None), letter(db, "lee@example.test")
     order = lambda contact: post(web + "/orders", {**new_order(model("제어"), customer=2, mails=[mid]), "contact": contact})  # noqa: E731
     assert [order(wrong) for wrong in (other, str(mid), True)] == [400] * 3 and saved(db) == before
-    assert order(mid) == 201 and saved(db) == [*before, (2, "", "kim@example.test")]
+    assert order(mid) == 201 and saved(db) == [*before, (2, "kim@example.test", "kim@example.test")]
     ids = [row[0] for row in db.execute("SELECT id FROM customer_contact ORDER BY id")]
     assert history(db) == [("customers", "customer", "1", "contact_add", ids[0]), ("customers", "customer", "2", "contact_add", ids[1])]
 
@@ -105,3 +106,21 @@ def test_delete_with_the_customer(db, quote):
     assert app.deletion_info(db, "customers", cid) == {"links": [], "count": 2}
     assert app.delete_record(db, "customers", cid, 0) == (409, {"links": [], "count": 2}) and len(saved(db)) == 3
     assert app.delete_record(db, "customers", cid, 2) == (200, {}) and saved(db) == [(1, "담당", "a@example.test")]
+
+
+def test_party_at_intake(db):
+    """견적요청, 새 견적, 새 발주를 접수할 때 고른 담당자나 함께 저장한 보낸 사람의 값이 업무에 남는다."""
+    cid = customers.create_customer(db, "가 전자")
+    kim, = db.execute("""INSERT INTO customer_contact(customer_id,name,address,phone)
+                         VALUES (%s,'김담당','kim@a.example','010-1') RETURNING id""", (cid,)).fetchone()
+    chosen = {"customer": "가 전자", "person": "김담당", "email": "kim@a.example", "phone": "010-1"}
+    saved = {"customer": "가 전자", "person": "이담당", "email": "lee@a.example", "phone": ""}
+    party = lambda table, rid: db.execute(f"SELECT party FROM {table} WHERE id=%s", (rid,)).fetchone()[0]  # noqa: E731
+    first, second, third = (letter(db, "lee@a.example", "이담당") for _ in range(3))
+    assert party("quote", quotes.receive(db, first, cid, person=kim)) == chosen
+    assert party("quote", quotes.receive(db, second, cid, contact=True)) == saved
+    assert party("quote", app.create_estimate(db, {"customer": cid, "contact_id": kim})) == chosen
+    assert party("quote", app.create_estimate(db, {"customer": cid})) == {"customer": "가 전자", "person": "", "email": "", "phone": ""}
+    order = {"customer": cid, "memo": "", "models": [model("제어")]}
+    assert party("sales_order", app.create_order(db, {**order, "mails": [], "contact_id": kim})) == chosen
+    assert party("sales_order", app.create_order(db, {**order, "mails": [{"mail": third, "note": ""}], "contact": third})) == saved

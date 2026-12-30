@@ -28,8 +28,8 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
-    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다."""
+def insert(db, qid, document, customer=None, *, contact=None, copied_from=None, record=None):
+    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다. contact는 새 견적에 남길 담당자다."""
     value = Jsonb(document) if document is not None else None
     if qid is not None:
         lock_open_quote(db, qid)
@@ -39,9 +39,9 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
                       WHERE id=%s AND mid IS NOT NULL ON CONFLICT DO NOTHING""", (qid,))
         eid = qid
     else:
-        eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from)
-                             VALUES(%s,%s,'작성 중',now(),%s) RETURNING id""",
-                          (customer, value, copied_from)).fetchone()
+        eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from,party)
+                             VALUES(%s,%s,'작성 중',now(),%s,%s) RETURNING id""",
+                          (customer, value, copied_from, Jsonb(customers.party(db, customer, contact)))).fetchone()
     if document and document.get("rows"):
         sync(db, eid, document, copying=copied_from is not None)
         if qid is None:
@@ -273,6 +273,7 @@ def copy(db, eid, *, record=None):
                            AND stage NOT IN ('접수','분석 중') FOR SHARE""", (eid,)).fetchone()
     if not source or not source[0]:
         raise Conflict("복사할 수 없는 견적입니다.")
+    customers.open_customer(db, source[1])
 
     document = source[0]
     document.pop("removed_items", None)
@@ -428,7 +429,8 @@ def from_orders(db, ids, *, record=None):
     # 담당자는 발주에 이은 담당자고, 없으면 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름과 전화를 쓴다.
     person = linked_person(db, "sales_order", orders) or db.execute("""
         SELECT coalesce(nullif(k.name,''),m.sender),coalesce(k.phone,'') FROM order_mail l JOIN mail m ON m.id=l.mid
-        LEFT JOIN customer_contact k ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address)) AND k.address<>''
+        LEFT JOIN (customer_contact k JOIN customer c ON c.id=k.customer_id AND c.active AND k.active)
+               ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address)) AND k.address<>''
         WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
     """, (models[0]["customer_id"], orders)).fetchone()
@@ -551,13 +553,11 @@ def create(db, data, *, record=None, authorize=None):
         customer = data["customer"]
         if type(customer) is not int:
             raise ValueError
-        company = customers.get_customer(db, customer, lock=True)
-        if not company:
-            raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+        company = customers.open_customer(db, customer)
         # 고른 담당자는 견적서에 글자로만 남긴다.
         person = data.get("contact_id")
         named = ("", "") if person is None else customers.choose_contact(db, customer, person)
-        return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
+        return insert(db, None, new_document(db, company["name"], *named, []), customer, contact=person, record=record)
     with db.transaction():
         pending = confirm_items(db, data, record=record, authorize=authorize)
         if pending:
@@ -590,7 +590,7 @@ def draft_from_items(db, qid, *, record=None):
         raise Invalid("견적요청에 제품을 추가해 주세요.")
     company, *sender = db.execute("""
         SELECT c.name,coalesce(nullif(k.name,''),m.sender,''),coalesce(k.phone,'') FROM quote q JOIN customer c ON c.id=q.customer_id JOIN mail m ON m.id=q.mid
-        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) AND k.address<>'' WHERE q.id=%s
+        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) AND k.address<>'' AND k.active AND c.active WHERE q.id=%s
     """, (qid,)).fetchone()
     return insert(db, qid, new_document(db, company, *(linked_person(db, "quote", [qid]) or sender), sheet.product_rows(items)), record=record)
 

@@ -28,10 +28,11 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
+    customers.open_customer(db, customer_id)
     if person is not None:
         customers.choose_contact(db, customer_id, person)
-    qid = db.execute("INSERT INTO quote(mid,customer_id) VALUES(%s,%s) RETURNING id",
-                      (mid, customer_id)).fetchone()[0]
+    qid = db.execute("INSERT INTO quote(mid,customer_id,party) VALUES(%s,%s,%s) RETURNING id",
+                      (mid, customer_id, Jsonb(customers.party(db, customer_id)))).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
     if contact:
@@ -39,7 +40,7 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         customers.save_contact(db, customer_id, name, address, record=record)
         person = customers.contact_at(db, customer_id, address)
     if person is not None:
-        db.execute("UPDATE quote SET contact_id=%s WHERE id=%s", (person, qid))
+        db.execute("UPDATE quote SET contact_id=%s,party=%s WHERE id=%s", (person, Jsonb(customers.party(db, customer_id, person)), qid))
     return qid
 
 
