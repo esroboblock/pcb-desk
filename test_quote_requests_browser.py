@@ -9,6 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from conftest import handoff_data  # noqa: E402
 from test_estimate import change  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
+from test_order import model, new_order  # noqa: E402
 from test_product_dialog import give_reason, page, review_items  # noqa: E402,F401
 from test_spec_page import wait_for  # noqa: E402
 
@@ -356,3 +357,71 @@ def test_same_product_different_specs(desk, db):
     assert values(sheet_of(db, 2)["rows"], "model", "thickness") == [
         ("제어", "1.6"), ("제어", "2.0")
     ]
+
+
+def test_field_pressed_while_saving(desk, db):
+    """검토를 저장하고 표를 다시 그리는 사이에 누르기만 한 칸도 초점이 남아 이어서 적을 수 있다. 다른 칸으로 옮겼으면 빼앗지 않는다."""
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,120,90)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    desk.visit("quote/1")
+    width, memo = desk.locator("#products [name=kit_width]"), desk.locator("#memoText")
+    for item, press, typed, expected in ((1, lambda: (width.click(), width.press("End")), "5", "1205"), (2, lambda: width.select_text(), "7", "7")):
+        held = hold(desk, "**/overview", "GET")
+        desk.locator(f'[data-review="{item}"]').select_option("완료")
+        desk.locator(f'[data-save-review="{item}"]').click()
+        wait_for(desk, held)
+        press()
+        held[0].continue_()
+        said(desk, "검토 결과를 저장했습니다.")
+        expect(width).to_be_focused()
+        desk.keyboard.type(typed)
+        expect(width).to_have_value(expected)
+        width.fill("120")
+        desk.unroute_all()
+    held = hold(desk, "**/overview", "GET")
+    desk.locator('[data-review="1"]').select_option("분석")
+    desk.locator('[data-save-review="1"]').click()
+    wait_for(desk, held)
+    width.click()
+    memo.click()
+    held[0].continue_()
+    said(desk, "검토 결과를 저장했습니다.")
+    expect(memo).to_be_focused()
+
+
+def test_finder_closed_late(desk, db):
+    """제품 찾기 창이 닫혔다는 신호가 늦게 와도 옮긴 화면이나 그사이 누른 칸의 초점을 빼앗지 않는다. 창만 닫으면 [제품 찾기]로 돌아온다."""
+    with db.transaction():
+        app.create_order(db, new_order(model("제어", product=1)))
+
+    def opened():
+        desk.visit("quote/1")
+        desk.evaluate("""()=>finder.addEventListener('close',event=>{
+          if(!event.isTrusted)return
+          event.stopImmediatePropagation()
+          window.closeNow=()=>finder.dispatchEvent(new Event('close'))
+        },true)""")
+        desk.locator("#products .findItem").click()
+        expect(desk.locator("#finder")).to_be_visible()
+
+    memo, close = desk.locator("#memoText"), desk.locator("#finder .productActions button")
+    for moved in (True, False):
+        opened()
+        if moved:
+            desk.evaluate("location.hash='orders/1'")
+            expect(desk.locator("#app h1")).to_have_text("발주 상세")
+        else:
+            close.click()
+        expect(desk.locator("#finder")).to_be_hidden()
+        memo.click()
+        desk.keyboard.type("first ")
+        desk.wait_for_function("()=>window.closeNow")
+        desk.evaluate("closeNow()")
+        desk.keyboard.type("later")
+        expect(memo).to_have_value("first later")
+        memo.fill("")
+    opened()
+    close.click()
+    desk.wait_for_function("()=>window.closeNow")
+    desk.evaluate("()=>{document.activeElement.blur();closeNow()}")
+    expect(desk.locator("#products .findItem")).to_be_focused()

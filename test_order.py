@@ -410,6 +410,46 @@ def test_model_removed_before_the_lock(db, quote):
     assert db.execute("SELECT layers FROM product WHERE id=4").fetchone() == (None,) and analyses(db) == ["분석"]
 
 
+@pytest.mark.parametrize("ahead", ["발주 등록", "발주 저장", "분석"])
+@pytest.mark.parametrize("behind", ["저장", "완료"])
+def test_order_and_estimate_together(db, registered_products, ahead, behind):
+    """발주와 그 견적서의 저장, 완료가 겹쳐도 서로를 기다리다 실패하지 않는다. 앞의 것이 제품을 기다리는 동안 뒤의 것이 들어온다."""
+    from test_estimate import change as step, finish_reanalysis, priced, save as save_sheet  # 그 파일이 이 파일을 부른다.
+    from test_permissions import client
+
+    # 발주의 모델을 넣어 완료한 견적서를 개정하고 있다.
+    with db.transaction():
+        app.create_order(db, new_order(model("제어", product=1, type="신규")))
+    finish_analysis(db)
+    app.create_estimate(db, {"customer": 1})
+    save_sheet(db, [{**priced()[0], "product": 1, "order_model": 1}])
+    finish_reanalysis(db)
+    for action in ("complete", "revise"):
+        step(db, action)
+    issued = {**brought(app.estimate_models(db, 1)["models"][0]), "estimate": 1, "revision": 1}
+    db.execute("UPDATE order_model SET analysis='분석' WHERE id=1")
+    kept = model("제어", product=1, id=1, type="신규")
+    (version, sheet), (order,) = (db.execute(f"SELECT {columns} FROM {table} WHERE id=1").fetchone() for columns, table in (("version,sheet", "quote"), ("version", "sales_order")))
+    requests = {"발주 등록": ("/orders", new_order(issued)), "발주 저장": ("/order-models", {"order": 1, "version": order, "models": [kept, issued]}),
+                "분석": ("/order-analysis", analysis(db, 1, True)),
+                "저장": ("/estimate-sheet", {"estimate": 1, "version": version, "head": sheet["head"], "rows": sheet["rows"]}),
+                "완료": ("/estimate-status", {"estimate": 1, "version": version, "action": "complete"})}
+    user = lambda: client("orders", "quotes", "products", "estimates")  # noqa: E731
+    waiting, answers = "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'", []
+    with ThreadPoolExecutor(2) as pool, connect() as first:
+        first.execute("SELECT 1 FROM product WHERE id=1 FOR UPDATE")
+        for count, name in enumerate((ahead, behind), 1):
+            path, data = requests[name]
+            answers.append(pool.submit(user().post, path, json=data))
+            end = time.monotonic() + 10
+            while db.execute(waiting).fetchone()[0] < count:
+                assert not answers[-1].done() and time.monotonic() < end, "기다리지 않았습니다."
+                time.sleep(.01)
+        first.commit()
+        done = [answer.result(10) for answer in answers]
+    assert [(answer.status_code, answer.get_data(as_text=True)) for answer in done if answer.status_code >= 300] == []
+
+
 def test_analysis_permission_and_history(db, quote):
     """분석은 견적요청 권한으로 하고, 제품의 값을 바꾸면 제품 권한도 있어야 한다."""
     from test_permissions import client, snapshot  # 그 파일이 이 파일을 부른다.
