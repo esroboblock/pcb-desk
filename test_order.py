@@ -996,6 +996,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
                 row.pop(key, None)
         assert after[2][0][0].pop("stage") == "작성 중"
         assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
+        assert [(mail.pop("recipient_names"), mail.pop("cc_names")) for mail, in after[1]] == [(None, None)] * 2
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
             before[3][0][0].update(uidvalidity="")
