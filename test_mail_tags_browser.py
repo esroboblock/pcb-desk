@@ -225,6 +225,84 @@ def test_not_saved(tagged, db):
     assert other.errors == []
 
 
+@both
+def test_count_while_editing(tagged, db):
+    """이름을 고치는 사이 다른 탭에서 붙이거나 떼면 안내의 메일 수가 바뀐다. 적던 값과 커서는 남고, 같은 안내는 다시 쓰지 않는다."""
+    change_mail_tag(db, {"action": "remove", "mail": 1, "tag": 1})
+    tagged.visit("tags")
+    row, dialog = tagged.locator('.tagTable [data-tag="1"]'), tagged.locator("#tagDialog")
+    name, note = dialog.locator("[name=name]"), dialog.locator(".note")
+    other = new_tab(tagged)
+
+    def turn(mail, tag="발주요청"):
+        """다른 탭에서 그 메일의 태그를 붙이거나 뗀다."""
+        other.goto("about:blank")
+        other.goto(f"{tagged.base}/#mail/{mail}")
+        other.locator(".addTag").click()
+        box(other, tag).click()
+
+    tagged.get_by_role("button", name="발주요청 고치기").click()
+    turn(1)
+    expect(row).to_contain_text("1통")
+    expect(note).to_be_hidden()  # 이름을 고치지 않았다.
+    turn(1)
+    expect(row).to_contain_text("0통")
+    name.fill("발주 문의")
+    expect(note).to_be_hidden()
+    dialog.locator("textarea").fill("적던 설명")
+    name.evaluate("el => {el.focus(); el.setSelectionRange(1, 3)}")
+    note.evaluate("el => {window.said = 0; new MutationObserver(() => {said += 1}).observe(el, {childList: true, characterData: true, subtree: true})}")
+    turn(1)
+    expect(note).to_have_text("이 태그가 붙은 메일 1통에 새 이름이 보입니다.")
+    turn(2)
+    expect(note).to_have_text("이 태그가 붙은 메일 2통에 새 이름이 보입니다.")
+    # 다른 태그만 바뀌었거나 이름을 더 적어 안내가 같으면 다시 쓰지 않는다.
+    turn(2, "납기문의")
+    expect(tagged.locator('.tagTable [data-tag="3"]')).to_contain_text("2통")
+    settle(tagged)
+    assert tagged.evaluate("said") == 2
+    expect(name).to_be_focused()
+    assert name.evaluate("el => [el.value, el.selectionStart, el.selectionEnd]") == ["발주 문의", 1, 3]
+    tagged.keyboard.type("!")
+    expect(name).to_have_value("발!문의")
+    settle(tagged)
+    assert tagged.evaluate("said") == 2
+    turn(1)
+    expect(note).to_have_text("이 태그가 붙은 메일 1통에 새 이름이 보입니다.")
+    turn(2)
+    expect(row).to_contain_text("0통")
+    expect(note).to_be_hidden()
+    expect(dialog.locator("textarea")).to_have_value("적던 설명")
+
+    # 다른 탭에서 이름이 바뀌어도 처음 이름과 견주고, 저장은 지금처럼 거절된다.
+    turn(1)
+    expect(note).to_be_visible()
+    other.goto(f"{tagged.base}/#tags")
+    other.get_by_role("button", name="발주요청 고치기").click()
+    other.locator("#tagDialog [name=name]").fill("먼저 바꾼 이름")
+    other.locator("#tagDialog [type=submit]").click()
+    expect(row).to_contain_text("먼저 바꾼 이름")
+    expect(note).to_have_text("이 태그가 붙은 메일 1통에 새 이름이 보입니다.")
+    name.fill("발주요청")
+    expect(note).to_be_hidden()
+    name.fill("나중 이름")
+    dialog.locator("[type=submit]").click()
+    expect(dialog.locator("[role=alert]")).to_have_text("다른 화면에서 먼저 바꾼 태그입니다. 새로고침해 확인해 주세요.")
+    expect(name).to_have_value("나중 이름")
+    assert db.execute("SELECT name FROM tag WHERE id=1").fetchone() == ("먼저 바꾼 이름",)
+
+    # 추가하는 창에는 안내가 없고, 닫은 뒤에 새로 읽어도 탈이 없다.
+    dialog.get_by_role("button", name="취소").click()
+    turn(1, "먼저 바꾼 이름")
+    expect(row).to_contain_text("0통")
+    tagged.locator("#newTag").click()
+    name.fill("새 태그")
+    turn(1, "먼저 바꾼 이름")
+    expect(row).to_contain_text("1통")
+    expect(note).to_be_hidden()
+    assert other.errors == []
+
+
 def test_late_answer(tagged, db):
     """답을 기다리는 동안 그 단추를 막는다. 그사이 다른 메일로 옮기면 그 메일의 태그와 화면은 그대로다."""
     tagged.visit("mail/1")

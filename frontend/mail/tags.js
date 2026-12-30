@@ -17,6 +17,8 @@ export function createMailTags({host,dialog,readMessages,tell}){
   }
   // draw는 상세의 태그 줄이나 관리 표만 다시 그린다. 화면을 통째로 그리면 고른 고객사와 스크롤이 사라진다.
   let draw=()=>{}
+  // 고치는 창의 메일 수 안내를 지금 값으로 맞춘다. 창이 닫혔으면 아무것도 하지 않는다.
+  let recount=()=>{}
   function update(){
     draw()
     redrawList()
@@ -26,6 +28,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
     tags=next.tags
     attached=next.mail_tags
     update()
+    recount()
   }
   // 저장한 뒤에는 성공하든 못 하든 새로 읽어 저장된 상태로 맞춘다. 저장했는지와 그 읽기(read)를 돌려준다.
   async function save(url,data,show,applied=()=>{}){
@@ -266,10 +269,15 @@ export function createMailTags({host,dialog,readMessages,tell}){
     const refused=form.querySelector('[role=alert]'),note=form.querySelector('.note'),open=()=>form.isConnected&&dialog.open
     name.value=t?.name||''
     description.value=t?.description||''
-    name.oninput=()=>{
+    // t는 창을 열 때의 태그다. 이름은 그때 것과 견주고 메일 수만 새로 읽은 것을 쓴다. 저장에도 그때의 version을 보내야 다른 탭에서 고친 것을 알게 된다.
+    name.oninput=recount=()=>{
+      if(!t||!open())return
       // 저장할 때 앞의 #은 뗀다.
-      note.hidden=!t?.count||name.value.replace(/^[\s#＃]+/,'').trim()===t.name
-      note.textContent=note.hidden?'':`이 태그가 붙은 메일 ${t.count}통에 새 이름이 보입니다.`
+      const same=name.value.replace(/^[\s#＃]+/,'').trim()===t.name,count=get(t.id)?.count
+      const text=count&&!same?`이 태그가 붙은 메일 ${count}통에 새 이름이 보입니다.`:''
+      if(note.textContent===text)return
+      note.hidden=!text
+      note.textContent=text
     }
     form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
     form.onsubmit=async event=>{
