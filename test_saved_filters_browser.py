@@ -155,6 +155,23 @@ def test_every_condition(tagged, today, db, monkeypatch):  # noqa: F811
     expect(titles(tagged)).to_have_text(seen[4][1])
 
 
+def test_both_boxes(tagged, db):  # noqa: F811
+    """받은 메일과 보낸 메일을 주소로 함께 찾은 조건도 저장하고 다시 연다."""
+    letter(db, "보낸 메일", sent=True, recipients=["kim@buyer.example"])
+    letter(db, "받은 메일", cc=["kim@buyer.example"])
+    tagged.visit("all?addr=kim@buyer.example&origin=sent")
+    expect(items(tagged)).to_have_count(2)
+    add_filter(tagged, "김영수")
+    assert db.execute("SELECT conditions FROM saved_filter").fetchall() == [({"direction": "both", "address": "kim@buyer.example"},)]
+    expect(name(tagged)).to_have_text("김영수")
+    tagged.visit("mail")
+    open_filter(tagged, "김영수")
+    expect(items(tagged)).to_have_count(2)
+    assert "#all?addr=kim%40buyer.example&filter=1-1" in tagged.url
+    name(tagged).click()
+    expect(window(tagged).locator(".hit small")).to_have_text("받은 메일과 보낸 메일")
+
+
 def test_change(tagged, db):  # noqa: F811
     """조건을 바꾸면 '바뀜'을 알리고 [저장]을 눌러야 저장된다. 상세에 고른 고객사는 남고, 새로고침과 뒤로 가기에도 조건과 필터가 그대로다."""
     keep(db, "미등록 메일")

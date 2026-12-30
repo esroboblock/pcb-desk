@@ -1,7 +1,7 @@
 // 메일함과 본문, 첨부, 발송 요청.
 import {requestJSON} from '../common/api.js'
-import {route,shownHash} from '../common/navigation.js'
-import {can,safe,shortTime} from '../common/page.js'
+import {hashQuery,route,shownHash} from '../common/navigation.js'
+import {can,focusText,safe,shortTime} from '../common/page.js'
 import {searched,searchList} from '../common/search.js'
 import {checkThread,showThread} from './thread.js'
 
@@ -250,10 +250,42 @@ function filesHtml(m,url){
   return `<div class="filesHead"><b>첨부파일 ${m.files.length}</b>${m.files.length-refused<2?'':`${refused?`<small>실행 파일 ${refused}개는 빠집니다</small>`:''}<a download href="${url}/${m.id}/files.zip">전체 다운로드</a>`}</div>
     <div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`
 }
-// 메일 원문.
-export const letterHtml=(m,url)=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
-      받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
-      <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
+// 앱을 띄우는 쪽이 알려 준 우리 주소나 회사 도메인의 주소인지 본다. 도메인은 짐작하지 않는다.
+const isOurs=address=>{
+  const {addresses,domains}=links.our(),name=address.toLowerCase()
+  return addresses.includes(name)||domains.includes(name.split('@').at(-1))
+}
+// 주소로 찾을 수 있는 값인지. 서버(backend/mail/search.py의 _read_address)가 거절할 값은 링크로 만들지 않는다.
+const searchable=address=>[...address.toLowerCase()].length<=254&&/^[^@\p{C}\p{Z}]+@[^@\p{C}\p{Z}]+$/u.test(address)
+// 받은 메일과 보낸 메일을 함께 보는 목록(#all)의 주소에 남기는, 온 메일함. 보낸 메일에서 왔을 때만 적는다.
+// 조건의 이름 가운데 from은 기간의 시작일이므로 origin이라 한다.
+export const origin=()=>route()[0]==='sent'||route()[0]==='all'&&hashQuery().get('origin')==='sent'?'&origin=sent':''
+// 한 줄에 한 주소. 이름을 모르면 비워 두고 짐작하지 않는다. 이름의 글자 방향이 옆의 주소를 뒤집지 못하게 저마다 bdi로 감싼다.
+// 소속 자리(.addressOwner)는 직원 화면에만 있고, 사내 주소가 아니면 비어 있다.
+const mostPeople=6
+function peopleHtml(m,tab){
+  const named=(list,names)=>(list||[]).map((address,i)=>[names?.[i]||'',address])
+  const from=[m.sender===m.sender_address?'':m.sender||'',m.sender_address||''],to=named(m.recipients,m.recipient_names)
+  const rows=[['보낸 사람',[from]],['받는 사람',to.length?to:[['','—']]],['참조',named(m.cc,m.cc_names)]]
+    .flatMap(([kind,list])=>list.map(([name,address],i)=>({kind:i?'':kind,name,address})))
+  const shown=rows.length>mostPeople?mostPeople-1:rows.length
+  const owner=(name,address)=>!links||!address.includes('@')?'':`<span class="addressOwner" data-address="${safe(address.toLowerCase())}" data-name="${safe(name)}">${isOurs(address)?'사내 주소':''}</span>`
+  return `<div class="people">${rows.map(({kind,name,address},i)=>`<div class="person" ${i<shown?'':'hidden'}><small>${kind}</small>
+      <bdi title="${safe(name)}">${safe(name)}</bdi><bdi class="address" title="${safe(address)}">${links&&searchable(address)?`<a href="#all?addr=${encodeURIComponent(address.toLowerCase())}${origin()}" ${tab}>${safe(address)}</a>`:safe(address)}</bdi>${owner(name,address)}</div>`).join('')}
+    ${shown<rows.length?`<button type="button" class="quiet morePeople">외 ${rows.length-shown}명 보기</button>`:''}</div>`
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('.morePeople')
+  if(!button)return
+  const hidden=[...button.parentElement.querySelectorAll('.person[hidden]')]
+  for(const row of hidden)row.hidden=false
+  button.remove()
+  // 누른 단추가 사라지므로 새로 보인 첫 줄로 초점을 옮긴다.
+  focusText(hidden[0])
+})
+// 메일 원문. 직원 화면의 주소는 그 주소가 든 받은 메일과 보낸 메일을 함께 찾는 링크다. tab은 링크를 새 탭에 열게 하는 속성이다.
+export const letterHtml=(m,url,tab='')=>`${peopleHtml(m,tab)}
+      <small>${[m.type&&'구분　'+m.type,m.company&&'고객사　'+m.company,'발신　'+(m.sent_at||'—'),'수신　'+(m.received_at||m.time||'—')].filter(Boolean).map(safe).join('　')}</small>
       <article>${safe(m.body)}</article>
       ${m.files.length?filesHtml(m,url):''}`
 // 메일에서 찾는 곳. 고객사는 보낸 회사와 이어진 업무의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
@@ -267,9 +299,11 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
+// 주소의 화면 이름이 가리키는 메일함. 받은 메일과 보낸 메일을 함께 보는 all은 직원 화면에만 있다.
+const boxOf=(page,identity)=>page==='sent'||page==='all'&&!identity?page:'mail'
 // 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 list.js가 그린다.
 function drawMessages(target,messages,url,identity){
-  const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail',host=target.querySelector('.mailbox section')
+  const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=boxOf(page,identity),host=target.querySelector('.mailbox section')
   if(!identity)return links.drawList({form:target.querySelector('.conditions'),list:host,savedName:target.querySelector('.savedName')},kind,Number(key)||0)
   const item=m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
@@ -286,7 +320,7 @@ export async function redrawList(){
   checkThread()
   return drawList()
 }
-// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리와 날짜, 저장 필터는 직원 화면에만 있다.
+// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이고 all이면 아무것도 고르지 않은 모양이다. 태그 관리와 날짜, 저장 필터는 직원 화면에만 있다.
 export function mailbar(page,identity){
   const link=(name,text)=>`<a href="#${name}" ${page===name?'class="chosen" aria-current="page"':''}>${text}</a>`
   const boxes=link('mail','받은 메일')+link('sent','보낸 메일'),write=text=>canSend?`<a href="#write" class="${text}">＋ 새 메일</a>`:''
@@ -294,23 +328,23 @@ export function mailbar(page,identity){
   if(identity)return `<div class="mailbar">${boxes}${write('')}${who}</div>`
   const today=new Date().toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric',weekday:'long'})
   return `<div class="mailbar staff">${boxes}${link('tags','태그 관리')}<time>${today}</time>${who}
-    <div>${page==='tags'?'':'<button type="button" class="savedName" aria-haspopup="dialog">저장 필터</button>'}${write('compose')}</div>${extension&&page!=='tags'?'<span class="mailExtension"></span>':''}</div>`
+    <div>${page==='tags'?'':'<button type="button" class="savedName" aria-haspopup="dialog">저장 필터</button>'}${write('compose')}</div>${extension&&!['tags','all'].includes(page)?'<span class="mailExtension"></span>':''}</div>`
 }
 export async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
-  const sent=page==='sent',latest=()=>links?.messages()||messages
+  const kind=boxOf(page,identity),latest=()=>links?.messages()||messages
   const target=document.getElementById('app')
-  const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
+  const box=kind+' '+(identity?.address||desk)
   // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
   const fresh=target.querySelector('.mailbox')?.dataset.box!==box
-  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section>${identity?'':'<div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="목록 너비"></div>'}<section class="detail"></section></main>`
-  if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
+  if(fresh)target.innerHTML=`${mailbar(kind,identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section>${identity?'':'<div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="목록 너비"></div>'}<section class="detail"></section></main>`
+  if(kind==='sent'&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
     history=>showMailbox(links.messages(),url,identity,actions,history))
   drawMessages(target,messages,url,identity)
   drawList=()=>drawMessages(target,latest(),url,identity)
   const bar=target.querySelector('.mailExtension')
-  if(fresh&&bar)extendBar(bar,sent?'sent':'mail',async()=>await links.readMessages()&&bar.isConnected&&await redrawList()&&bar.isConnected)
+  if(fresh&&bar)extendBar(bar,kind,async()=>await links.readMessages()&&bar.isConnected&&await redrawList()&&bar.isConnected)
   const panel=document.createElement('section'),old=target.querySelector('.detail')
   panel.className='detail'
   panel.textContent='메일을 선택하세요.'
@@ -322,8 +356,9 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   if(!key)return
   try{
     const id=Number(key)
-    const item=messages.find(m=>m.id===id&&(page==='reply'||m.sent===sent))
+    const item=messages.find(m=>m.id===id&&(page==='reply'||kind==='all'||m.sent===(kind==='sent')))
     if(!item)throw Error('메일이 없습니다.')
+    const {sent}=item
     let m,error
     try{m=await mailRequest(url+'/'+id,{})}
     catch(reason){

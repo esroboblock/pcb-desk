@@ -3,7 +3,7 @@ import {reason} from '../common/api.js'
 import {route} from '../common/navigation.js'
 import {can,safe} from '../common/page.js'
 import {hasWords,having} from '../common/search.js'
-import {announceTags,mailbar,redrawList} from './view.js'
+import {announceTags,mailbar,origin,redrawList} from './view.js'
 
 export function createMailTags({host,dialog,readMessages,tell}){
   let tags=[],attached={}
@@ -76,7 +76,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
   // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 두고, 상세를 떠나면(leave) 비운다.
   let shown,suggested=[]
   // 주소가 그 메일의 상세인지. 다른 화면에도 같은 번호가 있으므로 화면까지 본다. 뒤에 붙은 조건은 보지 않는다.
-  const details=['mail','sent'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
+  const details=['mail','sent','all'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
   function leave(){
     panel.hidePopover()
     shown=undefined
@@ -94,7 +94,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
       suggested=often()
     }
     line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag" aria-haspopup="dialog" aria-expanded="false">＋ 태그</button>':''}<b role="alert"></b>`
-    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0]
+    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0],kept=box==='all'?origin():''
     // 저장하지 않은 것이 있어 떠나지 않기로 하면 비운 뒤에도 이 줄이 남는다. 그래서 누를 때 다시 넣는다.
     const here=shown={mid,adding,problem:line.querySelector('[role=alert]')}
     const spots=kind=>[...list.querySelectorAll(kind)]
@@ -109,7 +109,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
       if(!line.isConnected)return
       const own=tagsOn(mid),busy=t=>choosing.has(keyOf(mid,t.id))?'disabled':'',name=t=>safe(t.name)
       const more=adding?suggested.map(get).filter(t=>t?.active&&!own.includes(t)):[]
-      const html=own.map(t=>`<span class="tag ${t.active?'':'inactive'}"><a class="tagName" data-tag="${t.id}" href="#${box}?tags=${t.id}">#${name(t)}${t.active?'':' · 사용 안 함'}</a>${
+      const html=own.map(t=>`<span class="tag ${t.active?'':'inactive'}"><a class="tagName" data-tag="${t.id}" href="#${box}?tags=${t.id}${kept}">#${name(t)}${t.active?'':' · 사용 안 함'}</a>${
         adding?`<button type="button" class="tagOff" data-tag="${t.id}" aria-label="${name(t)} 태그 떼기" ${busy(t)}>×</button>`:''}</span>`).join('')
         +(own.length&&more.length?'<span class="tagBar"></span>':'')
         +more.map(t=>`<button type="button" class="tagOn" data-tag="${t.id}" aria-label="${name(t)} 태그 붙이기" title="${safe(t.description)}" ${busy(t)}>＋ ${name(t)}</button>`).join('')

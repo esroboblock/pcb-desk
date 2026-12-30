@@ -35,7 +35,9 @@ function title(kind,id){
 function addDeletion(){
   let [kind,key,mode]=route()
   if(!kind)kind='mail'
-  const id=Number(key)
+  const id=Number(key),box=kind
+  // 받은 메일과 보낸 메일을 함께 보는 목록에서 연 메일.
+  if(kind==='all')kind=sources().rows.some(m=>m.id===id)?'mail':'sent'
   const section=host.querySelector('section.detail')
   if(!section||!id||mode||!recordNames[kind])return
   if(['sent','quotes','estimates','quote'].includes(kind))return
@@ -98,7 +100,7 @@ function addDeletion(){
           }
           deleted=true
           if(redraw.here()){
-            history.replaceState(null,'','#'+kind+(searched[kind]||''))
+            history.replaceState(null,'','#'+box+(searched[box]||''))
             setShown(location.hash)
           }
           await redraw()
