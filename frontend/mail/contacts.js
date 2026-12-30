@@ -210,13 +210,15 @@ export function createMailContacts({customers,reread}){
     now.typed=()=>state()!==first
     // 답을 받지 못한 추가. 보낸 값과 그때 그 고객사에 있던 연락처의 번호다. 서버가 아직 처리하고 있을 수도 있다. extra는 [새로 추가]를 눌렀는지다.
     let lost,extra=false
-    // 다시 보내도 되는지 본다. 이메일이 같으면 서버가 겹치지 않게 막는다. 아니면 스스로 보내지 않고, 그 뒤 새로 생긴 연락처를 보이며 묻는다. 저장된 것이면 참이다.
+    // 다시 보내도 되는지 본다. 이메일이 같고 그 뒤 새로 생긴 연락처가 없으면 서버가 겹치지 않게 막는다. 아니면 스스로 보내지 않고, 새로 생긴 연락처를 보이며 묻는다. 저장된 것이면 참이다.
     function settled(values){
       const {customer,before}=lost,added=customers.contactsIn(customer).filter(c=>!before.has(c.id))
       const guarded=!!values.address&&chosen.id===customer&&values.address.toLowerCase()===lost.values.address.toLowerCase()
-      const found=guarded?added.filter(c=>sameValues(c,lost.values)):added
-      if(guarded&&!found.length)return false
-      if(guarded&&names.every(name=>values[name]===lost.values[name]))return true
+      if(guarded&&!added.length)return false
+      const same=guarded?added.filter(c=>sameValues(c,lost.values)):[]
+      if(same.length&&names.every(name=>values[name]===lost.values[name]))return true
+      // 보낸 값과 같은 것이 없으면 다른 화면에서 이메일까지 고쳤을 수 있어 모두 보인다.
+      const found=same.length?same:added
       throw Object.assign(Error(found.length?`앞에서 저장을 누른 뒤 ${customers.get(customer)?.name||'그 고객사'}에 새로 생긴 연락처가 있습니다. 앞에서 저장한 것인지 열어서 확인하고, 아니면 지금 적은 값으로 새로 추가해 주세요.`:
         '앞의 저장이 아직 처리 중일 수 있습니다. 잠시 뒤 [저장]을 다시 눌러 확인하거나, 저장되지 않은 것이 확실하면 새로 추가해 주세요.'),{found})
     }

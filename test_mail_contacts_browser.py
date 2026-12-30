@@ -356,6 +356,23 @@ def test_unknown_without_address(letters, db, reached, fixed, existing):
 
 
 @both
+def test_unknown_address_changed(letters, db):
+    """이메일이 있는 연락처가 저장된 뒤 답이 끊겼고, 그사이 다른 화면에서 이메일을 고쳤다. 서버가 겹침을 막지 못하므로 스스로 보내지 않고 묻는다."""
+    letters.visit("mail/2")
+    form, status = panel(letters).locator("form"), panel(letters).locator("[role=status]")
+    save, sent = form.get_by_role("button", name="저장", exact=True), cut(letters, reached=True)
+    owner(letters, NEW).locator("button").click()
+    form.locator("[data-customer]", has_text="세림전자").click()
+    save.click()
+    expect(status).to_contain_text("저장 결과를 확인하지 못했습니다.")
+    db.execute("UPDATE customer_contact SET address='changed@hanbit.example',version=version+1 WHERE address=%s", (NEW,))
+    save.click()
+    status.get_by_role("button", name="김영수 · changed@hanbit.example 열기").click()
+    expect(form.locator("[name=address]")).to_have_value("changed@hanbit.example")
+    assert len(sent) == 1 and saved(db)[3:] == [(letters.serim, "김영수", "changed@hanbit.example", "")]
+
+
+@both
 def test_unknown_still_saving(letters, db):
     """첫 저장이 서버에서 처리 중일 때 답이 끊겼다. 다시 저장해도 보내지 않고, 끝난 뒤에는 새로 생긴 연락처로 보인다. 그사이 다른 화면에서 고쳤거나 다른 사람도 추가했으면 모두 보인다. 답을 받으면 동명이인도 묻지 않고 추가한다."""
     letters.visit("mail/2")
