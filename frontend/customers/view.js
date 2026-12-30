@@ -72,36 +72,54 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   const addContactButton=()=>can('customers')?'<button type="button" class="quiet addContact">＋ 담당자 추가</button>':''
   /* 고객사 옆에서 그 고객사의 담당자를 고르는 칸. show에 고른 고객사를 알리고 value로 번호를 읽는다. 고르지 않았으면 null이다.
      mail을 보낸 주소가 저장돼 있으면 그 담당자를 골라 둔다. given은 앞 화면에서 고르거나 저장한 번호(0은 선택 안 함)이고, picked는 골라 둔 것을 바꿨을 때만 그 번호다.
-     touched는 이 화면에서 바꿨는지고, reset은 처음 값으로 되돌린다. changed는 고른 담당자가 바뀐 때 부르고, blocked는 추가하지 못하는 까닭을 돌려준다. */
+     touched는 이 화면에서 바꿨는지고, reset은 처음 값으로 되돌린다. refresh는 새 자료로 목록만 채우고 사람이 고른 것은 둔다. changed는 고른 담당자가 바뀐 때 부르고, blocked는 추가하지 못하는 까닭을 돌려준다. */
   function contactPicker(el,{mail,given,changed=()=>{},blocked=()=>''}={}){
-    let shown=null,known=null,first=null
+    let shown=null,known=null,first=null,listed,byHand=false
     const select=()=>el.querySelector('select'),value=()=>Number(select()?.value)||null
     function draw(selected){
+      listed=contactSelect(shown)
       el.innerHTML=contactSelect(shown,selected)+addContactButton()
-      if(select())select().onchange=changed
+      if(select())select().onchange=()=>{
+        byHand=true
+        changed()
+      }
       const button=el.querySelector('.addContact')
       if(button)button.onclick=()=>{
         const message=blocked()
         if(message)return alert(message)
         openContact({customer:shown,done:id=>{
+          byHand=true
           draw(id)
           select().focus()
           changed()
         }})
       }
     }
+    const senderAt=id=>contactsOf(mail).find(k=>k.customer_id===id)?.id??null
+    function refresh(){
+      if(el.hidden||!get(shown))return
+      const before=value(),focused=el.contains(document.activeElement)&&document.activeElement.tagName
+      known=senderAt(shown)
+      // 손대지 않았으면 고객사를 새로 고른 때처럼, 방금 저장한 보낸 사람을 골라 둔다.
+      const selected=before??(byHand?null:known)
+      if(contactSelect(shown)===listed&&selected===before)return
+      draw(selected)
+      if(!byHand)first=value()
+      if(focused)el.querySelector(focused)?.focus({preventScroll:true})
+    }
     function show(id){
       if(id===shown)return
       shown=id
       el.hidden=!get(id)
       known=first=null
+      byHand=false
       if(el.hidden)return el.replaceChildren()
-      known=contactsOf(mail).find(k=>k.customer_id===id)?.id??null
+      known=senderAt(id)
       draw(given??known)
       first=value()
       given=undefined
     }
-    return {show,value,reset:()=>draw(first),touched:()=>value()!==first,picked:()=>value()===known?null:value()||0}
+    return {show,value,refresh,reset:()=>draw(first),touched:()=>value()!==first,picked:()=>value()===known?null:value()||0}
   }
   /* 고객사나 담당자를 적는 창. 고르는 화면 위에 열리고 그 화면은 다시 그리지 않으므로 적던 것이 남는다. values는 칸에 채울 값이다.
      추가했거나 이미 있는 것(same)을 고르면 done에 번호를 알린다. done이 없으면 저장한 뒤 화면을 다시 그린다. */

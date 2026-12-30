@@ -187,6 +187,12 @@ def test_public_domain_and_permission(letters, db, monkeypatch):
     permit(monkeypatch, "mail")
     letters.visit("mail/2")
     expect(owner(letters, SAME)).to_have_text("")
+    db.execute("UPDATE mail SET recipients=%s WHERE id=4", ([ONE, MANY],))
+    letters.visit("mail/2")
+    letters.locator('.turn[data-mail="4"] .toggle').click()
+    expect(owner(letters, ONE, 4)).to_contain_text("한빛전자 · 하나")
+    expect(owner(letters, MANY, 4)).to_contain_text("고객사 2곳")
+    expect(owner(letters, NEW, 4)).to_have_text("")
     owner(letters, ONE).locator("button").click()
     expect(panel(letters).locator("[name=name]")).not_to_be_editable()
     expect(panel(letters).get_by_role("button", name="변경 저장")).to_have_count(0)
@@ -204,3 +210,77 @@ def test_register_for_another_customer(letters, db):
     expect(letters.locator('.linkedWork .workLine')).to_contain_text("세림전자")
     assert db.execute("SELECT customer_id FROM quote WHERE mid=2").fetchone()[0] == letters.serim
     assert saved(db) == before
+
+
+def add_sender(page, customer):  # noqa: F811
+    """메일 4의 보낸 사람을 고객사의 연락처로 추가한다."""
+    owner(page, NEW, 4).locator("button").click()
+    panel(page).locator("[data-customer]", has_text=customer).click()
+    panel(page).get_by_role("button", name="저장", exact=True).click()
+    expect(panel(page)).to_be_hidden()
+
+
+def test_entry_follows_contacts(letters, db):
+    """연락처를 추가하면 접수 칸의 담당자 목록에 바로 보이고 고른 값은 남는다. 고르지 않은 고객사는 고르지 않으며, 이어서 접수해도 연락처는 하나다."""
+    customer, person, keep = letters.locator("#customer"), letters.locator(".contactPick select"), letters.locator(".contactSave")
+    forget = lambda: db.execute("DELETE FROM customer_contact WHERE address=%s", (NEW,))  # noqa: E731
+    letters.visit("all/4")
+    add_sender(letters, "한빛전자")
+    expect(customer).to_have_value("")
+    letters.evaluate("location.hash='mail/2'")
+    expect(owner(letters, ONE)).to_be_visible()
+    assert letters.asked == []
+
+    # 사람이 고른 담당자는 둔다. 그 연락처를 지우면 비운다.
+    forget()
+    letters.visit("all/4")
+    customer.select_option(label="한빛전자")
+    person.select_option(label=f"구매팀 · {MANY}")
+    add_sender(letters, "한빛전자")
+    expect(person.locator("option", has_text="김영수")).to_have_count(1)
+    expect(person.locator("option:checked")).to_contain_text("구매팀")
+    db.execute("DELETE FROM customer_contact WHERE name='구매팀'")
+    owner(letters, NEW, 4).locator("button").click()
+    panel(letters).locator("[name=phone]").fill("02-000-0000")
+    panel(letters).get_by_role("button", name="변경 저장").click()
+    expect(panel(letters)).to_be_hidden()
+    expect(person).to_have_value("")
+    expect(customer.locator("option:checked")).to_have_text("한빛전자")
+    forget()
+    letters.visit("all/4")
+    customer.select_option(label="세림전자")
+    expect(keep.locator("input")).to_be_checked()
+    add_sender(letters, "세림전자")
+    expect(customer.locator("option:checked")).to_have_text("세림전자")
+    expect(keep).to_be_hidden()
+    expect(person.locator("option:checked")).to_contain_text("김영수")
+    letters.locator("#register").click()
+    expect(letters.locator(".linkedWork .workLine")).to_contain_text("세림전자")
+    added = db.execute("SELECT id FROM customer_contact WHERE address=%s", (NEW,)).fetchall()
+    assert len(added) == 1 and db.execute("SELECT customer_id,contact_id FROM quote WHERE mid=4").fetchone() == (letters.serim, added[0][0])
+
+
+def test_ask_once(letters):
+    """연락처 창과 접수 칸에 모두 적은 것이 있어도 옮길 때 한 번만 묻고, 옮기지 않으면 둘 다 남는다. 새 탭으로 여는 링크는 묻지도 닫지도 않는다."""
+    letters.visit("mail/2")
+    customer, name, other = letters.locator("#customer"), panel(letters).locator("[name=name]"), letters.locator('.item[href^="#mail/1"]')
+    customer.select_option(label="세림전자")
+    owner(letters, ONE).locator("button").click()
+    name.fill("적던 이름")
+
+    def kept(asked):
+        settle(letters)
+        assert len(letters.asked) == asked and letters.evaluate("location.hash").startswith("#mail/2")
+        expect(name).to_have_value("적던 이름")
+        expect(customer.locator("option:checked")).to_have_text("세림전자")
+
+    other.click(modifiers=["ControlOrMeta"])
+    kept(0)
+    letters.agree = False
+    other.click()
+    kept(1)
+    letters.agree = True
+    other.click()
+    expect(panel(letters)).to_be_hidden()
+    expect(letters.locator('.turn[data-mail="1"]')).to_be_visible()
+    assert len(letters.asked) == 2 and letters.errors == []

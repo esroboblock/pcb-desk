@@ -265,11 +265,15 @@ export function createMailContacts({customers,reread}){
     const button=event.target.closest('.addressOwner button'),inside=began||panel.contains(event.target)
     began=false
     if(now&&!inside){
-      const again=button===anchor()
+      const again=button===anchor(),link=event.target.closest('a[href]')
+      // 새 탭으로 열거나 파일을 받는 것은 이 화면을 바꾸지 않는다.
+      if(link&&(event.ctrlKey||event.metaKey||event.shiftKey||link.hasAttribute('download')||!['','_self'].includes(link.target)))return
       if(now.saving){
         if(button)event.stopPropagation()
         return
       }
+      // 다른 화면으로 가는 링크면 옮길 때 접수 칸에 고른 것과 함께 한 번만 묻는다. 옮기지 않기로 하면 둘 다 남는다.
+      if(link&&link.href!==location.href&&now.typed())return
       // 닫지 않기로 했으면 누른 것도 하지 않는다.
       if(!mayLeave()){
         event.preventDefault()

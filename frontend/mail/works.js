@@ -44,21 +44,22 @@ function workHtml(w,id,whole){
       ${left?`<button type="button" class="quiet" data-more="${keyOf(w)}">외 ${left}통 보기</button>`:''}</div>`:''}</footer>`
 }
 
-// 새로 접수하는 칸. leaving은 고른 값을 가지고 발주 화면으로 갈 때, sending은 접수를 보내고 답을 기다릴 때 알린다.
-function drawEntry(panel,m,{leaving,sending}){
+// 새로 접수하는 칸. given은 다시 그리기 전에 골라 있던 고객사이고, 처음 그릴 때는 없다. leaving은 고른 값을 가지고 발주 화면으로 갈 때, sending은 접수를 보내고 답을 기다릴 때 알린다.
+function drawEntry(panel,m,{given,leaving,sending}){
   // 이 메일을 이은 발주가 있으면 서버가 같은 메일로 발주를 더 받지 않는다. 그 발주로 가게 한다.
   const made=orders.all().filter(o=>joined(o,m.id)),ordering=can('orders')&&!made.length
   // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.
-  const id=m.id,known=m.qid?{}:customers.suggest(m)
+  // 다시 그릴 때는 그사이 연락처가 생겼어도 고객사를 새로 고르지 않는다.
+  const id=m.id,known=m.qid?{}:customers.suggest(m),listOf=chosen=>`<option value="">거래 고객사 선택</option>${customers.options(chosen)}`
   const barred=(on,name)=>on?'':`disabled title="${name} 변경할 권한이 없습니다."`
   panel.innerHTML=`<footer>${m.qid?`<small>이미 견적요청으로 접수한 메일이라 다시 등록할 수 없습니다.${made.length?'':' 발주 메일이면 발주 모델을 추가할 수 있습니다.'}</small>`:
     `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
-    <option value="">거래 고객사 선택</option>${customers.options(known.id)}
+    ${listOf(given===undefined?known.id:Number(given))}
     </select>${can('quotes')||ordering?customers.addButton():''}<div class="contactPick" hidden></div><button id="register" ${barred(can('quotes'),'견적요청을')}>＋ 견적요청 등록</button>`}${made.length?
     `<small>이 메일을 이은 발주가 있습니다. 발주 모델은 그 발주에 추가해 주세요.　${made.map(o=>`<a href="#orders/${o.id}">${safe(orders.number(o))} ↗</a>`).join('　')}</small>`:
     `<button id="receive" ${barred(can('orders'),'수주를')}>＋ 발주 모델 추가</button>`}</footer>`
   const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
-  let contact,person
+  let contact,person,refresh=()=>{}
   if(select){
     select.disabled=!can('quotes')&&!ordering
     const note=panel.querySelector('.contactNote small')
@@ -75,10 +76,21 @@ function drawEntry(panel,m,{leaving,sending}){
     }
     select.onchange()
     customers.bindAdd(panel,()=>'',added=>{
-      select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
+      select.innerHTML=listOf(added)
       select.onchange()
       select.focus()
     })
+    // 고른 것을 두고 목록만 새 자료로 채운다. 그사이 지운 고객사와 담당자는 비운다.
+    let listed=listOf()
+    refresh=()=>{
+      if(listOf()!==listed){
+        listed=listOf()
+        select.innerHTML=listOf(Number(select.value))
+      }
+      select.onchange()
+      person.refresh()
+      drawContact()
+    }
     panel.querySelector('#register').onclick=()=>{
       if(select.reportValidity())sending(quoteRequests.register(id,Number(select.value),contact.value(),person.value()))
     }
@@ -88,6 +100,7 @@ function drawEntry(panel,m,{leaving,sending}){
     leaving()
     location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))+(chosen===null?'':'&person='+chosen)
   }
+  return refresh
 }
 
 // 이을 업무를 찾는 창. 고른 업무와 메모는 자료를 새로 읽거나 잇지 못해도 남는다.
@@ -178,7 +191,7 @@ function show(panel,id){
   const linked=panel.querySelector('.linkedWork'),entry=panel.querySelector('.mailEntry'),toggle=panel.querySelector('.entryToggle')
   const written=()=>JSON.stringify([...entry.querySelectorAll('select,input')].map(el=>[el.value,el.checked]))
   // first는 처음 값, waiting은 접수의 답을 기다리는 중인지, whole은 다른 메일을 모두 펼친 업무다.
-  let first,waiting=false,registered
+  let first,waiting=false,registered,refresh
   const whole=new Set()
   const drawLinked=()=>{
     const works=[...quotes(),...received()].filter(w=>joined(w,id))
@@ -191,8 +204,14 @@ function show(panel,id){
   }
   function draw(m,fresh){
     const now=drawLinked()
-    if(!fresh)return
-    drawEntry(entry,m,{leaving:()=>setUnsaved(()=>false),async sending(done){
+    if(!fresh){
+      // 목록을 새로 채우며 바뀐 것은 사람이 적은 것이 아니다.
+      const same=written()===first
+      refresh()
+      if(same)first=written()
+      return
+    }
+    refresh=drawEntry(entry,m,{given:entry.querySelector('#customer')?.value,leaving:()=>setUnsaved(()=>false),async sending(done){
       waiting=true
       await done
       waiting=false
