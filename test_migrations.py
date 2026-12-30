@@ -146,7 +146,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0040"] and shape(db) == new
+        assert version(db) == ["0041"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -169,15 +169,16 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0041"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
     kept = read(db, MAIL_TABLES + HISTORY)
     command.downgrade(CONFIG, "0018@0016")
-    assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == {**kept, "mail": [
+        {key: value for key, value in row.items() if key not in ("recipient_names", "cc_names")} for row in kept["mail"]]}
     migrate()
-    assert version(db) == ["0040"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0041"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -261,7 +262,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0040"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0041"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -360,7 +361,7 @@ def test_contact_links(db, migrate):
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0040"] and shape(db) == new
+    assert version(db) == ["0041"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -411,7 +412,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0040"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0041"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -485,7 +486,7 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
     with pytest.raises(DBAPIError) as error:
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
-    assert version(db) == ["0040"] and read(db, kept) == kept
+    assert version(db) == ["0041"] and read(db, kept) == kept
 
 
 def issued_items(db, *revisions):
@@ -655,3 +656,25 @@ def test_legacy_draft_cannot_confirm_new_analysis(db, quote, migrate, thickness)
     assert (item["available_source"], response.status_code, db.execute("SELECT analysis FROM order_model").fetchone()) == (
         None, 409, ("분석",))
     assert read(db, converted) == converted
+
+
+def test_mail_names(db, migrate):
+    """0041은 이미 있는 메일의 내용을 바꾸지 않고 이름을 비워 둔다. 되돌리면 이름만 사라진다."""
+    from test_mail_sync import LETTER
+    from mail_sync import register
+
+    db.execute("INSERT INTO mail(sender,title,time) VALUES ('옛 메일','참조 칸이 없음','어제')")
+    for uid in "12":
+        register(db, **{**LETTER, "uid": uid})
+    before = read(db, MAIL_TABLES + ["mailbox_entry", "mail_file"])
+    assert all(row["recipient_names"] is row["cc_names"] is None for row in before["mail"])
+    db.execute("UPDATE mail SET recipient_names='{영업}' WHERE title='등록'")
+    for wrong in ("recipient_names='{가,나}'", "cc_names='{}'", "recipients='{}'"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db.execute(f"UPDATE mail SET {wrong} WHERE title='등록'")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("UPDATE mail SET cc_names='{}' WHERE title='참조 칸이 없음'")
+    command.downgrade(CONFIG, "0040")
+    assert version(db) == ["0040"] and not {"recipient_names", "cc_names"} & read(db, ["mail"])["mail"][0].keys()
+    migrate()
+    assert version(db) == ["0041"] and read(db, [*before]) == before

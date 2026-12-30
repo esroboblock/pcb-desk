@@ -190,7 +190,8 @@ def run(browser, path, port):
         assert staff.url == request_url
         staff.goto(reply_url)
         check(staff, revised, b"v2\xff")
-        expect(staff.locator("a[download]")).to_have_count(2)
+        expect(staff.locator(".file a[download]")).to_have_count(2)
+        expect(staff.get_by_text("전체 다운로드", exact=True)).to_have_count(1)
         staff.locator("#register").wait_for()
         check(guest, revised, b"v2\xff")
         for page in (staff, guest):

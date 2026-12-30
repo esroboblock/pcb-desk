@@ -47,6 +47,9 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(items).to_have_count(1)
     expect(page.locator(".detail")).to_contain_text("<공용> 메일 · ")
     expect(page.locator(".detail")).not_to_contain_text("staff-1")
+    # 도구 줄이 있어도 페이지는 움직이지 않고 두 칸이 남은 높이를 채운다.
+    assert page.evaluate("""() => [document.documentElement.scrollHeight <= innerHeight,
+      ...[...document.querySelectorAll('.mailbox>section')].map(el => innerHeight - el.getBoundingClientRect().bottom < 40)]""") == [True, True, True]
     page.locator("#customer").select_option("2")
     db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당','새 문의','센서'), ('다른 담당','인사','안녕')")
     read = []
@@ -57,7 +60,9 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(page.locator(".mailbox .item.active")).to_contain_text("바깥 문의")
     expect(page.locator(".search input")).to_have_value("문의")
     expect(page.locator("#customer")).to_have_value("2")
-    assert [url.split("?")[0] for url in read] == ["messages/staff/overview", "messages/staff/search"]
+    # 새 메일이 왔으므로 열어 둔 메일의 대화도 새로 읽는다. 원문은 다시 읽지 않는다.
+    assert [url.split("?")[0] for url in read] == ["messages/staff/overview", "messages/staff/2/thread", "messages/staff/search"]
+    page.once("dialog", lambda dialog: dialog.accept())  # 고른 고객사가 있으므로 먼저 묻는다.
     page.locator(".mailbar a", has_text="보낸 메일").click()
     expect(page.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
     bar.get_by_role("button", name="새로 읽기").click()

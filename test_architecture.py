@@ -52,7 +52,7 @@ def imports(name):
 def test_services_do_not_use_the_web():
     services = [name for name in MODULES if name.endswith(".service")]
     assert len(services) > 3
-    services += ["backend.common.names", "backend.common.workdays", "backend.mail.tags", "backend.mail.search"]
+    services += ["backend.common.names", "backend.common.workdays", "backend.mail.tags", "backend.mail.search", "backend.mail.thread", "backend.mail.archive"]
     for name in services:
         used = {part for part in imports(name) if part in FLASK or part.split(".")[0] in ("flask", "werkzeug")}
         assert not used, (name, used)

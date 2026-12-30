@@ -87,8 +87,7 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
 
     # 처음 적은 사양과 수량이 끝까지 같은 문서로 이어졌다.
     page.goto(f"{web}/#mail/{mid}")
-    expect(page.locator(".linkedEstimates a")).to_have_count(0)
-    expect(page.locator('#app a[href="#quote/2"]')).to_be_visible()
+    expect(page.locator('.linkedWork a[href="#quote/2"]')).to_be_visible()
     spec, quantity, due, status, estimate, sheet, customer = db.execute(
         """SELECT m.spec,m.quantity,m.due_date::text,m.status,m.estimate_id,sheet_id,o.customer_id
            FROM order_model m JOIN sales_order o ON o.id=m.order_id""").fetchone()
@@ -147,7 +146,7 @@ def test_from_order_mail_to_spec_sheet(page, web, db):  # noqa: F811
     page.locator("[data-act=complete]").click()
     expect(page.locator("#estimateState em")).to_have_text("발행 완료")
     page.goto(f"{web}/#mail/{mid}")
-    expect(page.locator(".linkedEstimates a")).to_have_attribute("href", "#quote/2")
+    expect(page.locator('.linkedWork a[href^="#quote/"]')).to_have_attribute("href", "#quote/2")
 
     # 발주 → 사양서
     page.locator("#specNav").click()

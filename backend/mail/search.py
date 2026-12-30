@@ -1,7 +1,7 @@
 """직원 메일함의 조회 조건과 조회. 화면, 주소, 저장한 조건이 모두 이 규칙을 쓴다. Flask를 쓰지 않는다.
 
 조건은 아래 모양의 dict다. direction만 꼭 있어야 하고, 없는 조건으로는 결과를 제한하지 않는다. 서로 다른 조건은 모두 맞아야 한다.
-    {"direction": "received" | "sent", "words": "찾는 말", "registered": True | False,
+    {"direction": "received" | "sent" | "both", "words": "찾는 말", "address": "buyer@example.test", "registered": True | False,
      "tags": {"all": [1, 4], "exclude": [3]} | {"any": [1, 4]} | {"none": True},
      "period": {"kind": "today" | "report"} | {"kind": "report", "day": "2026-12-28"} | {"from": "2026-12-01", "to": "2026-12-28"},
      "receipt": "direct" | "cc", "replied": True | False}
@@ -14,20 +14,21 @@ from psycopg.rows import tuple_row
 
 from backend.common import workdays
 from backend.common.documents import Invalid
+from mail_store import WORKS
 
-LABELS = {"direction": "메일함", "words": "찾는 말", "registered": "등록 여부", "tags": "태그", "period": "기간",
+LABELS = {"direction": "메일함", "words": "찾는 말", "address": "주소", "registered": "등록 여부", "tags": "태그", "period": "기간",
           "receipt": "수신 구분", "replied": "회신 여부"}
-CHOICES = {"direction": ("received", "sent"), "registered": (True, False), "receipt": ("direct", "cc"), "replied": (True, False)}
+CHOICES = {"direction": ("received", "sent", "both"), "registered": (True, False), "receipt": ("direct", "cc"), "replied": (True, False)}
 RECEIVED_ONLY = ("receipt", "replied")
 # 주소에서 고르는 값. 주소의 이름마다 조건의 이름과 값을 적는다.
 ADDRESS = {
-    "box": ("direction", {"mail": "received", "sent": "sent"}),
+    "box": ("direction", {"mail": "received", "sent": "sent", "all": "both"}),
     "state": ("registered", {"미등록": False, "등록 완료": True}),
     "receipt": ("receipt", {"direct": "direct", "cc": "cc"}),
     "replied": ("replied", {"yes": True, "no": False}),
 }
 PERIOD = {"period": "kind", "day": "day", "from": "from", "to": "to"}
-ADDRESS_NAMES = (*ADDRESS, "q", "tags", "match", "without", "untagged", *PERIOD)
+ADDRESS_NAMES = (*ADDRESS, "q", "addr", "tags", "match", "without", "untagged", *PERIOD)
 
 
 def _unreadable(label, value=""):
@@ -57,6 +58,8 @@ def from_address(pairs):
             data[field] = values[given[name]]
     if "q" in given:
         data["words"] = given["q"]
+    if "addr" in given:
+        data["address"] = given["addr"]
     if "match" in given and (given["match"] != "any" or "tags" not in given):
         raise _unreadable("태그", f"match={given['match']}")
     if "tags" in given:
@@ -81,6 +84,8 @@ def to_address(conditions):
             given[name] = next(text for text, value in values.items() if value == conditions[field])
     if "words" in conditions:
         given["q"] = conditions["words"]
+    if "address" in conditions:
+        given["addr"] = conditions["address"]
     for name, chosen in (("tags", tags.get("all") or tags.get("any")), ("without", tags.get("exclude"))):
         if chosen:
             given[name] = ",".join(map(str, chosen))
@@ -107,11 +112,11 @@ def read_conditions(data):
             value = data.get(name)
             if type(value) is not type(values[0]) or value not in values:
                 raise _unreadable(LABELS[name], value or "")
-    if data["direction"] == "sent":
+    if data["direction"] != "received":
         for name in RECEIVED_ONLY:
             if name in data:
                 raise Invalid(f"받은 메일에서만 고를 수 있는 조건입니다: {LABELS[name]}")
-    read = {"words": _read_words, "tags": _read_tags, "period": _read_period}
+    read = {"words": _read_words, "address": _read_address, "tags": _read_tags, "period": _read_period}
     conditions = {name: read.get(name, lambda value: value)(data[name]) for name in LABELS if name in data}
     # 빈칸만 있는 찾는 말은 적지 않은 것과 같다.
     return {name: value for name, value in conditions.items() if value != ""}
@@ -127,6 +132,17 @@ def _read_words(words):
     if "\0" in words:
         raise _unreadable("찾는 말")
     return words if words.strip() else ""
+
+
+def _read_address(address):
+    """대소문자를 가리지 않는 주소 전체다. 비었거나 주소가 될 수 없는 값은 조건을 빼지 않고 거절한다.
+
+    @가 하나이고 앞뒤에 글자가 있으면 받는다. 화면은 같은 규칙(view.js의 searchable)으로 링크를 만든다.
+    """
+    address = address.strip().lower() if type(address) is str else ""
+    if len(address) > 254 or address.count("@") != 1 or not all(address.split("@")) or any(c.isspace() or not c.isprintable() for c in address):
+        raise _unreadable("주소")
+    return address
 
 
 def _read_tags(tags):
@@ -200,13 +216,14 @@ def period_range(period, now, is_workday=workdays.is_workday):
 # 우리 주소가 참조에만 있으면 참조로 받은 것이다. 참조 칸이 없던 옛 메일과 숨은 참조로 온 메일은 직접 받은 것으로 본다.
 _OURS = "EXISTS(SELECT 1 FROM unnest(m.{}) address WHERE lower(address)=ANY(%(addresses)s::text[] || lower(x.account)))"
 _CC = f"({_OURS.format('cc')} AND NOT {_OURS.format('recipients')})"
+# 보낸 사람, 받는 사람, 참조 가운데 하나와 주소 전체가 같아야 한다.
+_ADDRESS = "(lower(m.sender_address COLLATE pg_c_utf8)=%(address)s OR EXISTS(SELECT 1 FROM unnest(m.recipients || m.cc) one WHERE lower(one COLLATE pg_c_utf8)=%(address)s))"
 _REPLIED = "EXISTS(SELECT 1 FROM mail r JOIN mailbox_entry a ON a.mid=r.id AND a.mailbox='staff' AND a.sent WHERE r.reply_to=m.id)"
 _TAGS = "ARRAY(SELECT tag_id FROM mail_tag WHERE mail_id=m.id)"
 # 화면의 mailTexts와 같은 칸에 태그의 이름을 더한다. 화면의 hasWords와 같이 자모를 합치고 대소문자를 가리지 않는다.
-# 자모를 합치는 것이 가장 느리고 거의 모든 글은 이미 합쳐져 있어 필요할 때만 한다. OFFSET 0은 글을 한 번만 만들게 한다.
+# n.names는 이어진 업무의 고객사다. 자모를 합치는 것이 가장 느리고 거의 모든 글은 이미 합쳐져 있어 필요할 때만 한다. OFFSET 0은 글을 한 번만 만들게 한다.
 _WORDS = r"""(SELECT lower(CASE WHEN text IS NFC NORMALIZED THEN text ELSE normalize(text,NFC) END COLLATE pg_c_utf8) LIKE ALL(%(words)s::text[])
-              FROM (SELECT concat_ws(E'\n',m.sender,m.sender_address,s.name,c.name,m.title,m.body,array_to_string(m.recipients,E'\n'),
-                           (SELECT string_agg((SELECT name FROM customer WHERE id=(SELECT customer_id FROM sales_order WHERE id=order_id)),E'\n') FROM order_mail WHERE mid=m.id),
+              FROM (SELECT concat_ws(E'\n',m.sender,m.sender_address,s.name,n.names,m.title,m.body,array_to_string(m.recipients,E'\n'),
                            (SELECT string_agg('#' || tag.name,E'\n') FROM mail_tag JOIN tag ON tag.id=tag_id WHERE mail_id=m.id)) AS text OFFSET 0) t)"""
 
 
@@ -217,9 +234,15 @@ def search(db, conditions, *, addresses, now, is_workday=workdays.is_workday):
     period는 기간 조건의 실제 구간(끝은 들지 않음), undated는 시각을 몰라 기간 조건에서 빠진 메일의 수다."""
     conditions = read_conditions(conditions)
     check_tags(db, conditions)
-    sent, tags = conditions["direction"] == "sent", conditions.get("tags", {})
-    at = "m.sent_at" if sent else "m.received_at"
-    where, values = ["b.mailbox='staff'", "b.sent=%(sent)s"], {"sent": sent, "addresses": [address.lower() for address in addresses if address], **tags}
+    tags = conditions.get("tags", {})
+    # 함께 찾을 때도 보낸 메일은 발신 시각, 받은 메일은 수신 시각으로 본다.
+    at = "(CASE WHEN b.sent THEN m.sent_at ELSE m.received_at END)"
+    where, values = ["b.mailbox='staff'"], {"addresses": [address.lower() for address in addresses if address], **tags}
+    if conditions["direction"] != "both":
+        where.append("b.sent" if conditions["direction"] == "sent" else "NOT b.sent")
+    if "address" in conditions:
+        where.append(_ADDRESS)
+        values["address"] = conditions["address"]
     if "words" in conditions:
         where.append(_WORDS)
         words = unicodedata.normalize("NFC", conditions["words"]).lower().split()
@@ -237,9 +260,10 @@ def search(db, conditions, *, addresses, now, is_workday=workdays.is_workday):
         where.append(f"({at} IS NULL OR {at}>=%(start)s AND {at}<%(end)s)")
     with db.cursor(row_factory=tuple_row) as cursor:
         rows = cursor.execute(f"""
-            SELECT m.id,q.id IS NOT NULL OR EXISTS(SELECT 1 FROM order_mail o WHERE o.mid=m.id),{at} IS NOT NULL
+            SELECT m.id,m.id IN (SELECT mid FROM {WORKS} w),{at} IS NOT NULL
             FROM mailbox_entry b JOIN mail m ON m.id=b.mid LEFT JOIN external_mail x ON x.mid=m.id
-            LEFT JOIN customer s ON s.id=m.sender_company_id LEFT JOIN quote q ON q.mid=m.id LEFT JOIN customer c ON c.id=q.customer_id
+            LEFT JOIN customer s ON s.id=m.sender_company_id
+            LEFT JOIN (SELECT mid,string_agg(k.name,E'\n') AS names FROM {WORKS} w JOIN customer k ON k.id=customer_id GROUP BY mid) n ON n.mid=m.id
             WHERE {' AND '.join(where)} ORDER BY m.id DESC
         """, values).fetchall()
     found = [(mid, registered) for mid, registered, dated in rows if dated or not period]

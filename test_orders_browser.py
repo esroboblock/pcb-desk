@@ -341,8 +341,8 @@ def test_new_order_from_a_mail(desk, db):
     expect(desk.locator("#memoText")).to_have_value("오전 납품")
     expect(desk.locator("#linkedMails .mailNote input")).to_have_value("첫 발주")
     desk.visit("mail/3")
-    expect(desk.locator('.linkedOrders a[href="#orders/4"]')).to_contain_text(number_of(db, rid=4))
-    expect(desk.locator("#receive")).to_have_count(0)
+    expect(desk.locator('.linkedWork a[href="#orders/4"]')).to_contain_text(number_of(db, rid=4))
+    expect(desk.locator("#receive")).to_be_hidden()
 
 
 @both
@@ -566,10 +566,12 @@ def test_order_without_mail(desk, db, answer):
     expect(finder).to_be_visible()
 
 
-@pytest.mark.parametrize("case", ["다른 고객사의 메일뿐", "이은 메일이 있음", "메일에서 연 발주", "올린 발주"])
+@pytest.mark.parametrize("case", ["다른 고객사의 메일뿐", "견적에 이은 메일뿐", "이은 메일이 있음", "메일에서 연 발주", "올린 발주"])
 def test_mails_not_asked(desk, db, case):
     """알릴 메일이 없거나 이미 이었으면 묻지 않고 올린다. 올린 발주를 고칠 때도 묻지 않는다."""
     mine = waiting_mail(db, "발주서", 2 if case == "다른 고객사의 메일뿐" else 1)
+    if case == "견적에 이은 메일뿐":
+        db.execute("INSERT INTO quote_mail(quote_id,mid) VALUES (1,%s)", (mine,))
     new_board(desk, {"메일에서 연 발주": f"orders/new?mail={mine}&customer=1", "올린 발주": "orders/3"}.get(case, "orders/new?customer=1"))
     if case == "이은 메일이 있음":
         desk.locator("#linkedMails header button").click()

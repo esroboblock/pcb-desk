@@ -14,7 +14,9 @@ from backend.common.documents import Invalid
 from backend.common.request import connect, read_json, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 from backend.mail import search, tags
-from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
+from backend.mail.archive import archive
+from backend.mail.thread import thread
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed, works_version
 
 RECENT_REQUESTS = 25
 web = Blueprint("mail", __name__)
@@ -62,6 +64,15 @@ def mailbox(view):
 MAILBOX_PATH = "/messages/<string(minlength=0):box>"
 
 
+def file_response(way, mime, body, filename):
+    response = Response(body, content_type=mime)
+    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(filename)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
+
+
 @web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
 @web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
 @mailbox
@@ -73,12 +84,20 @@ def mail_file(db, box, service, mid, fid, inline=False):
     else:
         preview.check(file["filename"])
         way, mime, body = "attachment", "application/octet-stream", file["content"]
-    response = Response(body, content_type=mime)
-    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(file["filename"])
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
-        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
+    return file_response(way, mime, body, file["filename"])
+
+
+@web.get(MAILBOX_PATH + "/<int:mid>/files.zip")
+@mailbox
+def mail_files(db, box, service, mid):
+    filename, body = archive(db, box, mid)
+    return file_response("attachment", "application/zip", body, filename)
+
+
+@web.get(MAILBOX_PATH + "/<int:mid>/thread")
+@mailbox
+def mail_thread(db, box, service, mid):
+    return thread(db, box, mid)
 
 
 @web.get(MAILBOX_PATH)
@@ -126,8 +145,18 @@ def mail_requests(db, box, service, section):
         item["can_link"] = can_send and item["can_compare"]
     if section == "overview":
         result["messages"] = service.messages()
+        result["works_version"] = works_version(db)
+        result["our"] = our_addresses(db)
         result.update(tags.overview(db))
     return result
+
+
+def our_addresses(db):
+    """화면이 '사내 주소'라고 보일 주소. 도메인은 앱을 띄우는 쪽이 넘긴 것뿐이고 짐작하지 않는다. 수신 구분의 판정에는 쓰지 않는다."""
+    config = current_app.config
+    accounts = {account for account, in db.execute("SELECT DISTINCT account FROM external_mail") if "@" in account}
+    return {"addresses": sorted({address.lower() for address in {config["MAIL_FROM"], virtual_mail.STAFF, *accounts} if address}),
+            "domains": config["MAIL_DOMAINS"]}
 
 
 def is_workday(day):
@@ -148,9 +177,12 @@ def is_workday(day):
 @web.get("/messages/staff/search", defaults={"box": "staff"})
 @mailbox
 def mail_search(db, box, service):
+    # 찾은 결과와 표시값이 같은 때의 것이어야 한다. 그사이 바뀐 연결이 표시값에만 들면 화면이 옛 결과를 최신으로 안다.
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     try:
         conditions = search.from_address(request.args.items(multi=True))
-        return search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        result = search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        return {**result, "works_version": works_version(db)}
     except workdays.NoReport as error:
         # 읽을 수 없는 조건과 달리 기간만 고치면 된다. period가 있으면 화면이 고칠 길을 연다.
         return fail(400, str(error), period={"next": error.next.isoformat()} if error.next else {})
@@ -206,5 +238,5 @@ def change_mail_tag():
 @web.get("/data")
 def data():
     with connect() as db:
-        rows = PostgresMailbox(db, "staff").messages()
+        rows = PostgresMailbox(db, "staff").messages(works=False)
     return json_response([r for r in rows if not r["sent"]], charset=True)

@@ -98,6 +98,39 @@ def test_simultaneous_receipts(db, quote, web):
     assert db.execute("SELECT count(*) FROM business_history WHERE action='receive'").fetchone() == (5,)
 
 
+def test_different_receipts(db, quote, web):
+    """같은 메일을 서로 다른 고객사로 함께 접수하면 하나만 성공이고, 다른 쪽에는 먼저 접수한 견적을 알린다. 같은 내용을 다시 보낸 것은 성공이다."""
+    mid, = mails(db, 1)
+    assert simultaneous(web + "/quotes", *({"id": mid, "customer": customer} for customer in (1, 2))) == [204, 409]
+    (number, winner, name), = db.execute("SELECT number,customer_id,name FROM quote JOIN customer c ON c.id=customer_id WHERE mid=%s", (mid,)).fetchall()
+    before, desk = snapshot(db), client("quotes")
+    answer = desk.post("/quotes", json={"id": mid, "customer": 3 - winner})
+    assert answer.status_code == 409 and number in answer.json["message"] and name in answer.json["message"]
+    assert post(web + "/quotes", {"id": mid, "customer": winner}) == 204 and snapshot(db) == before
+    assert db.execute("SELECT count(*) FROM business_history WHERE action='receive'").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("path", ["/", "/next/"])
+def test_different_people(db, quote, path):
+    """고객사가 같아도 담당자가 다르면 거절한다. 고르지 않은 것과 보낸 사람을 저장하려던 것도 견준다. 거절하면 담당자도 저장하지 않는다."""
+    desk = client("quotes", path=path)
+    kim, lee = (db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,%s,%s) RETURNING id", (name, name + "@example.test")).fetchone()[0] for name in ("kim", "lee"))
+    register = lambda mid, **data: desk.post(path + "quotes", json={"id": mid, "customer": 1, **data}).status_code  # noqa: E731
+    choices = {"없음": {}, "김": {"contact_id": kim}, "이": {"contact_id": lee}, "보낸 사람": {"contact": True}}
+    for first in choices:
+        mid, = mails(db, 1)
+        db.execute("UPDATE mail SET sender_address=%s WHERE id=%s", (f"New{mid}@Example.test", mid))
+        assert register(mid, **choices[first]) == 204
+        before = snapshot(db)
+        assert {name: register(mid, **data) for name, data in choices.items()} == {name: 204 if name == first else 409 for name in choices}
+        assert snapshot(db) == before
+    # 보낸 사람이 이미 저장된 담당자면 고른 것과 같고, 주소가 없는 메일에서는 고르지 않은 것과 같다.
+    known, blank = mails(db, 2)
+    db.execute("UPDATE mail SET sender_address=' KIM@example.test ' WHERE id=%s", (known,))
+    assert [register(known, contact_id=kim), register(known, contact=True), register(known)] == [204, 204, 409]
+    assert [register(blank, contact=True), register(blank, contact=True), register(blank)] == [204, 204, 204]
+
+
 @pytest.mark.parametrize("path", ["/", "/next/"])
 def test_cancel_reason(db, quote, path):
     """사유를 적어야 취소되고 재개하면 지운다. 이미 취소한 요청은 다시 취소할 수 없어 먼저 적은 사유가 남는다."""

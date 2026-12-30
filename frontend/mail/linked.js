@@ -22,7 +22,7 @@ async function openLetter(details,tab=''){
       host.textContent='불러오는 중입니다.'
       letters.set(mid,await mailRequest('./messages/staff/'+mid,{}))
     }
-    host.innerHTML=`${letterHtml({...letters.get(mid),company:m.company,type:m.type},'./messages/staff')}
+    host.innerHTML=`${letterHtml({...letters.get(mid),company:m.company,type:m.type},'./messages/staff',tab)}
       <a href="#${m.sent?'sent':'mail'}/${mid}" ${tab}>메일에서 보기 ↗</a>`
   }catch(error){
     delete host.dataset.shown
@@ -230,7 +230,7 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
     const form=openFinder('메일 찾기','보낸 사람, 고객사, 제목, 본문, 태그',words=>{
       // 목록을 다시 그려도 고른 메일은 그대로 둔다.
       const chosen=Number(finder.querySelector('[name=mail]:checked')?.value)
-      const known=linked(),left=getMessages().filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
+      const known=[...linked(),e.original],left=getMessages().filter(m=>!known.includes(m.id)&&hasWords(words,mailTexts(m)))
       return left.slice(0,foundLimit).map(m=>`<label class="hit"><input type="radio" name="mail" value="${m.id}" required ${m.id===chosen?'checked':''}><div>${mailFacts(m)}</div></label>`).join('')+moreFound(left.length)
         ||`<small>${words.trim()?`${safe(having(words.trim()))}메일이 없습니다.`:'더 연결할 메일이 없습니다.'}</small>`
     },`<label>메모<input name="note" maxlength="300" placeholder="견적서에는 찍히지 않습니다."></label>

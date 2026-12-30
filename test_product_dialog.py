@@ -45,16 +45,19 @@ def give_reason(page, why="중복"):
 
 
 def review_items(page, decision="완료"):
-    """화면에서 검토를 한 줄씩 저장하고 다음 줄에 쓸 요청 버전을 기다린다."""
+    """화면에서 검토를 한 줄씩 저장하고, 새로 읽은 자료로 표를 다시 그릴 때까지 기다린다. 먼저 돌아오면 이어서 적는 값이 옛 표에 들어간다."""
     for item in page.locator("[data-review]").evaluate_all("els=>els.map(el=>el.dataset.review)"):
         select = page.locator(f'[data-review="{item}"]')
         if select.input_value() == decision:
             continue
         select.select_option(decision)
-        button = page.locator(f'[data-save-review="{item}"]')
+        button, table = page.locator(f'[data-save-review="{item}"]'), page.locator("#products").element_handle()
         with page.expect_response("**/quote-review") as response:
             button.click()
         assert response.value.ok
+        # option[selected]는 자료를 읽기 전에 옛 표에서 먼저 바뀐다. 옛 표가 빠지고 새 표에 글이 나와야 다 그린 것이다.
+        table.wait_for_element_state("hidden")
+        expect(page.locator("#products [role=status]")).to_have_text("검토 결과를 저장했습니다.")
         expect(page.locator(f'[data-review="{item}"] option[selected]')).to_have_attribute("value", decision)
 
 

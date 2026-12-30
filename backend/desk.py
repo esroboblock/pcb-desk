@@ -20,6 +20,7 @@ from backend.processes import service as processes
 from backend.products import service as products
 from backend.quote_requests import service as quote_requests
 from backend.specifications import holds, service as specifications
+from mail_store import works_version
 
 ROOT = Path(__file__).resolve().parent.parent
 web = Blueprint("desk", __name__)
@@ -96,12 +97,14 @@ def catalog():
             "processes": [{"code": code, "name": name} for code, name in processes.PROCESSES.items()],
         }
         catalog["kits"] = kits.list_kits(db)
+        catalog["works_version"] = works_version(db)
     return json_response(catalog, charset=True)
 
 
 # Explicit allowlist: never expose the repository or the whole frontend tree.
 FRONTEND_ASSETS = ("app.js", "records.js", "common/api.js", "common/cancel.js", "common/finder.js", "common/memo.js", "common/navigation.js", "common/page.js", "common/search.js",
-                   "common/tokens.css", "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/list.js", "mail/filters.js", "mail/tags.js", "mail/guest.js", "mail/style.css",
+                   "common/tokens.css", "common/common.css", "common/search.css", "mail/view.js", "mail/linked.js", "mail/list.js", "mail/thread.js", "mail/works.js", "mail/conditions.js", "mail/filters.js", "mail/tags.js", "mail/contacts.js",
+                   "mail/guest.js", "mail/style.css",
                    "customers/view.js", "products/view.js", "products/editor.js", "products/style.css",
                    "kits/view.js", "kits/style.css", "quote_requests/view.js", "quote_requests/analysis.js", "estimates/view.js", "estimates/sheet.js", "estimates/style.css",
                    "orders/view.js", "orders/style.css",

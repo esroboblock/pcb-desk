@@ -6,16 +6,19 @@ import psycopg
 import pytest
 
 import app
+from backend import desk
 from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
-from backend.mail import tags
-from backend.mail.search import from_address, period_range, read_conditions, search
+from backend.mail import routes, tags
+from backend.mail.search import from_address, period_range, read_conditions, search, to_address
+from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
-from mail_store import PostgresMailbox
+from mail_store import PostgresMailbox, works_version
 from test_mail_sync import LETTER
 from test_order import change, current_link, model, new_order
 from test_permissions import client
+from test_saved_filters import person
 from test_virtual_mail import draft
 
 pytestmark = pytest.mark.module
@@ -50,6 +53,41 @@ def test_tags(db):
     assert (find(db), find(db, words="#급함"), find(db, words="긴급"), find(db, words="견적요청", tags={"exclude": [urgent]})) == ("ABCD", "A", "", "B")
     with pytest.raises(Invalid, match="없는 태그"):
         find(db, tags={"all": [request], "exclude": [10**30]})
+
+
+def test_one_address(db):
+    """보낸 사람, 받는 사람, 참조 가운데 하나와 주소 전체가 같은 메일. 받은 메일과 보낸 메일을 함께 찾을 때는 각자의 시각으로 기간을 본다."""
+    early, late = NOW - timedelta(days=3), NOW
+    letter(db, "A", sender_address="Buyer@Example.test")
+    letter(db, "B", cc=["buyer@example.test"], received_at=early, sent_at=late)
+    letter(db, "C", recipients=["other@example.test", "BUYER@example.test"], sent=True, received_at=None, sent_at=late)
+    letter(db, "D", sender_address="xbuyer@example.test", recipients=["buyer@example.test.kr"], body="buyer@example.test")
+    letter(db, "E", sent=True, cc=["buyer@example.test"], received_at=late, sent_at=early)
+    db.execute("INSERT INTO mail(sender,title) VALUES ('옛 메일','F')")
+    look = lambda direction, **more: find(db, direction=direction, address=" BUYER@Example.Test ", **more)  # noqa: E731
+    assert (look("both"), look("received"), look("sent"), find(db, direction="both")) == ("ABCE", "AB", "CE", "ABCDEF")
+    assert (look("both", words="본문", registered=False), look("both", period={"kind": "today"})) == ("ABCE", "AC")
+    for wrong in ("receipt", "replied"):
+        with pytest.raises(Invalid, match="받은 메일에서만"):
+            find(db, direction="both", **{wrong: {"receipt": "cc", "replied": True}[wrong]})
+    conditions = {"direction": "both", "address": "buyer+1@example.test"}
+    assert to_address(conditions) == {"box": "all", "addr": "buyer+1@example.test"} and read_conditions(from_address(to_address(conditions).items())) == conditions
+    for wrong in ("", " ", None, 1, "a b@example.test", "a\0@example.test", "\ud800@example.test", "a" * 250 + "@a.kr",
+                  "not-an-address", "a@@b", "a@b@example.test", "@b", "a@", "@"):
+        with pytest.raises(Invalid, match="주소"):
+            read_conditions({"direction": "both", "address": wrong})
+
+
+def test_refused_address(db):
+    """주소가 될 수 없는 값은 조회도 필터의 저장도 400이다. 점이 없는 도메인이나 +가 든 주소는 받는다."""
+    web, (send, shown) = client("mail"), person("a", "mail")
+    status = lambda address: web.get("/messages/staff/search", query_string={"box": "all", "addr": address}).status_code  # noqa: E731
+    save = lambda address: send("add", target="mail", name=address, conditions={"direction": "both", "address": address})[0]  # noqa: E731
+    for wrong in ("a@@b", "not-an-address", "@b", "a@"):
+        assert (status(wrong), save(wrong)) == (400, 400)
+    assert shown() == []
+    for right in ("buyer+1@example.test", "a@b"):
+        assert (status(right), save(right)) == (200, 204)
 
 
 def test_words_and_registration(db, quote):
@@ -97,6 +135,62 @@ def test_order_customers(db, quote):
     db.execute("INSERT INTO mailbox_entry(mid,mailbox,sent) VALUES (%s,'guest@example.test',false)", (b,))
     row, = PostgresMailbox(db, "guest@example.test").messages()
     assert not {"order_customers", "ordered"} & set(row)
+
+
+def test_works(db, quote):
+    """이어진 업무가 하나라도 있으면 등록 완료다. 원본, 추가 자료, 수주를 가리지 않고 취소한 업무도 센다. 연결을 빼면 미등록으로 돌아온다."""
+    a, b, c, d = (letter(db, title) for title in "ABCD")
+    desk, (save, shown) = client("mail"), person("a", "mail")
+    second = app.create_quote(db, b, 2)
+    with db.transaction():
+        order = app.create_order(db, new_order(model("보드"), mails=[b, c]))
+    quotes, (number,) = dict(db.execute("SELECT id,number FROM quote").fetchall()), db.execute("SELECT number FROM sales_order").fetchone()
+    first, other = {"id": 1, "name": "테스트 전자"}, {"id": 2, "name": "다른 고객"}
+
+    def work(kind, wid, original=False):
+        return {"kind": kind, "id": wid, "number": number if kind == "order" else quotes[wid], "original": original,
+                "customer": other if (kind, wid) == ("quote", second) else first}
+
+    def known():
+        return {row["title"]: row["works"] for row in desk.get("/messages/staff/overview").json["messages"]}
+
+    def version():
+        """이어진 업무 전체의 표시값. 목록과 조회에 같은 값을 싣는다."""
+        value, = {desk.get("/messages/staff/" + section).json["works_version"] for section in ("overview", "search?box=mail", "search?box=mail&q=없는말")}
+        return value
+
+    def waiting():
+        """'미등록'으로 저장해 둔 필터로 찾은 메일."""
+        address = shown()[0]["address"].replace("mail?", "box=mail&")
+        return "".join(sorted(title for mid, title in db.execute("SELECT id,title FROM mail") if mid in desk.get("/messages/staff/search?" + address).json["ids"]))
+
+    assert save("add", target="mail", name="접수 전", conditions={"direction": "received", "registered": False})[0] == 204
+    # 원본은 접수만 해도, 품목을 넘겨 견적의 메일에 함께 든 뒤에도 하나다.
+    expected = {"견적 요청": [work("quote", quote, True)], "A": [], "B": [work("quote", second, True), work("order", order)], "C": [work("order", order)], "D": []}
+    assert (known(), waiting(), find(db, registered=True)) == (expected, "AD", "BC견적 요청")
+    app.estimates.draft_from_items(db, quote, record=app.record)
+    assert db.execute("SELECT mid FROM quote_mail").fetchall() == [(1,)] and known() == expected
+    # 기존 견적 둘에 추가 자료로 이은 메일. 고객사도 그 견적의 이름으로 찾는다.
+    before = version()
+    db.execute("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s),(%s,%s)", (second, a, quote, a))
+    after = version()
+    assert before != after == version()
+    expected["A"] = [work("quote", quote), work("quote", second)]
+    assert (known(), waiting(), find(db, words="다른 고객"), find(db, words="테스트 다른")) == (expected, "D", "AB", "AB")
+    set_canceled(db, {"quote": second, "canceled": True, "reason": "중복"})
+    PostgresMailbox(db, "staff").detail(d)
+    tags.change_mail_tag(db, dict(action="add", mail=d, tag=tags.add_tag(db, {"name": "확인", "description": ""})))
+    db.execute("UPDATE mail SET reply_to=%s WHERE id=%s", (d, letter(db, "답", sent=True)))
+    # 연결이 그대로면 취소나 태그, 새 메일이 있어도 표시값은 같다.
+    assert (known(), waiting(), version()) == ({**expected, "답": []}, "D", after)
+    db.execute("DELETE FROM quote_mail WHERE mid=%s", (a,))
+    assert version() == before
+    app.link_mail(db, {**current_link(db, order, c), "action": "remove"})
+    assert (known()["A"], known()["C"], waiting()) == ([], [], "ACD")
+    # 가상 고객의 목록과 /data에는 없다.
+    db.execute("INSERT INTO mailbox_entry(mid,mailbox,sent) VALUES (%s,'guest@example.test',false)", (b,))
+    rows = PostgresMailbox(db, "guest@example.test").messages() + desk.get("/data").json
+    assert len(rows) == 6 and not any("works" in row for row in rows)
 
 
 def test_period(db, quote):
@@ -205,7 +299,7 @@ def test_address():
                             ({"period": "report"}, {"period": {"kind": "report"}}), ({"day": "2026-12-28", "period": "report"}, {"period": {"kind": "report", "day": "2026-12-28"}}),
                             ({"q": " "}, {}), ({"state": "미등록"}, {"registered": False})):
         assert read_conditions(from_address({"box": "sent", **query}.items())) == {"direction": "sent", **expected}
-    for query in ({"box": "all"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
+    for query in ({"box": "both"}, {"color": "red"}, {"state": "대기"}, {"state": ""}, {"tags": ""}, {"tags": "1,"}, {"tags": "긴급"}, {"tags": "１"}, {"tags": "9" * 19}, {"match": "any"},
                   {"tags": "1", "match": "all"}, {"untagged": "0"}, {"untagged": "1", "tags": "1"}, {"tags": "1", "without": "1"}, {"period": "week"}, {"period": "today", "from": "2026-12-01"},
                   {"day": "2026-12-28"}, {"period": "today", "day": "2026-12-28"}, {"period": "report", "day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"},
                   {"day": "2026-12-28", "from": "2026-12-01", "to": "2026-12-28"}, {"period": "report", "day": "2026-02-29"}, {"period": "report", "day": ""},
@@ -240,7 +334,7 @@ def test_route(db, quote, monkeypatch):
     monkeypatch.setattr(workdays, "now", lambda: NOW)
     ask = lambda query, who=client(): (lambda answer: (answer.status_code, answer.json))(who.get("/messages/staff/search?" + query))  # noqa: E731
     assert ask("box=mail&replied=yes&receipt=direct") == (200, {"ids": [2], "counts": {"미등록": 1, "등록 완료": 0}, "period": None, "undated": 0,
-                                                               "conditions": {"direction": "received", "receipt": "direct", "replied": True}})
+                                                               "conditions": {"direction": "received", "receipt": "direct", "replied": True}, "works_version": works_version(db)})
     assert (ask("box=mail")[1]["ids"], ask("box=sent")[1]["ids"]) == ([2, 1], [3])
     assert ask("box=mail&period=report")[1]["period"] == {"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}
     # 기간만 셈하지 못한 때는 고칠 길을 함께 알린다.
@@ -253,6 +347,46 @@ def test_route(db, quote, monkeypatch):
     assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})
     assert ask("box=mail&q=%00")[0] == 400
     assert user.get("/messages/a@example.test/search?box=mail").status_code == 404
+
+
+def test_one_moment(db, quote, monkeypatch):
+    """조회한 뒤 표시값을 셈하기 전에 연결이 바뀌어도 둘은 같은 때의 것이다. 어긋나면 화면이 옛 결과를 최신으로 안다."""
+    a = letter(db, "A")
+    app.estimates.draft_from_items(db, quote, record=app.record)
+
+    def changed(module, address, statement):
+        """표시값을 셈하기 직전에 다른 연결에서 statement를 저장한 응답. 표시값은 저장하기 전의 것이어야 한다."""
+        def late(connection):
+            db.execute(statement, (quote, a))
+            return works_version(connection)
+        before = works_version(db)
+        with monkeypatch.context() as patched:
+            patched.setattr(module, "works_version", late)
+            answer = client().get(address).json
+        assert answer["works_version"] == before != works_version(db)
+        return answer
+
+    link, remove = "INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s)", "DELETE FROM quote_mail WHERE quote_id=%s AND mid=%s"
+    found = "/messages/staff/search?box=mail&state=등록 완료"
+    assert [changed(routes, found, statement)["ids"] for statement in (link, remove)] == [[1], [a, 1]]
+    linked = [{row["mid"] for row in changed(desk, "/products", statement)["mails"]} for statement in (link, remove)]
+    assert [a in mids for mids in linked] == [False, True]
+
+
+def test_our_addresses(db, monkeypatch):
+    """사내 주소는 발신 주소, 메일을 가져온 계정 가운데 주소인 것, 가상 직원 주소다. 도메인은 앱을 띄우는 쪽이 넘긴 것뿐이다."""
+    letter(db, "A", account="Team@example.test")
+    letter(db, "B", account="staff-1")
+    monkeypatch.setenv("MAIL_MODE", "external")
+    for key, value in dict(MAIL_SOURCE="sample", MAIL_ACCOUNT="staff-1", MAIL_FROM="Sales@example.test").items():
+        monkeypatch.setenv(key, value)
+    ask = lambda **more: app.create_app(**more).test_client().get("/messages/staff/overview").json["our"]  # noqa: E731
+    addresses = ["desk@example.test", "sales@example.test", "team@example.test"]
+    assert ask() == {"addresses": addresses, "domains": []}
+    assert ask(mail_domains=["Example.test", "example.test", "a-b.example.kr"]) == {"addresses": addresses, "domains": ["a-b.example.kr", "example.test"]}
+    for wrong in ("example.test", ["@example.test"], ["example"], [None], ["example.test/"], None):
+        with pytest.raises(app.StartupError, match="도메인"):
+            app.create_app(mail_domains=wrong)
 
 
 def test_given_workdays(db, quote, caplog):

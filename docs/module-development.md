@@ -44,7 +44,7 @@ frontend/kits/                # KIT 화면: view.js, style.css
 frontend/quote_requests/      # 제품 분석 화면: view.js(목록과 견적요청), analysis.js(발주의 신규 모델) (전용 CSS 없음)
 frontend/estimates/           # 견적서 화면: view.js, sheet.js(표와 계산), style.css
 frontend/orders/              # 수주 화면: view.js, style.css
-frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), list.js(직원의 목록과 조회 조건), filters.js(저장 필터), tags.js(태그), guest.js(가상 고객), style.css
+frontend/mail/                # 메일 화면: view.js, linked.js(문서에 이은 메일), list.js(직원의 목록), conditions.js(조건 줄), filters.js(저장 필터), contacts.js(주소의 소속과 연락처), tags.js(태그), guest.js(가상 고객), style.css
 frontend/specifications/      # 사양서 화면: view.js, holds.js(넣고 있는 모델을 알리기), ledger.js(엑셀 표에 붙여 넣을 내역), style.css
 frontend/processes/           # 공정 화면: view.js, style.css
 index.html                    # 골격과 여러 화면이 함께 쓰는 스타일
@@ -162,7 +162,7 @@ url_for를 사용한다. 루트, /next/, 다중 단계 접두사에서 확인한
 | common | test_architecture, test_database, test_identity, test_permissions, test_history, test_migrations; test_foundation의 이력 트랜잭션 검사 |
 | module | test_estimate, test_memo, test_new_estimate, test_preview, test_products, test_virtual_mail, test_customers, test_add_customer, test_contacts, test_contact_links, test_mail_tags, test_mail_classifier, test_mail_search, test_saved_filters, test_quote_requests |
 | integration | test_combo, test_deletion, test_demo, test_kit_flow, test_order, test_related, test_transactions, test_spec_sheet, test_process |
-| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_contact_links_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_mail_search_browser, test_mail_tags_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply, test_outage_browser |
+| browser | test_product_dialog, test_foundation_browser, test_customers_browser, test_add_customer_browser, test_contacts_browser, test_contact_links_browser, test_products_kits_browser, test_quote_requests_browser, test_analysis_browser, test_cancel_browser, test_estimates_browser, test_orders_browser, test_mail_browser, test_mail_search_browser, test_mail_tags_browser, test_mail_contacts_browser, test_flow_browser, test_estimate_print, test_sheet_rules, test_spec_page, test_process_page, test_late_reply, test_outage_browser |
 | contract | test_base_path, test_wsgi, test_mail_sync, test_mail_contract, test_foundation; test_identity도 포함 |
 
 위 표의 test 파일은 `.py`를 생략했다. 별도 수집 파일은 browser_sync(browser/contract),

@@ -98,9 +98,9 @@ def test_find_and_read(desk):
     desk.visit("mail")
     expect(desk.locator(".detail")).to_have_text("메일을 선택하세요.")
     expect(items(desk)).to_have_count(3)
-    expect(desk.locator(".filter")).to_have_text(["미등록 2", "등록 완료 1"])
-    expect(items(desk).filter(has_text="견적 요청")).to_contain_text("수주")
-    expect(items(desk).filter(has_text="바깥 문의")).to_contain_text("📎 첨부")
+    expect(desk.locator(".filter")).to_have_text(["전체 3", "미등록 2", "등록 완료 1"])
+    expect(items(desk).filter(has_text="바깥 문의").get_by_label("첨부")).to_have_text("📎")
+    expect(items(desk).get_by_text("안 읽음")).to_have_count(3)
     desk.locator(".search input").fill("센서")
     expect(items(desk)).to_have_count(1)
     items(desk).click()
@@ -108,7 +108,7 @@ def test_find_and_read(desk):
     expect(desk.locator(".detail h2")).to_have_text("<새> 문의")
     expect(desk.locator(".detail")).to_contain_text("구분　수정")
     expect(desk.locator('.detail > a[href="#customers/1"]')).to_contain_text("테스트 전자")
-    expect(items(desk)).to_contain_text("읽음")
+    expect(items(desk)).not_to_contain_text("안 읽음")
     expect(desk.locator(".search input")).to_have_value("센서")
     desk.locator(".search input").fill("")
     desk.locator('.filter[value="등록 완료"]').click()
@@ -122,20 +122,22 @@ def test_find_and_read(desk):
 
 @both
 def test_to_the_work(desk, db):
-    """이은 견적요청, 견적서, 수주로 간다. 발주가 있는 메일에서는 새로 만들지 않는다. 고른 고객사는 발주로 넘어간다."""
+    """이은 견적과 수주로 간다. 접수한 메일에서는 접수 칸이 접혀 있고, 이미 이은 발주가 있으면 새로 올리는 대신 그 발주로 간다. 고른 고객사는 발주로 넘어간다."""
     number, = db.execute("SELECT number FROM quote").fetchone()
     desk.visit("mail/1")
-    links = desk.locator(".detail footer a")
+    links = desk.locator(".linkedWork a")
     expect(links).to_have_count(2)
     assert [link.get_attribute("href") for link in links.all()] == ["#quote/1", "#orders/1"]
     expect(links.first).to_contain_text(number)
-    expect(desk.locator("#register")).to_have_count(0)
-    expect(desk.locator("#receive")).to_have_count(0)
+    desk.get_by_role("button", name="견적·수주 접수").click()
+    expect(desk.locator("#register")).to_be_hidden()
+    expect(desk.locator("#receive")).to_be_hidden()
+    expect(desk.locator('.mailEntry a[href="#orders/1"]')).to_be_visible()
     links.first.click()
     expect(desk.locator('#linkedMails [data-mail="1"]')).to_contain_text("원본 메일")
 
     desk.visit("mail/2")
-    expect(desk.locator(".linkedEstimates")).to_contain_text("아직 없습니다.")
+    expect(desk.locator(".linkedWork")).to_contain_text("아직 없습니다.")
     desk.locator("#register").click()
     settle(desk)
     assert desk.asked == [] and desk.locator("#customer").evaluate("select => select.matches(':invalid')")
@@ -146,7 +148,7 @@ def test_to_the_work(desk, db):
     desk.locator("#customer").select_option("1")
     desk.locator("#register").click()
     expect(desk.locator('.detail a[href="#quote/2"]')).to_be_visible()
-    expect(desk.locator("#customer")).to_have_count(0)
+    expect(desk.locator("#customer")).to_be_hidden()
     expect(desk.locator("#receive")).to_be_enabled()
     assert db.execute("SELECT customer_id FROM quote WHERE id=2").fetchone() == (1,)
 
@@ -314,8 +316,22 @@ def test_choose_the_original(external, desk, db, web):  # noqa: F811
     pick, link = desk.get_by_label("발송 요청 선택"), desk.get_by_role("button", name="원본 연결")
     expect(pick.locator("option")).to_have_count(3)
     expect(link).to_be_disabled()
+    # 고르지 않았으면 다른 탭의 알림에 새 목록을 보이고, 고른 동안에는 그대로 둔다.
+    writer = new_tab(desk)
+    writer.goto(f"{desk.base}/#customers")
+
+    def told(title):
+        mail_sync.register(db, **dict(sent_letter(jobs[keys[0]]), original_id=None, title=title, uid=title))
+        listen(desk)
+        writer.evaluate("new BroadcastChannel('mail:'+new URL('./',location.href).pathname).postMessage('refresh')")
+        heard(desk)
+
+    told("새 발신")
+    expect(items(desk).filter(has_text="새 발신")).to_have_count(1)
     pick.select_option(keys[1])
     expect(desk.locator(".detail")).to_contain_text("요청과 다른 항목 · 제목")
+    told("또 다른 발신")
+    expect(pick).to_have_value(keys[1])
     pick.select_option(keys[0])
     expect(desk.locator(".detail")).to_contain_text("주소·제목·본문·첨부 일치")
     expect(desk.locator('.detail a[href="#orders/1"]')).to_be_visible()
@@ -333,6 +349,54 @@ def test_choose_the_original(external, desk, db, web):  # noqa: F811
 @pytest.fixture
 def virtual(enabled, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MAIL_MODE", "virtual")
+
+
+def people(host):
+    """주소 줄마다 구분, 이름, 주소, 소속."""
+    return host.locator(".person:visible").evaluate_all("rows => rows.map(row => [...row.children].map(el => el.textContent))")
+
+
+@both
+def test_people(virtual, desk, db):
+    """한 줄에 한 주소를 이름과 함께 보이고, 이름을 모르면 비운다. 우리 주소에는 사내 주소라고 보인다. 이름의 HTML과 긴 글은 글자로만 보인다. 가상 고객에게는 소속이 없다."""
+    long = "a" * 60 + "@" + ("b" * 60 + ".") * 3 + "example"
+    odd = "<b>굵게</b>\u202e" + "긴이름" * 60
+    mid = mail_sync.register(db, **{**LETTER, "uid": "people", "original_id": "<people@example.test>", "title": "주소", "sender": "박민수", "recipients": ["Desk@Example.test", "sales@example.test"],
+                                    "recipient_names": ["영업팀", ""], "cc": ["Kim@Buyer.example", long], "cc_names": ["김영수", odd], "files": ()})
+    desk.visit(f"mail/{mid}")
+    detail = desk.locator(".detail")
+    expect(detail.locator(".person")).to_have_count(5)
+    assert people(detail) == [["보낸 사람", "박민수", "visitor@example.test", "＋ 연락처"], ["받는 사람", "영업팀", "Desk@Example.test", "사내 주소"], ["", "", "sales@example.test", "＋ 연락처"],
+                              ["참조", "김영수", "Kim@Buyer.example", "＋ 연락처"], ["", odd[:200].rstrip(), long, "＋ 연락처"]]
+    assert detail.locator(".addressOwner").nth(3).evaluate("el => ({...el.dataset})") == {"address": "kim@buyer.example", "name": "김영수", "edit": ""}
+    for width in (1024, 1440):
+        desk.set_viewport_size({"width": width, "height": 800})
+        assert detail.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert detail.locator(".person").last.bounding_box()["height"] < 40
+
+    # 이름도 주소도 모르는 옛 메일. 받는 사람이 많으면 다섯 줄까지 보인다.
+    db.execute("UPDATE mail SET sender_address=NULL,recipients='{}',cc='{}' WHERE id=2")
+    desk.visit("mail/2")
+    expect(detail.locator(".person")).to_have_count(2)
+    assert people(detail) == [["보낸 사람", "둘째 담당", ""], ["받는 사람", "", "—"]]
+    db.execute("UPDATE mail SET recipients=%s WHERE id=2", ([f"p{n}@example.test" for n in range(7)],))
+    desk.visit("mail/2")
+    detail.get_by_role("button", name="외 3명 보기").press("Enter")
+    assert len(people(detail)) == 8 and desk.evaluate("document.activeElement.textContent").strip().startswith("p4@example.test")
+    # 견적서의 연결된 메일에도 같이 보인다.
+    db.execute("UPDATE mail SET recipients=%s WHERE id=1", (["desk@example.test"],))
+    desk.visit("quote/1")
+    desk.locator("#linkedMails summary").first.click()
+    expect(desk.locator("#linkedMails .addressOwner").last).to_have_text("사내 주소")
+
+    guest = new_tab(desk)
+    guest.goto(f"{desk.base}/guest?box=a@example.test#write")
+    guest.locator(".draft [name=title]").fill("가상 문의")
+    guest.locator(".draft button").click()
+    expect(guest.locator(".detail .person")).to_have_count(2)
+    assert people(guest.locator(".detail"))[1] == ["받는 사람", "", "desk@example.test"]
+    expect(guest.locator(".addressOwner, .person a")).to_have_count(0)
+    assert guest.errors == [] and desk.errors == []
 
 
 @both
@@ -372,6 +436,7 @@ def test_virtual_customer(virtual, desk):
     guest.once("dialog", lambda dialog: dialog.accept())
     guest.locator('a[href="#mail"]').click()
     expect(items(guest)).to_have_count(1)
+    expect(items(guest).locator("small")).to_have_text("안 읽음")
     items(guest).click()
     expect(guest.locator("article")).to_have_text("<b>답</b>")
     guest.locator('.detail a[href^="#sent/"]').first.click()
@@ -380,6 +445,29 @@ def test_virtual_customer(virtual, desk):
     expect(guest.get_by_label("가상 고객 선택").locator("option")).to_have_text(
         ["합성 고객 선택", "새 고객 · new@example.test", "가상 고객 A · a@example.test", "가상 고객 B · b@example.test"])
     assert guest.errors == []
+
+
+@both
+def test_work_numbers(desk, db):
+    """목록에 이어진 업무의 번호가 모두 보인다. 기존 견적에 추가 자료로 이으면 미등록의 수가 줄고, 빼면 돌아온다."""
+    quote, order = (db.execute(f"SELECT number FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order"))
+    line, filters = (lambda title: items(desk).filter(has_text=title).locator(".works")), desk.locator(".filter")
+
+    def linked(works, *counts):
+        for address in ("mail", "mail?state=미등록"):
+            desk.visit(address)
+            expect(filters).to_have_text([f"전체 {sum(counts)}", f"미등록 {counts[0]}", f"등록 완료 {counts[1]}"])
+        expect(items(desk)).to_have_count(counts[0])
+        filters.first.click()
+        expect(line("견적 요청")).to_have_text(f"{quote}, {order}")
+        expect(line("<새> 문의")).to_have_text(works)
+        expect(line("바깥 문의")).to_have_text("—")
+
+    linked("—", 2, 1)
+    app.link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    linked(quote, 1, 2)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    linked("—", 2, 1)
 
 
 def test_ordered_customer(external, desk, db):  # noqa: F811
