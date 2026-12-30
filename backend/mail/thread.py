@@ -34,7 +34,7 @@ def thread(db, box, mid):
     with db.cursor(row_factory=dict_row) as cur:
         rows = cur.execute("""
             SELECT m.id,m.title,m.sender,b.sent,b.is_read,
-                coalesce(to_char(at,'YYYY-MM-DD HH24:MI:SS'),m.time) AS time,
+                coalesce(to_char(at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS'),m.time) AS time,
                 EXISTS(SELECT 1 FROM mail_file f WHERE f.mid=m.id) AS attached
             FROM mailbox_entry b JOIN mail m ON m.id=b.mid
             CROSS JOIN LATERAL (SELECT CASE WHEN b.sent THEN m.sent_at ELSE m.received_at END AS at) t
