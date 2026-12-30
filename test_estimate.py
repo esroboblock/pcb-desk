@@ -139,7 +139,7 @@ def test_estimate_copies_products(db, request_items):
     assert document["head"] == {
         "date": today,
         "company": "테스트 전자",
-        "person": "담당자",
+        "person": "",
         "contact": "",
         "valid_days": "3",
         "valid_off": False,

@@ -1,3 +1,5 @@
+import {freeze} from '../common/page.js'
+
 // 누구나 쓰는 메일의 도메인. 같아도 같은 회사라고 볼 수 없다.
 const personalDomains=['naver.com','gmail.com','daum.net','hanmail.net','nate.com','kakao.com','hotmail.com','outlook.com','live.com',
   'yahoo.com','yahoo.co.kr','icloud.com','me.com']
@@ -169,7 +171,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       event.preventDefault()
       if(submit.disabled)return
       // 저장한 뒤 화면을 다시 그리는 창이면, 답이 오기 전에 창을 닫아도 뒤의 화면에 적지 못하게 한다.
-      const release=done?()=>{}:freeze()
+      const release=done?()=>{}:freeze(host)
       const redraw=redrawHere(),written=Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))
       let stored=false
       lock(true)
@@ -225,15 +227,9 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     const button=el.querySelector('.addCustomer')
     if(button)button.onclick=()=>openEditor({name:name(),done})
   }
-  // 저장하면 화면을 다시 그려 그사이 적은 값이 사라지므로, 답을 기다리고 다시 그릴 때까지 지금 화면 전체를 잠근다. 푸는 함수를 돌려준다.
-  function freeze(){
-    const parts=[...host.children]
-    for(const el of parts)el.inert=true
-    return ()=>{for(const el of parts)el.inert=false}
-  }
   // 고객사 상세의 저장
   async function send(url,data,status){
-    const redraw=redrawHere(),release=freeze()
+    const redraw=redrawHere(),release=freeze(host)
     try{
       const result=await fetch(url,{method:'POST',body:JSON.stringify(data)})
       if(!result.ok)return tell(status,await reason(result,'저장하지 못했습니다. 새로고침해 확인해 주세요.'))

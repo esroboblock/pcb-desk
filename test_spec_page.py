@@ -1161,26 +1161,28 @@ def test_copy_rows(sheet, db):
     field(sheet, "thickness").fill("1.55")
     expect(sheet.locator(".copyRows")).to_be_disabled()
     # 고객사 이름도 발행 시점을 쓴다.
-    # 다른 고객사에 저장한 이름은 쓰지 않고, 이 고객사에 저장한 담당자의 이름이 보낸 사람보다 먼저다.
+    # 담당자는 발주에 적힌 것이다. 보낸 주소로 저장한 담당자가 있어도 쓰지 않는다.
+    db.execute("UPDATE sales_order SET party=party||'{\"person\":\"최 부장\"}' WHERE id=1")
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김 과장','kim@example.test'), (2,'다른 담당','kim@example.test')")
     sheet.locator(".save").click()
     publish(sheet)
     rows, _, said = pasted(sheet)
     assert [row[6][0] for row in rows] == ["고친 상호"] * 2
-    assert [(row[7][0], row[9][0], row[14][0]) for row in rows] == [("김 과장", db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
+    assert [(row[7][0], row[9][0], row[14][0]) for row in rows] == [("최 부장", db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
     assert said == "2줄을 복사했습니다."
-    # 발주에 이은 담당자가 있으면 그 이름이 먼저다.
-    db.execute("INSERT INTO customer_contact(id,customer_id,name,address) OVERRIDING SYSTEM VALUE VALUES (50,1,'최 부장','')")
-    db.execute("UPDATE sales_order SET contact_id=50 WHERE id=1")
-    sheet.reload()
-    assert [row[7][0] for row in pasted(sheet)[0]] == ["김 과장"] * 2
+    # 발행한 뒤에 발주를 고쳐도 그대로다. 발행 자료가 없는 옛 사양서만 발주에 적힌 담당자, 보낸 사람 차례로 찾고 다른 고객사에 저장한 이름은 쓰지 않는다.
+    for person, publication, shown in (("박 과장", "publication", "최 부장"), ("박 과장", "NULL", "박 과장"), ("", "NULL", "김 과장")):
+        db.execute("UPDATE sales_order SET party=party||jsonb_build_object('person',%s::text) WHERE id=1", (person,))
+        db.execute(f"UPDATE spec_sheet SET publication={publication}")
+        sheet.reload()
+        assert [row[7][0] for row in pasted(sheet)[0]] == [shown] * 2
     # 발행 전에는 내역 복사도 할 수 없다.
     sheet.goto(f"{sheet.base}/#specs/new")
     expect(sheet.locator(".copyRows")).to_be_disabled()
 
 
 def test_copied_contact(sheet, db, monkeypatch):
-    """이은 메일이 없으면 모델을 불러온 견적서 리비전의 담당자다. 조회만 하는 사람도 복사한다."""
+    """담당자를 적지 않은 발주는 빈칸이다. 발행 자료가 없는 옛 사양서는 이은 메일이 없으면 모델을 불러온 견적서 리비전의 담당자다. 조회만 하는 사람도 복사한다."""
     eid = app.create_estimate(db, {"customer": 1})
     head = db.execute("SELECT sheet FROM quote WHERE id=%s", (eid,)).fetchone()[0]
     for revision, person in ((1, "앞 담당"), (2, "뒤 담당")):
@@ -1193,10 +1195,12 @@ def test_copied_contact(sheet, db, monkeypatch):
             {"model": 1, "cells": {"name": "제어 보드"}, "seen": {"spec": spec, "quantity": quantity, "due_date": due}}]})
         app.save_spec(db, dict(sheet=1, version=1, action="issue"))
     monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
-    sheet.goto("about:blank")
-    sheet.goto(f"{sheet.base}/#specs/1")
-    rows, _, _ = pasted(sheet)
-    assert [rows[0][i][0] for i in (7, 10, 13)] == ["앞 담당", "제어 보드", "4"]
+    for person in ("", "앞 담당"):
+        sheet.goto("about:blank")
+        sheet.goto(f"{sheet.base}/#specs/1")
+        rows, _, _ = pasted(sheet)
+        assert [rows[0][i][0] for i in (7, 10, 13)] == [person, "제어 보드", "4"]
+        db.execute("UPDATE spec_sheet SET publication=NULL")
 
 
 def pdf_text(data):

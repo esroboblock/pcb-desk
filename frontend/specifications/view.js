@@ -261,7 +261,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     })
   }
 
-  // 고객사의 담당자. 발주에 적힌 담당자, 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름) 차례이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
+  // 발행 자료(publication)가 생기기 전에 발행한 사양서의 담당자. 발주에 적힌 담당자, 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름) 차례이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
   function contactOf(m){
     const sender=m.order.mails.map(l=>customers.senderName(m.order.customer_id,getRows().find(row=>row.id===l.mid))).find(Boolean)
     return m.order.party.person||sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
@@ -463,7 +463,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     copy.onclick=()=>{
       const mixed=new Set(sameSpecs.filter(key=>groupsOf(models(),key).size>1))
       if(new Set(models().map(m=>m.order.customer)).size>1)mixed.add('company')
-      const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:m=>s.publication?.document.models[m.id]?.contact??contactOf(m)})
+      const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:m=>s.publication?s.publication.document.models[m.id]?.contact??'':contactOf(m)})
       status.textContent=copyRows(rows)?`${sheet.lines.length}줄을 복사했습니다.${rows.missing.length?` 비어 있는 칸: ${rows.missing.join(', ')}`:''}`:'복사하지 못했습니다.'
     }
     // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.

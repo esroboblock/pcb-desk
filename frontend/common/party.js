@@ -1,5 +1,6 @@
 // 견적과 수주(kind)에 적힌 담당자를 보이고 그 업무에서만 바로잡는 칸. 고객사의 담당자 정보는 바꾸지 않는다.
 import {quoteRequest,reason} from './api.js'
+import {freeze} from './page.js'
 
 const fields={person:['담당자 이름','maxlength="300"'],email:['메일 주소','type="email" maxlength="300"'],phone:['전화번호','type="tel" maxlength="50"']}
 
@@ -21,7 +22,8 @@ function bindParty(kind,id,readVersion,party){
     form.onsubmit=async event=>{
       event.preventDefault()
       if(submit.disabled)return
-      const redraw=redrawHere(),lock=on=>{
+      // 답이 오기 전에 창을 닫아도 뒤의 화면에 적지 못하게 한다.
+      const release=freeze(app),redraw=redrawHere(),lock=on=>{
         submit.disabled=on
         for(const input of inputs)input.readOnly=on
       }
@@ -35,6 +37,7 @@ function bindParty(kind,id,readVersion,party){
         if(await redraw())refocus('.workParty button')
       }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
       finally{
+        release()
         lock(false)
         // 저장했는데 다시 읽지 못했으면 옛 버전으로 한 번 더 보내지 않게 한다.
         submit.disabled=stored

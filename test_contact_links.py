@@ -127,7 +127,7 @@ def test_remove_the_customer_of_a_deleted_order(db, send):
 
 
 def test_estimate(db, quote):
-    """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다. 이은 담당자는 업무에 적힌 것이다."""
+    """견적서의 담당자와 연락처는 업무에 적힌 담당자다. 적지 않았으면 메일을 보낸 주소의 담당자가 있어도 비워 둔다. 신규 견적은 고른 담당자다."""
     def head(**data):
         with db.transaction():
             if "quote" in data:
@@ -142,12 +142,11 @@ def test_estimate(db, quote):
     app.create_order(db, new_order(model("제어", 1), mails=[letter(db, "lee@example.test", "보낸 이름"), letter(db, "", "주소 없는 메일")]))
     person(db, 1, "주소 없는 담당자", phone="02-000-0000")
     db.execute("UPDATE mail SET sender_address='' WHERE id=1")
-    # 주소가 없는 메일과 주소가 없는 담당자는 같은 사람이 아니다.
-    assert [head(quote=1), head(order_models=[1])] == [("담당자", ""), ("보낸 이름", "")]
+    assert [head(quote=1), head(order_models=[1])] == [("", "")] * 2
     db.execute("UPDATE mail SET sender_address='Kim@example.test' WHERE id=1")
     person(db, 1, "김 과장", "kim@example.test", "02-000-1111")
     person(db, 1, "이 대리", "lee@example.test", "02-000-2222")
-    assert [head(quote=1), head(order_models=[1])] == [("김 과장", "02-000-1111"), ("이 대리", "02-000-2222")]
+    assert [head(quote=1), head(order_models=[1])] == [("", "")] * 2
     chosen = person(db, 1, "최 부장", "choi@example.test")
     for kind in ("quote", "sales_order"):
         db.execute(f"UPDATE {kind} SET contact_id=%s,party=%s", (chosen, Jsonb(customers.party(db, 1, chosen))))

@@ -409,20 +409,12 @@ def order_model_row(db, eid, mid):
 
 
 def ordered_party(db, customer, ids):
-    """발주로 만드는 견적에 남길 거래처. 담당자는 이름을 적은 발주 가운데 먼저 올린 것의 담당자다.
+    """발주로 만드는 견적에 남길 거래처. 담당자 이름, 이메일, 전화는 하나라도 적힌 발주 가운데 먼저 올린 것의 묶음이다.
 
-    없으면 가장 먼저 이은 받은 메일의 보낸 사람이다. 그 주소를 고객사의 담당자로 저장했으면 저장한 이름과 전화를 쓴다."""
+    다른 발주의 값과 섞지 않고, 적힌 발주가 없으면 비워 둔다. 메일의 보낸 사람으로 채우지 않는다."""
     with db.cursor(row_factory=dict_row) as cursor:
-        found = cursor.execute("""SELECT party->>'person' AS person,party->>'email' AS email,party->>'phone' AS phone
-                                  FROM sales_order WHERE id=ANY(%s) AND party->>'person'<>'' ORDER BY id LIMIT 1""", (ids,)).fetchone()
-        found = found or cursor.execute("""
-            SELECT coalesce(nullif(k.name,''),m.sender) AS person,coalesce(btrim(m.sender_address),'') AS email,coalesce(k.phone,'') AS phone
-            FROM order_mail l JOIN mail m ON m.id=l.mid
-            LEFT JOIN (customer_contact k JOIN customer c ON c.id=k.customer_id AND c.active AND k.active)
-                   ON k.customer_id=%s AND k.address=lower(btrim(m.sender_address)) AND k.address<>''
-            WHERE l.order_id=ANY(%s) AND coalesce(nullif(k.name,''),m.sender) IS NOT NULL
-            AND NOT EXISTS(SELECT 1 FROM mailbox_entry b WHERE b.mid=m.id AND b.mailbox='staff' AND b.sent) ORDER BY l.linked,l.mid LIMIT 1
-        """, (customer, ids)).fetchone()
+        found = cursor.execute("""SELECT party->>'person' AS person,party->>'email' AS email,party->>'phone' AS phone FROM sales_order
+                                  WHERE id=ANY(%s) AND concat(party->>'person',party->>'email',party->>'phone')<>'' ORDER BY id LIMIT 1""", (ids,)).fetchone()
     return party.carry(db, customer, found) if found else customers.party(db, customer)
 
 
@@ -593,7 +585,7 @@ def draft_from_items(db, qid, *, record=None):
     """확정한 요청의 품목을 영업 양식에 복사한다. 의뢰와 권한 검사는 호출자가 맡는다."""
     lock_open_quote(db, qid)
     # 이후 제품이나 요청을 고쳐도 견적서가 바뀌지 않도록 지금 값을 복사한다. 표에 보이지 않는 세부 사양도 품목별로 남긴다.
-    # 업체명과 담당자는 견적에 적힌 거래처로 채워 두고 견적서에서 고친다. 적힌 담당자가 없으면 보낸 사람(담당자로 저장했으면 그 이름과 전화)이다.
+    # 업체명과 담당자는 견적에 적힌 거래처 그대로 채워 두고 견적서에서 고친다. 적힌 담당자가 없으면 비워 둔다.
     with db.cursor(row_factory=dict_row) as cursor:
         items = cursor.execute(f"""
             SELECT i.product_id AS id,i.id AS quote_item,i.spec,i.type,
@@ -607,14 +599,8 @@ def draft_from_items(db, qid, *, record=None):
         item.update(item["spec"])
     if not items:
         raise Invalid("견적요청에 제품을 추가해 주세요.")
-    written, sender, phone = db.execute("""
-        SELECT q.party,coalesce(nullif(k.name,''),m.sender,''),coalesce(k.phone,'') FROM quote q JOIN mail m ON m.id=q.mid
-        JOIN customer c ON c.id=q.customer_id
-        LEFT JOIN customer_contact k ON k.customer_id=c.id AND k.address=lower(btrim(m.sender_address)) AND k.address<>'' AND k.active AND c.active WHERE q.id=%s
-    """, (qid,)).fetchone()
-    # 담당자를 적었으면 전화가 비어 있어도 보낸 사람의 전화로 채우지 않는다.
-    person = (written["person"], written["phone"]) if written["person"] else (sender, written["phone"] or phone)
-    return insert(db, qid, new_document(db, written["customer"], *person, sheet.product_rows(items)), record=record)
+    written, = db.execute("SELECT party FROM quote WHERE id=%s", (qid,)).fetchone()
+    return insert(db, qid, new_document(db, written["customer"], written["person"], written["phone"], sheet.product_rows(items)), record=record)
 
 
 def display_prices(prices, rows=()):

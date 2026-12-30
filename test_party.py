@@ -4,6 +4,7 @@ import pytest
 import app
 import identity
 from backend.common.publication import issued
+from conftest import handoff_data
 from test_contact_links import person
 from test_contacts import letter
 from test_estimate import finish_reanalysis
@@ -132,29 +133,68 @@ def heads(db, eid):
     return (head["person"], head["contact"]), (written[1], written[3])
 
 
+def made(db, send, **data):
+    assert send("/estimates", **data) == 201
+    return db.execute("SELECT max(id) FROM quote").fetchone()[0]
+
+
 def test_made_from_orders_and_copied(db, send):
-    """발주로 만들거나 복사한 견적은 앞 업무에 적힌 담당자를 가져오고 고객사명은 지금 이름이다. 머리글과 발행본의 담당자도 같다."""
-    mine = person(db, 1, "김담당", "kim@example.test", "02-1")
-    assert send("/orders", **new_order(model("제어", 1), customer=1)) == 201
-    assert send("/orders", **new_order(model("제어", 1), customer=1), contact_id=mine) == 201
-    assert send("/orders", **new_order(model("전원", 3), customer=1), contact_id=person(db, 1, "이담당", "lee@example.test", "02-2")) == 201
+    """발주로 만들거나 복사한 견적은 앞 업무에 적힌 담당자를 묶음 그대로 가져오고 고객사명은 지금 이름이다. 머리글, 업무, 발행본이 모두 같다."""
+    mine, other = person(db, 1, "김담당", "kim@example.test", "02-1"), person(db, 1, "이담당", "lee@example.test", "02-2")
+    # 발주 1은 비었고, 2는 이름 없이 메일 주소와 전화만, 3은 전화만, 4는 모두 적혀 있다. 모두 보낸 사람을 아는 메일을 이었다.
+    chosen = ({}, dict(contact_id=mine), dict(contact_id=mine), dict(contact_id=other))
+    for n, data in enumerate(chosen, 1):
+        assert send("/orders", **new_order(model("제어", 1), customer=1), **data) == 201
+        db.execute("INSERT INTO order_mail(order_id,mid) VALUES (%s,%s)", (n, letter(db, "Lee@example.test", "보낸 이름")))
+    for order, fixed in ((2, dict(email="part@example.test", phone="02-5")), (3, dict(email="", phone="02-6"))):
+        assert send("/order-party", order=order, version=version(db, "sales_order", order), person="", **fixed) == 204
     rewrite_book(db)
-    assert send("/order-party", order=2, version=version(db, "sales_order", 2), person="박 과장", email="park@example.test", phone="02-3") == 204
     db.execute("UPDATE order_model SET analysis='완료'")
-    made = lambda **data: (send("/estimates", **data), db.execute("SELECT max(id) FROM quote").fetchone()[0])  # noqa: E731
-    # 이름을 적은 발주 가운데 먼저 올린 것을 쓴다.
-    status, eid = made(order_models=[3, 1, 2])
-    assert status == 201 and party(db, "quote", eid) == ("새 이름", "박 과장", "park@example.test", "02-3")
-    assert heads(db, eid) == (("박 과장", "02-3"),) * 2
-    status, copied = made(copy=eid)
-    assert status == 201 and party(db, "quote", copied) == ("새 이름", "박 과장", "park@example.test", "02-3")
-    assert heads(db, copied) == (("박 과장", "02-3"),) * 2
-    # 적은 담당자가 없으면 이은 메일의 보낸 사람이고, 메일도 없으면 비워 둔다.
-    status, eid = made(order_models=[1])
-    assert status == 201 and heads(db, eid) == (("", ""),) * 2
-    db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,%s)", (letter(db, "Lee@example.test", "보낸 이름"),))
-    status, eid = made(order_models=[1])
-    assert status == 201 and heads(db, eid) == (("이담당", "02-2"),) * 2 and party(db, "quote", eid)[2] == "Lee@example.test"
+    empty, part, phone, full = ("", "", ""), ("", "part@example.test", "02-5"), ("", "", "02-6"), ("이담당", "lee@example.test", "02-2")
+    # 하나라도 적힌 발주 가운데 먼저 올린 것을 통째로 쓴다. 이름이 없다고 뒤의 발주나 보낸 사람의 이름을 붙이지 않는다.
+    for models, (name, email, tel) in (([1], empty), ([2], part), ([3], phone), ([4], full), ([4, 1], full), ([4, 3, 2, 1], part), ([1, 4, 3], phone)):
+        eid = made(db, send, order_models=models)
+        for key in (eid, made(db, send, copy=eid)):
+            assert party(db, "quote", key) == ("새 이름", name, email, tel), models
+            assert heads(db, key) == ((name, tel),) * 2, models
+
+
+def test_forwarded_mail(db, send):
+    """다른 회사 사람이 전달한 메일로 접수하고 담당자를 고르지 않으면 견적서와 사양서의 담당자는 빈칸이다. 그 주소의 담당자가 나중에 생겨도 같다."""
+    mid = letter(db, "Kim@example.test", "전달한 사람")
+    db.execute("UPDATE mail SET sender_company_id=1 WHERE id=%s", (mid,))
+    assert send("/orders", **new_order(model("타사 보드", 2), model("타사 보드", 2), model("타사 보드", 2), customer=2, mails=[mid])) == 201
+    received = letter(db, "Kim@example.test", "전달한 사람")
+    assert send("/quotes", id=received, customer=2) == 204
+    company, = db.execute("SELECT name FROM customer WHERE id=2").fetchone()
+    db.execute("UPDATE order_model SET analysis='완료'")
+    sheets = [issue_sheet(db, 1)]
+    for cid in (1, 2):
+        person(db, cid, "나중에 온 담당", "kim@example.test", "02-7")
+    sheets.append(issue_sheet(db, 2))
+    assert [published(db, "spec", sid) for sid in sheets] == [[(company, "", "", "")]] * 2
+    eid = made(db, send, order_models=[3])
+    assert heads(db, eid) == (("", ""),) * 2 and published(db, "estimate", eid) == (company, "", "", "")
+    # 이름 없이 메일 주소와 전화만 바로잡으면 그 둘만 남는다.
+    assert send("/order-party", order=1, version=version(db, "sales_order", 1), person="", email="b@example.test", phone="02-8") == 204
+    fixed = (company, "", "b@example.test", "02-8")
+    eid = made(db, send, order_models=[3])
+    assert heads(db, eid) == (("", "02-8"),) * 2 and published(db, "estimate", eid) == fixed
+    assert published(db, "spec", issue_sheet(db, 3)) == [fixed]
+    assert [published(db, "spec", sid) for sid in sheets] == [[(company, "", "", "")]] * 2
+
+
+@pytest.mark.parametrize("fixed", [None, dict(person="", email="b@example.test", phone="02-8"), dict(person="박 과장", email="", phone="")])
+def test_made_from_a_request(db, quote, send, fixed):
+    """견적요청으로 만드는 견적서도 견적에 적힌 담당자 그대로다. 메일을 보낸 주소의 담당자가 있어도 채우지 않는다."""
+    person(db, 1, "보낸 담당", "kim@example.test", "02-1")
+    db.execute("UPDATE mail SET sender_address='Kim@example.test' WHERE id=1")
+    if fixed:
+        assert send("/quote-party", quote=quote, version=version(db, "quote", quote), **fixed) == 204
+    name, email, phone = (fixed or dict(person="", email="", phone="")).values()
+    app.create_estimate(db, handoff_data(db, quote))
+    assert heads(db, quote) == ((name, phone),) * 2
+    assert published(db, "estimate", quote) == ("테스트 전자", name, email, phone)
 
 
 def issue_sheet(db, *models):
@@ -165,18 +205,13 @@ def issue_sheet(db, *models):
 
 
 def test_published_spec_sheet(db, send):
-    """사양서에는 수주에 적힌 거래처가 남는다. 담당자를 적지 않은 수주만 처음 이은 메일의 보낸 사람을 쓴다."""
+    """사양서에는 모델마다 그 수주에 적힌 거래처가 남고, 그 뒤에 바로잡아도 바뀌지 않는다."""
     mine = person(db, 1, "김담당", "kim@example.test", "02-1")
-    person(db, 1, "이담당", "lee@example.test", "02-2")
-    mid = letter(db, "Lee@example.test", "보낸 이름")
-    for data in (dict(contact_id=mine), {}, {}):
+    for data in (dict(contact_id=mine), {}):
         assert send("/orders", **new_order(model("제어", 1), customer=1), **data) == 201
-    # 담당자를 적은 수주에 메일이 있어도 적은 것을 쓴다.
-    db.execute("INSERT INTO order_mail(order_id,mid) VALUES (1,%s),(2,%s)", (mid, mid))
     db.execute("UPDATE order_model SET analysis='완료'")
     rewrite_book(db)
-    sid = issue_sheet(db, 1, 2, 3)
-    expected = [OLD, ("테스트 전자", "이담당", "Lee@example.test", "02-2"), ("테스트 전자", "", "", "")]
-    assert published(db, "spec", sid) == expected
+    sid = issue_sheet(db, 1, 2)
+    assert published(db, "spec", sid) == [OLD, ("테스트 전자", "", "", "")]
     assert send("/order-party", order=1, version=version(db, "sales_order", 1), person="박 과장", email="", phone="") == 204
-    assert published(db, "spec", sid) == expected
+    assert published(db, "spec", sid) == [OLD, ("테스트 전자", "", "", "")]

@@ -5,6 +5,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_orders_browser import desk, line, page, permit  # noqa: E402,F401
 from test_party import complete  # noqa: E402
+from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
@@ -85,6 +86,43 @@ def test_saved_then_corrected(desk, db):  # noqa: F811
     correct(desk, person="박 과장")
     expect(desk.locator(".workParty div")).to_have_text("담당자　박 과장")
     expect(notice).to_have_value("확인")
+
+
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+@pytest.mark.parametrize("refused", [False, True])
+def test_late_answer(desk, db, refused):  # noqa: F811
+    """저장의 답이 늦을 때 창을 닫아도, 다시 그릴 때까지 뒤의 화면이 잠겨 그사이 적은 수량이 사라지지 않는다. 저장하지 못하면 풀고 알린다."""
+    desk.visit("orders/1")
+    quantity, held, reads = line(desk, 0).locator("[name=quantity]"), [], []
+    desk.route("**/order-party", lambda route: held.append(route))
+    correct(desk, person="박 과장")
+    wait_for(desk, held)
+    desk.locator("#customerDialog").get_by_role("button", name="취소").click()
+    expect(desk.locator("#customerDialog")).to_be_hidden()
+
+    def locked():
+        quantity.evaluate("el=>el.focus()")
+        assert quantity.evaluate("el=>!!el.closest('[inert]')&&document.activeElement!==el")
+
+    locked()
+    if refused:
+        db.execute("UPDATE sales_order SET version=version+1 WHERE id=1")
+        held[0].continue_()
+        expect(desk.locator("#app [inert]")).to_have_count(0)
+        assert len(desk.asked) == 1 and "다른 화면에서 이 수주를 먼저 바꿨습니다." in desk.asked[0]
+        assert written(db, "sales_order", 1) == ("", "", "")
+        return
+    # 저장은 끝났고 자료를 다시 읽는 사이에도 잠겨 있다.
+    desk.route("**/products", lambda route: reads.append(route))
+    held[0].continue_()
+    wait_for(desk, reads)
+    locked()
+    desk.unroute("**/products")
+    reads[0].continue_()
+    expect(desk.locator(".workParty div")).to_have_text("담당자　박 과장")
+    expect(desk.locator("#app [inert]")).to_have_count(0)
+    quantity.fill("77")
+    expect(quantity).to_have_value("77")
 
 
 def test_names(desk, db):  # noqa: F811

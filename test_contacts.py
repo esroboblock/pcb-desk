@@ -72,31 +72,6 @@ def test_change_and_remove(db, quote, caplog):
     assert "@" not in caplog.text + str(db.execute("SELECT to_jsonb(h) FROM business_history h").fetchall())
 
 
-def test_person_of_the_estimate(db, quote):
-    """견적서의 담당자는 그 고객사에 저장한 이름이고, 없으면 보낸 사람이다. 이미 만든 견적서는 바꾸지 않는다."""
-    def person(data):
-        with db.transaction():
-            if "quote" in data:
-                # 같은 문의에서 연락처만 달라지는 세 경우를 서로 독립적으로 확인한다.
-                with db.transaction(force_rollback=True):
-                    eid = app.estimates.draft_from_items(db, data["quote"])
-                    head, = db.execute("SELECT sheet->'head' FROM estimate WHERE id=%s", (eid,)).fetchone()
-                return head["person"]
-            eid = app.create_estimate(db, data)
-        return db.execute("SELECT sheet->'head'->>'person' FROM estimate WHERE id=%s", (eid,)).fetchone()[0]
-
-    db.execute("UPDATE mail SET sender_address='Kim@example.test'")
-    app.create_order(db, new_order(model("제어", 1), mails=[letter(db, "lee@example.test", "보낸 이름")]))
-    customers.save_contact(db, 2, "다른 고객사의 담당", "kim@example.test")
-    assert [person({"quote": 1}), person({"order_models": [1]})] == ["담당자", "보낸 이름"]
-    customers.save_contact(db, 1, "김 과장", "kim@example.test")
-    customers.save_contact(db, 1, "이 대리", "lee@example.test")
-    assert [person({"quote": 1}), person({"order_models": [1]})] == ["김 과장", "이 대리"]
-    db.execute("UPDATE customer_contact SET name=''")
-    assert [person({"quote": 1}), person({"order_models": [1]})] == ["담당자", "보낸 이름"]
-    assert [row[0] for row in db.execute("SELECT sheet->'head'->>'person' FROM estimate ORDER BY id")][:2] == ["보낸 이름", "이 대리"]
-
-
 def test_delete_with_the_customer(db, quote):
     """고객사를 지우면 담당자도 함께 지운다. 화면에서 본 수와 다르면 지우지 않는다."""
     cid = customers.create_customer(db, "연결 없음")

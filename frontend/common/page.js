@@ -22,6 +22,12 @@ export function focusText(el){
   el.addEventListener('blur',()=>el.removeAttribute('tabindex'),{once:true})
   el.focus({preventScroll:true})
 }
+// 저장하면 화면을 다시 그려 그사이 적은 값이 사라지므로, 답을 기다리고 다시 그릴 때까지 지금 화면(host) 전체를 잠근다. 푸는 함수를 돌려준다.
+export function freeze(host){
+  const parts=[...host.children]
+  for(const el of parts)el.inert=true
+  return ()=>{for(const el of parts)el.inert=false}
+}
 export function safe(value){
   const el=document.createElement('div')
   el.textContent=value
