@@ -122,20 +122,22 @@ def test_find_and_read(desk):
 
 @both
 def test_to_the_work(desk, db):
-    """이은 견적요청, 견적서, 수주로 간다. 발주가 있는 메일에서는 새로 만들지 않는다. 고른 고객사는 발주로 넘어간다."""
+    """이은 견적과 수주로 간다. 접수한 메일에서는 접수 칸이 접혀 있고, 이미 이은 발주가 있으면 새로 올리는 대신 그 발주로 간다. 고른 고객사는 발주로 넘어간다."""
     number, = db.execute("SELECT number FROM quote").fetchone()
     desk.visit("mail/1")
-    links = desk.locator(".detail footer a")
+    links = desk.locator(".linkedWork a")
     expect(links).to_have_count(2)
     assert [link.get_attribute("href") for link in links.all()] == ["#quote/1", "#orders/1"]
     expect(links.first).to_contain_text(number)
     expect(desk.locator("#register")).to_have_count(0)
     expect(desk.locator("#receive")).to_have_count(0)
+    desk.get_by_role("button", name="견적·수주 접수").click()
+    expect(desk.locator('.mailEntry a[href="#orders/1"]')).to_be_visible()
     links.first.click()
     expect(desk.locator('#linkedMails [data-mail="1"]')).to_contain_text("원본 메일")
 
     desk.visit("mail/2")
-    expect(desk.locator(".linkedEstimates")).to_contain_text("아직 없습니다.")
+    expect(desk.locator(".linkedWork")).to_contain_text("아직 없습니다.")
     desk.locator("#register").click()
     settle(desk)
     assert desk.asked == [] and desk.locator("#customer").evaluate("select => select.matches(':invalid')")

@@ -142,6 +142,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
 | `mail/list.js` | 직원 메일함의 목록, 등록 여부의 탭과 정렬, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
 | `mail/thread.js` | 메일 상세의 대화. 직원과 가상 고객 화면이 함께 쓴다. 원문을 그리고 읽는 함수는 `view.js`가 넘긴다 |
+| `mail/works.js` | 받은 메일 상세의 관련 업무. 이어진 업무와 같은 업무의 다른 메일, 접수하는 칸, [기존 업무 연결] 창. `createMailWorks`가 만들고 직원 화면에만 있다 |
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
 | `mail/tags.js` | 메일 목록과 상세의 태그, 후보, 고르는 작은 창(`#tagPanel`), 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
@@ -151,11 +152,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `common/finder.js` | 제품, 견적서, 메일 찾기가 함께 쓰는 찾기 창 |
 | `common/page.js` | 권한(`can`)과 글자 바꾸기(`safe`) |
 | `common/navigation.js` | 지금 그린 화면의 주소(`shownHash`)와 주소 읽기(`route`, 끝에 남긴 조건은 `hashQuery`)를 더 맡는다 |
-| `app.js` | 자료 읽기, 화면 그리기, 상태 메뉴, 저장한 뒤 다시 그리기, 메일에서 업무로 가는 단추 |
+| `app.js` | 자료 읽기, 화면 그리기, 상태 메뉴, 저장한 뒤 다시 그리기 |
 
 메일 화면이 다른 업무에서 읽는 것(관련 업무를 고르는 목록과 번호, 저장한 뒤 다시 그리기)은 app.js가
 `connect`로 넘긴다. 가상 고객 화면은 넘기지 않으며, 그 화면에서는 이것을 쓰는 곳에 가지 않는다. 메일에서
-업무로 가는 단추(`mailActions`)는 여러 업무를 함께 보므로 app.js에 있다.
+업무로 가는 칸은 여러 업무를 함께 보므로 `mail/works.js`가 각 업무의 공개 함수를 app.js에서 받아 쓴다.
 
 지켜야 하는 것
 - 목록에는 본문이 없다. 가상 고객의 목록과 견적서·수주에 이을 메일 찾기는 처음 찾을 때 본문을 한 번 읽고, 읽지 못하면 알린다.
@@ -186,6 +187,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 메일만 읽는 `readMessages`도 `works_version`이 달라졌으면 업무 자료까지 모두 읽는다. 메일만 바꾸면 목록은 새 연결, 상세는 옛 연결을 보이기 때문이다.
 - 자료를 모두 읽을 때마다 상세의 연결된 업무(`.linkedWork`)를 새로 그린다. 등록하는 칸(`.mailEntry`)은 고르거나 적은 것, 초점, 열린 창이 없을 때만 새로 그린다.
   본문은 그대로라 스크롤이 남는다.
+- 관련 업무는 `estimates.mailsOf`와 수주의 `mails`에서 찾는다. 견적서를 만들기 전의 견적은 원본 메일이 연결 표에 없으므로 받은 메일의 `qid`로 더한다.
+- 접수 칸은 이어진 업무가 없으면 펼치고 있으면 접는다. 등록 여부가 바뀔 때만 다시 정하고, 그 밖에는 사람이 펼치거나 접은 것을 지킨다. 접어도 지우지 않으므로 고른 값이 남는다.
+- 접수 칸의 값이 처음과 다르면 옮길 때 묻는다(`setUnsaved`). 저절로 골라 둔 고객사와 담당자는 처음 값이다. 발주 화면으로 갈 때는 고른 값을 주소로 가져가므로 묻지 않는다.
+- [기존 업무 연결]은 견적과 수주 화면이 쓰는 `/estimate-mails`, `/order-mails`를 그대로 부른다. 답이 오면 성공하든 거절되든 자료를 새로 읽고 목록만 지금 조건으로 다시 그린다. 상세의 원문과
+  대화는 다시 그리지 않는다. 거절되면 창에 까닭을 적고 고른 업무와 메모를 남긴다.
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을
   `addEventListener`로 바꾸면 안 된다.

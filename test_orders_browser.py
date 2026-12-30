@@ -341,7 +341,7 @@ def test_new_order_from_a_mail(desk, db):
     expect(desk.locator("#memoText")).to_have_value("오전 납품")
     expect(desk.locator("#linkedMails .mailNote input")).to_have_value("첫 발주")
     desk.visit("mail/3")
-    expect(desk.locator('.linkedOrders a[href="#orders/4"]')).to_contain_text(number_of(db, rid=4))
+    expect(desk.locator('.linkedWork a[href="#orders/4"]')).to_contain_text(number_of(db, rid=4))
     expect(desk.locator("#receive")).to_have_count(0)
 
 

@@ -88,6 +88,7 @@ def test_attach_and_detach(tagged, db):
     settle(tagged)
     assert attached(db, 2) == [3]
     assert (tagged.locator("#customer").input_value(), detail.evaluate("el => el.scrollTop")) == ("2", 20)
+    tagged.locator("#customer").select_option("")
     tagged.reload()
     expect(shown(tagged)).to_have_text(["#납기문의×"])
     tagged.visit("mail/1")

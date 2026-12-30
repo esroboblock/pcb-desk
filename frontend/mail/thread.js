@@ -9,7 +9,7 @@ let now
 let newest=false
 
 // 같은 메일함의 메일은 지금 조건을 두고, 다른 메일함의 메일은 그 메일함으로 옮길 때처럼 받은 메일에만 쓰는 조건을 뺀 주소로 연다.
-function address({id,sent}){
+export function address({id,sent}){
   const box=sent?'sent':'mail',here=route()[0]||'mail'
   const other=document.querySelector(`.mailbar a[href^="#${box}"]`)?.getAttribute('href').split('?').slice(1).join('?')
   return `#${box}/${id}${box===here?searched[box]||'':other?'?'+other:''}`

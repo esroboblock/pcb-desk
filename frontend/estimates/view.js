@@ -9,9 +9,10 @@ export function createEstimatesView({host,finder,memoDialog,cancelDialog,safe,ca
   openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,
   getRows,getOrders,shownHash,unsaved,setUnsaved}){
-let data=[]
+let data=[],mailLinks=new Map()
 // 메일 없이 작성한 견적서는 견적요청(request)이 없고 고객사를 직접 갖는다. 받은 메일과 고객사를 새로 읽은 다음에 부른다.
 function replace(catalog){
+  mailLinks=Map.groupBy(catalog.mails,l=>l.estimate_id)
   data=catalog.estimates.map(e=>{
     const request=e.mid?getRows().find(r=>r.qid===e.id):undefined
     const customer=customers.get((request||e).customer_id)
@@ -21,9 +22,13 @@ function replace(catalog){
         const sends=catalog.sends.filter(s=>s.estimate_id===e.id&&s.revision===r.revision)
           .map(s=>({...s,correction:corrections.find(c=>c.send_id===s.id)}))
         return {...r,sends,unsends:corrections}
-      }),mails:catalog.mails.filter(l=>l.estimate_id===e.id)}
+      }),mails:mailsOf(e.id)}
   })
 }
+// 견적에 이은 메일. 견적서를 만들기 전의 견적도 읽을 수 있고, 그때는 원본 메일이 들어 있지 않다.
+const mailsOf=id=>mailLinks.get(id)||[]
+// 메일 연결은 견적서의 내용이 아니므로 취소한 견적만 막고, 접수와 분석을 맡은 사람도 바꾼다.
+const linkable=e=>(can('estimates')||can('quotes'))&&e.status!=='취소'
 const estimateNo=e=>e.number
 const won=n=>n.toLocaleString('ko-KR')+'원'
 const amount=(i,price)=>BigInt(i.quantity)*BigInt(price)
@@ -397,13 +402,13 @@ function renderFixedSheet(e){
     <footer id="estimateActions"><small>${can('estimates')?notes[e.status]:'조회 전용입니다.'}</small><span>${printLink(e.id)}${e.status==='견적 대기'?'<button type="button" data-act="start">작성 시작</button>':''}
       ${['발행 완료','발송 완료'].includes(e.status)?'<button type="button" class="quiet" data-act="revise">개정 시작</button>':''}
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
-    ${relatedPanel(false,can('estimates')&&open)}${orderPanel(e)}${revisionTable(e)}</section>`
+    ${relatedPanel(false,linkable(e))}${orderPanel(e)}${revisionTable(e)}</section>`
   showSheet(host,e.sheet)
   showPrice(e.sheet)
   reanalysisPanel(e,e.sheet.rows)
   if(can('estimates'))bindActions(e)
   else host.querySelectorAll('#estimateActions button').forEach(button=>button.remove())
-  bindRelated(e,{mailEditable:can('estimates')&&open,lines:()=>e.sheet.rows,show:showLine})
+  bindRelated(e,{mailEditable:linkable(e),lines:()=>e.sheet.rows,show:showLine})
 }
 // hold는 답을 기다리는 동안 이 칸 밖의 버튼을 막고 푼다.
 function bindActions(e,version=()=>e.version,hold=()=>{}){
@@ -702,7 +707,8 @@ function renderEstimates(id,revision){
       <div class="fields"><select aria-label="추가 키트"></select><button type="button" id="addKit">키트 추가</button></div>
       <div class="sum" aria-live="polite"></div>
       <footer><small role="status"></small><button type="submit">견적서 저장</button></footer>
-    </form>${orderPanel(e)}</section>`
+    </form><div id="related">${mailPanel(linkable(e))}</div>${orderPanel(e)}</section>`
+  bindMails(e,linkable(e))
   const form=host.querySelector('#pricing')
   const status=form.querySelector('[role=status]')
   const body=form.querySelector('tbody')
@@ -879,6 +885,6 @@ function bindRows(form,e,key,path,insert,show,added=()=>{},allow=()=>true){
   }
   finder.onclose=()=>{if(last!==undefined)show(last)}
 }
-return {replace,all:()=>data,orderSources,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,showReason,
+return {replace,all:()=>data,mailsOf,orderSources,number:estimateNo,revisionName,revisionLabel,revisionToOrder,modelsOf,subject,itemCount,links:estimateLinks,issue:issueEstimate,menu,showReason,
   render:renderEstimates,print:renderPrint,bindRows}
 }
