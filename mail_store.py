@@ -3,12 +3,23 @@ import base64
 import re
 from typing import Protocol
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 import preview
 
 
 MAX_BYTES = 10 * 1024 * 1024
+# 메일(mid)에 이어진 업무. 하나라도 있으면 등록 완료다. 원본으로 접수만 한 견적은 아직 quote_mail에 없고, 그 뒤에는 두 곳에 다 있어 하나로 센다.
+WORKS = """(SELECT mid,'quote' AS kind,id,number,customer_id,true AS original FROM quote WHERE mid IS NOT NULL
+    UNION ALL SELECT l.mid,'quote',q.id,q.number,q.customer_id,false FROM quote_mail l JOIN quote q ON q.id=l.quote_id WHERE q.mid IS DISTINCT FROM l.mid
+    UNION ALL SELECT l.mid,'order',o.id,o.number,o.customer_id,false FROM order_mail l JOIN sales_order o ON o.id=l.order_id)"""
+
+
+def works_version(db):
+    """직원 메일함의 메일에 이어진 업무 전체의 표시값. 연결이나 업무 번호가 바뀌면 달라져, 화면이 가진 목록이 옛것인지 안다."""
+    with db.cursor(row_factory=tuple_row) as cur:
+        return cur.execute(f"""SELECT coalesce(md5(string_agg(w::text,' ' ORDER BY mid,kind,id)),'') FROM {WORKS} w
+                               WHERE mid IN (SELECT mid FROM mailbox_entry WHERE mailbox='staff')""").fetchone()[0]
 
 
 class RetryConflict(Exception):
@@ -96,7 +107,8 @@ class PostgresMailbox:
         self.db = db
         self.box = box
 
-    def messages(self):
+    def messages(self, works=True):
+        """메일함의 목록. 직원 메일함에는 메일마다 이어진 업무(works)를 견적부터 번호순으로 싣는다."""
         fields = joins = ""
         if self.box == "staff":
             fields = """,m.type,m.sender_company_id,s.name AS company,
@@ -109,7 +121,7 @@ class PostgresMailbox:
                 LEFT JOIN (SELECT mid,jsonb_agg(DISTINCT jsonb_build_object('id',k.id,'name',k.name)) AS customers
                            FROM order_mail JOIN sales_order o ON o.id=order_id JOIN customer k ON k.id=o.customer_id GROUP BY mid) l ON l.mid=m.id"""
         with self.db.cursor(row_factory=dict_row) as cur:
-            return cur.execute(f"""
+            rows = cur.execute(f"""
                 SELECT m.id,m.sender,m.sender_address,m.title,m.recipients,m.source,b.sent,b.is_read,
                     coalesce(to_char(CASE WHEN b.sent THEN sent_at ELSE received_at END,
                                      'YYYY-MM-DD HH24:MI:SS'),m.time) AS time,
@@ -118,6 +130,15 @@ class PostgresMailbox:
                 FROM mailbox_entry b JOIN mail m ON m.id=b.mid {joins}
                 WHERE b.mailbox=%s ORDER BY m.id DESC
             """, (self.box,)).fetchall()
+        if self.box == "staff" and works:
+            linked = {row["id"]: row.setdefault("works", []) for row in rows}
+            for mid, kind, wid, number, original, customer, name in self.db.execute(f"""
+                SELECT mid,kind,w.id,number,original,k.id,k.name FROM {WORKS} w JOIN customer k ON k.id=customer_id
+                ORDER BY kind DESC,number COLLATE "C",w.id
+            """):
+                if mid in linked:  # 목록을 읽은 뒤에 온 메일이면 없다.
+                    linked[mid].append({"kind": kind, "id": wid, "number": number, "original": original, "customer": {"id": customer, "name": name}})
+        return rows
 
     def bodies(self):
         """목록에는 본문을 싣지 않는다. 본문에서 찾을 때만 따로 읽는다."""

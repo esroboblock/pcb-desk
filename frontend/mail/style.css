@@ -82,3 +82,4 @@ section.viewer .shown img{max-width:none}
 .dispatch>button{margin-left:16px}
 .dispatch>div{max-height:32vh;overflow:auto}
 .draft select,.detail select{width:100%}
+:is(.linkedWork,.mailEntry){display:contents}

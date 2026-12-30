@@ -18,6 +18,7 @@ from test_mail_search import NOW, letter  # noqa: E402
 from test_mail_tags_browser import tagged  # noqa: E402,F401
 from test_order import model, new_order  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
+from test_spec_page import wait_for  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
@@ -51,8 +52,12 @@ def test_same_words(tagged, db):  # noqa: F811
     with db.transaction():
         for customer in (1, 2):
             link_mail(db, {"order": create_order(db, new_order(model("보드"), customer=customer)), "mail": ordered, "action": "link"})
+        # 다른 고객사의 견적에 추가 자료로 이은 메일
+        extra = letter(db, "도면 보냅니다", sender="강감찬")
+        db.execute("INSERT INTO quote(customer_id,number) VALUES (2,'E-2'),(2,'E-3')")
+        db.execute("INSERT INTO quote_mail(quote_id,mid) SELECT id,%s FROM quote WHERE number IN ('E-2','E-3')", (extra,))
     tagged.visit("mail")
-    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛", "다른 고객", "고객 송부", "전자 다른"]
+    words = ["견적", "견적 요청", "요청 견적", "pcb", "PCB 납기", "100%", "%_", "_", "\\", "àé", "straße", "lee  탭", "테스트", "다른", "team@", "a+b@", "a.b@", " 문의 ", "센서 5개", "제어 120개", "없는말", "", "문의\n납기", "#납기문의", "발주 옛", "다른 고객", "고객 송부", "전자 다른", "다른 도면"]
     seen = tagged.evaluate("""async words=>{
       const [{mailTexts,readBodies},{hasWords}]=await Promise.all(['mail/view.js','common/search.js'].map(file=>import(new URL('./frontend/'+file,document.baseURI))))
       const list=(await (await fetch('messages/staff/overview')).json()).messages.filter(m=>!m.sent)
@@ -60,7 +65,7 @@ def test_same_words(tagged, db):  # noqa: F811
       return words.map(text=>list.filter(m=>hasWords(text.trim(),mailTexts(m))).map(m=>m.id))
     }""", words)
     assert [search(db, {"direction": "received", "words": text}, addresses=[], now=NOW)["ids"] for text in words] == seen
-    assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른")] == [[ordered]] * 3
+    assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른", "다른 도면")] == [[extra, ordered], [ordered], [ordered], [extra]]
     assert seen[words.index("견적 요청")] and seen[words.index("발주 옛")] == [1] and not seen[words.index("없는말")]
     # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 같은 차례로 보인다.
     asked = []
@@ -406,6 +411,193 @@ def test_width(tagged, today, db):  # noqa: F811
         tagged.locator(".more").click()
         expect(tagged.locator("#filterDialog [type=submit]")).to_be_in_viewport(ratio=1)
         assert tagged.evaluate(over) == [], width
+
+
+def linked(page, title, text, waiting, done):  # noqa: F811
+    """그 메일의 줄에 업무 번호(text)가 있고, 미등록과 등록 완료의 수가 맞다."""
+    expect(items(page).filter(has_text=title)).to_contain_text(text)
+    for state, count in (("미등록", waiting), ("등록 완료", done)):
+        expect(page.locator(f'.filter[value="{state}"]')).to_have_text(f"{state} {count}")
+
+
+def state(page, name):  # noqa: F811
+    page.locator(f'.filter[value="{name}"]').click()
+
+
+def clear(page):  # noqa: F811
+    page.locator(".search .all").click()
+    expect(items(page)).to_have_count(3)
+
+
+def number(db):
+    return db.execute("SELECT number FROM quote WHERE id=1").fetchone()[0]
+
+
+def test_linked_elsewhere(tagged, db):  # noqa: F811
+    """열어 둔 메일함의 메일을 다른 곳에서 견적에 이으면, 새로고침하지 않아도 조건을 켜고 끌 때 번호와 수가 새것이다."""
+    tagged.visit("mail")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    state(tagged, "등록 완료")
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    expect(items(tagged)).to_have_count(2)
+    clear(tagged)
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+
+
+def test_unlinked_elsewhere(tagged, db):  # noqa: F811
+    """다른 곳에서 연결을 빼면 목록과 열어 둔 상세에서 번호가 함께 사라진다."""
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    tagged.visit("mail/2")
+    works = tagged.locator(".linkedEstimates")
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    state(tagged, "미등록")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    expect(works).to_contain_text("아직 없습니다.")
+    clear(tagged)
+    linked(tagged, "<새> 문의", "—", 2, 1)
+
+
+def test_linked_while_chosen(tagged, db):  # noqa: F811
+    """조건을 켜 둔 동안 연결이 바뀌었으면 조건을 풀 때 새로 읽는다. 확인하지 못하면 가진 목록을 그대로 두고 알리지 않는다."""
+    tagged.visit("mail?state=미등록")
+    linked(tagged, "바깥 문의", "—", 2, 1)
+    link_mail(db, {"estimate": 1, "mail": 3, "action": "link"})
+    clear(tagged)
+    linked(tagged, "바깥 문의", number(db), 1, 2)
+    state(tagged, "등록 완료")
+    expect(items(tagged)).to_have_count(2)
+    db.execute("DELETE FROM quote_mail WHERE mid=3")
+    tagged.route("**/messages/staff/search?*", lambda route: route.abort())
+    with tagged.expect_event("requestfailed"):
+        clear(tagged)
+    settle(tagged)
+    linked(tagged, "바깥 문의", number(db), 1, 2)
+    expect(tagged.locator(".results [role=alert]")).to_have_count(0)
+
+
+def test_linked_again(tagged, db):  # noqa: F811
+    """이미 등록 완료인 메일에 업무가 하나 더 이어지면 수는 같고 목록과 상세의 번호가 는다."""
+    tagged.visit("mail/1")
+    linked(tagged, "견적 요청", number(db), 2, 1)
+    with db.transaction():
+        order = create_order(db, new_order(model("보드")))
+        link_mail(db, {"order": order, "mail": 1, "action": "link"})
+    added = db.execute("SELECT number FROM sales_order WHERE id=%s", (order,)).fetchone()[0]
+    state(tagged, "등록 완료")
+    linked(tagged, "견적 요청", added, 2, 1)
+    expect(tagged.locator(".linkedOrders")).to_contain_text(added)
+
+
+def test_linked_while_writing(tagged, db):  # noqa: F811
+    """고른 거래 고객사와 초점, 적던 답장은 남고 연결된 업무만 새것이 된다. 고른 것이 없으면 등록하는 칸도 새것이고, 읽던 자리는 그대로다."""
+    long = letter(db, "긴 글", body="줄\n" * 200)
+    tagged.visit("mail/2")
+    customer, works = tagged.locator("#customer"), tagged.locator(".linkedEstimates")
+    customer.select_option("1")
+    customer.focus()
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    # 단추로 초점을 옮기지 않고 조건만 바꾼다.
+    tagged.locator('.filter[value="등록 완료"]').dispatch_event("click")
+    expect(works).to_contain_text(number(db))
+    expect(customer).to_have_value("1")
+    expect(customer).to_be_focused()
+
+    tagged.visit(f"mail/{long}")
+    expect(customer).to_be_visible()
+    detail = tagged.locator(".mailbox .detail")
+    top = detail.evaluate("el=>el.scrollTop=300")
+    link_mail(db, {"order": 1, "mail": long, "action": "link"})
+    state(tagged, "등록 완료")
+    expect(tagged.locator(".linkedOrders")).to_have_count(1)
+    expect(customer).to_have_count(0)
+    assert detail.evaluate("el=>el.scrollTop") == top == 300
+
+    tagged.visit("reply/1")
+    tagged.locator(".draft [name=body]").fill("적던 답장")
+    link_mail(db, {"estimate": 1, "mail": 3, "action": "link"})
+    state(tagged, "등록 완료")
+    expect(items(tagged).filter(has_text="바깥 문의")).to_contain_text(number(db))
+    expect(tagged.locator(".draft [name=body]")).to_have_value("적던 답장")
+
+
+def opened(page, mid):  # noqa: F811
+    """메일함에서 그 메일을 연다. 메일과 업무를 새로 읽는다."""
+    page.evaluate("mid => {location.hash = 'mail/' + mid}", mid)
+
+
+def test_linked_between_answers(tagged, db):  # noqa: F811
+    """메일의 답과 업무의 답 사이에 연결이 바뀌면 둘을 다시 읽어 목록과 상세가 같은 연결을 보인다. 어느 답이 늦어도 같다."""
+    works = tagged.locator(".linkedEstimates")
+    tagged.visit("mail")
+    held = hold(tagged, "**/messages/staff/overview", "GET")
+    with tagged.expect_response("**/products"):
+        opened(tagged, 2)
+    wait_for(tagged, held)
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    held[0].continue_()
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+
+    tagged.unroute_all()
+    tagged.visit("mail")
+    held = hold(tagged, "**/products", "GET")
+    with tagged.expect_response("**/messages/staff/overview"):
+        opened(tagged, 2)
+    wait_for(tagged, held)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    held[0].continue_()
+    expect(works).to_contain_text("아직 없습니다.")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+
+
+def test_linked_every_time(tagged, db):  # noqa: F811
+    """읽을 때마다 연결이 바뀌면 세 번에서 멈춘다. 어긋난 것을 알고 있으므로 조건을 고르면 새로 읽어 맞춘다."""
+    works, pair, times = tagged.locator(".linkedEstimates"), {}, []
+    tagged.visit("mail")
+
+    def between(route):
+        """메일의 답을 받은 뒤 연결을 바꾸고 업무를 읽게 한다."""
+        pair[route.request.url.rpartition("/")[2]] = route
+        if len(pair) < 2:
+            return
+        overview, products = pair.pop("overview"), pair.pop("products")
+        answer = overview.fetch()
+        times.append(answer)
+        if len(times) % 2:
+            link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+        else:
+            db.execute("DELETE FROM quote_mail WHERE mid=2")
+        products.fulfill(response=products.fetch())
+        overview.fulfill(response=answer)
+
+    tagged.route("**/products", between)
+    tagged.route("**/messages/staff/overview", between)
+    opened(tagged, 2)
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    assert len(times) == 3
+    tagged.unroute_all()
+    state(tagged, "등록 완료")
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    clear(tagged)
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    expect(works).to_contain_text(number(db))
+
+
+def test_nothing_changed(tagged):  # noqa: F811
+    """연결이 그대로면 조건을 켜고 꺼도 조회만 하고 자료를 새로 읽지 않는다."""
+    tagged.visit("mail")
+    asked = []
+    tagged.on("request", lambda request: asked.append(request.url.rpartition("/")[2].split("?")[0]))
+    state(tagged, "등록 완료")
+    expect(items(tagged)).to_have_count(1)
+    with tagged.expect_response("**/messages/staff/search?box=mail"):
+        clear(tagged)
+    settle(tagged)
+    assert asked == ["search", "search"]
 
 
 def test_find_by_tag(tagged, db):  # noqa: F811

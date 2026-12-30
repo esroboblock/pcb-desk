@@ -14,7 +14,7 @@ from backend.common.documents import Invalid
 from backend.common.request import connect, read_json, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 from backend.mail import search, tags
-from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed, works_version
 
 RECENT_REQUESTS = 25
 web = Blueprint("mail", __name__)
@@ -126,6 +126,7 @@ def mail_requests(db, box, service, section):
         item["can_link"] = can_send and item["can_compare"]
     if section == "overview":
         result["messages"] = service.messages()
+        result["works_version"] = works_version(db)
         result.update(tags.overview(db))
     return result
 
@@ -148,9 +149,12 @@ def is_workday(day):
 @web.get("/messages/staff/search", defaults={"box": "staff"})
 @mailbox
 def mail_search(db, box, service):
+    # 찾은 결과와 표시값이 같은 때의 것이어야 한다. 그사이 바뀐 연결이 표시값에만 들면 화면이 옛 결과를 최신으로 안다.
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     try:
         conditions = search.from_address(request.args.items(multi=True))
-        return search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        result = search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        return {**result, "works_version": works_version(db)}
     except workdays.NoReport as error:
         # 읽을 수 없는 조건과 달리 기간만 고치면 된다. period가 있으면 화면이 고칠 길을 연다.
         return fail(400, str(error), period={"next": error.next.isoformat()} if error.next else {})
@@ -206,5 +210,5 @@ def change_mail_tag():
 @web.get("/data")
 def data():
     with connect() as db:
-        rows = PostgresMailbox(db, "staff").messages()
+        rows = PostgresMailbox(db, "staff").messages(works=False)
     return json_response([r for r in rows if not r["sent"]], charset=True)

@@ -21,11 +21,14 @@ function periodText({kind,day,from,to},range){
   return kind?`${day?`보고일 ${reportDay(day)} ·`:'보고 업무일'} ${momentText(range.from)} ~ ${momentText(range.to)}`:from===to?from:`${from} ~ ${to}`
 }
 
-export function createMailList({dialog,savedDialog,getTags,getMessages,readMessages}){
+// 이어진 업무가 하나라도 있으면 등록 완료다. 취소한 업무도 센다. 서버의 조회와 같은 규칙이다.
+export const registered=m=>m.works.length>0
+
+export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,readMessages}){
   // host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
   let host,kind,item,view,failure,drawn,first=0,opened,follow
   // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
-  let turn=0,timer,pending=false,reread=false,waiting=[]
+  let turn=0,timer,pending=false,rereads=0,waiting=[]
   const saved=createSavedFilters({dialog:savedDialog,point,redraw:()=>show()})
   const at=selector=>host.querySelector(selector)
   const own=()=>getMessages().filter(m=>m.sent===(kind==='sent'))
@@ -36,6 +39,12 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
     return next
   }
   const settle=done=>{for(const resolve of waiting.splice(0))resolve(done)}
+  const ask=next=>requestJSON(`./messages/staff/search?${new URLSearchParams([...next,['box',kind]])}`,undefined,'조건에 맞는 메일을 찾지 못했습니다.')
+  // 목록을 읽은 뒤에 메일이 왔거나 다른 곳에서 업무의 연결이 바뀌었는지 서버의 답으로 안다.
+  function outdated(answer){
+    const known=new Set(getMessages().map(m=>m.id))
+    return answer.works_version!==getWorks()||answer.ids.some(id=>!known.has(id))
+  }
 
   // id는 열어 둔 메일이다. 그 메일이 있는 쪽을 보이고, 그 뒤에는 넘긴 쪽을 지킨다. 새 답까지 그리면 끝나는 약속을 돌려준다.
   function draw(next,box,id,html){
@@ -116,12 +125,22 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
   // 조건을 바꿔 주소에 남기고 첫 쪽부터 보인다. 다른 화면으로 옮기는 중이면 그 주소를 건드리지 않는다.
   function change(edit,delay=0){
     if(location.hash!==shownHash)return
-    const next=hashQuery()
+    const next=hashQuery(),had=asked().size
     edit(next)
     first=0
     follow=false
     rewrite(next)
-    return update(delay)
+    const shown=update(delay)
+    if(had&&!asked().size)check()
+    return shown
+  }
+  // 조건을 풀면 가진 메일을 바로 다 보이고, 그것이 옛것인지는 뒤에서 확인한다. 확인하지 못해도 목록은 그대로 둔다.
+  async function check(){
+    const current=turn,place=host
+    try{
+      const answer=await ask([])
+      if(current===turn&&place.isConnected&&outdated(answer))await readMessages()
+    }catch{}
   }
   function rewrite(next){
     searched[kind]=next.size?'?'+next:''
@@ -145,7 +164,7 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
     pending=next.size>0
     if(!pending){
       failure=undefined
-      reread=false
+      rereads=0
       show()
       settle(true)
       return Promise.resolve(true)
@@ -156,11 +175,10 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
       const stale=()=>current!==turn||!place.isConnected
       let answer,problem
       try{
-        answer=await requestJSON(`./messages/staff/search?${next}&box=${kind}`,undefined,'조건에 맞는 메일을 찾지 못했습니다.')
-        // 목록을 읽은 뒤에 온 메일이면 메일부터 새로 읽는다. 읽으면 다시 그리며 새로 묻는다.
-        const known=new Set(getMessages().map(m=>m.id))
-        if(!stale()&&!reread&&answer.ids.some(id=>!known.has(id))){
-          reread=true
+        answer=await ask(next)
+        // 가진 자료가 옛것이면 새로 읽는다. 읽으면 다시 그리며 새로 묻는다. 그사이 연결이 또 바뀌어도 세 번까지만 읽는다.
+        if(!stale()&&rereads<3&&outdated(answer)){
+          rereads++
           await readMessages()
         }
       }catch(error){problem=error}
@@ -168,7 +186,8 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
         if(current===turn)settle(false)
         return
       }
-      pending=reread=false
+      pending=false
+      rereads=0
       failure=problem
       if(!problem)view={...answer,asked:true}
       show()
@@ -180,7 +199,7 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
   // 지금 주소의 답이 아직이면 앞의 목록에서 고른 메일과 태그, 링크만 새로 맞춘다.
   function show(){
     const all=own(),known=new Map(all.map(m=>[m.id,m])),next=asked(),state=next.get('state'),asking=next.size>0,answered=!pending
-    if(!asking)view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!m.qid&&!m.ordered).length,'등록 완료':all.filter(m=>m.qid||m.ordered).length}}
+    if(!asking)view={ids:[...known.keys()],conditions:{},counts:{'미등록':all.filter(m=>!registered(m)).length,'등록 완료':all.filter(registered).length}}
     saved.draw(at('.saved'),{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?view.conditions:undefined})
     const gate=asking?'':saved.gate()
     const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,found=shown?.ids.map(id=>known.get(id)).filter(Boolean)||[]

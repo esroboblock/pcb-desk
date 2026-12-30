@@ -53,6 +53,13 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
   목록을 읽는 `mail_store.messages()`에는 넣지 않으므로 가상 고객의 응답과 `/data`에는 태그가 없다.
+- 직원 메일함의 목록에는 메일에 이어진 업무를 `works`(`[{kind,id,number,original,customer:{id,name}}]`)로 싣는다. `kind`는 `quote`나 `order`이고
+  견적부터 번호순이다. `original`은 그 견적을 접수한 원본 메일인지다. 옛 수주는 `number`가 null일 수 있다. 이어진 업무가 없으면 빈 배열이다.
+  어느 업무가 이어졌는지는 `mail_store.WORKS` 한 곳에서 정한다. 원본(`quote.mid`), 견적에 이은 메일(`quote_mail`), 수주에 이은 메일(`order_mail`)을
+  합치고, 같은 견적은 하나로 세며, 취소한 업무도 센다. **하나라도 있으면 등록 완료, 없으면 미등록이다.** 조회는 `WORKS`로, 화면은 `mail/list.js`의
+  `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다. `/data`에 전부터 있던 원본 견적의 `qid`·`number`·`status`는 그대로 싣는다.
+- overview와 search, /products의 응답에는 이어진 업무 전체의 표시값 `works_version`(`mail_store.works_version`)을 함께 싣는다. 연결이나 업무 번호가 바뀌면 값이 달라진다.
+  셋 다 한 스냅샷(REPEATABLE READ)에서 읽어 내용과 표시값이 같은 때의 것이다. 따로 읽으면 그사이 바뀐 연결을 화면이 모른다.
 - 직원 메일함의 목록에는 메일을 이은 수주의 고객사를 `order_customers`(`[{id,name}]`, 겹치지 않게)로 싣는다. 보낸 회사(`company`)나 견적요청의 고객사(`customer`)와 달리
   여럿일 수 있다. 가상 고객의 목록에는 없다.
 
@@ -64,8 +71,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | 구조 | 주소 | 뜻 |
 |---|---|---|
 | `direction`: `received`, `sent` | `box=mail`, `sent` | 받은 메일, 보낸 메일. 꼭 있어야 한다 |
-| `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사(보낸 회사, 견적요청, 이은 수주), 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
-| `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 견적요청으로 등록했거나 수주에 이은 메일이 등록 완료다 |
+| `words` | `q` | 띄어 쓴 낱말이 모두 든 메일. 보낸 사람, 주소, 고객사(보낸 회사, 이어진 업무), 제목, 본문, 받는 사람, `#태그 이름`에서 찾는다 |
+| `registered`: `false`, `true` | `state=미등록`, `등록 완료` | 이어진 업무(`works`)가 하나라도 있는 메일이 등록 완료다. 취소한 업무도 센다 |
 | `tags.all`, `tags.any` | `tags=1,4`, 여기에 `match=any` | 고른 태그가 모두 붙은 메일, 하나라도 붙은 메일. 둘을 함께 쓸 수 없다 |
 | `tags.exclude` | `without=3` | 하나라도 붙은 메일을 뺀다. 이것만 쓸 수도 있다 |
 | `tags.none`: `true` | `untagged=1` | 태그가 한 개도 없는 메일. 다른 태그 조건과 함께 쓸 수 없다 |
@@ -149,7 +156,13 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 주소에 `filter`만 있고 조건이 없으면 그 필터를 확인할 때까지 전체 메일을 보이지 않는다(`gate`). 읽을 수 없는 필터가 전체 조회로 보이면 안 된다.
 - 필터에 저장하는 값과 ‘바뀜’의 비교는 서버가 지금 주소에 답한 `conditions`다. 답을 기다리거나 거절된 동안에는 저장할 수 없다.
 - 필터를 저장하거나 닫으면 주소의 `filter`와 메일의 링크만 바꾼다(`point`). 메일을 다시 찾거나 상세를 다시 그리지 않으므로 적던 글과 고른 고객사가 남는다.
-- 답에 화면이 모르는 메일이 있으면 overview를 한 번 새로 읽은 뒤 다시 묻는다.
+- 답에 화면이 모르는 메일이 있거나 답의 `works_version`이 가진 것과 다르면 새로 읽은 뒤 다시 묻는다(세 번까지). 조건을 풀 때는 가진 메일을 바로 보이고,
+  조건 없는 search로 뒤에서 확인해 다를 때만 새로 읽는다. 확인하지 못해도 목록은 그대로 둔다.
+- 메일은 overview에서, 업무는 products에서 따로 온다. 두 답의 `works_version`이 다르면 그리지 않고 둘을 다시 읽는다(`readData`, 세 번까지). 끝내 다르면 화면이 가진 표시값을 비워
+  다음 조회에서 다시 읽게 한다. 어긋난 채 표시값만 같은 상태를 남기면 안 된다.
+- 메일만 읽는 `readMessages`도 `works_version`이 달라졌으면 업무 자료까지 모두 읽는다. 메일만 바꾸면 목록은 새 연결, 상세는 옛 연결을 보이기 때문이다.
+- 자료를 모두 읽을 때마다 상세의 연결된 업무(`.linkedWork`)를 새로 그린다. 등록하는 칸(`.mailEntry`)은 고르거나 적은 것, 초점, 열린 창이 없을 때만 새로 그린다.
+  본문은 그대로라 스크롤이 남는다.
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을
   `addEventListener`로 바꾸면 안 된다.
