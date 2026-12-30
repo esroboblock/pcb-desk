@@ -9,7 +9,7 @@ import app
 from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
-from backend.mail import tags
+from backend.mail import routes, tags
 from backend.mail.search import from_address, period_range, read_conditions, search
 from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
@@ -311,6 +311,26 @@ def test_route(db, quote, monkeypatch):
     assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})
     assert ask("box=mail&q=%00")[0] == 400
     assert user.get("/messages/a@example.test/search?box=mail").status_code == 404
+
+
+def test_one_moment(db, quote, monkeypatch):
+    """찾은 뒤 표시값을 셈하기 전에 연결이 바뀌어도 둘은 같은 때의 것이다. 어긋나면 화면이 옛 결과를 최신으로 안다."""
+    a = letter(db, "A")
+    before = works_version(db)
+
+    def changed(statement):
+        """조회가 끝나고 표시값을 셈하기 직전에 다른 연결에서 statement를 저장한다. (찾은 번호, 표시값)."""
+        def late(connection):
+            db.execute(statement, (quote, a))
+            return works_version(connection)
+        monkeypatch.setattr(routes, "works_version", late)
+        answer = client().get("/messages/staff/search?box=mail&state=등록 완료").json
+        return answer["ids"], answer["works_version"]
+
+    assert changed("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s)") == ([1], before)
+    after = works_version(db)
+    assert after != before
+    assert changed("DELETE FROM quote_mail WHERE quote_id=%s AND mid=%s") == ([a, 1], after)
 
 
 def test_given_workdays(db, quote, caplog):

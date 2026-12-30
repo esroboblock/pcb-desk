@@ -59,7 +59,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   합치고, 같은 견적은 하나로 세며, 취소한 업무도 센다. **하나라도 있으면 등록 완료, 없으면 미등록이다.** 조회는 `WORKS`로, 화면은 `mail/list.js`의
   `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다. `/data`에 전부터 있던 원본 견적의 `qid`·`number`·`status`는 그대로 싣는다.
 - overview와 search의 응답에는 이어진 업무 전체의 표시값 `works_version`(`mail_store.works_version`)을 함께 싣는다. 연결이나 업무 번호가 바뀌면 값이 달라진다.
-  search는 찾은 **뒤에** 셈한다. 먼저 셈하면 그사이 바뀐 연결을 화면이 모른다.
+  둘 다 한 스냅샷(REPEATABLE READ)에서 읽어 메일과 표시값이 같은 때의 것이다. 따로 읽으면 그사이 바뀐 연결을 화면이 모른다.
 - 직원 메일함의 목록에는 메일을 이은 수주의 고객사를 `order_customers`(`[{id,name}]`, 겹치지 않게)로 싣는다. 보낸 회사(`company`)나 견적요청의 고객사(`customer`)와 달리
   여럿일 수 있다. 가상 고객의 목록에는 없다.
 
