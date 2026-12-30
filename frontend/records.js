@@ -39,7 +39,7 @@ function addDeletion(){
   const section=host.querySelector('section.detail')
   if(!section||!id||mode||!recordNames[kind])return
   if(['sent','quotes','estimates','quote'].includes(kind))return
-  if(kind==='mail'&&!section.querySelector('article'))return
+  if(kind==='mail'&&!section.querySelector('.detailTop'))return
   const bar=document.createElement('div')
   bar.className='detailActions'
   const first=section.firstElementChild

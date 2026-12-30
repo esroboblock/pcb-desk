@@ -296,8 +296,9 @@ function renderPage(){
 let drawWorks=()=>{}
 function mailActions(panel,id){
   const m=rows.find(r=>r.id===id)
-  if(m.type)panel.querySelector('h2').insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
-  if(m.company)panel.querySelector('h2').insertAdjacentHTML('afterend',customers.link(m.sender_company_id,m.company))
+  const title=panel.querySelector('.mailTitle')
+  if(m.type)title.insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
+  if(m.company)title.insertAdjacentHTML('afterend',customers.link(m.sender_company_id,m.company))
   panel.insertAdjacentHTML('beforeend','<div class="linkedWork"></div><div class="mailEntry"></div>')
   const linked=panel.querySelector('.linkedWork'),entry=panel.querySelector('.mailEntry')
   const written=()=>JSON.stringify([...entry.querySelectorAll('select,input')].map(el=>[el.value,el.checked]))
@@ -371,7 +372,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLi
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),

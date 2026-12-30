@@ -60,7 +60,8 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(page.locator(".mailbox .item.active")).to_contain_text("바깥 문의")
     expect(page.locator(".search input")).to_have_value("문의")
     expect(page.locator("#customer")).to_have_value("2")
-    assert [url.split("?")[0] for url in read] == ["messages/staff/overview", "messages/staff/search"]
+    # 새 메일이 왔으므로 열어 둔 메일의 대화도 새로 읽는다. 원문은 다시 읽지 않는다.
+    assert [url.split("?")[0] for url in read] == ["messages/staff/overview", "messages/staff/2/thread", "messages/staff/search"]
     page.locator(".mailbar a", has_text="보낸 메일").click()
     expect(page.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
     bar.get_by_role("button", name="새로 읽기").click()

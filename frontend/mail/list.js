@@ -1,7 +1,7 @@
 // 직원 메일함의 목록. 어느 메일이 맞는지는 서버가 정하고, 여기서는 조건을 주소에 남기고 맞는 메일을 나누어 보인다.
 import {requestJSON} from '../common/api.js'
 import {hashQuery,route,setShown,shownHash} from '../common/navigation.js'
-import {remember,remembered,safe} from '../common/page.js'
+import {dated,remember,remembered,safe,shortTime} from '../common/page.js'
 import {having,josa,searched} from '../common/search.js'
 import {createConditions,rangeText,receivedOnly,reportDay} from './conditions.js'
 import {createSavedFilters} from './filters.js'
@@ -10,15 +10,8 @@ const pageSize=50,typingDelay=150,states=['미등록','등록 완료']
 
 // 이어진 업무가 하나라도 있으면 등록 완료다. 취소한 업무도 센다. 서버의 조회와 같은 규칙이다.
 export const registered=m=>m.works.length>0
-// 목록의 시각은 'YYYY-MM-DD HH:MM:SS'(한국 시간)이다. 시각을 모르는 옛 메일은 비었거나 적힌 글 그대로다.
-const dated=m=>/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(m.time)
-function shortTime(m,today){
-  if(!dated(m))return m.time||''
-  const [day,time]=m.time.split(' '),date=day.replaceAll('-','.')
-  return day===today?time.slice(0,5):day.slice(0,4)===today.slice(0,4)?`${date.slice(5)} ${time.slice(0,5)}`:date
-}
 // 새것부터. 시각이 같거나 없으면 번호로 가르고, 시각이 없는 옛 메일은 가장 오래된 것으로 본다.
-const newestFirst=list=>list.map(m=>[dated(m)?m.time:'',m]).sort(([a,m],[b,n])=>a<b?1:a>b?-1:n.id-m.id).map(([,m])=>m)
+const newestFirst=list=>list.map(m=>[dated(m.time)?m.time:'',m]).sort(([a,m],[b,n])=>a<b?1:a>b?-1:n.id-m.id).map(([,m])=>m)
 
 // 목록과 상세 사이의 막대. 목록의 너비(%)를 끌거나 화살표로 바꾸고, 두 번 누르면 처음으로 돌아간다. 고른 값은 이 브라우저에 남는다.
 const [narrowest,half,widest]=[28,50,65]
@@ -121,7 +114,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   // 화면을 옮기거나 다시 그리기 전에 부른다. 답장을 쓰다 돌아오면 원문을 읽던 자리로 간다.
   function leave(){
     if(!host?.isConnected||!last)return
-    const detail=host.parentElement.querySelector('.detail'),read=(shownHash||'#mail')===last&&detail.querySelector('article')
+    const detail=host.parentElement.querySelector('.detail'),read=(shownHash||'#mail')===last&&detail.querySelector('.detailTop')
     left={address:last,first:back?back.first:first,top:back?back.top:host.scrollTop,detail:read?detail.scrollTop:left?.address===last?left.detail:0}
   }
   // 상세를 다 그린 뒤 읽던 자리로 돌려놓는다. 바로 앞에 보던 메일일 때만이다.
@@ -301,14 +294,14 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   }
   // 한 줄에 두 단. 윗단은 누구의 무슨 메일이 언제 왔는지, 아랫단은 태그와 이어진 업무의 번호다. 줄이 이미 링크라 번호는 글자로만 보인다.
   function row(m){
-    const customers=[...new Set([m.company,...m.works.map(w=>w.customer.name)].filter(Boolean))].join(', '),today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
+    const customers=[...new Set([m.company,...m.works.map(w=>w.customer.name)].filter(Boolean))].join(', ')
     const [who,whole]=m.sent?[m.recipients[0]+(m.recipients.length>1?` 외 ${m.recipients.length-1}`:''),m.recipients.join(', ')]:
       [customers||m.sender||m.sender_address||'',[customers,m.sender,m.sender_address].filter(Boolean).join(' · ')]
     const unread=!m.sent&&!m.is_read&&m.id!==opened,works=m.works.map(w=>w.kind==='order'?orderNo(w):w.number).join(', ')
     return `<a class="item mail ${unread?'unread':''} ${m.id===opened?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       ${unread?'<small class="dot" title="안 읽음">안 읽음</small>':''}<b class="who" title="${safe(whole)}">${safe(who)}</b>
       <div class="headline"><b title="${safe(m.title)}">${safe(m.title)}</b>${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}</div>
-      <time title="${safe(m.time||'')}">${safe(shortTime(m,today))}</time>
+      <time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time>
       <div class="marks"><div>${tagsOf(m.id)}</div><small class="works">${safe(works||'—')}</small></div></a>`
   }
   const failed=(refused,next)=>`<div class="refused"><p role="alert">${safe(failure.status?failure.message:'연결하지 못해 조건에 맞는 메일을 찾지 못했습니다.')}</p>
@@ -330,5 +323,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
       document.querySelector(`.mailbar a[href^="#${box}"]`)?.setAttribute('href','#'+box+(next.size?'?'+next:''))
     }
   }
-  return {draw,leave,returnTo}
+  // 읽음만 바뀌었을 때 줄을 다시 그린다. 다시 묻지 않는다.
+  const drawRows=()=>{if(host?.isConnected)show()}
+  return {draw,drawRows,leave,returnTo}
 }
