@@ -891,9 +891,9 @@ def test_find_by_tag(tagged, db):  # noqa: F811
     tagged.visit("mail/2")
     held = hold(tagged, "**/overview", "GET")
     tagged.locator(".addTag").click()
-    tagged.get_by_role("button", name="발주요청 태그 붙이기").click()
-    expect(tagged.locator("#finder .hit em")).to_have_text("붙음")
-    following = tagged.get_by_role("button", name="납기문의 태그 붙이기")
+    tagged.locator("#tagPanel").get_by_role("checkbox", name="발주요청").check()
+    expect(tagged.locator(".mailTags .tag")).to_have_text(["#발주요청×"])
+    following = tagged.locator("#tagPanel").get_by_role("checkbox", name="납기문의")
     following.focus()
     with tagged.expect_response("**/overview"):
         held[0].continue_()

@@ -144,7 +144,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/thread.js` | 메일 상세의 대화. 직원과 가상 고객 화면이 함께 쓴다. 원문을 그리고 읽는 함수는 `view.js`가 넘긴다 |
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
-| `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
+| `mail/tags.js` | 메일 목록과 상세의 태그, 후보, 고르는 작은 창(`#tagPanel`), 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
 | `mail/guest.js` | 가상 고객 화면(guest.html)의 시작 |
 | `mail/style.css` | 메일과 첨부 창의 스타일 |
 | `common/search.js`, `common/search.css` | 목록의 찾기와 거르기, 낱말과 사양을 견주는 규칙, 조사 |
@@ -172,7 +172,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 목록의 너비는 막대(`.divider`)가 `.mailbox`의 `--list`(%)에 적고 `localStorage`에 남긴다. 28~65이고 처음은 50이다. 틀린 값은 버린다. 막대와 조건 줄은 직원 화면에만 있다.
 - 메일 화면을 떠나거나 다시 그리기 전에 `leave`가 쪽과 두 칸의 스크롤을 적어 둔다. 바로 앞에 보던 것과 주소가 같을 때만 되돌리고, 다르면 고른 메일이 있는 쪽을 처음부터 보인다. 조건이 있으면
   답이 온 뒤에 되돌린다. 위쪽 메뉴의 링크는 목록을 그릴 때마다 마지막 메일의 주소로 맞추며 `#reply`와 `#write`는 넣지 않는다.
-- 상세의 맨 위는 `.detailTop` 한 줄이다. 태그의 자리(`.mailTags`)는 `showTags`가 채우고 [메일 삭제]는 records.js가 넣는다. 글자가 '답장'인 것은 화면에 하나만 둔다.
+- 상세의 맨 위는 `.detailTop` 한 줄이다. 태그의 자리(`.mailTags`)는 `showTags`가 채운다. 태그를 고르는 창은 `#app` 밖에 하나만 있어 같은 메일을 다시 그려도 남는다. 주소가 그 메일의 상세(`details`의 화면과 번호)가 아니게 되면 창을 닫고 후보를 비운다.
+  태그마다 마지막에 고른 상태를 `choose`가 기억해, 저장하는 중에 다시 바꾸면 끝난 뒤 다를 때만 한 번 더 보낸다. [메일 삭제]는 records.js가 넣는다. 글자가 '답장'인 것은 화면에 하나만 둔다.
 - 상세는 연 메일 한 통을 먼저 그리고 대화(`/thread`)를 뒤에 읽어 앞뒤에 넣는다. 연 메일의 줄은 옮기지 않고, 내려 읽던 중이면 본문의 자리를 지킨다. 접힌 메일은 펼칠 때 읽으며
   그 전에는 `article`을 만들지 않는다. 펼친 메일과 읽은 원문은 같은 메일을 다시 그리는 동안 남는다. 늦게 온 답은 연 메일(`key`)과 메일 목록(`stamp`)이 그대로일 때만 쓴다.
 - 연 메일을 읽지 못해도 제목과 시각은 목록의 값으로, 대화는 따로 읽어 보인다. 답장, 태그, 삭제, 업무, 발송 정보는 원문을 읽은 뒤에 넣으며, 다시 읽어 되면 그 답으로 채운다(`whole`).

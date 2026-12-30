@@ -12,17 +12,24 @@ button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;pa
 :is(.savedName,.condition)::after{content:'▾';position:absolute;right:11px;color:var(--text-muted)}:is(.savedName,.condition):hover{background:var(--primary-subtle-2)}
 .mailExtension{display:contents}
 .mailbox{overflow-wrap:anywhere}
-/* 태그는 업무 상태의 색과 섞이지 않게 중립색만 쓴다. 사용하지 않는 태그는 글자와 점선으로 구분한다. */
+/* 태그는 업무 상태의 색과 섞이지 않게 중립색을 쓰고, 상세에서 누를 수 있는 붙은 태그만 링크의 색으로 보인다. 사용하지 않는 태그는 글자와 점선으로 구분한다. */
 .mailTags{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-control)}
 .mailTags[hidden],.mailTags [role=alert]:empty{display:none}.tagList{display:contents}
 .tag{display:inline-flex;align-items:center;min-height:32px;min-width:0;max-width:100%;padding:0 12px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:var(--font-small);overflow-wrap:anywhere}
 .tag:has(button){padding-right:0}
+.mailTags .tag:not(.inactive){border-color:transparent;background:var(--primary-subtle-2)}.tagName{padding:4px 0;color:var(--link);font-weight:600;text-decoration:none}.tagName:hover{text-decoration:underline}.inactive .tagName{color:inherit;font-weight:400}
+.mailTags .tagBar{align-self:stretch;width:1px;margin:4px 0;padding:0;border-radius:0;background:var(--border)}
 .itemTags{display:flex;flex-wrap:wrap;gap:4px}.item .itemTags{margin:8px 0 0}.itemTags .tag{min-height:24px;padding:0 10px}
 .tag button{flex:none;width:32px;min-height:30px;margin-left:4px;padding:0;border-radius:20px;background:none;color:var(--text-muted);font-size:1rem;line-height:1}
 .tag button:hover{background:var(--border-soft);color:var(--text)}
 .tag.inactive,em.inactive{border:1px dashed var(--text-muted);background:var(--surface);color:var(--text-muted)}
-.mailTags .addTag{width:auto;min-height:32px;padding:4px 12px;font-size:var(--font-small)}
-:is(.mailTags,#finder,#tagDialog) [role=alert],.tagProblem{color:var(--danger);font-weight:400}.mailTags [role=alert]{flex-basis:100%}
+.mailTags :is(.addTag,.tagOn){width:auto;max-width:100%;min-height:32px;padding:4px 12px;font-size:var(--font-small);overflow-wrap:anywhere}
+.mailTags .tagOn{border:1px solid var(--border);background:var(--surface);color:var(--text-muted);font-weight:400}.mailTags .tagOn:enabled:hover{background:var(--primary-subtle-2);color:var(--text)}.mailTags .addTag[aria-expanded=true]{border-color:var(--primary);background:var(--primary-subtle-2)}
+/* 태그를 고르는 작은 창. */
+#tagPanel{position:fixed;inset:auto;width:480px;max-width:calc(100vw - 16px);margin:0;padding:16px;overflow:auto;overflow-wrap:anywhere;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);color:inherit;box-shadow:0 6px 22px color-mix(in srgb,var(--text) 18%,transparent)}
+#tagPanel:popover-open{display:grid;gap:8px}#tagPanel [hidden],#tagPanel [role=alert]:empty{display:none}#tagPanel :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:0;border:0;background:none}#tagPanel header button{width:32px;min-height:32px;padding:0}
+#tagPanel .choices{max-height:44vh;overflow:auto}#tagPanel label{display:grid;grid-template-columns:auto minmax(120px,2fr) 3fr;align-items:center;gap:12px;min-height:36px;padding:4px 8px;border-radius:var(--radius-control);cursor:pointer}#tagPanel label:hover{background:var(--primary-subtle-2)}#tagPanel label:has(:checked){background:var(--primary-subtle-2)}#tagPanel label:has(:checked) b{color:var(--primary)}#tagPanel label input{width:18px;height:18px;margin:0}
+:is(.mailTags,#tagPanel,#finder,#tagDialog) [role=alert],.tagProblem{color:var(--danger);font-weight:400}.mailTags [role=alert]{flex-basis:100%}
 .tagTable td:nth-child(-n+2){white-space:pre-line;overflow-wrap:anywhere}.tagTable td:first-child{min-width:140px;font-weight:600}.tagTable td:nth-child(3){font-variant-numeric:tabular-nums}
 #tagDialog,#savedDialog{overflow-wrap:anywhere}
 #savedDialog{width:min(560px,94%);max-height:90vh;padding:24px;border:0;border-radius:var(--radius-dialog);color:inherit}#savedDialog::backdrop{background:var(--backdrop)}
