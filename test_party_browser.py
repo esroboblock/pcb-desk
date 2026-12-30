@@ -4,13 +4,14 @@ import pytest
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_orders_browser import desk, line, page, permit  # noqa: E402,F401
+from test_party import complete  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
 
 def correct(page, **values):  # noqa: F811
     """[고치기]로 연 창에 적어 저장한다."""
-    page.locator(".party button").click()
+    page.locator(".workParty button").click()
     box = page.locator("#customerDialog")
     for name, value in values.items():
         box.locator(f"[name={name}]").fill(value)
@@ -26,20 +27,20 @@ def written(db, kind, key):
 def test_order(desk, db):  # noqa: F811
     db.execute("INSERT INTO customer_contact(customer_id,name,address,phone) VALUES (1,'김담당','kim@example.test','02-1')")
     desk.visit("orders/1")
-    shown = desk.locator(".party span")
+    shown = desk.locator(".workParty div")
     expect(shown).to_have_text("담당자　없음")
     with desk.expect_response("**/order-contacts"):
         desk.locator(".contactPick select").select_option("1")
     expect(shown).to_have_text("담당자　김담당 · kim@example.test · 02-1")
     # 적던 모델이 있으면 먼저 저장하게 한다.
     line(desk, 0).locator("[name=quantity]").fill("7")
-    desk.locator(".party button").click()
+    desk.locator(".workParty button").click()
     assert desk.asked == ["저장하지 않은 내용이 있습니다. 먼저 저장해 주세요."]
     line(desk, 0).locator("[name=quantity]").fill("10")
     box = correct(desk, person="<b>박</b> 과장", phone="")
     expect(shown).to_have_text("담당자　<b>박</b> 과장 · kim@example.test")
     expect(box).to_be_hidden()
-    expect(desk.locator(".party button")).to_be_focused()
+    expect(desk.locator(".workParty button")).to_be_focused()
     assert db.execute("SELECT name,phone FROM customer_contact").fetchall() == [("김담당", "02-1")]
     # 그사이 다른 화면에서 바꿨으면 알리고 적은 값은 창에 남긴다.
     db.execute("UPDATE sales_order SET version=version+1 WHERE id=1")
@@ -55,19 +56,19 @@ def test_quote(desk, db, monkeypatch):  # noqa: F811
     for n, address in enumerate(("quote/1/analysis", "quote/1")):
         desk.visit(address)
         correct(desk, person=f"담당 {n}", email="a@example.test")
-        expect(desk.locator(".party span")).to_have_text(f"담당자　담당 {n} · a@example.test")
+        expect(desk.locator(".workParty div")).to_have_text(f"담당자　담당 {n} · a@example.test")
         assert written(db, "quote", 1) == (f"담당 {n}", "a@example.test", "")
     assert db.execute("SELECT sheet->'head' FROM quote WHERE id=1").fetchone() == before
     permit(monkeypatch, "orders")
     desk.visit("quote/1")
     desk.reload()
-    expect(desk.locator(".party span")).to_have_text("담당자　담당 1 · a@example.test")
-    expect(desk.locator(".party button")).to_have_count(0)
+    expect(desk.locator(".workParty div")).to_have_text("담당자　담당 1 · a@example.test")
+    expect(desk.locator(".workParty button")).to_have_count(0)
     permit(monkeypatch, "quotes", "estimates")
     db.execute("UPDATE quote SET canceled=true WHERE id=1")
     desk.reload()
-    expect(desk.locator(".party span")).to_be_visible()
-    expect(desk.locator(".party button")).to_have_count(0)
+    expect(desk.locator(".workParty div")).to_be_visible()
+    expect(desk.locator(".workParty button")).to_have_count(0)
 
 
 def test_saved_then_corrected(desk, db):  # noqa: F811
@@ -77,12 +78,12 @@ def test_saved_then_corrected(desk, db):  # noqa: F811
     desk.locator('#finder [data-customer="1"]').click()
     notice = desk.locator("#sheetForm [name=notice]")
     notice.fill("확인")
-    desk.locator(".party button").click()
+    desk.locator(".workParty button").click()
     assert desk.asked == ["저장하지 않은 내용이 있습니다. 먼저 저장해 주세요."]
     desk.locator("#sheetForm button[type=submit]").click()
     expect(desk.locator("#sheetForm footer [role=status]")).to_contain_text("저장")
     correct(desk, person="박 과장")
-    expect(desk.locator(".party span")).to_have_text("담당자　박 과장")
+    expect(desk.locator(".workParty div")).to_have_text("담당자　박 과장")
     expect(notice).to_have_value("확인")
 
 
@@ -101,3 +102,29 @@ def test_names(desk, db):  # noqa: F811
     expect(desk.locator(".detail h2")).to_have_text("새 이름")
     desk.visit("mail/2")
     expect(desk.locator(".workLine .who").first).to_have_text("테스트 전자")
+
+
+def test_sheet_is_not_changed(desk, db, web):  # noqa: F811
+    """담당자 칸의 모양이 견적서 양식에 번지지 않는다. 양식의 '수신'과 '공급자'는 작성 화면과 출력에서 표의 모든 줄에 걸친 칸이고, 담당자는 보통 글자다."""
+    measured = """heads => heads.map(head => {
+      const table=head.closest('table')
+      return [head.textContent,getComputedStyle(head).display,head.rowSpan===table.rows.length,
+        Math.abs(head.getBoundingClientRect().height-table.getBoundingClientRect().height)<4]
+    })"""
+    desk.visit("estimates")
+    desk.locator("#newEstimate").click()
+    desk.locator('#finder [data-customer="1"]').click()
+    heads = desk.locator(".sheetHead th.party")
+    expect(heads.first).to_be_visible()
+    sheet = heads.evaluate_all(measured)
+    assert [head[0] for head in sheet] == ["수신", "공급자"] and all(head[1:] == ["table-cell", True, True] for head in sheet), sheet
+    looks = "node => { const {fontWeight,color,backgroundColor}=getComputedStyle(node); return [fontWeight,color,backgroundColor] }"
+    weight, color, background = desk.locator(".workParty div").evaluate(looks)
+    assert (weight, background) == ("400", "rgba(0, 0, 0, 0)") and color == desk.locator(".workParty").evaluate(looks)[1]
+    eid = db.execute("SELECT max(id) FROM quote").fetchone()[0]
+    complete(db, eid)
+    desk.goto("about:blank")
+    desk.goto(f"{web}/#quote-print/{eid}/1")
+    expect(desk.locator("#papers .paper").first).to_be_visible()
+    desk.emulate_media(media="print")
+    assert desk.locator("#papers .sheetHead th.party").evaluate_all(measured) == sheet

@@ -5,10 +5,10 @@ const fields={person:['담당자 이름','maxlength="300"'],email:['메일 주�
 
 export function createParty({app,dialog,safe,redrawHere,refocus,tell,unsaved}){
 const partyText=party=>Object.keys(fields).map(name=>party[name]).filter(Boolean).join(' · ')||'없음'
-const partyPanel=(party,editable)=>`<div class="party"><span>담당자　${safe(partyText(party))}</span>${editable?'<button type="button" class="quiet">고치기</button>':''}</div>`
+const partyPanel=(party,editable)=>`<div class="workParty"><div>담당자　${safe(partyText(party))}</div>${editable?'<button type="button" class="quiet">고치기</button>':''}</div>`
 // readVersion은 화면이 마지막으로 읽거나 저장한 업무의 버전을 돌려준다.
 function bindParty(kind,id,readVersion,party){
-  const open=app.querySelector('.party button')
+  const open=app.querySelector('.workParty button')
   if(open)open.onclick=()=>{
     if(unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')
     dialog.innerHTML=`<form><h2 id="customerHeading">담당자 정보 고치기</h2>
@@ -32,7 +32,7 @@ function bindParty(kind,id,readVersion,party){
         const result=await quoteRequest(`./${kind}-party`,{method:'POST',body:JSON.stringify({[kind]:id,version:readVersion(),...Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))})})
         if(!result.ok)return tell(status,await reason(result,'저장하지 못했습니다. 적은 값을 확인해 주세요.'))
         stored=true
-        if(await redraw())refocus('.party button')
+        if(await redraw())refocus('.workParty button')
       }catch(error){tell(status,error.saved||'저장 결과를 확인하지 못했습니다. 새로고침해 확인해 주세요.')}
       finally{
         lock(false)
