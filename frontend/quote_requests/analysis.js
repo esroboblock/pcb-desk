@@ -74,7 +74,7 @@ function render(id){
   getOrders().bindEstimates(o,()=>typed()?'업무 메모를 먼저 저장해 주세요.':'')
   host.querySelector('#products').onclick=event=>{
     const {open,finish:done}=event.target.dataset,m=targets.find(m=>m.id===Number(open||done))
-    if(open)products.openEditor({order:screen,item:m})
+    if(open)products.openEditor({order:screen,item:m,mails:o.mails.map(l=>({id:l.mid,tag:'연결 메일'})),key:'order/'+o.id})
     else if(done)finish(m,event.target)
   }
 }

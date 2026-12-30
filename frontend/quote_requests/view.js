@@ -200,6 +200,9 @@ function itemPanel(request){
       <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
     ${editable?chooseDefaults(items):''}<small role="status"></small></div>`
 }
+// 제품 창을 연다. 왼쪽에 원본 메일과 추가 자료로 이은 메일을 보인다.
+const openEditor=(request,options={})=>products.openEditor({request,...options,key:'quote/'+request.qid,
+  mails:[...request.direct?[]:[{id:request.id,tag:'원본 메일'}],...mailsOf(request.qid).filter(l=>!l.original).map(l=>({id:l.mid,tag:'연결 메일'}))]})
 function bindItems(request){
   const quote=request.qid
   const panel=host.querySelector('#products')
@@ -271,16 +274,16 @@ function bindItems(request){
   if(request.reanalysis){
     panel.onclick=event=>{
       const id=Number(event.target.dataset.open)
-      if(id)products.openEditor({request,item:targets(request).find(i=>i.id===id)})
+      if(id)openEditor(request,{item:targets(request).find(i=>i.id===id)})
     }
     return
   }
   kits.bindCombos(panel,request,saveCombo)
   panel.querySelector('.findItem').onclick=()=>products.find(screen(request))
-  panel.querySelector('.newProduct').onclick=()=>products.openEditor({request})
+  panel.querySelector('.newProduct').onclick=()=>openEditor(request)
   panel.onclick=e=>{
     const {open,copy}=e.target.dataset
-    if(open||copy)products.openEditor({request,copy:!!copy,
+    if(open||copy)openEditor(request,{copy:!!copy,
       item:data.find(i=>i.id===Number(open||copy))})
     if(e.target.dataset.remove && confirm('이 견적요청에서 아이템을 삭제할까요?'))save({action:'remove',item:Number(e.target.dataset.remove)},'아이템을 삭제했습니다.')
     if(e.target.dataset.release)saveCombo({action:'release',combo:Number(e.target.dataset.release)},'조합을 해제했습니다.')
@@ -289,8 +292,8 @@ function bindItems(request){
 // 제품 찾기가 제품을 넣을 견적요청이다. 발주 화면도 같은 이름의 함수를 넘긴다. add는 넣지 못한 까닭을 돌려준다.
 const screen=(request,opened=location.hash)=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
   used:()=>new Set(itemsOf(request.qid).map(i=>i.product_id)),
-  variant:variant=>products.openEditor({request,variant}),
-  create:name=>products.openEditor({request,name}),
+  variant:variant=>openEditor(request,{variant}),
+  create:name=>openEditor(request,{name}),
   // 닫혔다는 신호는 늦게 올 수 있다. 그사이 다른 화면으로 옮겼거나 다른 칸을 눌렀으면 초점을 빼앗지 않는다.
   onClose(){
     if(location.hash!==opened||shownHash()!==opened||document.activeElement.matches('input,select,textarea'))return

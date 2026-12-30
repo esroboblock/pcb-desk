@@ -51,6 +51,40 @@ function keepLetters(host,key){
   }
 }
 
+// 제품 창의 왼쪽 칸(host)에 메일을 보인다. mails는 [{id,tag}]이고 처음은 첫 메일이다. 보일 메일이 없으면 false를 돌려준다.
+// 창을 닫았다 열어도 같은 견적요청이나 발주(key)에서는 고른 메일과 읽던 자리가 남는다. 상세의 칸과는 너비가 달라 자리를 따로 적는다.
+let aside={}
+function showBeside(host,mails,key){
+  const shown=mails.flatMap(({id,tag})=>getMessages().filter(m=>m.id===id).map(m=>({m,tag})))
+  if(!shown.length)return false
+  if(aside.key!==key)aside={key,tops:new Map()}
+  const {tops}=aside,label=({m,tag})=>safe(`${tag} · ${m.title}`)
+  host.innerHTML=`<div class="besideTop">${shown.length>1?`<select aria-label="메일 고르기">${shown.map(s=>`<option value="${s.m.id}">${label(s)}</option>`).join('')}</select>`:`<b>${label(shown[0])}</b>`}</div>
+    <div class="besideLetter" tabindex="0" role="region" aria-label="메일"></div>`
+  const pick=host.querySelector('select'),place=host.querySelector('.besideLetter')
+  async function draw(){
+    const {id}=(shown.find(s=>s.m.id===aside.mail)||shown[0]).m
+    aside.mail=id
+    if(pick)pick.value=id
+    place.innerHTML=`<div data-letter="${id}"><div class="letter"></div></div>`
+    const entry=place.firstChild
+    const back=()=>{if(entry.isConnected)place.scrollTop=tops.get(id)||0}
+    back()
+    // 이미 읽은 원문은 바로 그려진다. 처음 읽는 메일은 답이 온 뒤에 자리를 찾는다.
+    await openLetter(entry,'target="_blank"')
+    back()
+  }
+  // 닫힌 창에서는 자리를 알 수 없다.
+  place.onscroll=()=>{if(place.clientHeight&&place.querySelector('article'))tops.set(aside.mail,place.scrollTop)}
+  if(pick)pick.onchange=()=>{
+    aside.mail=Number(pick.value)
+    draw()
+  }
+  // 창이 열린 뒤에 불러야 자리를 옮길 수 있다.
+  draw()
+  return true
+}
+
 const mailPanel=editable=>`<div id="linkedMails"><header><h3>연결된 메일 <span></span></h3>${editable?'<button type="button" class="quiet">메일 찾기</button>':''}</header>
       <div class="letters"></div><small role="status"></small></div>`
 
@@ -249,5 +283,5 @@ function bindMails(e,editable,kind='estimate',{keep,previous}={}){
   return link
 }
 
-return {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}
+return {letterEntry,keepLetters,showBeside,mailPanel,bindMails,pickMails,askUnread}
 }

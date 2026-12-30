@@ -2,14 +2,14 @@ import {createProductEditor} from './editor.js'
 
 export function createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,quoteTable,
   getQuoteItems,getCombos,getRows,getOrders,getKits,kitTable,kitSizeText,arrayText,
-  reason,redrawHere,reread,openSaved,tell,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
+  reason,redrawHere,reread,openSaved,tell,showBeside,quoteScreen,setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo,bindRows}){
 let data=[]
 // 제품 검색은 main의 공용 사양 비교 규칙을 주입받는다.
 const matchesProduct=(words,p)=>matchesSpec(words,[p.name,p.code,p.material],p)
 
 const {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}=createProductEditor({
   app,safe,can,setKeys,customers,getProduct:id=>getProduct(id),getProducts:()=>data,getCombos,
-  reason,redrawHere,reread,openSaved,tell,quoteScreen,findItem:(...args)=>findItem(...args),nameKey,productFacts:p=>productFacts(p)})
+  reason,redrawHere,reread,openSaved,tell,showBeside,quoteScreen,findItem:(...args)=>findItem(...args),nameKey,productFacts:p=>productFacts(p)})
 const customerLink=(id,name)=>customers.link(id,name)
 const ownerName=p=>customers.get(p.customer_id).name
 function ownerLink(p){

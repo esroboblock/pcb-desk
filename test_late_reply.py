@@ -376,8 +376,8 @@ def test_same_screen_as_before(desk, db, name):
     late.continue_()
     expect(desk.locator(save.shown).first).to_contain_text(save.text)
     expect(desk).to_have_url(f"{desk.base}/{save.after}")
-    if name != "품목 추가":
-        expect(desk.locator("dialog[open]")).to_have_count(0)
+    # 제품을 넣거나 등록하는 창은 이어서 넣을 수 있게 남는다.
+    expect(desk.locator("dialog[open]")).to_have_count(1 if name in ("품목 추가", "품목 등록") else 0)
     assert db.execute(save.done).fetchone()[0]
     assert not desk.asked
 

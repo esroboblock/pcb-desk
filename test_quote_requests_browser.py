@@ -71,10 +71,12 @@ def test_from_mail_to_memo(desk, db):
     dialog.locator("[name=name]").fill("새 보드")
     dialog.locator("[type=submit]").click()
     said(desk, "제품을 등록하고 요청에 추가했습니다.")
+    dialog.get_by_role("button", name="취소").click()
     items(desk).filter(has_text="새 보드").locator(".copy").click()
     dialog.locator("[name=name]").fill("복사한 보드")
     dialog.locator("[type=submit]").click()
     expect(items(desk)).to_have_count(3)
+    dialog.get_by_role("button", name="취소").click()
     expect(items(desk).locator("td:nth-child(3)")).to_have_text(["반복", "신규", "신규"])
     # 둘을 조합해 크기를 적고, 하나를 빼면 조합이 풀린다. 그동안 적던 메모는 그대로다.
     desk.locator("#memoText").fill("급한 요청\n둘째 줄")

@@ -6,6 +6,19 @@
 .specFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
 #productDialog [role=status]{color:var(--danger)}
 #productDialog [role=status]:empty{display:none}
+.formBody,.formFoot{display:contents}
+#productDialog [role=status].done{background:none;color:var(--success)}
+.productActions>div{display:flex;gap:10px}
+/* 왼쪽에 메일, 오른쪽에 양식. 창은 움직이지 않고 메일과 양식의 입력 칸이 따로 움직인다. 안내와 단추는 그 아래에 늘 보인다. */
+#productDialog.beside{width:min(1280px,96vw);max-width:none;height:min(860px,92vh);max-height:none;padding:0;overflow:hidden}
+#productDialog.beside[open]{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,560px)}
+#productDialog.beside form{display:flex;flex-direction:column;gap:0;min-height:0;max-width:none}
+#productDialog.beside .formBody{flex:1;display:grid;grid-auto-rows:max-content;gap:18px;min-width:0;min-height:0;overflow:auto;padding:24px}
+#productDialog.beside .formFoot{display:grid;gap:10px;padding:12px 24px 20px;border-top:1px solid var(--border)}
+.besideMail{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border)}
+.besideTop{padding:24px 24px 12px;overflow-wrap:anywhere}
+.besideLetter{flex:1;min-height:0;overflow:auto;padding:0 24px 24px;overflow-wrap:anywhere}.besideLetter:focus-visible{outline-offset:-2px}.besideLetter .letter{max-height:none;margin:0;overflow:visible}
+@media(max-width:1023px){#productDialog.beside[open]{grid-template:minmax(0,2fr) minmax(0,3fr)/minmax(0,1fr)}.besideMail{border-right:0;border-bottom:1px solid var(--border)}}
 .productTitle,.productActions{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .productTitle button,.productActions button{width:auto;white-space:nowrap}
 .productActions [type=button]{background:var(--surface);color:var(--text);border-color:var(--border)}
