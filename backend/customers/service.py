@@ -116,6 +116,15 @@ def choose_contact(db, cid, contact):
     return found
 
 
+def party(db, cid, contact=None):
+    """업무에 남길 거래처 네 항목(고객사명, 담당자명, 이메일, 전화). 고르지 않았거나 적지 않은 것은 빈 글자다. 다른 고객사의 담당자는 읽지 않는다."""
+    with db.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute("""SELECT c.name AS customer,coalesce(k.name,'') AS person,coalesce(k.address,'') AS email,
+                                        coalesce(k.phone,'') AS phone
+                                 FROM customer c LEFT JOIN customer_contact k ON k.id=%s AND k.customer_id=c.id
+                                 WHERE c.id=%s""", (contact, cid)).fetchone()
+
+
 def read_contact(cursor, cid, data, *, phone="", other_than=None):
     """저장할 담당자의 이름, 주소, 전화. 주소와 전화는 비울 수 있다. 고객사를 잠근 뒤에 부른다."""
     name, address = read_text(data["name"], MAX_TEXT, "담당자 이름은"), read_text(data["address"], MAX_TEXT, "메일 주소는")

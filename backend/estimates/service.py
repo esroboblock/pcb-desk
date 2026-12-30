@@ -28,8 +28,8 @@ def insert_line(db, eid, kid, qty, price=None):
                (eid,kid,qty,price,*kit_snapshot(db,kid),Jsonb(parts(db,kid))))
 
 
-def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
-    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다."""
+def insert(db, qid, document, customer=None, *, contact=None, copied_from=None, record=None):
+    """의뢰는 원래 견적에 작성 양식을 붙이고, 직접 작성·발주 후 작성·복사는 독립 견적을 만든다. contact는 새 견적에 남길 담당자다."""
     value = Jsonb(document) if document is not None else None
     if qid is not None:
         lock_open_quote(db, qid)
@@ -39,9 +39,9 @@ def insert(db, qid, document, customer=None, *, copied_from=None, record=None):
                       WHERE id=%s AND mid IS NOT NULL ON CONFLICT DO NOTHING""", (qid,))
         eid = qid
     else:
-        eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from)
-                             VALUES(%s,%s,'작성 중',now(),%s) RETURNING id""",
-                          (customer, value, copied_from)).fetchone()
+        eid, = db.execute("""INSERT INTO quote(customer_id,sheet,stage,estimate_created,copied_from,party)
+                             VALUES(%s,%s,'작성 중',now(),%s,%s) RETURNING id""",
+                          (customer, value, copied_from, Jsonb(customers.party(db, customer, contact)))).fetchone()
     if document and document.get("rows"):
         sync(db, eid, document, copying=copied_from is not None)
         if qid is None:
@@ -557,7 +557,7 @@ def create(db, data, *, record=None, authorize=None):
         # 고른 담당자는 견적서에 글자로만 남긴다.
         person = data.get("contact_id")
         named = ("", "") if person is None else customers.choose_contact(db, customer, person)
-        return insert(db, None, new_document(db, company["name"], *named, []), customer, record=record)
+        return insert(db, None, new_document(db, company["name"], *named, []), customer, contact=person, record=record)
     with db.transaction():
         pending = confirm_items(db, data, record=record, authorize=authorize)
         if pending:

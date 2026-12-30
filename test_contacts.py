@@ -4,6 +4,7 @@ import pytest
 import app
 import identity
 from backend.customers import service as customers
+from backend.quote_requests import service as quotes
 from test_order import model, new_order
 from test_transactions import post, simultaneous
 
@@ -105,3 +106,21 @@ def test_delete_with_the_customer(db, quote):
     assert app.deletion_info(db, "customers", cid) == {"links": [], "count": 2}
     assert app.delete_record(db, "customers", cid, 0) == (409, {"links": [], "count": 2}) and len(saved(db)) == 3
     assert app.delete_record(db, "customers", cid, 2) == (200, {}) and saved(db) == [(1, "담당", "a@example.test")]
+
+
+def test_party_at_intake(db):
+    """견적요청, 새 견적, 새 발주를 접수할 때 고른 담당자나 함께 저장한 보낸 사람의 값이 업무에 남는다."""
+    cid = customers.create_customer(db, "가 전자")
+    kim, = db.execute("""INSERT INTO customer_contact(customer_id,name,address,phone)
+                         VALUES (%s,'김담당','kim@a.example','010-1') RETURNING id""", (cid,)).fetchone()
+    chosen = {"customer": "가 전자", "person": "김담당", "email": "kim@a.example", "phone": "010-1"}
+    saved = {"customer": "가 전자", "person": "이담당", "email": "lee@a.example", "phone": ""}
+    party = lambda table, rid: db.execute(f"SELECT party FROM {table} WHERE id=%s", (rid,)).fetchone()[0]  # noqa: E731
+    first, second, third = (letter(db, "lee@a.example", "이담당") for _ in range(3))
+    assert party("quote", quotes.receive(db, first, cid, person=kim)) == chosen
+    assert party("quote", quotes.receive(db, second, cid, contact=True)) == saved
+    assert party("quote", app.create_estimate(db, {"customer": cid, "contact_id": kim})) == chosen
+    assert party("quote", app.create_estimate(db, {"customer": cid})) == {"customer": "가 전자", "person": "", "email": "", "phone": ""}
+    order = {"customer": cid, "memo": "", "models": [model("제어")]}
+    assert party("sales_order", app.create_order(db, {**order, "mails": [], "contact_id": kim})) == chosen
+    assert party("sales_order", app.create_order(db, {**order, "mails": [{"mail": third, "note": ""}], "contact": third})) == saved

@@ -74,8 +74,10 @@ def without_0021(tables):
         del row["spec"]
     for row in tables.get("customer", []):
         del row["version"]
+        row.pop("active", None)
     for row in [*tables.get("quote", []), *tables.get("sales_order", [])]:
         row.pop("contact_id", None)
+        row.pop("party", None)
     for row in tables.get("product", []):
         row["silk_method"] = None
     for row in tables.get("order_model", []):
@@ -146,7 +148,7 @@ def test_every_start_meets(empty_database, migrate, start):
             app.check_database()
         migrate()
         app.check_database()
-        assert version(db) == ["0042"] and shape(db) == new
+        assert version(db) == ["0043"] and shape(db) == new
         # 더해진 열 말고는 그대로다.
         for name, rows in read(db, tables).items():
             assert [{column: row[column] for column in old} for row, old in zip(rows, before[name], strict=True)] == before[name]
@@ -169,7 +171,7 @@ def test_one_side_back(db, migrate):
         command.downgrade(CONFIG, side)
         assert version(db) == [left] and read(db, SPEC_TABLES) == without_0022(kept)
         migrate()
-        assert version(db) == ["0042"] and shape(db) == new and read(db, SPEC_TABLES) == kept
+        assert version(db) == ["0043"] and shape(db) == new and read(db, SPEC_TABLES) == kept
     db.execute("DELETE FROM process_place; DELETE FROM process_scan; UPDATE order_model SET sheet_id=NULL,status='대기'; DELETE FROM spec_sheet")
     add_mail(db)
     add_history(db)
@@ -178,7 +180,7 @@ def test_one_side_back(db, migrate):
     assert version(db) == ["0018_history"] and read(db, MAIL_TABLES + HISTORY) == {**kept, "mail": [
         {key: value for key, value in row.items() if key not in ("recipient_names", "cc_names")} for row in kept["mail"]]}
     migrate()
-    assert version(db) == ["0042"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
+    assert version(db) == ["0043"] and shape(db) == new and read(db, MAIL_TABLES + HISTORY) == kept
 
 
 def test_cancel_reason_and_silk_method(empty_database, migrate):
@@ -233,7 +235,7 @@ def test_order_analysis(empty_database, migrate):
         new, now = shape(db), read(db, tables)
         remove_price_refs(now["order_model"])
         assert [row.pop("analysis") for row in now["order_model"]] == ["", "", ""]
-        assert now["sales_order"][0].pop("contact_id") is None and now == before
+        assert now["sales_order"][0].pop("contact_id") is None and now["sales_order"][0].pop("party")["customer"] == "가 전자" and now == before
         # 분석 중인 모델은 취소할 수 있지만 투입할 수 없다.
         db.execute("UPDATE order_model SET analysis='분석' WHERE status<>'투입'")
         for wrong in ("status='투입',cancel_reason='' WHERE id=1", "analysis='분석' WHERE id=2", "analysis='대기' WHERE id=1"):
@@ -262,7 +264,7 @@ def test_recall(db, migrate):
     before = read(db, SPEC_TABLES)
     with pytest.raises(RuntimeError, match="회수한 사양서가 1장"):
         command.downgrade(CONFIG, "0022")
-    assert version(db) == ["0042"] and shape(db) == new and read(db, SPEC_TABLES) == before
+    assert version(db) == ["0043"] and shape(db) == new and read(db, SPEC_TABLES) == before
 
 
 def test_quoted_specs(db, migrate):
@@ -357,11 +359,12 @@ def test_contact_links(db, migrate):
     migrate()
     now = read(db, ["customer_contact", "sales_order"])
     assert shape(db) == new and (now["customer_contact"][0].pop("phone"), now["sales_order"][0].pop("contact_id")) == ("", None)
+    assert now["customer_contact"][0].pop("active") is True and now["sales_order"][0].pop("party") == {"customer": "가 전자", "person": "", "email": "", "phone": ""}
     assert now == before
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'이담당',''), (1,'박담당','')")
     with pytest.raises(RuntimeError, match="담당자가 2명"):
         command.downgrade(CONFIG, "0029")
-    assert version(db) == ["0042"] and shape(db) == new
+    assert version(db) == ["0043"] and shape(db) == new
     db.execute("DELETE FROM customer_contact WHERE address=''")
     command.downgrade(CONFIG, "0029")
     assert shape(db) == old and read(db, ["customer_contact", "sales_order"]) == before
@@ -418,7 +421,7 @@ def test_refused_back_changes_nothing(db, target, scanned, error, reason):
     before = shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)
     with pytest.raises(error, match=reason):
         command.downgrade(CONFIG, target)
-    assert version(db) == ["0042"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
+    assert version(db) == ["0043"] and (shape(db), read(db, SPEC_TABLES + MAIL_TABLES + HISTORY)) == before
     app.check_database()
 
 
@@ -492,7 +495,7 @@ def test_quote_item_defaults_and_unsafe_downgrade(db, quote, migrate):
     with pytest.raises(DBAPIError) as error:
         command.downgrade(CONFIG, "0033")
     assert isinstance(error.value.orig, psycopg.errors.UniqueViolation)
-    assert version(db) == ["0042"] and read(db, kept) == kept
+    assert version(db) == ["0043"] and read(db, kept) == kept
 
 
 def issued_items(db, *revisions):
@@ -683,7 +686,7 @@ def test_mail_names(db, migrate):
     command.downgrade(CONFIG, "0040")
     assert version(db) == ["0040"] and not {"recipient_names", "cc_names"} & read(db, ["mail"])["mail"][0].keys()
     migrate()
-    assert version(db) == ["0042"] and read(db, [*before]) == before
+    assert version(db) == ["0043"] and read(db, [*before]) == before
 
 
 def test_0042_keeps_numbered_draft_and_shop_history(db, migrate):
@@ -699,5 +702,77 @@ def test_0042_keeps_numbered_draft_and_shop_history(db, migrate):
         for row in after[name]:
             for column in columns:
                 assert row.pop(column) == ({} if column == "extensions" else None)
+    assert after["quote"][0].pop("party")["customer"] == "가 전자"
     assert after == before
-    assert version(db) == ["0042"]
+    assert version(db) == ["0043"]
+
+
+PARTY_TABLES = ["customer", "customer_contact", "quote", "quote_revision", "sales_order", "order_model", "business_history"]
+
+
+def test_party_and_active(db, migrate):
+    """0043은 있던 업무에 전환할 때의 고객사와 이은 담당자를 남기고 번호와 연결은 그대로 둔다. 되돌리면 더한 칸만 사라진다."""
+    new = shape(db)
+    command.downgrade(CONFIG, "0042")
+    old = shape(db)
+    db.execute("INSERT INTO customer(name) VALUES ('가 전자'),('나 전자')")
+    db.execute("""INSERT INTO customer_contact(customer_id,name,address,phone) VALUES
+                  (1,'김담당','kim@example.test','010-1'),(1,'','lee@example.test',''),(2,'박담당','','')""")
+    db.execute("INSERT INTO quote(customer_id,number,contact_id,version) VALUES (1,'E-1',1,3),(1,NULL,2,1),(2,'E-3',NULL,1)")
+    db.execute("INSERT INTO sales_order(customer_id,number,contact_id) VALUES (2,'SO-1',3),(1,'SO-2',NULL)")
+    add_history(db)
+    before = read(db, PARTY_TABLES)
+    migrate()
+    assert shape(db) == new
+    assert [tuple(party.values()) for party, in db.execute("""
+        SELECT jsonb_build_object('1',party->'customer','2',party->'person','3',party->'email','4',party->'phone')
+        FROM (SELECT 1 AS k,id,party FROM quote UNION ALL SELECT 2,id,party FROM sales_order) d ORDER BY k,id""")] == [
+        ("가 전자", "김담당", "kim@example.test", "010-1"), ("가 전자", "", "lee@example.test", ""), ("나 전자", "", "", ""),
+        ("나 전자", "박담당", "", ""), ("가 전자", "", "", "")]
+    after = read(db, PARTY_TABLES)
+    assert all(row.pop("active") is True for name in ("customer", "customer_contact") for row in after[name])
+    for row in after["quote"] + after["sales_order"]:
+        del row["party"]
+    assert after == before
+    command.downgrade(CONFIG, "0042")
+    assert shape(db) == old and read(db, PARTY_TABLES) == before
+
+
+def test_party_filled_when_missing(db):
+    """거래처를 적지 않고 넣은 업무에는 customers.party와 같은 값이 남는다. 적은 값과 나중에 바꾼 담당자는 건드리지 않는다."""
+    from backend.customers.service import party
+
+    db.execute("INSERT INTO customer(name) VALUES ('가 전자')")
+    db.execute("""INSERT INTO customer_contact(customer_id,name,address,phone) VALUES
+                  (1,'김담당','kim@example.test','010-1'),(1,'이담당','','010-2'),(1,'박담당','park@example.test',''),(1,'','no@example.test','')""")
+    given = {"customer": "적은 이름", "person": "", "email": "", "phone": ""}
+    for table in ("quote", "sales_order"):
+        for contact in (None, 1, 2, 3, 4):
+            saved, = db.execute(f"INSERT INTO {table}(customer_id,contact_id) VALUES (1,%s) RETURNING party", (contact,)).fetchone()
+            assert saved == party(db, 1, contact)
+        kept, = db.execute(f"INSERT INTO {table}(customer_id,contact_id,party) VALUES (1,1,%s) RETURNING id", (json.dumps(given),)).fetchone()
+        db.execute(f"UPDATE {table} SET contact_id=2 WHERE id=%s", (kept,))
+        assert db.execute(f"SELECT party FROM {table} WHERE id=%s", (kept,)).fetchone() == (given,)
+        for wrong in ("NULL", "'{}'", "'[\"customer\",\"person\",\"email\",\"phone\"]'"):
+            with pytest.raises((psycopg.errors.NotNullViolation, psycopg.errors.CheckViolation)):
+                db.execute(f"UPDATE {table} SET party={wrong}")
+
+
+def test_inactive_contacts(db):
+    """사용 중지한 담당자의 주소는 이어받을 수 있고, 사용 중인 것끼리는 겹치지 않는다. 이은 담당자는 지울 수 없고, 중지한 것이 있으면 되돌리지 않는다."""
+    db.execute("INSERT INTO customer(name) VALUES ('가 전자')")
+    add = "INSERT INTO customer_contact(customer_id,name,address) VALUES (1,%s,'sales@example.test')"
+    db.execute(add, ("김담당",))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute(add, ("이담당",))
+    db.execute("UPDATE customer_contact SET active=false")
+    db.execute(add, ("이담당",))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("UPDATE customer_contact SET active=true")
+    db.execute("INSERT INTO sales_order(customer_id,contact_id) VALUES (1,1)")
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        db.execute("DELETE FROM customer_contact WHERE id=1")
+    before = shape(db), read(db, PARTY_TABLES)
+    with pytest.raises(RuntimeError, match="고객사 0곳과 담당자 1명"):
+        command.downgrade(CONFIG, "0042")
+    assert version(db) == ["0043"] and (shape(db), read(db, PARTY_TABLES)) == before

@@ -204,7 +204,8 @@ def create(db, data, *, authorize=None, record=None):
     if person is not None:
         customers.choose_contact(db, customer, person)
     prepared = prepare_models(db, customer, None, data["models"], authorize=authorize)
-    oid = db.execute("INSERT INTO sales_order(customer_id,contact_id,memo) VALUES(%s,%s,%s) RETURNING id", (customer, person, memo)).fetchone()[0]
+    oid = db.execute("INSERT INTO sales_order(customer_id,contact_id,memo,party) VALUES(%s,%s,%s,%s) RETURNING id",
+                     (customer, person, memo, Jsonb(customers.party(db, customer, person)))).fetchone()[0]
     if record is not None:
         record(db, "sales_order", oid, "create")
     for link in mails:
@@ -212,7 +213,8 @@ def create(db, data, *, authorize=None, record=None):
     if contact is not None:
         name, address = incoming_sender(db, contact)
         customers.save_contact(db, customer, name, address, record=record)
-        db.execute("UPDATE sales_order SET contact_id=%s WHERE id=%s", (customers.contact_at(db, customer, address), oid))
+        saved = customers.contact_at(db, customer, address)
+        db.execute("UPDATE sales_order SET contact_id=%s,party=%s WHERE id=%s", (saved, Jsonb(customers.party(db, customer, saved)), oid))
     write_models(db, {"id": oid, "customer_id": customer, "number": None}, *prepared, authorize=authorize, record=record)
     return oid
 

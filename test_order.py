@@ -1036,7 +1036,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             for key in ("quote_item", "price_id", "spec"):
                 row.pop(key, None)
         assert after[2][0][0].pop("stage") == "작성 중"
-        assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
+        assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1 and after[0][0][0].pop("active") is True
         assert [(mail.pop("recipient_names"), mail.pop("cc_names")) for mail, in after[1]] == [(None, None)] * 2
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
@@ -1046,6 +1046,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis"), after[3][0][0].pop("contact_id")) == (None, "", None)
             for field in ("quote_item_id", "price_id", "analysis_source"):
                 assert after[4][0][0].pop(field) is None
+            assert after[3][0][0].pop("party")["customer"] == "가 전자"
         assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)
