@@ -309,7 +309,7 @@ def test_ask_once(letters):
 @pytest.mark.parametrize("fixed", [False, True], ids=["same", "phone"])
 @pytest.mark.parametrize("reached", [False, True], ids=["lost", "stored"])
 def test_unknown_without_address(letters, db, reached, fixed, existing):
-    """이메일 없는 연락처의 답을 받지 못했다. 저장되지 않았으면 다시 저장할 때 추가하고, 저장됐으면 그것을 열지 새로 추가할지 묻는다. 전부터 있던 같은 내용은 저장된 것으로 보지 않는다."""
+    """이메일 없는 연락처의 답을 받지 못했다. 다시 저장해도 스스로 보내지 않고, 그 뒤 생긴 연락처를 열지 새로 추가할지 묻는다. 전부터 있던 같은 내용은 보이지 않는다."""
     if existing:
         db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (%s,'김영수','')", (letters.serim,))
     before = saved(db)
@@ -329,20 +329,87 @@ def test_unknown_without_address(letters, db, reached, fixed, existing):
         form.locator("[data-customer]").click()
     save.click()
     last = (letters.hanbit if fixed else letters.serim, "김영수", "", phone)
+    opened, more = status.get_by_role("button", name="열기"), status.get_by_role("button", name="새로 추가")
     if reached:
-        first = (letters.serim, "김영수", "", "")
-        expect(status).to_contain_text("앞서 저장한 것으로 보이는 연락처가 있습니다: 세림전자 · 김영수.")
-        expect(form.locator("[name=phone]")).to_have_value(phone)
-        assert len(sent) == 1 and saved(db) == [*before, first]
-        if not existing:
-            status.get_by_role("button", name="그 연락처 열기").click()
-            expect(panel(letters).locator("h3")).to_have_text("연락처 상세")
-            assert len(sent) == 1
-            return
-        status.get_by_role("button", name="새로 추가").click()
-        before = [*before, first]
+        before = [*before, (letters.serim, "김영수", "", "")]
+        expect(status).to_contain_text("세림전자에 새로 생긴 연락처가 있습니다.")
+    else:
+        expect(status).to_contain_text("앞의 저장이 아직 처리 중일 수 있습니다.")
+    expect(opened).to_have_count(1 if reached else 0)
+    expect(form.locator("[name=phone]")).to_have_value(phone)
+    # 다시 눌러도 보내지 않는다. 꼭 적을 칸을 비우고 [새로 추가]를 눌렀던 것도 남지 않는다.
+    form.locator("[name=name]").fill("")
+    more.click()
+    form.locator("[name=name]").fill("김영수")
+    with letters.expect_response("**/products"):
+        save.click()
+    expect(more).to_be_enabled()
+    assert len(sent) == 1 and saved(db) == before
+    if reached and not existing:
+        opened.click()
+        expect(panel(letters).locator("h3")).to_have_text("연락처 상세")
+        assert len(sent) == 1
+        return
+    more.click()
     expect(panel(letters)).to_be_hidden()
     assert len(sent) == 2 and saved(db) == [*before, last]
+
+
+@both
+def test_unknown_still_saving(letters, db):
+    """첫 저장이 서버에서 처리 중일 때 답이 끊겼다. 다시 저장해도 보내지 않고, 끝난 뒤에는 새로 생긴 연락처로 보인다. 그사이 다른 화면에서 고쳤거나 다른 사람도 추가했으면 모두 보인다. 답을 받으면 동명이인도 묻지 않고 추가한다."""
+    letters.visit("mail/2")
+    # 요청은 그대로 가고 화면만 답을 받지 못한다.
+    letters.evaluate("""() => {
+      const real = fetch
+      window.sent = 0
+      window.fetch = (url, options) => {
+        if (!String(url).includes('customer-contacts') || sent++) return real(url, options)
+        real(url, options)
+        return Promise.reject(new TypeError('끊김'))
+      }
+    }""")
+    form, status = panel(letters).locator("form"), panel(letters).locator("[role=status]")
+    save, opened = form.get_by_role("button", name="저장", exact=True), status.get_by_role("button", name="열기")
+    before = saved(db)
+
+    def again():
+        with letters.expect_response("**/products"):
+            save.click()
+        expect(status.get_by_role("button", name="새로 추가")).to_be_enabled()
+        assert letters.evaluate("sent") == 1
+
+    def start():
+        owner(letters, NEW).locator("button").click()
+        form.locator("[data-customer]", has_text="세림전자").click()
+        form.locator("[name=address]").fill("")
+        save.click()
+
+    with db.transaction():
+        db.execute("SELECT 1 FROM customer WHERE id=%s FOR UPDATE", (letters.serim,))
+        start()
+        expect(status).to_contain_text("저장 결과를 확인하지 못했습니다.")
+        again()
+        expect(status).to_contain_text("앞의 저장이 아직 처리 중일 수 있습니다.")
+    for _ in range(50):
+        if len(saved(db)) > len(before):
+            break
+        letters.wait_for_timeout(100)
+    again()
+    expect(opened).to_have_text(["김영수 열기"])
+    db.execute("UPDATE customer_contact SET phone='02-111-1111',version=version+1 WHERE name='김영수'")
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (%s,'다른 사람','')", (letters.serim,))
+    form.locator("[name=phone]").fill("02-222-2222")
+    again()
+    expect(opened).to_have_count(2)
+    status.get_by_role("button", name="김영수 · 02-111-1111 열기").click()
+    expect(form.locator("[name=phone]")).to_have_value("02-111-1111")
+    panel(letters).get_by_role("button", name="닫기").click()
+    assert len(saved(db)) == len(before) + 2
+
+    start()
+    expect(panel(letters)).to_be_hidden()
+    assert [row[1] for row in saved(db)][-3:] == ["김영수", "다른 사람", "김영수"] and letters.evaluate("sent") == 2
 
 
 def read_again(page):  # noqa: F811

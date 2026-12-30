@@ -105,6 +105,7 @@ export function createMailContacts({customers,reread}){
     else form.querySelector('[role=status]').textContent='그사이 지운 연락처입니다. 다시 저장해 주세요.'
   }
   /* 양식 하나를 저장한다. send(again)은 보내고, 앞의 요청이 저장된 것을 알면 보내지 않는다. again은 앞의 결과를 몰라 자료를 새로 읽은 뒤인지다.
+     오류에 unsettled가 있으면 앞의 결과를 아직 모르는 것이라, 다음에도 자료를 먼저 읽는다.
      refused는 오류에 맞는 안내를 두었으면 참을 돌려준다. */
   function bindForm(form,send,refused){
     const mine=now,submit=form.querySelector('[type=submit]'),inputs=[...form.querySelectorAll('input')],status=form.querySelector('[role=status]')
@@ -137,7 +138,7 @@ export function createMailContacts({customers,reread}){
         lock(false)
         // 저장했는데 다시 읽지 못했으면 한 번 더 눌러 둘이 되지 않게 한다.
         submit.disabled=stored
-        if(!stored)unknown=error.unsure||unknown&&!error.status
+        if(!stored)unknown=error.unsure||error.unsettled||unknown&&!error.status
         const message=error.saved||error.message
         if(!here())return alert(message)
         if(!refused?.(error))status.textContent=message
@@ -207,18 +208,23 @@ export function createMailContacts({customers,reread}){
     choose()
     const state=()=>JSON.stringify([read(form),search.value.trim()]),first=state()
     now.typed=()=>state()!==first
-    // 답을 받지 못한 추가. 보낸 값과 그때 그 고객사에 있던 연락처의 번호다. 주소가 없는 연락처는 같은 것이 여럿일 수 있어 번호로 가른다.
-    let lost
-    bindForm(form,async again=>{
+    // 답을 받지 못한 추가. 보낸 값과 그때 그 고객사에 있던 연락처의 번호다. 서버가 아직 처리하고 있을 수도 있다. extra는 [새로 추가]를 눌렀는지다.
+    let lost,extra=false
+    // 다시 보내도 되는지 본다. 이메일이 같으면 서버가 겹치지 않게 막는다. 아니면 스스로 보내지 않고, 그 뒤 새로 생긴 연락처를 보이며 묻는다. 저장된 것이면 참이다.
+    function settled(values){
+      const {customer,before}=lost,added=customers.contactsIn(customer).filter(c=>!before.has(c.id))
+      const guarded=!!values.address&&chosen.id===customer&&values.address.toLowerCase()===lost.values.address.toLowerCase()
+      const found=guarded?added.filter(c=>sameValues(c,lost.values)):added
+      if(guarded&&!found.length)return false
+      if(guarded&&names.every(name=>values[name]===lost.values[name]))return true
+      throw Object.assign(Error(found.length?`앞에서 저장을 누른 뒤 ${customers.get(customer)?.name||'그 고객사'}에 새로 생긴 연락처가 있습니다. 앞에서 저장한 것인지 열어서 확인하고, 아니면 지금 적은 값으로 새로 추가해 주세요.`:
+        '앞의 저장이 아직 처리 중일 수 있습니다. 잠시 뒤 [저장]을 다시 눌러 확인하거나, 저장되지 않은 것이 확실하면 새로 추가해 주세요.'),{found})
+    }
+    async function send(again,extra){
       if(!chosen)throw Object.assign(Error('고객사를 찾아 골라 주세요.'),{field:search})
       const values=read(form)
       let made=false
-      const found=lost&&customers.contactsIn(lost.customer).find(c=>!lost.before.has(c.id)&&sameValues(c,lost.values))
-      if(found){
-        if(values.address&&chosen.id===lost.customer&&names.every(name=>values[name]===lost.values[name]))return
-        throw Object.assign(Error(`앞서 저장한 것으로 보이는 연락처가 있습니다: ${titleOf(found)}. 그 연락처를 열거나 지금 적은 값으로 새로 추가해 주세요.`),{found:found.id})
-      }
-      lost=undefined
+      if(lost&&!extra&&settled(values))return
       if(!chosen.id){
         const known=again&&customers.search(chosen.name).find(c=>c.name===chosen.name)
         if(known)choose({id:known.id,name:known.name})
@@ -238,7 +244,14 @@ export function createMailContacts({customers,reread}){
         }
         throw error
       }
+    }
+    bindForm(form,async again=>{
+      const adding=extra
+      extra=false
+      try{await send(again,adding)}
+      catch(error){throw Object.assign(error,{unsettled:!!lost})}
     },error=>{
+      extra=false
       const {customer,contact}=error.answer||{}
       if(customer)offer(form,error.message,['이 고객사 선택',async()=>{
         if(!customers.get(customer))await reread()
@@ -249,9 +262,11 @@ export function createMailContacts({customers,reread}){
         form.querySelector('[type=submit]').focus()
       }])
       else if(contact)offer(form,error.message,['이 연락처 열기',()=>openKnown(form,contact)])
-      else if(error.found)offer(form,error.message,['그 연락처 열기',()=>openKnown(form,error.found)],['새로 추가',()=>{
-        lost=undefined
+      else if(error.found)offer(form,error.message,...error.found.map(c=>[[c.name||'이름 없음',c.address,c.phone].filter(Boolean).join(' · ')+' 열기',()=>openKnown(form,c.id)]),['새로 추가',()=>{
+        extra=true
         form.requestSubmit()
+        // 꼭 적을 칸이 비어 보내지 않았으면 누르지 않은 것과 같다.
+        if(!now?.saving)extra=false
       }])
       error.field?.focus()
       return !!(customer||contact||error.found)
