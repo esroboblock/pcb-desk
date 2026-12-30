@@ -163,7 +163,7 @@ _UNSET = object()
 
 
 def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET, connect=None, mail_extension=None,
-               spec_number=None, workday=None, mail_domains=()):
+               spec_number=None, workday=None, mail_domains=(), documents=None):
     """화면과 API를 만든다. connect는 요청마다 DB 연결을 여는 함수, mail_extension은 직원 메일 화면에 붙일 모듈의 주소,
     spec_number는 날짜와 그날의 순번으로 작지번호를 만드는 함수, workday는 날짜를 받아 근무일인지 알려 주는 함수,
     mail_domains는 메일 화면에 사내 주소로 보일 회사의 도메인이다."""
@@ -229,6 +229,8 @@ def create_app(base_path="/", *, user_provider=_UNSET, candidate_provider=_UNSET
                                              partial(save_spec, make_number=spec_number or specifications.spec_number), recall_spec), process_routes.blueprint],
                              user_provider=None if standalone else user_provider)
 
+    from backend.common.publication import Registry
+    app.config["DOCUMENTS"] = {kind: (documents or {}).get(kind, Registry()) for kind in ("estimate", "spec")}
     return app
 
 

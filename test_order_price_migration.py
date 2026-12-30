@@ -27,6 +27,8 @@ def test_only_matching_issued_tier(db, migrate):
     migrate()
     assert db.execute("SELECT quote_item_id,price_id FROM order_model ORDER BY id").fetchall() == [(21, 2), (None, None)]
     assert db.execute("SELECT model_id FROM order_price_review").fetchall() == [(2,)]
+    for revision in original["quote_revision"]:
+        revision["publication"] = None
     assert read(db, ["quote_revision"])["quote_revision"] == original["quote_revision"]
     command.downgrade(CONFIG, "0039")
     assert read(db, original) == original
@@ -113,7 +115,7 @@ def test_restrict_bad_links_and_unsafe_downgrade(db, migrate):
     kept = read(db, ["order_model", "quote_revision_price"])
     with pytest.raises(RuntimeError, match="가격 연결"):
         command.downgrade(CONFIG, "0039")
-    assert version(db) == ["0041"] and read(db, kept) == kept
+    assert version(db) == ["0042"] and read(db, kept) == kept
 
 
 def test_new_analysis_source_prevents_data_loss(db):
