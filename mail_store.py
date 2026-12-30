@@ -3,7 +3,7 @@ import base64
 import re
 from typing import Protocol
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 import preview
 
@@ -17,8 +17,9 @@ WORKS = """(SELECT mid,'quote' AS kind,id,number,customer_id,true AS original FR
 
 def works_version(db):
     """직원 메일함의 메일에 이어진 업무 전체의 표시값. 연결이나 업무 번호가 바뀌면 달라져, 화면이 가진 목록이 옛것인지 안다."""
-    return db.execute(f"""SELECT coalesce(md5(string_agg(w::text,' ' ORDER BY mid,kind,id)),'') FROM {WORKS} w
-                          WHERE mid IN (SELECT mid FROM mailbox_entry WHERE mailbox='staff')""").fetchone()[0]
+    with db.cursor(row_factory=tuple_row) as cur:
+        return cur.execute(f"""SELECT coalesce(md5(string_agg(w::text,' ' ORDER BY mid,kind,id)),'') FROM {WORKS} w
+                               WHERE mid IN (SELECT mid FROM mailbox_entry WHERE mailbox='staff')""").fetchone()[0]
 
 
 class RetryConflict(Exception):

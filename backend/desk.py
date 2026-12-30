@@ -20,6 +20,7 @@ from backend.processes import service as processes
 from backend.products import service as products
 from backend.quote_requests import service as quote_requests
 from backend.specifications import holds, service as specifications
+from mail_store import works_version
 
 ROOT = Path(__file__).resolve().parent.parent
 web = Blueprint("desk", __name__)
@@ -96,6 +97,7 @@ def catalog():
             "processes": [{"code": code, "name": name} for code, name in processes.PROCESSES.items()],
         }
         catalog["kits"] = kits.list_kits(db)
+        catalog["works_version"] = works_version(db)
     return json_response(catalog, charset=True)
 
 
