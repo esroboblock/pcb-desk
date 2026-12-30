@@ -8,6 +8,14 @@ export function remembered(key){
 export function remember(key,value){
   try{localStorage.setItem('desk.'+key,value)}catch{}
 }
+// 메일의 시각은 'YYYY-MM-DD HH:MM:SS'(한국 시간)이다. 시각을 모르는 옛 메일은 비었거나 적힌 글 그대로다.
+export const dated=time=>/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(time)
+// 오늘이면 시와 분, 올해면 월일까지, 그 전이면 날짜만 보인다.
+export function shortTime(text){
+  if(!dated(text))return text||''
+  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}),[day,time]=text.split(' '),date=day.replaceAll('-','.')
+  return day===today?time.slice(0,5):day.slice(0,4)===today.slice(0,4)?`${date.slice(5)} ${time.slice(0,5)}`:date
+}
 export function safe(value){
   const el=document.createElement('div')
   el.textContent=value

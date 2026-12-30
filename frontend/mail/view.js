@@ -1,8 +1,9 @@
 // 메일함과 본문, 첨부, 발송 요청.
 import {requestJSON} from '../common/api.js'
 import {route,shownHash} from '../common/navigation.js'
-import {can,safe} from '../common/page.js'
+import {can,safe,shortTime} from '../common/page.js'
 import {searched,searchList} from '../common/search.js'
+import {checkThread,showThread} from './thread.js'
 
 // 직원 화면에서만 쓰는 다른 업무의 자료와 함수. 가상 고객 화면에는 없다.
 let links
@@ -243,13 +244,18 @@ async function showFilePage(target,url,mid,fid){
     await showFile(target.querySelector('.shown'),f)
   }catch(error){target.innerHTML=`<section class="viewer"><p role="alert">${safe(error.message)}</p></section>`}
 }
-// 메일 원문. reply는 답장 대상 원문의 링크다.
-export const letterHtml=(m,url,reply='')=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
+// 첨부가 둘 이상이면 한 번에 받을 수 있다. 실행 파일은 서버가 빼고 묶는다.
+function filesHtml(m,url){
+  const refused=m.files.filter(blocked).length
+  return `<div class="filesHead"><b>첨부파일 ${m.files.length}</b>${m.files.length-refused<2?'':`${refused?`<small>실행 파일 ${refused}개는 빠집니다</small>`:''}<a download href="${url}/${m.id}/files.zip">전체 다운로드</a>`}</div>
+    <div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`
+}
+// 메일 원문.
+export const letterHtml=(m,url)=>`<div>보낸 사람　${safe([m.sender,m.sender_address,m.company].filter(Boolean).join('　'))}<br>${m.type?`구분　${m.type}<br>`:''}
       받는 사람　${safe(m.recipients?.join(', ')||'—')}<br>참조　${safe(m.cc?.join(', ')||'—')}</div>
       <small>발신　${safe(m.sent_at||'—')}　수신　${safe(m.received_at||m.time||'—')}</small>
-      ${reply}
       <article>${safe(m.body)}</article>
-      ${m.files.length?`<div class="files">${m.files.map(f=>fileRow(f,url,m.id)).join('')}</div>`:''}`
+      ${m.files.length?filesHtml(m,url):''}`
 // 메일에서 찾는 곳. 고객사는 보낸 회사와 이어진 업무의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
 // 직원 메일함의 목록은 서버가 같은 곳에서 찾는다. 찾는 곳을 바꾸면 backend/mail/search.py도 함께 바꾼다.
 export const mailTexts=m=>[m.sender,m.sender_address,m.company,...m.works?.map(w=>w.customer.name)||[],m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
@@ -277,6 +283,7 @@ function drawMessages(target,messages,url,identity){
 let drawList
 export async function redrawList(){
   if(!document.querySelector('.mailbox')||location.hash!==shownHash)return false
+  checkThread()
   return drawList()
 }
 // 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리와 날짜, 저장 필터는 직원 화면에만 있다.
@@ -292,11 +299,7 @@ export function mailbar(page,identity){
 export async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
-  const sent=page==='sent'
-  const link=id=>{
-    const m=messages.find(m=>m.id===id)
-    return m?`<a href="#${m.sent?'sent':'mail'}/${id}">${safe(m.title)} ↗</a>`:''
-  }
+  const sent=page==='sent',latest=()=>links?.messages()||messages
   const target=document.getElementById('app')
   const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
   // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
@@ -305,18 +308,22 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
     history=>showMailbox(links.messages(),url,identity,actions,history))
   drawMessages(target,messages,url,identity)
-  drawList=()=>drawMessages(target,links.messages(),url,identity)
+  drawList=()=>drawMessages(target,latest(),url,identity)
   const bar=target.querySelector('.mailExtension')
   if(fresh&&bar)extendBar(bar,sent?'sent':'mail',async()=>await links.readMessages()&&bar.isConnected&&await redrawList()&&bar.isConnected)
-  const panel=document.createElement('section')
+  const panel=document.createElement('section'),old=target.querySelector('.detail')
   panel.className='detail'
   panel.textContent='메일을 선택하세요.'
-  target.querySelector('.detail').replaceWith(panel)
+  // 가상 고객 화면에서 같은 메일을 다시 그리면 읽던 자리를 지킨다. 직원 화면은 list.js가 되돌린다.
+  panel.dataset.at=location.hash
+  const top=identity&&old.dataset.at===location.hash?old.scrollTop:0
+  old.replaceWith(panel)
   if(page==='write')return compose(panel,url,identity)
   if(!key)return
   try{
     const id=Number(key)
-    if(!messages.some(m=>m.id===id&&(page==='reply'||m.sent===sent)))throw Error('메일이 없습니다.')
+    const item=messages.find(m=>m.id===id&&(page==='reply'||m.sent===sent))
+    if(!item)throw Error('메일이 없습니다.')
     const m=await mailRequest(url+'/'+id,{})
     if(!panel.isConnected)return
     const from=m.provider?await accountText(m):''
@@ -325,12 +332,25 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
     if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
     panel.innerHTML=`<div class="detailTop">${links?'<div class="mailTags"></div>':''}${m.can_reply?`<a href="#reply/${id}">답장</a>`:''}</div>
-      <h2>${safe(m.title)}</h2>${m.can_reply?'':`<small>${replyNotice}</small>`}
-      ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
+      <div class="mailTitle"><h2>${safe(m.title)}</h2><time title="${safe(item.time||'')}">${safe(shortTime(item.time))}</time></div>${m.can_reply?'':`<small>${replyNotice}</small>`}
+      <div class="thread"></div>
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
       ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
-        ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
-      ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
+        ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}`
+    showThread(panel.querySelector('.thread'),{key:url+'/'+id,item,letter:m,
+      // 메일이 새로 왔거나 지워졌으면 값이 달라진다.
+      stamp:()=>latest().length+'/'+latest().reduce((last,m)=>Math.max(last,m.id),0),
+      html:letter=>{
+        const {company,type}=letter.id===id?{}:latest().find(m=>m.id===letter.id)||{}
+        return letterHtml({...letter,company,type},url)
+      },
+      load:id=>mailRequest(url+'/'+id,{}),find:()=>mailRequest(`${url}/${id}/thread`),
+      read(id){
+        const m=latest().find(m=>m.id===id)
+        if(m)m.is_read=true
+        links?links.drawRows():drawList()
+      }})
+    panel.scrollTop=top
     if(sent&&actions&&m.provider){
       showWork(panel,m)
       if(!m.request_id)manualLink(panel,url,m,dispatch.requests)

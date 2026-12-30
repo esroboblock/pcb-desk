@@ -86,18 +86,29 @@ button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;pa
 .detailTop{display:flex;align-items:flex-start;gap:var(--space-panel)}.detailTop:not(:has(a,button,.tag)){display:none}.detailTop>.detailActions{flex:none}.detailTop .mailTags{flex:1;min-width:0;min-height:36px}
 .detailTop>a{flex:none;margin-left:auto;padding:7px 22px;border-radius:var(--radius-control);background:var(--primary);color:var(--on-primary);font-weight:600;text-decoration:none}.detailTop>a:hover{background:var(--primary-hover)}
 .divider{display:none}
+/* 제목과 대화. 대화의 한 통은 접으면 한 줄이고, 한 통뿐이면 테두리와 머리가 없다. */
+.mailTitle,.threadHead,.turnHead{display:flex;align-items:baseline;gap:14px}.mailTitle h2{flex:1;min-width:0;font-size:var(--font-amount)}:is(.mailTitle,.turnHead) time{float:none;flex:none;margin:0;color:var(--text-muted);font-size:var(--font-small);font-variant-numeric:tabular-nums}
+.thread,.turns{display:grid;gap:var(--space-control);min-width:0}.thread [hidden]{display:none}.threadHead h3{flex:1;margin:0}.thread .quiet{width:auto;min-height:28px;padding:3px 10px;font-size:var(--font-small);font-weight:400}.thread .order{border-color:transparent;color:var(--text-muted)}
+.threadProblem,.turnBody>[role=alert]{color:var(--danger)}.turnBody>p{margin:0;padding:0}
+.turn{min-width:0;border:1px solid var(--border-soft);border-radius:var(--radius-panel);background:var(--surface)}.turn:has(>.turnHead [aria-expanded=false]){background:var(--surface-2)}
+.turnHead{align-items:center;padding:7px 14px}.turnHead .toggle{flex:none;padding:3px 6px;border-color:transparent;background:none;color:var(--text-muted);font-weight:600}.toggle[aria-expanded=true]{color:var(--primary)}.toggle::before{content:'▸ '}.toggle[aria-expanded=true]::before{content:'▾ '}
+.turnTitle{flex:1;min-width:0;overflow:hidden;color:var(--text);font-weight:400;text-overflow:ellipsis;text-decoration:none;white-space:nowrap}.dot+.turnTitle{font-weight:700}.turnTitle:is(:hover,:focus-visible){text-decoration:underline}.turnHead i{flex:none;font-style:normal}.turnHead time{margin-left:auto}.turnHead .dot{position:static;flex:none}
+.turnBody{display:grid;gap:var(--space-panel);min-width:0;padding:6px 14px 14px}.turnBody:empty{display:none}
+.alone .turn{border:0}.alone .turnHead{display:none}.alone .turnBody{padding:0}
 /* 넓은 화면에서는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들을 뺀 높이를 두 칸이 채우고, 낮은 창에서는 320px을 지키고 페이지가 움직인다. */
 @media(min-width:1024px){
 body:has(>#app>.conditions){display:flex;flex-direction:column;height:100vh}
 #app:has(>.conditions){flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:var(--space-panel)}#app:has(>.conditions)>*{flex:none}
-#app>.conditions+.mailbox{flex:1 0 0;min-height:320px;grid-template:minmax(0,1fr)/minmax(0,calc((100% - var(--space-section))*var(--list)/100)) var(--space-section) minmax(0,1fr);gap:0;align-items:stretch}#app>.conditions+.mailbox>section{max-height:none}
+#app>.conditions+.mailbox{flex:1 0 0;min-height:320px;grid-template:minmax(0,1fr)/minmax(0,calc((100% - var(--space-section))*var(--list,50)/100)) var(--space-section) minmax(0,1fr);gap:0;align-items:stretch}#app>.conditions+.mailbox>section{max-height:none}
 /* 막대는 두 칸 사이를 모두 차지해 잡기 쉽고, 보이는 것은 가운데의 손잡이다. */
 .divider{display:grid;place-items:center;border-radius:var(--radius-control);cursor:col-resize;touch-action:none;user-select:none}.divider::before{content:'';width:4px;height:60px;border-radius:2px;background:var(--border)}.divider:is(:hover,:active,:focus-visible)::before{background:var(--primary)}
 }
 .pages{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:var(--space-control)}.total,.pages{font-variant-numeric:tabular-nums}.total{flex:1 0 100%}.total small:empty{display:none}
 .refused{display:grid;justify-items:center;gap:12px;padding:28px 18px;text-align:center}.refused p{margin:0;padding:0;color:var(--danger)}.refused button{width:auto}
 @media(max-width:780px){.mailbox section:first-child{max-height:330px}}
-.files{display:grid;gap:8px}
+/* 첨부는 칸이 넉넉하면 두 줄로, 좁으면 한 줄로 놓는다. */
+.files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(340px,50% - 4px)),1fr));gap:8px}
+.filesHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}.filesHead a{margin-left:auto}.filesHead small{color:var(--text-muted)}
 .file{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 14px;border:1px solid var(--border-soft);border-radius:var(--radius-panel);background:var(--surface);font-size:var(--font-body)}
 .file b{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .file button,.viewer button{width:auto;min-height:36px;padding:6px 14px;background:var(--surface);color:var(--text);border:1px solid var(--border);font:inherit;font-weight:600}
