@@ -123,7 +123,7 @@ class PostgresMailbox:
         with self.db.cursor(row_factory=dict_row) as cur:
             rows = cur.execute(f"""
                 SELECT m.id,m.sender,m.sender_address,m.title,m.recipients,m.source,b.sent,b.is_read,
-                    coalesce(to_char(CASE WHEN b.sent THEN sent_at ELSE received_at END,
+                    coalesce(to_char((CASE WHEN b.sent THEN sent_at ELSE received_at END) AT TIME ZONE 'Asia/Seoul',
                                      'YYYY-MM-DD HH24:MI:SS'),m.time) AS time,
                     EXISTS(SELECT 1 FROM mail_file f WHERE f.mid=m.id) AS attached
                     {fields}

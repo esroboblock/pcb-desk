@@ -92,7 +92,7 @@ button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;pa
 @media(min-width:1024px){
 body:has(>#app>.conditions){display:flex;flex-direction:column;height:100vh}
 #app:has(>.conditions){flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:var(--space-panel)}#app:has(>.conditions)>*{flex:none}
-#app>.conditions+.mailbox{flex:1 0 0;min-height:320px;grid-template:minmax(0,1fr)/minmax(0,calc((100% - var(--space-section))*var(--list)/100)) var(--space-section) minmax(0,1fr);gap:0;align-items:stretch}#app>.conditions+.mailbox>section{max-height:none}
+#app>.conditions+.mailbox{flex:1 0 0;min-height:320px;grid-template:minmax(0,1fr)/minmax(0,calc((100% - var(--space-section))*var(--list,50)/100)) var(--space-section) minmax(0,1fr);gap:0;align-items:stretch}#app>.conditions+.mailbox>section{max-height:none}
 /* 막대는 두 칸 사이를 모두 차지해 잡기 쉽고, 보이는 것은 가운데의 손잡이다. */
 .divider{display:grid;place-items:center;border-radius:var(--radius-control);cursor:col-resize;touch-action:none;user-select:none}.divider::before{content:'';width:4px;height:60px;border-radius:2px;background:var(--border)}.divider:is(:hover,:active,:focus-visible)::before{background:var(--primary)}
 }
