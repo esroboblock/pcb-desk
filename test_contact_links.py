@@ -107,6 +107,24 @@ def test_remove_after_releasing(db, send):
     assert "[사용 안 함]" in remove("올릴 때")[1]["message"] and remove("오등록")[0] == 204
 
 
+def test_remove_the_customer_of_a_deleted_order(db, send):
+    """담당자를 골라 올린 발주를 지워 이어진 자료가 없어도 고객사와 담당자는 남는다. 업무에 쓴 적이 없으면 담당자와 함께 지운다."""
+    client = app.create_app(user_provider=lambda: identity.Actor("editor", "작성자", {"customers", "orders"})).test_client()
+    delete = lambda path, count: client.delete(path, headers={"X-Item-Count": str(count)})  # noqa: E731
+    worked, unused = (customers.create_customer(db, name) for name in ("업무 고객사", "잘못 등록"))
+    mine, _ = person(db, worked, "김담당"), person(db, unused, "이담당")
+    assert send("/orders", **{**new_order(model("제어"), customer=worked), "contact_id": mine})[0] == 201
+    oid, = db.execute("SELECT id FROM sales_order").fetchone()
+    assert delete(f"/records/orders/{oid}", 1).status_code == 200
+    # 발주가 만든 제품과 키트까지 지워 이어진 자료를 없앤다.
+    for table in ("kit_product", "kit", "product"):
+        db.execute(f"DELETE FROM {table} WHERE customer_id=%s", (worked,))
+    answer = delete(f"/records/customers/{worked}", 1)
+    assert answer.status_code == 409 and answer.json["links"] == [] and "[사용 안 함]" in answer.json["blocked"]
+    assert delete(f"/records/customers/{unused}", 1).status_code == 200
+    assert db.execute("SELECT id FROM customer_contact").fetchall() == [(mine,)]
+
+
 def test_estimate(db, quote):
     """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다."""
     def head(**data):
