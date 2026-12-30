@@ -3,7 +3,8 @@ import pytest
 
 import app
 import identity
-from conftest import finish_analysis, seen
+from conftest import finish_analysis, handoff_data, seen
+from test_estimate import change, save, sheet_of
 from test_order import model, new_order, save as save_order
 from test_quote_requests_browser import both, desk, page  # noqa: F401
 
@@ -137,3 +138,120 @@ def test_inherited_proof_must_be_reviewed_after_conflict(desk, db, replacement):
     expect(issue).to_be_enabled()
     issue.click()
     expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/1")
+
+
+def conflicting_boards(db):
+    """같은 제품의 신규 두 줄을 서로 다른 두께로 검토한다."""
+    db.execute("UPDATE quote_item SET type='신규',spec=jsonb_set(spec,'{thickness}','1.6') WHERE id=1")
+    app.update_item(db, dict(quote=1, action="add", product=1, type="신규", thickness=2.0))
+    db.execute("UPDATE quote_item SET type='반복' WHERE id=2")
+
+
+@both
+def test_handoff_requires_one_default_per_product_and_retries(desk, db, monkeypatch):
+    conflicting_boards(db)
+    monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사양 담당", {"quotes"}))
+    desk.visit("quote/1")
+    confirm(desk, 1, "완료")
+    confirm(desk, 2, "완료", update=True)
+    confirm(desk, 3, "완료")
+    choices = desk.locator("#products [data-default-item]")
+    issue = desk.locator("#issue")
+    expect(choices).to_have_count(2)
+    expect(choices.locator("..").first).to_contain_text("두께 1.6")
+    expect(choices.locator("..").last).to_contain_text("두께 2")
+    expect(desk.locator("[data-default-item]:checked")).to_have_count(0)
+    expect(issue).to_be_disabled()
+    choices.first.check()
+    choices.last.check()
+    expect(choices.first).not_to_be_checked()
+    expect(issue).to_be_enabled()
+    desk.route("**/estimates", lambda route: route.fulfill(status=409, json={"message": "다시 확인하세요."}), times=1)
+    with desk.expect_event("dialog"):
+        issue.click()
+    expect(choices.last).to_be_checked()
+    expect(issue).to_be_enabled()
+    with desk.expect_response("**/estimates") as sent:
+        issue.click()
+    assert sent.value.status == 201
+    assert sent.value.request.post_data_json["default_items"] == [3]
+    expect(desk.locator("#estimateState")).to_contain_text("견적 대기")
+    assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == (2.0,)
+    desk.visit("quote/1/analysis")
+    expect(choices).to_have_count(0)
+    expect(desk.locator("#products tbody tr").nth(0)).not_to_contain_text("제품 기본 사양 갱신")
+    expect(desk.locator("#products tbody tr").nth(1)).to_contain_text("제품 기본 사양 갱신")
+    expect(desk.locator("#products tbody tr").nth(2)).to_contain_text("제품 기본 사양 갱신")
+
+
+@both
+def test_different_defaults_for_two_products_and_review_version_change(desk, db, monkeypatch):
+    conflicting_boards(db)
+    db.execute("UPDATE quote_item SET type='신규' WHERE id=2")
+    app.update_item(db, dict(quote=1, action="add", product=3, type="신규", thickness=2.4))
+    handoff_data(db, 1)
+    desk.visit("quote/1")
+    groups = desk.locator("#products fieldset.defaultSpecs")
+    issue = desk.locator("#issue")
+    expect(groups).to_have_count(2)
+    groups.first.get_by_role("radio").last.check()
+    expect(issue).to_be_disabled()
+    groups.last.get_by_role("radio").first.check()
+    expect(issue).to_be_enabled()
+    # 차이 항목은 두께뿐이어도 검토할 공통 사양이 달라졌으면 이전 판단을 가져오지 않는다.
+    db.execute("UPDATE quote SET review_version=review_version+1 WHERE id=1")
+    with desk.expect_response("**/estimates") as stale:
+        issue.click()
+    assert stale.value.status == 409
+    expect(groups.locator("input:checked")).to_have_count(0)
+    expect(issue).to_be_disabled()
+    groups.first.get_by_role("radio").first.check()
+    groups.last.get_by_role("radio").last.check()
+    expect(issue).to_be_enabled()
+    with monkeypatch.context() as context:
+        context.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "조회", set()))
+        with desk.expect_response("**/estimates") as blocked:
+            issue.click()
+        assert blocked.value.status == 403
+        expect(groups.locator("input:checked")).to_have_count(2)
+        desk.reload()
+        expect(groups).to_have_count(0)
+        expect(issue).to_have_count(0)
+    desk.reload()
+    groups.first.get_by_role("radio").first.check()
+    groups.last.get_by_role("radio").last.check()
+    with desk.expect_response("**/estimates") as answer:
+        issue.click()
+    assert answer.value.status == 201
+    assert sorted(answer.value.request.post_data_json["default_items"]) == [1, 4]
+
+
+@both
+def test_default_selected_again_after_sales_spec_changes(desk, db):
+    conflicting_boards(db)
+    app.create_estimate(db, {**handoff_data(db, 1), "default_items": [1]})
+    change(db, "start")
+    rows = sheet_of(db)["rows"]
+    for line in rows:
+        if line["quote_item"] in (1, 3):
+            line["cells"]["thickness"] = "1.7" if line["quote_item"] == 1 else "2.2"
+    save(db, rows)
+    desk.visit("quote/1")
+    box = desk.locator("#reanalysis")
+    expect(box.locator("[data-decision]")).to_have_count(2)
+    for choice in box.locator("[data-decision]:enabled").all():
+        choice.select_option("required")
+    box.locator("[data-decide]").click()
+    box.locator("a").click()
+    expect(desk.locator("#products [data-review]")).to_have_count(2)
+    confirm(desk, 1, "완료")
+    confirm(desk, 3, "완료")
+    issue = desk.locator("#issue")
+    expect(issue).to_be_disabled()
+    expect(desk.locator("#products [data-default-item]:checked")).to_have_count(0)
+    desk.locator('[data-default-item="3"]').check()
+    with desk.expect_response("**/estimates") as sent:
+        issue.click()
+    assert sent.value.request.post_data_json["default_items"] == [3]
+    expect(box.locator("[data-confirm-price]")).to_have_count(2)
+    assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == (2.2,)

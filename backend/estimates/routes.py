@@ -25,7 +25,7 @@ def create_blueprint():
     def create(db, data):
         if "quote" in data:
             require_change("quotes")
-            if set(data) - {"quote", "version"}:
+            if set(data) - {"quote", "version", "default_items"}:
                 raise ValueError
         else:
             require_change("estimates")

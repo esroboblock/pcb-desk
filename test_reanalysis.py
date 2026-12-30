@@ -422,3 +422,42 @@ def test_unsafe_total_is_text_only_on_the_wire(db, quote, desk, qty, price):
     assert [p["amount"] for p in issued["prices"]] == amounts
     revision = next(r for r in desk.get("/products").json["revisions"] if r["estimate_id"] == eid)
     check_api(revision["sheet"]["prices"])
+
+
+@pytest.mark.parametrize("chosen", [0, 1])
+def test_handoff_selects_one_default_without_merging_new_specs(db, quote, desk, chosen):
+    db.execute("DELETE FROM quote_item")
+    db.execute("""INSERT INTO quote_item(quote_id,product_id,type,array_cols,array_rows)
+                  VALUES (%s,1,'신규',2,1),(%s,1,'신규',3,1)""", (quote, quote))
+    eid = app.create_estimate(db, handoff_data(db, quote))
+    rows = sheet_of(db, eid)["rows"]
+    thicknesses = (1.6, 2.0)
+    for line, thickness in zip(rows, thicknesses, strict=True):
+        line["cells"].update(thickness=str(thickness), pcs="100", price="20")
+    pending = store(db, desk, eid, rows)
+    items = [line["quote_item"] for line in sheet_of(db, eid)["rows"]]
+    assert states(pending) == dict.fromkeys(items, "판단")
+    decide(db, desk, eid, dict.fromkeys(items, True))
+    analyst = client("quotes", "products")
+    for item in items:
+        finish_review(db, analyst, eid, item)
+    request = review_payload(db, eid)
+    before = sheet_of(db, eid)
+    original = db.execute("SELECT thickness FROM product WHERE id=1").fetchone()
+    for selection in ({}, {"default_items": items}, {"default_items": [max(items) + 100]}):
+        rejected = analyst.post("/estimates", json=request | selection)
+        assert rejected.status_code in (400, 409), rejected.data
+        assert sheet_of(db, eid) == before
+        assert review_payload(db, eid) == request
+        assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == original
+
+    response = analyst.post("/estimates", json=dict(request, default_items=[items[chosen]]))
+    assert response.status_code == 201, response.data
+    assert db.execute("SELECT thickness FROM product WHERE id=1").fetchone() == (thicknesses[chosen],)
+    assert states(catalog(desk, eid)) == dict.fromkeys(items, "가격")
+    act(db, desk, eid, "confirm_prices", items=items)
+    act(db, desk, eid, "complete")
+    issued, = db.execute("SELECT sheet FROM quote_revision WHERE quote_id=%s", (eid,)).fetchone()
+    assert [(line["product"], float(line["cells"]["thickness"])) for line in issued["rows"]] == [(1, 1.6), (1, 2)]
+    assert db.execute("""SELECT product_id,spec->'thickness',initial_done FROM quote_item
+                         WHERE quote_id=%s ORDER BY id""", (eid,)).fetchall() == [(1, 1.6, True), (1, 2, True)]

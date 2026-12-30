@@ -133,12 +133,15 @@ function estimateLinks({qid,status,reanalysis},{count,pending}){
        <button id="issue" ${pending.length?'disabled':''}>${reanalysis?'재인계':'견적의뢰'}</button>`}
   </footer>`
 }
-async function issueEstimate(qid,version,button){
+async function issueEstimate(qid,version,button,choices=[]){
+  const data={quote:qid,version}
+  if(choices.length)data.default_items=choices.filter(input=>input.checked).map(input=>Number(input.value))
+  choices.forEach(input=>input.disabled=true)
   button.disabled=true
   const redraw=redrawHere()
   let made=false
   try{
-    const result=await quoteRequest('./estimates',{method:'POST',body:JSON.stringify({quote:qid,version})})
+    const result=await quoteRequest('./estimates',{method:'POST',body:JSON.stringify(data)})
     if(!result.ok){
       const message=await reason(result,'저장된 제품을 확인해 주세요.')
       if(result.status===409)await redraw().catch(()=>{})
@@ -153,7 +156,10 @@ async function issueEstimate(qid,version,button){
     }else await openSaved(result,redraw)
   }catch(error){
     alert(error.saved?'견적의뢰를 저장했습니다. 새로고침해 확인해 주세요.':'견적서 목록을 새로고침해 생성 여부를 확인해 주세요.')
-  }finally{button.disabled=made}
+  }finally{
+    choices.forEach(input=>input.disabled=made)
+    button.disabled=made
+  }
 }
 // 제품 견적서는 표(sheet)를, 이전에 만든 키트 견적서는 품목(lines)을 갖는다.
 const revisionName=n=>n?` R${n}`:''

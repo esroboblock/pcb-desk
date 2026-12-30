@@ -298,6 +298,40 @@ def review_item(db, data, *, record=None):
         record(db, "quote", qid, "item_review", related=iid)
 
 
+def default_conflicts(items):
+    """의뢰할 신규 분석 중 제품 기본값이 다른 그룹과 차이 나는 필드만 찾는다."""
+    groups = {}
+    for item in items:
+        if (item["product_id"] is not None and item["type"] == "신규" and item["analysis_required"]
+                and item["analysis_result"] == "완료" and not item["confirmed_at"]):
+            groups.setdefault((item["quote_id"], item["product_id"]), []).append(item)
+    for group in groups.values():
+        if len(group) > 1:
+            fields = [k for k in products.PRODUCT_SPECS if len({i["spec"][k] for i in group}) > 1]
+            if fields:
+                yield group, fields
+
+
+def selected_defaults(items, choices):
+    """충돌하지 않는 신규는 자동 반영한다. 충돌하는 제품마다 의뢰자가 품목 하나를 고른다."""
+    if not isinstance(choices, list) or any(type(i) is not int for i in choices):
+        raise ValueError
+    remaining = set(choices)
+    if len(remaining) != len(choices):
+        raise Conflict("제품별로 기본 사양을 한 번만 선택해 주세요.")
+    selected = {i["id"] for i in items if i["type"] == "신규" and i["analysis_result"] == "완료"}
+    for group, _ in default_conflicts(items):
+        ids = {i["id"] for i in group}
+        chosen = ids & remaining
+        if len(chosen) != 1:
+            raise Conflict(f"‘{group[0]['spec']['name']}’ 제품의 기본 사양으로 사용할 품목 하나를 선택해 주세요.")
+        selected.difference_update(ids - chosen)
+        remaining.difference_update(chosen)
+    if remaining:
+        raise Conflict("기본 사양 선택 대상이 바뀌었습니다. 새로고침 후 다시 선택해 주세요.")
+    return selected
+
+
 def confirm_items(db, data, *, record=None, authorize=None):
     owner = lock_review(db, data)
     qid = data["quote"]
@@ -321,6 +355,7 @@ def confirm_items(db, data, *, record=None, authorize=None):
         owned = {pid for pid, in locked}
         names = [f"{i['spec']['name']} (품목 {i['id']})" for i in items if i["product_id"] not in owned]
         raise Conflict("고객사가 다른 제품입니다. " + ", ".join(names))
+    defaults = selected_defaults(items, data.get("default_items", []))
     pending, updates = [], {}
     for item in items:
         kind, result, spec = item["type"], item["analysis_result"], item["spec"]
@@ -333,7 +368,7 @@ def confirm_items(db, data, *, record=None, authorize=None):
                 db.execute("UPDATE quote_item SET product_id=%s WHERE id=%s", (pid, item["id"]))
                 db.execute("""UPDATE quote_item SET analysis_required=true,analysis_result='완료',
                               update_product=%s WHERE id=%s""", (item["update_product"], item["id"]))
-            elif kind == "신규" or item["update_product"]:
+            elif item["id"] in defaults or (kind != "신규" and item["update_product"]):
                 values = {key: spec[key] for key in products.PRODUCT_SPECS}
                 if pid in updates and updates[pid][1] != values:
                     raise Conflict(f"‘{spec['name']}’ 제품에 반영할 사양이 여러 개입니다. 한 가지를 선택해 주세요.")
@@ -347,15 +382,21 @@ def confirm_items(db, data, *, record=None, authorize=None):
     for pid, (kind, values) in updates.items():
         apply_analysis_defaults(db, pid, kind, values, selected=True, record=record)
     db.execute("""UPDATE quote_item SET confirmed_at=CURRENT_TIMESTAMP,
+                  update_product=CASE WHEN type='신규' THEN id=ANY(%s) ELSE update_product END,
                   initial_done=initial_done OR analysis_result IN ('완료','승계'),
                   analysis_source=coalesce(analysis_source,jsonb_build_object('kind','quote_item','id',id))
                   WHERE quote_id=%s AND NOT sales_removed AND (%s::int[] IS NULL OR id=ANY(%s))""",
-               (qid, only, only))
+               (list(defaults), qid, only, only))
     return outstanding
 
 
 def list_items(db):
     items = review_items(db)
+    for group, fields in default_conflicts(items):
+        for item in group:
+            item["default_options"] = [
+                f"{products.FIELD_NAMES[key]} {item['spec'][key] if item['spec'][key] is not None else '빈칸'}"
+                for key in fields]
     for item in items:
         item.update(item.pop("spec"))
     return items
