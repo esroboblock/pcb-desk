@@ -41,7 +41,7 @@ delivery.onmessage=({data})=>{
   // 태그만 바뀌었으면 적던 답장도 그대로 두고 태그만 새로 읽는다. 태그가 보이지 않는 화면과 가상 고객 화면은 읽지 않는다.
   if(data==='tags')return links&&document.querySelector('.mailbox,.tagTable')&&links.readMessages().catch(()=>{})
   if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
-     !document.querySelector('.mailbox select:valid'))window.onhashchange()
+     !document.querySelector('.detail select:valid'))window.onhashchange()
 }
 const mailSettings=document.querySelector('meta[name=delivery]')
 const mailMode=mailSettings?.content||'off'
@@ -261,16 +261,14 @@ export async function readBodies(list,url){
   return true
 }
 export const noBodies='<small role="alert">본문을 불러오지 못해 본문에서는 찾지 못했습니다.</small>'
-// 이어진 업무의 번호. 목록의 한 줄이 이미 링크라 번호는 글자로만 보인다. 가상 고객의 메일에는 업무가 없다.
-const worksText=m=>safe(m.works.map(w=>w.kind==='order'?links.orderNo(w):w.number).join(', ')||'—')
-// 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 조건이 많아 list.js가 그린다.
+// 찾기와 고른 메일을 두고 목록만 그린다. 직원의 목록은 list.js가 그린다.
 function drawMessages(target,messages,url,identity){
   const [page,key]=route(),sent=page==='sent',list=messages.filter(m=>m.sent===sent),kind=sent?'sent':'mail',host=target.querySelector('.mailbox section')
+  if(!identity)return links.drawList({form:target.querySelector('.conditions'),list:host,savedName:target.querySelector('.savedName')},kind,Number(key)||0)
   const item=m=>`<a class="item ${m.id==key?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
-      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${m.works?worksText(m):''}</small>${links?.tagsOf(m.id)||''}
+      <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''}</small>
       </a>`
-  if(!identity)return links.drawList(host,kind,Number(key)||0,item)
   searchList(host,{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,none:'<p>메일이 없습니다.</p>',draw:found=>found.map(item).join('')})
 }
@@ -281,13 +279,16 @@ export async function redrawList(){
   if(!document.querySelector('.mailbox')||location.hash!==shownHash)return false
   return drawList()
 }
-// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리는 직원 화면에만 있다.
-export const mailbar=(page,identity)=>`<div class="mailbar">
-    <a href="#mail" class="${page==='mail'?'chosen':''}">받은 메일</a>
-    <a href="#sent" class="${page==='sent'?'chosen':''}">보낸 메일</a>
-    ${canSend?'<a href="#write">＋ 새 메일</a>':''}${identity?'':`<a href="#tags" class="${page==='tags'?'chosen':''}">태그 관리</a>`}
-    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>${extension&&!identity&&page!=='tags'?'<span class="mailExtension"></span>':''}
-    </div>`
+// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리와 날짜, 저장 필터는 직원 화면에만 있다.
+export function mailbar(page,identity){
+  const link=(name,text)=>`<a href="#${name}" ${page===name?'class="chosen" aria-current="page"':''}>${text}</a>`
+  const boxes=link('mail','받은 메일')+link('sent','보낸 메일'),write=text=>canSend?`<a href="#write" class="${text}">＋ 새 메일</a>`:''
+  const who=`<b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>`
+  if(identity)return `<div class="mailbar">${boxes}${write('')}${who}</div>`
+  const today=new Date().toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric',weekday:'long'})
+  return `<div class="mailbar staff">${boxes}${link('tags','태그 관리')}<time>${today}</time>${who}
+    <div>${page==='tags'?'':'<button type="button" class="savedName" aria-haspopup="dialog">저장 필터</button>'}${write('compose')}</div>${extension&&page!=='tags'?'<span class="mailExtension"></span>':''}</div>`
+}
 export async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
@@ -300,7 +301,7 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
   // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
   const fresh=target.querySelector('.mailbox')?.dataset.box!==box
-  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section>${identity?'':'<div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="목록 너비"></div>'}<section class="detail"></section></main>`
   if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
     history=>showMailbox(links.messages(),url,identity,actions,history))
   drawMessages(target,messages,url,identity)
@@ -323,20 +324,19 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
     const replyNotice=canSend?'현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.':sendLabel
     if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
-    panel.innerHTML=`<h2>${safe(m.title)}</h2>
+    panel.innerHTML=`<div class="detailTop">${links?'<div class="mailTags"></div>':''}${m.can_reply?`<a href="#reply/${id}">답장</a>`:''}</div>
+      <h2>${safe(m.title)}</h2>${m.can_reply?'':`<small>${replyNotice}</small>`}
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
       ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
         ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
-      ${m.can_reply?`<a href="#reply/${id}">답장</a>`:`<small>${replyNotice}</small>`}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(sent&&actions&&m.provider){
       showWork(panel,m)
       if(!m.request_id)manualLink(panel,url,m,dispatch.requests)
     }
     if(!sent&&actions)actions(panel,id)
-    // 구분과 보낸 회사도 제목 바로 뒤에 들어가므로 그 뒤에 넣어 태그가 제목 바로 아래에 오게 한다.
-    links?.showTags(panel.querySelector('h2'),id)
+    links?.showTags(panel.querySelector('.mailTags'),id)
   }catch(error){panel.textContent=error.message}
 }
 

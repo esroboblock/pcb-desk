@@ -1,4 +1,4 @@
-// 직원 메일함의 저장 필터. 목록 위의 한 줄과 창을 맡는다.
+// 직원 메일함의 저장 필터. 위쪽의 [저장 필터], 조건 줄의 [조건 저장]과 그 아래의 한 줄, 창을 맡는다.
 // 어느 필터를 열었는지는 주소의 filter(번호-연 때의 버전)로만 알고, 조회는 주소의 조건으로 한다. 저장도 주소의 버전으로 보내 먼저 저장한 것을 지킨다.
 import {reason,requestJSON} from '../common/api.js'
 import {hashQuery,shownHash} from '../common/navigation.js'
@@ -9,9 +9,9 @@ const unread='저장 필터를 불러오지 못했습니다.'
 
 // point는 조건은 두고 주소의 filter만 바꾸는 함수, redraw는 목록을 다시 보이는 함수다.
 export function createSavedFilters({dialog,point,redraw}){
-  // now는 지금 주소의 조회다: asking(조건이 있음), waiting(답을 기다림), failed(거절되거나 못 물음), conditions(서버가 답한 조건).
+  // line, name, save는 지금 그린 화면의 자리다. now는 지금 주소의 조회다: asking(조건이 있음), waiting(답을 기다림), failed(거절되거나 못 물음), conditions(서버가 답한 조건).
   // checked는 목록을 새로 읽어 확인한(하는) 주소의 filter, checking은 그 답을 기다리는 중이라는 뜻이다.
-  let line,now={},filters,problem=false,reading=false,reads=0,latest,checked,checking=false,busy=false,said={},painted={},jumped=''
+  let line,name,save,now={},filters,problem=false,reading=false,reads=0,latest,checked,checking=false,busy=false,said={},painted={},jumped=''
   // 이 탭에서 저장해 바뀐 버전. 뒤로 가서 저장하기 전의 주소를 열어도 남이 바꾼 것으로 보지 않는다.
   const moved=new Map()
   function follow(value){
@@ -46,16 +46,17 @@ export function createSavedFilters({dialog,point,redraw}){
     if(line?.isConnected&&location.hash===shownHash)redraw()
   }
 
-  function draw(host,state){
+  // place의 name은 창을 여는 [저장 필터], keep은 [조건 저장], line은 연 필터의 이름과 알릴 것을 보이는 줄이다.
+  function draw(place,state){
     now=state
-    if(host!==line){
-      line=host
+    if(place.line!==line){
+      ({line,name,keep:save}=place)
       checked=undefined
       painted={}
-      line.innerHTML=`<button type="button" class="savedName" aria-haspopup="dialog"></button><small role="status"></small>
-        <button type="button" class="keep">저장</button><a class="latest">최신 필터 열기</a><b role="alert"></b><button type="button" class="readFilters">다시 시도</button>`
-      line.querySelector('.savedName').onclick=openDialog
-      line.querySelector('.keep').onclick=keep
+      line.innerHTML=`<b></b><small role="status"></small><a class="latest">최신 필터 열기</a><b role="alert"></b><button type="button" class="readFilters">다시 시도</button>`
+      name.onclick=()=>openDialog()
+      // 연 필터의 조건을 바꿨으면 그 필터에, 아니면 새 이름을 적어 저장한다.
+      save.onclick=()=>painted.changed?keep():openDialog(true)
     }
     // 필터가 든 주소로 옮겨 왔으면 다른 탭에서 삭제하거나 고쳤는지 한 번 확인한다. 조건을 바꾸거나 메일을 고를 때는 filter가 그대로라 읽지 않는다.
     const value=hashQuery().get('filter')
@@ -69,7 +70,7 @@ export function createSavedFilters({dialog,point,redraw}){
     paint()
     if(dialog.open)fill()
     // 창에서 필터를 골라 새로 그렸으면 초점을 이름에 둔다. 적던 글이 있어 옮기지 않았으면 그대로 둔다.
-    if(jumped&&jumped===location.hash&&document.activeElement===document.body)line.querySelector('.savedName').focus({preventScroll:true})
+    if(jumped&&jumped===location.hash&&document.activeElement===document.body)name.focus({preventScroll:true})
     jumped=''
   }
   function paint(){
@@ -77,20 +78,24 @@ export function createSavedFilters({dialog,point,redraw}){
     const changed=!!filter&&!stale&&(held?painted.id===filter.id&&painted.changed:
       !now.failed&&(filter.problem?now.asking:!now.asking||JSON.stringify(now.conditions)!==JSON.stringify(filter.conditions)))
     painted={id:filter?.id,changed}
-    const [name,status,save,newest,alarm,again]=line.children,focused=document.activeElement
+    const [title,status,newest,alarm,again]=line.children,focused=document.activeElement
     name.textContent=filter?filter.name:'저장 필터'
     name.classList.toggle('on',!!filter)
     if(filter)name.setAttribute('aria-label','저장 필터 '+filter.name)
     else name.removeAttribute('aria-label')
+    title.textContent=filter?.name||''
     status.textContent=!filter?'':stale?'다른 곳에서 먼저 바뀜':filter.problem&&!now.asking?'조건을 읽을 수 없음':!changed?'':now.asking?'바뀜':'바뀜 · 조건이 없어 저장할 수 없습니다.'
-    save.hidden=!changed
+    save.classList.toggle('on',changed)
+    save.title=changed?`‘${filter.name}’ 필터에 저장`:'새 필터로 저장'
     save.disabled=busy||held||!now.conditions
     newest.hidden=!stale
     if(stale)newest.href=linkTo(filter)
     // 조건이 없으면 목록 자리에서 알린다(gate).
     again.hidden=!failed||!now.asking
     alarm.textContent=!again.hidden?unread:said.at===location.hash?said.text:''
-    if(line.contains(focused)&&focused.hidden)name.focus({preventScroll:true})
+    // 연 필터의 이름은 단추에 있으므로 알릴 것이 있을 때만 줄을 보인다.
+    line.hidden=!status.textContent&&!alarm.textContent
+    if(line.contains(focused)&&focused.closest('[hidden]'))name.focus({preventScroll:true})
   }
   // 조건이 없는 주소에 필터만 있을 때 전체 메일 대신 보일 것. 읽을 수 없는 필터나 아직 모르는 필터가 전체 조회로 보이지 않게 한다.
   function gate(){
@@ -139,10 +144,10 @@ export function createSavedFilters({dialog,point,redraw}){
       said={at:location.hash,text:error}
       paint()
     }
-    if(place.isConnected&&document.activeElement===document.body)(place.querySelector('.keep:enabled:not([hidden])')||place.querySelector('.savedName')).focus({preventScroll:true})
+    if(place.isConnected&&document.activeElement===document.body)(save.disabled?name:save).focus({preventScroll:true})
   }
 
-  function openDialog(){
+  function openDialog(toAdd=false){
     dialog.innerHTML=`<h2 id="savedHeading">저장 필터</h2>
       <div class="found" tabindex="-1" role="group" aria-label="저장한 필터"></div>
       <form class="openedFilter"><label>연 필터의 이름<input name="name" maxlength="31" required autocomplete="off"></label><button type="submit">이름 고치기</button>
@@ -190,7 +195,7 @@ export function createSavedFilters({dialog,point,redraw}){
     read()
     fill()
     dialog.showModal()
-    dialog.querySelector('.found').focus()
+    ;(toAdd?adding.elements.name:dialog.querySelector('.found')).focus()
   }
   // 적던 이름과 초점은 두고 목록과 쓸 수 있는 단추만 새로 맞춘다.
   function fill(){

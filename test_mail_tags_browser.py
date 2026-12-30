@@ -50,10 +50,11 @@ def test_attach_and_detach(tagged, db):
     db.execute("UPDATE mail SET body=repeat(E'긴 본문\n',200) WHERE id=2")
     tagged.visit("mail/2")
     detail, search = tagged.locator(".detail"), tagged.locator("#finder [name=words]")
-    expect(detail.locator("h2 + .mailTags")).to_have_count(1)
+    expect(detail.locator(".detailTop .mailTags")).to_have_count(1)
     expect(shown(tagged)).to_have_count(0)
     tagged.locator("#customer").select_option("2")
-    detail.evaluate("el => {el.scrollTop = 30}")
+    # 태그 단추가 보이는 자리다. 더 내려가 있으면 초점을 받은 단추를 브라우저가 보이게 올린다.
+    detail.evaluate("el => {el.scrollTop = 20}")
     tagged.locator(".addTag").focus()
     tagged.keyboard.press("Enter")
     expect(tagged.locator("#finder .hit b")).to_have_text(["#납기문의", "#발주요청"])
@@ -76,7 +77,7 @@ def test_attach_and_detach(tagged, db):
     expect(tagged.locator(".addTag")).to_be_focused()
     settle(tagged)
     assert attached(db, 2) == [3]
-    assert (tagged.locator("#customer").input_value(), detail.evaluate("el => el.scrollTop")) == ("2", 30)
+    assert (tagged.locator("#customer").input_value(), detail.evaluate("el => el.scrollTop")) == ("2", 20)
     tagged.reload()
     expect(shown(tagged)).to_have_text(["#납기문의×"])
     tagged.visit("mail/1")

@@ -1,4 +1,4 @@
-"""직원 메일함에서 조건을 골라 보는 화면: 조건 창과 칩, 주소, 쪽 넘기기, 거절과 연결 실패, 다시 묻기, 태그 창의 초점."""
+"""직원 메일함에서 조건을 골라 보는 화면: 조건 단추와 작은 창, 주소, 쪽 넘기기, 거절과 연결 실패, 다시 묻기, 태그 창의 초점."""
 import unicodedata
 from datetime import datetime, timedelta
 from urllib.parse import parse_qs
@@ -29,8 +29,23 @@ def today(monkeypatch):
     monkeypatch.setattr(workdays, "now", lambda: NOW)
 
 
-def chips(page):  # noqa: F811
-    return page.locator(".chips .tag")
+def chosen(page):  # noqa: F811
+    """조건 줄에서 값을 고른 단추. 글이 고른 값이다."""
+    return page.locator(".condition.on")
+
+
+def condition(page, name):  # noqa: F811
+    return page.locator(f'.condition[value="{name}"]')
+
+
+def panel(page):  # noqa: F811
+    """조건 단추 아래에 뜨는 작은 창."""
+    return page.locator("#conditionPanel")
+
+
+def choose(page, name, option):  # noqa: F811
+    condition(page, name).click()
+    panel(page).get_by_role("button", name=option, exact=True).click()
 
 
 def conditions(page):  # noqa: F811
@@ -39,7 +54,7 @@ def conditions(page):  # noqa: F811
 
 
 def titles(page):  # noqa: F811
-    return page.locator(".results .item > div:not(.itemTags)")
+    return page.locator(".results .headline b")
 
 
 def test_same_words(tagged, db):  # noqa: F811
@@ -67,35 +82,43 @@ def test_same_words(tagged, db):  # noqa: F811
     assert [search(db, {"direction": "received", "words": text}, addresses=[], now=NOW)["ids"] for text in words] == seen
     assert [seen[words.index(text)] for text in ("다른 고객", "고객 송부", "전자 다른", "다른 도면")] == [[extra, ordered], [ordered], [ordered], [extra]]
     assert seen[words.index("견적 요청")] and seen[words.index("발주 옛")] == [1] and not seen[words.index("없는말")]
-    # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 같은 차례로 보인다.
+    # 조건이 없으면 서버에 묻지 않고 다 보인다. 물었을 때와 같은 메일이 보인다.
     asked = []
     tagged.on("request", lambda request: asked.append(request.url))
     tagged.visit("mail")
     whole = search(db, {"direction": "received"}, addresses=[], now=NOW)
     expect(items(tagged)).to_have_count(len(whole["ids"]))
-    assert items(tagged).evaluate_all("rows => rows.map(row => row.hash)") == [f"#mail/{mid}" for mid in whole["ids"]]
-    expect(tagged.locator(".filter b")).to_have_text([str(count) for count in whole["counts"].values()])
+    assert set(items(tagged).evaluate_all("rows => rows.map(row => row.hash)")) == {f"#mail/{mid}" for mid in whole["ids"]}
+    expect(tagged.locator(".filter b")).to_have_text([str(len(whole["ids"])), *(str(count) for count in whole["counts"].values())])
     assert not [url for url in asked if "/search?" in url]
 
 
 def test_choose(tagged, today, db):  # noqa: F811
-    """키보드로 창에서 한꺼번에 고른다. 고른 것은 칩과 주소에 남고 새로고침, 메일 열기, 뒤로 가기에도 그대로다. 취소하면 바뀌지 않는다."""
+    """키보드로 작은 창에서 고른다. 고른 것은 단추와 주소에 남고 새로고침, 메일 열기, 뒤로 가기에도 그대로다. 적용하지 않고 닫으면 바뀌지 않는다."""
     for title, tags in (("A", (1, 3)), ("B", (1,)), ("C", (1, 2)), ("D", ())):
         mid = letter(db, title, received_at=NOW - timedelta(hours=1))
         for tag in tags:
             db.execute("INSERT INTO mail_tag(mail_id,tag_id) VALUES (%s,%s)", (mid, tag))
     letter(db, "E", received_at=NOW - timedelta(days=1), sender="다른 사람")
     tagged.visit("mail")
-    more, window = tagged.locator(".more"), tagged.locator("#filterDialog")
-    more.focus()
+    period, tag, window = condition(tagged, "period"), condition(tagged, "tags"), panel(tagged)
+    apply = window.get_by_role("button", name="적용")
+    period.focus()
+    tagged.keyboard.press("Enter")
+    expect(period).to_have_attribute("aria-expanded", "true")
+    expect(window.get_by_role("button", name="전체")).to_be_focused()
+    tagged.keyboard.press("ArrowDown")
+    tagged.keyboard.press("ArrowDown")
+    tagged.keyboard.press("Enter")
+    expect(window).to_be_hidden()
+    expect(period).to_be_focused()
+    expect(period).to_have_attribute("aria-label", "기간: 보고 업무일")
+    expect(items(tagged)).to_have_count(4)
+    tagged.keyboard.press("Tab")
     tagged.keyboard.press("Enter")
     # 사용하지 않는 태그도 붙은 메일이 있으면 고를 수 있다.
     expect(window.locator(".hit b")).to_have_text(["#납기문의", "#발주요청", "#옛 분류 · 사용 안 함"])
-    tagged.keyboard.press("ArrowRight")
-    tagged.keyboard.press("ArrowRight")
-    expect(window.get_by_label("보고 업무일", exact=True)).to_be_checked()
-    expect(window.get_by_label("시작일")).to_be_hidden()
-    window.get_by_label("태그 찾기").focus()
+    expect(window.get_by_label("태그 찾기")).to_be_focused()
     tagged.keyboard.type("발주")
     expect(window.locator(".hit:visible")).to_have_count(1)
     tagged.keyboard.press("Enter")
@@ -105,13 +128,14 @@ def test_choose(tagged, today, db):  # noqa: F811
         tagged.keyboard.press("Space")
     window.get_by_label("하나 이상 포함").focus()
     tagged.keyboard.press("Space")
-    window.get_by_role("button", name="적용").focus()
+    assert conditions(tagged) == {"period": "report"}
+    apply.focus()
     tagged.keyboard.press("Enter")
     expect(titles(tagged)).to_have_text(["B", "A"])
-    expect(more).to_be_focused()
-    expect(more).to_have_text("조건 4")
-    expect(chips(tagged)).to_have_text(["보고 업무일 12/21(월) 17:00 ~ 12/22(화) 17:00×", "#발주요청×", "#납기문의×", "#옛 분류 제외×"])
-    expect(tagged.locator(".total [role=status]")).to_have_text("8통 가운데 2통")
+    expect(tag).to_be_focused()
+    expect(chosen(tagged)).to_have_text(["보고 업무일", "#발주요청 외 2"])
+    expect(tag).to_have_attribute("aria-label", "태그: 하나 이상 #발주요청, #납기문의 · 제외 #옛 분류")
+    expect(tagged.locator(".total [role=status]")).to_have_text("8통 가운데 2통 · 12/21(월) 17:00 ~ 12/22(화) 17:00")
     wanted = {"period": "report", "tags": "1,3", "match": "any", "without": "2"}
     assert conditions(tagged) == wanted
     items(tagged).last.click()
@@ -123,31 +147,165 @@ def test_choose(tagged, today, db):  # noqa: F811
     expect(tagged.locator(".detail")).to_have_text("메일을 선택하세요.")
     expect(titles(tagged)).to_have_text(["B", "A"])
 
-    # 창에는 지금 조건이 골라져 있다. 태그 없음을 고르면 포함과 제외가 풀리고, 취소하면 아무것도 바뀌지 않는다.
-    more.click()
+    # 창에는 지금 조건이 골라져 있다. 태그 없음을 고르면 포함과 제외가 풀리고, 그냥 닫으면 아무것도 바뀌지 않는다.
+    tag.click()
     expect(window.locator("[aria-pressed=true]")).to_have_count(3)
     window.get_by_label("태그 없음").check()
     expect(window.locator("[aria-pressed=true]")).to_have_count(0)
-    window.get_by_role("button", name="취소").click()
+    tagged.keyboard.press("Escape")
+    expect(tag).to_be_focused()
     assert conditions(tagged) == wanted
-    tagged.get_by_role("button", name="발주요청 포함 조건 빼기").click()
+    tag.click()
+    window.get_by_role("button", name="발주요청 포함").click()
+    apply.click()
     expect(titles(tagged)).to_have_text(["A"])
     assert conditions(tagged) == {"period": "report", "tags": "3", "without": "2"}
-    more.click()
+    tag.click()
     window.get_by_label("태그 없음").check()
-    window.get_by_label("직접 지정").check()
-    window.get_by_role("button", name="적용").click()
+    apply.click()
+    expect(titles(tagged)).to_have_text(["D"])
+    choose(tagged, "period", "직접 지정")
+    apply.click()
     expect(window).to_be_visible()
     window.get_by_label("시작일").fill("2026-12-21")
     window.get_by_label("종료일").fill("2026-12-22")
-    window.get_by_role("button", name="적용").click()
-    expect(titles(tagged)).to_have_text(["E", "D"])
-    expect(chips(tagged)).to_have_text(["2026-12-21 ~ 2026-12-22×", "태그 없음×"])
+    apply.click()
+    expect(titles(tagged)).to_have_text(["D", "E"])
+    expect(chosen(tagged)).to_have_text(["12/21 ~ 12/22", "태그 없음"])
     # 시각을 모르는 옛 메일은 기간을 고르면 빠진다. 메일 2에는 태그가 없다.
     expect(tagged.locator(".total [role=status]")).to_have_text("8통 가운데 2통 · 날짜가 없는 메일 1통은 빠졌습니다.")
     tagged.locator(".search .all").click()
     expect(items(tagged)).to_have_count(8)
+    expect(chosen(tagged)).to_have_count(0)
+    expect(tagged.locator(".search .all")).to_be_disabled()
     assert conditions(tagged) == {} and tagged.locator(".search input").evaluate("el => el === document.activeElement")
+
+
+def test_each_condition(tagged, today, db):  # noqa: F811
+    """값이 정해진 조건은 고르면 바로 찾고 새로고침해도 같다. 전체를 고르면 그 조건만 빠진다. 목록 머리의 등록 여부와도 함께 바뀐다."""
+    letter(db, "오늘 온 참조", received_at=NOW, recipients=["other@example.test"], cc=["desk@example.test"])
+    db.execute("UPDATE mail SET reply_to=2 WHERE id=%s", (letter(db, "답장", sent=True),))
+    tagged.visit("mail?q=문의")
+    for name, option, wanted in (("period", "오늘", {"period": "today"}), ("receipt", "직접 수신", {"receipt": "direct"}), ("receipt", "참조로만 수신", {"receipt": "cc"}),
+                                 ("state", "미등록", {"state": "미등록"}), ("state", "등록 완료", {"state": "등록 완료"}), ("replied", "회신 확인", {"replied": "yes"}), ("replied", "회신 미확인", {"replied": "no"})):
+        choose(tagged, name, option)
+        expect(condition(tagged, name)).to_have_text(option)
+        expect(condition(tagged, name)).to_be_focused()
+        expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
+        assert conditions(tagged) == {"q": "문의", **wanted}
+        found = titles(tagged).all_text_contents()
+        expect(tagged.locator(".filter[aria-pressed=true]")).to_have_text(f"{option if name == 'state' else '전체'} {len(found)}")
+        tagged.reload()
+        expect(titles(tagged)).to_have_text(found)
+        expect(chosen(tagged)).to_have_text([option])
+        choose(tagged, name, "전체")
+        expect(chosen(tagged)).to_have_count(0)
+        assert conditions(tagged) == {"q": "문의"}
+    tagged.locator('.filter[value="등록 완료"]').click()
+    expect(condition(tagged, "state")).to_have_text("등록 완료")
+
+
+def test_rows(tagged, db):  # noqa: F811
+    """한 줄에 고객사(없으면 이름, 주소)와 제목, 시각, 태그, 업무 번호가 있다. 안 읽은 메일은 점과 굵은 글자로 구분하고 읽으면 사라진다."""
+    tagged.clock.set_fixed_time("2026-12-22T00:00:00Z")
+    db.execute("UPDATE mail SET received_at='2026-12-22 08:05+09' WHERE id=1")
+    db.execute("UPDATE mail SET received_at='2026-12-21 23:59+09' WHERE id=2")
+    letter(db, "작년", sender="작년 담당", received_at=datetime(2025, 12, 28, 9, tzinfo=KST), files=[("도면.txt", b"a")])
+    letter(db, "주소뿐", sender="", received_at=datetime(2026, 1, 3, 9, 7, tzinfo=KST))
+    db.execute("INSERT INTO mail(sender,title,time) VALUES ('옛 담당','시각 모름','어제')")
+    letter(db, "보낸 하나", sent=True, recipients=["a@example.test", "b@example.test", "c@example.test"])
+    letter(db, "보낸 둘", sent=True, recipients=["a@example.test"])
+    tagged.visit("mail")
+    row = lambda title: items(tagged).filter(has=tagged.get_by_text(title, exact=True))  # noqa: E731
+    for title, who, time in (("견적 요청", "테스트 전자", "08:05"), ("<새> 문의", "테스트 전자", "12.21 23:59"), ("작년", "작년 담당", "2025.12.28"),
+                             ("주소뿐", "visitor@example.test", "01.03 09:07"), ("시각 모름", "옛 담당", "어제")):
+        expect(row(title).locator(".who")).to_have_text(who)
+        expect(row(title).locator("time")).to_have_text(time)
+    expect(row("<새> 문의").locator("time")).to_have_attribute("title", "2026-12-21 23:59:00")
+    expect(row("<새> 문의").locator(".who")).to_have_attribute("title", "테스트 전자 · 둘째 담당")
+    expect(row("작년").get_by_label("첨부")).to_have_count(1)
+    expect(row("주소뿐").get_by_label("첨부")).to_have_count(0)
+    weight = "el => getComputedStyle(el).fontWeight"
+    expect(row("작년").get_by_text("안 읽음")).to_have_count(1)
+    assert [row("작년").locator(part).evaluate(weight) for part in (".who", ".headline b")] == ["700", "700"]
+    row("작년").click()
+    expect(row("작년").get_by_text("안 읽음")).to_have_count(0)
+    assert [row("작년").locator(part).evaluate(weight) for part in (".who", ".headline b")] == ["400", "400"]
+    tagged.locator(".mailbar a", has_text="보낸 메일").click()
+    expect(tagged.locator(".results .who")).to_have_text(["a@example.test", "a@example.test 외 2"])
+    expect(tagged.locator(".results .who").last).to_have_attribute("title", "a@example.test, b@example.test, c@example.test")
+    expect(tagged.locator(".results").get_by_text("안 읽음")).to_have_count(0)
+
+
+def test_order(tagged, db):  # noqa: F811
+    """시각순으로 보이고, 시각이 같거나 없으면 번호순이다. 고른 정렬은 새로고침과 초기화, 다른 메일함에도 남고 주소에는 없다."""
+    for title, hours in (("늦게", 0), ("일찍", 5), ("같은 앞", 2), ("같은 뒤", 2)):
+        letter(db, title, received_at=NOW - timedelta(hours=hours))
+    newest = ["바깥 문의", "늦게", "같은 뒤", "같은 앞", "일찍", "<새> 문의", "견적 요청"]
+    db.execute("UPDATE mail SET received_at=%s WHERE id=3", (NOW + timedelta(hours=1),))
+    tagged.visit("mail")
+    order = tagged.get_by_label("정렬")
+    expect(titles(tagged)).to_have_text(newest)
+    order.select_option("오래된순")
+    expect(titles(tagged)).to_have_text(newest[::-1])
+    assert conditions(tagged) == {}
+    tagged.locator(".search input").fill("같은")
+    expect(titles(tagged)).to_have_text(["같은 앞", "같은 뒤"])
+    tagged.locator(".search .all").click()
+    tagged.reload()
+    expect(titles(tagged)).to_have_text(newest[::-1])
+    tagged.visit("sent")
+    tagged.visit("mail")
+    expect(order).to_have_value("oldest")
+    order.select_option("최신순")
+    expect(titles(tagged)).to_have_text(newest)
+    # 저장된 값을 읽을 수 없으면 최신순이다.
+    tagged.evaluate("localStorage.setItem('desk.mail.order','없는 차례')")
+    tagged.reload()
+    expect(titles(tagged)).to_have_text(newest)
+
+
+def test_panel(tagged):  # noqa: F811
+    """작은 창은 단추 아래에 화면 안으로 뜬다. 단추를 다시 누르거나 바깥을 누르면 닫히고, 같은 목록을 다시 그려도 열려 있고 다른 화면으로 가면 닫힌다."""
+    tagged.set_viewport_size({"width": 1024, "height": 700})
+    tagged.visit("mail")
+    window = panel(tagged)
+    for name in ("replied", "tags", "period"):
+        condition(tagged, name).click()
+        expect(window).to_have_attribute("aria-label", {"replied": "회신 여부", "tags": "태그", "period": "기간"}[name])
+        expect(window).to_be_in_viewport(ratio=1)
+        assert window.bounding_box()["y"] >= condition(tagged, name).bounding_box()["y"] + condition(tagged, name).bounding_box()["height"]
+        expect(tagged.locator('.condition[aria-expanded="true"]')).to_have_count(1)
+    condition(tagged, "period").click()
+    expect(window).to_be_hidden()
+    condition(tagged, "tags").click()
+    window.get_by_role("button", name="발주요청 포함").click()
+    tagged.evaluate("window.onhashchange()")
+    settle(tagged)
+    expect(window.get_by_role("button", name="발주요청 포함")).to_have_attribute("aria-pressed", "true")
+    tagged.locator(".mailbar time").click()
+    expect(window).to_be_hidden()
+    expect(condition(tagged, "tags")).to_be_focused()
+    expect(condition(tagged, "tags")).to_have_attribute("aria-expanded", "false")
+    condition(tagged, "tags").click()
+    tagged.evaluate("location.hash = 'tags'")
+    expect(tagged.locator(".tagTable")).to_be_visible()
+    expect(window).to_be_hidden()
+
+
+def test_search_now(tagged):  # noqa: F811
+    """[검색]이나 Enter를 누르면 치는 동안 기다리던 것을 두고 바로 한 번만 찾는다."""
+    asked = []
+    tagged.on("request", lambda request: asked.append(request.url) if "/search?q=" in request.url else None)
+    tagged.visit("mail")
+    for press in (lambda: tagged.keyboard.press("Enter"), lambda: tagged.get_by_role("button", name="검색", exact=True).click()):
+        asked.clear()
+        tagged.locator(".search input").fill("")
+        tagged.locator(".search input").fill("바깥")
+        press()
+        expect(titles(tagged)).to_have_text(["바깥 문의"])
+        tagged.wait_for_timeout(300)
+        assert len(asked) == 1
 
 
 def test_report_day(tagged, db, monkeypatch):  # noqa: F811
@@ -159,12 +317,13 @@ def test_report_day(tagged, db, monkeypatch):  # noqa: F811
                           ("끝", datetime(2026, 12, 28, 17, tzinfo=KST) - second), ("뒤", datetime(2026, 12, 28, 17, tzinfo=KST))):
         for mid in (letter(db, title, received_at=moment), letter(db, "보낸 " + title, sent=True, sent_at=moment, received_at=None)):
             change_mail_tag(db, {"action": "add", "mail": mid, "tag": 1})
-    more, window, alert = tagged.locator(".more"), tagged.locator("#filterDialog"), tagged.locator(".results [role=alert]")
+    period, window, alert = condition(tagged, "period"), panel(tagged), tagged.locator(".results [role=alert]")
     day, apply = window.get_by_label("보고일", exact=True), window.get_by_role("button", name="적용")
     tagged.visit("mail?tags=1")
-    more.click()
+    period.click()
     expect(day).to_be_hidden()
-    window.get_by_label("보고일 지정").check()
+    window.get_by_role("button", name="보고일 지정").click()
+    expect(day).to_be_focused()
     expect(window.get_by_label("시작일")).to_be_hidden()
     apply.click()
     expect(window).to_be_visible()
@@ -172,16 +331,17 @@ def test_report_day(tagged, db, monkeypatch):  # noqa: F811
     apply.click()
     expect(alert).to_have_text("쉬는 날은 보고일로 고를 수 없습니다: 2026-12-25(금). 다음 근무일은 2026-12-28(월)입니다.")
     expect(items(tagged)).to_have_count(0)
-    expect(more).to_have_text("조건 2")
-    more.click()
+    expect(chosen(tagged)).to_have_text(["보고일 12/25(금)", "#발주요청"])
+    period.click()
     expect(day).to_have_value("2026-12-25")
-    window.get_by_role("button", name="취소").click()
+    tagged.keyboard.press("Escape")
     expect(tagged.locator(".results button")).to_have_text(["12/28(월) 보고 보기", "모두 보기"])
     tagged.locator(".results button").first.click()
 
     def kept(*found):
         expect(titles(tagged)).to_have_text(found)
-        expect(chips(tagged)).to_have_text(["보고일 12/28(월) · 12/24(목) 17:00 ~ 12/28(월) 17:00×", "#발주요청×"])
+        expect(chosen(tagged)).to_have_text(["보고일 12/28(월)", "#발주요청"])
+        expect(tagged.locator(".total [role=status]")).to_contain_text("· 12/24(목) 17:00 ~ 12/28(월) 17:00")
         assert conditions(tagged) == {"tags": "1", "period": "report", "day": "2026-12-28"}
 
     kept("끝", "처음")
@@ -199,18 +359,19 @@ def test_report_day(tagged, db, monkeypatch):  # noqa: F811
     kept("보낸 끝", "보낸 처음")
     tagged.locator(".mailbar a", has_text="받은 메일").click()
     kept("끝", "처음")
-    more.click()
+    period.click()
     expect(day).to_have_value("2026-12-28")
     day.fill("2027-01-04")
     apply.click()
-    expect(chips(tagged).first).to_have_text("보고일 2027/1/4(월) · 12/31(목) 17:00 ~ 1/4(월) 17:00×")
-    tagged.get_by_role("button", name="보고일 2027/1/4").click()
+    expect(period).to_have_text("보고일 2027/1/4(월)")
+    expect(tagged.locator(".total [role=status]")).to_contain_text("· 12/31(목) 17:00 ~ 1/4(월) 17:00")
+    choose(tagged, "period", "전체")
     expect(titles(tagged)).to_have_text(["뒤", "끝", "처음", "앞", "견적 요청"])
     assert conditions(tagged) == {"tags": "1"}
     tagged.visit("mail?period=report&day=2028-03-02&tags=1")
     expect(alert).to_contain_text("2028년의 공휴일을 몰라")
     expect(tagged.locator(".results button")).to_have_text(["모두 보기"])
-    more.click()
+    period.click()
     day.fill("2026-12-29")
     apply.click()
     expect(titles(tagged)).to_have_text(["뒤"])
@@ -221,17 +382,15 @@ def test_sent(tagged, db):  # noqa: F811
     """보낸 메일로 옮기면 받은 메일에만 쓰는 조건은 빠지고 나머지는 남는다. 돌아와도 빠진 것은 살아나지 않는다."""
     letter(db, "보낸 문의", sent=True)
     tagged.visit("mail?q=문의&receipt=direct&replied=no")
-    expect(chips(tagged)).to_have_text(["직접 수신×", "회신 미확인×"])
+    expect(chosen(tagged)).to_have_text(["직접 수신", "회신 미확인"])
     tagged.locator(".mailbar a", has_text="보낸 메일").click()
     expect(titles(tagged)).to_have_text(["보낸 문의"])
     expect(tagged.locator(".search input")).to_have_value("문의")
-    tagged.locator(".more").click()
-    expect(tagged.locator("#filterDialog legend")).to_have_text(["기간", "태그"])
-    tagged.keyboard.press("Escape")
+    expect(tagged.locator(".condition")).to_have_text(["기간", "태그", "등록 여부"])
     tagged.locator(".mailbar a", has_text="받은 메일").click()
     expect(items(tagged)).to_have_count(3)
     assert conditions(tagged) == {"q": "문의"}
-    expect(chips(tagged)).to_have_count(0)
+    expect(chosen(tagged)).to_have_count(0)
 
 
 @pytest.mark.parametrize("mark", ["?", "%3F"])
@@ -245,7 +404,7 @@ def test_question_mark(tagged, db, mark):  # noqa: F811
     def kept(words, found):
         expect(titles(tagged)).to_have_text(found)
         expect(search_box).to_have_value(words)
-        expect(chips(tagged)).to_have_text(["회신 미확인×", "#납기문의×"])
+        expect(chosen(tagged)).to_have_text(["#납기문의", "회신 미확인"])
         assert conditions(tagged) == {**wanted, "q": words}
 
     tagged.visit(f"mail?q=견적{mark}&tags=3&replied=no")
@@ -266,7 +425,7 @@ def test_question_mark(tagged, db, mark):  # noqa: F811
     tagged.reload()
     kept("#1 견적??", [])
     search_box.fill("견적?")
-    tagged.get_by_role("button", name="회신 미확인 조건 빼기").click()
+    choose(tagged, "replied", "전체")
     expect(titles(tagged)).to_have_text(["왜?? #1 견적?", "견적? B", "견적? A"])
     assert conditions(tagged) == {"q": "견적?", "tags": "3"}
 
@@ -289,7 +448,8 @@ def test_not_answered(tagged, db):  # noqa: F811
         tagged.visit("mail?" + wrong)
         expect(alert).to_contain_text(reason)
         expect(results.locator("button")).to_have_text(["모두 보기"])
-        expect(tagged.locator(".more")).to_be_disabled()
+        for button in tagged.locator(".condition").all():
+            expect(button).to_be_disabled()
         expect(items(tagged)).to_have_count(0)
         expect(tagged.locator(".total [role=status]")).to_be_empty()
     results.locator("button").click()
@@ -350,8 +510,8 @@ def test_ask_again(tagged, db):  # noqa: F811
     expect(tagged.locator("#customer")).to_have_value("2")
 
     tagged.visit("mail?tags=1")
-    tagged.locator(".more").click()
-    window = tagged.locator("#filterDialog")
+    condition(tagged, "tags").click()
+    window = panel(tagged)
     window.get_by_role("button", name="납기문의 제외").click()
     listen(tagged)
     other = new_tab(tagged)
@@ -394,23 +554,142 @@ def test_pages(tagged, db):  # noqa: F811
 
 
 def test_width(tagged, today, db):  # noqa: F811
-    """긴 태그를 여럿 골라도 1024, 1366, 1920에서 옆으로 밀리지 않고 목록이 보이며, 창의 [적용]도 보인다."""
+    """이름과 제목이 길고 긴 태그를 여럿 골라도 1024, 1366, 1440, 1920에서 옆으로 밀리지 않고 목록이 보이며, 창의 [적용]도 보인다."""
     many = [add_tag(db, {"name": f"{'가나다라마바사아자차' * 3}"[:-1] + str(n), "description": "긴 설명 " * 40}) for n in range(9)]
     for tag in many:
         change_mail_tag(db, {"action": "add", "mail": 2, "tag": tag})
-    db.execute("UPDATE mail SET received_at=%s WHERE id=2", (NOW,))
-    for width in (1024, 1366, 1920):
+    db.execute("UPDATE mail SET received_at=%s,title=title||repeat('긴제목',60) WHERE id=2", (NOW,))
+    db.execute("UPDATE customer SET name=repeat('긴고객사',20) WHERE id=1")
+    for width in (1024, 1366, 1440, 1920):
         tagged.set_viewport_size({"width": width, "height": 700})
         tagged.visit("mail/2?q=문의&period=report&day=2026-12-22&receipt=direct&replied=no&tags=" + ",".join(map(str, many)))
-        expect(chips(tagged)).to_have_count(12)
-        over = """() => [document.documentElement, ...document.querySelectorAll('.mailbox section, .search, .chips, .chips .tag, .total, dialog[open], dialog[open] *')]
+        expect(chosen(tagged)).to_have_count(4)
+        over = """() => [document.documentElement, ...document.querySelectorAll('.mailbox section, .item, .marks, .search, .mailbar, .total, .picks, #conditionPanel, #conditionPanel *')]
             .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)"""
         assert tagged.evaluate(over) == [], width
         bar, first, listed = (tagged.locator(name).first.bounding_box() for name in (".search", ".results .item", ".mailbox section"))
         assert first["y"] >= bar["y"] + bar["height"] - 1 and listed["y"] + listed["height"] - first["y"] > 250
-        tagged.locator(".more").click()
-        expect(tagged.locator("#filterDialog [type=submit]")).to_be_in_viewport(ratio=1)
+        condition(tagged, "tags").click()
+        expect(panel(tagged).get_by_role("button", name="적용")).to_be_in_viewport(ratio=1)
         assert tagged.evaluate(over) == [], width
+
+
+def test_divider(tagged, db):  # noqa: F811
+    """목록과 상세 사이의 막대를 끌거나 화살표로 너비를 바꾸고, 두 번 누르면 반으로 돌아간다. 고른 너비는 새로고침해도 남고 틀린 값은 버린다."""
+    db.execute("INSERT INTO mail(sender,title,body) SELECT '담당자','문의 '||n,repeat('긴 글',2000) FROM generate_series(1,60) n")
+    tagged.set_viewport_size({"width": 1440, "height": 900})
+    tagged.visit("mail/10")
+    bar, both = tagged.get_by_role("separator", name="목록 너비"), tagged.locator(".mailbox>section")
+
+    def width(value, kept):
+        """막대의 값과 실제 너비의 비율(%), 브라우저에 남은 값."""
+        expect(bar).to_have_attribute("aria-valuenow", str(value))
+        first, second = both.evaluate_all("els => els.map(el => el.getBoundingClientRect().width)")
+        assert abs(first / (first + second) * 100 - value) < .6
+        assert tagged.evaluate("localStorage.getItem('desk.mail.width')") == kept
+
+    def drag(distance):
+        box = bar.bounding_box()
+        tagged.mouse.move(box["x"] + 3, box["y"] + 100)
+        tagged.mouse.down()
+        tagged.mouse.move(box["x"] + 3 + distance, box["y"] + 100, steps=4)
+        tagged.mouse.up()
+
+    width(50, None)
+    bar.focus()
+    for key, value in (("ArrowLeft", 48), ("ArrowRight", 50), ("Home", 28), ("ArrowLeft", 28), ("End", 65), ("ArrowRight", 65)):
+        tagged.keyboard.press(key)
+        width(value, str(value))
+    tagged.reload()
+    width(65, "65")
+    bar.dblclick()
+    width(50, "50")
+    unit = sum(both.evaluate_all("els => els.map(el => el.getBoundingClientRect().width)")) / 100
+    drag(-10 * unit)
+    width(40, "40")
+    drag(-2000)
+    width(28, "28")
+    drag(3000)
+    width(65, "65")
+    for wrong in ("넓게", "", "0", "90", "NaN"):
+        tagged.evaluate("value => localStorage.setItem('desk.mail.width', value)", wrong)
+        tagged.reload()
+        width(50, wrong)
+
+    # 어느 너비에서도 페이지는 움직이지 않고 두 칸이 따로 움직인다. 좁은 화면에는 막대가 없다.
+    for size in (1024, 1366, 1440, 1920):
+        tagged.set_viewport_size({"width": size, "height": 800})
+        for key in ("Home", "End"):
+            bar.press(key)
+            assert tagged.evaluate("""() => {
+              const page = document.documentElement, [list, detail] = document.querySelectorAll('.mailbox>section')
+              list.scrollTop = 200; detail.scrollTop = 100
+              return [page.scrollWidth <= innerWidth, page.scrollHeight <= innerHeight, list.scrollTop, detail.scrollTop,
+                [list, detail].every(el => el.scrollWidth <= el.clientWidth)]
+            }""") == [True, True, 200, 100, True], (size, key)
+    tagged.set_viewport_size({"width": 1000, "height": 800})
+    expect(bar).to_be_hidden()
+
+
+def test_come_back(tagged, db):  # noqa: F811
+    """다른 화면에 갔다가 뒤로 가거나 메뉴의 [받은 메일]로 돌아오면 조건, 쪽, 고른 메일, 두 칸의 스크롤이 그대로다."""
+    db.execute("INSERT INTO mail(sender,title,body) SELECT '박대리','문의 '||n,repeat('긴 글',3000) FROM generate_series(1,130) n")
+    db.execute("INSERT INTO mail_tag(mail_id,tag_id) SELECT max(id),1 FROM mail")
+    tagged.set_viewport_size({"width": 1440, "height": 900})
+    span, menu = tagged.locator(".pages small"), tagged.locator("#mail")
+    places = "() => [...document.querySelectorAll('.mailbox>section')].map(el => el.scrollTop)"
+    scroll = "tops => document.querySelectorAll('.mailbox>section').forEach((el, n) => {el.scrollTop = tops[n]})"
+
+    def leave(route="customers"):
+        tagged.evaluate("route => {location.hash = route}", route)
+        expect(tagged.locator(".mailbox")).to_have_count(0)
+
+    def back(title, shown, tops):
+        expect(tagged.locator(".detail h2")).to_have_text(title)
+        expect(tagged.locator(".deleteRecord")).to_be_visible()
+        expect(span).to_have_text(shown)
+        settle(tagged)
+        assert tagged.evaluate(places) == tops
+
+    for start, total in (("mail", 133), ("mail?q=박대리", 130)):
+        tagged.visit(start)
+        # 고른 메일과 다른 쪽을 보고 있어도 그대로다.
+        items(tagged).nth(3).click()
+        title = tagged.locator(".active .headline b").inner_text()
+        expect(tagged.locator(".detail h2")).to_have_text(title)
+        address = tagged.url
+        tagged.locator(".pages button").last.click()
+        expect(span).to_have_text(f"51–100 / {total}통")
+        for go in (tagged.go_back, menu.click, tagged.go_back):
+            tagged.evaluate(scroll, [700, 300])
+            leave()
+            go()
+            back(title, f"51–100 / {total}통", [700, 300])
+            assert tagged.url == address
+        if start != "mail":
+            continue
+        # 답장을 쓰다 그만두고 와도 읽던 자리다. 답장에서 바로 떠나면 메뉴는 메일로 온다. 눌러 위로 올라가지 않게 신호만 보낸다.
+        for go in (tagged.go_back, lambda: (leave(), menu.click())):
+            tagged.get_by_text("답장", exact=True).dispatch_event("click")
+            expect(tagged.locator(".draft")).to_be_visible()
+            go()
+            back(title, f"51–100 / {total}통", [700, 300])
+
+    # 다른 메일을 바로 열면 그 메일이 있는 쪽이고 처음부터 보인다.
+    leave()
+    tagged.evaluate("location.hash = 'mail/1?q=견적'")
+    expect(tagged.locator(".detail h2")).to_have_text("견적 요청")
+    leave()
+    tagged.evaluate("location.hash = 'mail/20'")
+    expect(tagged.locator(".active")).to_be_visible()
+    expect(span).to_have_text("101–133 / 133통")
+    assert tagged.evaluate(places)[1] == 0
+
+    # 보낸 메일을 보다 갔으면 보낸 메일로 온다.
+    tagged.visit("sent")
+    leave("estimates")
+    menu.click()
+    expect(tagged.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
 
 
 def linked(page, title, text, waiting, done):  # noqa: F811

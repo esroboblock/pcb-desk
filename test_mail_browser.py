@@ -98,8 +98,9 @@ def test_find_and_read(desk):
     desk.visit("mail")
     expect(desk.locator(".detail")).to_have_text("메일을 선택하세요.")
     expect(items(desk)).to_have_count(3)
-    expect(desk.locator(".filter")).to_have_text(["미등록 2", "등록 완료 1"])
-    expect(items(desk).filter(has_text="바깥 문의")).to_contain_text("📎 첨부")
+    expect(desk.locator(".filter")).to_have_text(["전체 3", "미등록 2", "등록 완료 1"])
+    expect(items(desk).filter(has_text="바깥 문의").get_by_label("첨부")).to_have_text("📎")
+    expect(items(desk).get_by_text("안 읽음")).to_have_count(3)
     desk.locator(".search input").fill("센서")
     expect(items(desk)).to_have_count(1)
     items(desk).click()
@@ -107,7 +108,7 @@ def test_find_and_read(desk):
     expect(desk.locator(".detail h2")).to_have_text("<새> 문의")
     expect(desk.locator(".detail")).to_contain_text("구분　수정")
     expect(desk.locator('.detail > a[href="#customers/1"]')).to_contain_text("테스트 전자")
-    expect(items(desk)).to_contain_text("읽음")
+    expect(items(desk)).not_to_contain_text("안 읽음")
     expect(desk.locator(".search input")).to_have_value("센서")
     desk.locator(".search input").fill("")
     desk.locator('.filter[value="등록 완료"]').click()
@@ -386,17 +387,17 @@ def test_virtual_customer(virtual, desk):
 def test_work_numbers(desk, db):
     """목록에 이어진 업무의 번호가 모두 보인다. 기존 견적에 추가 자료로 이으면 미등록의 수가 줄고, 빼면 돌아온다."""
     quote, order = (db.execute(f"SELECT number FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order"))
-    line, filters = (lambda title: items(desk).filter(has_text=title).locator("small").first), desk.locator(".filter")
+    line, filters = (lambda title: items(desk).filter(has_text=title).locator(".works")), desk.locator(".filter")
 
     def linked(works, *counts):
         for address in ("mail", "mail?state=미등록"):
             desk.visit(address)
-            expect(filters).to_have_text([f"미등록 {counts[0]}", f"등록 완료 {counts[1]}"])
+            expect(filters).to_have_text([f"전체 {sum(counts)}", f"미등록 {counts[0]}", f"등록 완료 {counts[1]}"])
         expect(items(desk)).to_have_count(counts[0])
         filters.first.click()
-        expect(line("견적 요청")).to_contain_text(f"{quote}, {order}")
-        expect(line("<새> 문의")).to_contain_text(works)
-        expect(line("바깥 문의")).to_contain_text("—")
+        expect(line("견적 요청")).to_have_text(f"{quote}, {order}")
+        expect(line("<새> 문의")).to_have_text(works)
+        expect(line("바깥 문의")).to_have_text("—")
 
     linked("—", 2, 1)
     app.link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
