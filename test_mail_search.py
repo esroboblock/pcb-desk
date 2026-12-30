@@ -72,9 +72,22 @@ def test_one_address(db):
             find(db, direction="both", **{wrong: {"receipt": "cc", "replied": True}[wrong]})
     conditions = {"direction": "both", "address": "buyer+1@example.test"}
     assert to_address(conditions) == {"box": "all", "addr": "buyer+1@example.test"} and read_conditions(from_address(to_address(conditions).items())) == conditions
-    for wrong in ("", " ", None, 1, "a b@example.test", "a\0@example.test", "\ud800@example.test", "a" * 250 + "@a.kr"):
+    for wrong in ("", " ", None, 1, "a b@example.test", "a\0@example.test", "\ud800@example.test", "a" * 250 + "@a.kr",
+                  "not-an-address", "a@@b", "a@b@example.test", "@b", "a@", "@"):
         with pytest.raises(Invalid, match="주소"):
             read_conditions({"direction": "both", "address": wrong})
+
+
+def test_refused_address(db):
+    """주소가 될 수 없는 값은 조회도 필터의 저장도 400이다. 점이 없는 도메인이나 +가 든 주소는 받는다."""
+    web, (send, shown) = client("mail"), person("a", "mail")
+    status = lambda address: web.get("/messages/staff/search", query_string={"box": "all", "addr": address}).status_code  # noqa: E731
+    save = lambda address: send("add", target="mail", name=address, conditions={"direction": "both", "address": address})[0]  # noqa: E731
+    for wrong in ("a@@b", "not-an-address", "@b", "a@"):
+        assert (status(wrong), save(wrong)) == (400, 400)
+    assert shown() == []
+    for right in ("buyer+1@example.test", "a@b"):
+        assert (status(right), save(right)) == (200, 204)
 
 
 def test_words_and_registration(db, quote):

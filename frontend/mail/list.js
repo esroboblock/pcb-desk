@@ -72,10 +72,11 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
     }
     return ordered.list
   }
-  // 주소의 조건. 연 필터(filter)는 조건이 아니므로 서버에 보내지 않는다.
+  // 주소의 조건. 연 필터(filter)와 온 메일함(origin)은 조건이 아니므로 서버에 보내지 않는다.
   const asked=()=>{
     const next=hashQuery()
     next.delete('filter')
+    next.delete('origin')
     return next
   }
   const settle=done=>{for(const resolve of waiting.splice(0))resolve(done)}
@@ -121,7 +122,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
   function returnTo(){
     if(host?.isConnected&&left?.address===address())host.parentElement.querySelector('.detail').scrollTop=left.detail
   }
-  // landing은 받은 메일로 돌아가는 주소다. 누른 단추가 사라지므로 그 화면을 만들며 초점을 찾기 칸에 둔다.
+  // landing은 온 메일함으로 돌아가는 주소다. 누른 단추가 사라지므로 그 화면을 만들며 초점을 찾기 칸에 둔다.
   let places,landing
   function build(box,name){
     form.innerHTML=`<input type="search" autocomplete="off" aria-label="${box==='sent'?'보낸 메일':'메일'} 찾기" placeholder="${{sent:'받는 사람',all:'보낸 사람, 받는 사람'}[box]||'보낸 사람'}, 고객사, 제목, 본문, 태그"><button>검색</button>
@@ -154,8 +155,8 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
     }
     if(landing===location.hash)input.focus({preventScroll:true})
     landing=undefined
-    // 받은 메일과 보낸 메일을 함께 보는 것은 주소로 찾을 때뿐이다. 주소를 빼거나 모두 풀면 받은 메일로 돌아간다.
-    const leaveBoth=next=>{location.hash=landing='#mail'+(next.size?'?'+next:'')}
+    // 받은 메일과 보낸 메일을 함께 보는 것은 주소로 찾을 때뿐이다. 주소를 빼거나 모두 풀면 온 메일함으로 돌아가고, 모르면 받은 메일이다.
+    const leaveBoth=next=>{location.hash=landing=(hashQuery().get('origin')==='sent'?'#sent':'#mail')+(next.size?'?'+next:'')}
     form.onclick=host.onclick=event=>{
       if(event.target.closest('.addressPick')){
         const next=asked()
