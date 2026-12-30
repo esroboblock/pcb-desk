@@ -14,7 +14,7 @@ from identity import DEFAULT_USER  # noqa: E402
 from test_late_reply import hold, settle  # noqa: E402
 from test_mail_browser import desk, items, new_tab, permit, virtual  # noqa: E402,F401
 from test_mail_search import NOW, letter  # noqa: E402
-from test_mail_search_browser import chips, conditions, titles, today  # noqa: E402,F401
+from test_mail_search_browser import chosen, condition, conditions, panel, titles, today  # noqa: E402,F401
 from test_mail_tags_browser import tagged  # noqa: E402,F401
 from test_product_dialog import page  # noqa: E402,F401
 from test_virtual_mail import enabled  # noqa: E402,F401
@@ -42,7 +42,13 @@ def state(page):  # noqa: F811
 
 
 def save(page):  # noqa: F811
-    return page.locator(".saved .keep")
+    """[조건 저장]"""
+    return page.locator(".search .keep")
+
+
+def to_save(page):  # noqa: F811
+    """연 필터의 조건을 바꿔 [조건 저장]이 그 필터에 저장할 때만 있다."""
+    return page.locator(".search .keep.on")
 
 
 def window(page):  # noqa: F811
@@ -142,10 +148,10 @@ def test_every_condition(tagged, today, db, monkeypatch):  # noqa: F811
         assert conditions(tagged) == {**address, "filter": f"{number + 1}-1"}
     monkeypatch.setattr(workdays, "now", lambda: NOW + timedelta(days=1))
     open_filter(tagged, "필터 3")
-    expect(chips(tagged)).to_contain_text("12/22(화) 17:00 ~ 12/23(수) 17:00")
+    expect(tagged.locator(".total")).to_contain_text("12/22(화) 17:00 ~ 12/23(수) 17:00")
     expect(items(tagged)).to_have_count(0)
     open_filter(tagged, "필터 4")
-    expect(chips(tagged)).to_contain_text("12/21(월) 17:00 ~ 12/22(화) 17:00")
+    expect(tagged.locator(".total")).to_contain_text("12/21(월) 17:00 ~ 12/22(화) 17:00")
     expect(titles(tagged)).to_have_text(seen[4][1])
 
 
@@ -154,7 +160,7 @@ def test_change(tagged, db):  # noqa: F811
     keep(db, "미등록 메일")
     tagged.visit("mail")
     open_filter(tagged, "미등록 메일")
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     items(tagged).filter(has_text="<새> 문의").click()
     tagged.locator("#customer").select_option("2")
     held = hold(tagged, "**/search?**", "GET")
@@ -169,9 +175,9 @@ def test_change(tagged, db):  # noqa: F811
     expect(name(tagged)).to_have_text("미등록 메일")
     tagged.locator("#customer").select_option("2")
     save(tagged).click()
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     expect(state(tagged)).to_be_empty()
-    expect(name(tagged)).to_be_focused()
+    expect(save(tagged)).to_be_focused()
     assert stored(db) == [("미등록 메일", {**UNREGISTERED, "words": "문의"}, 2)]
     assert conditions(tagged) == {"state": "미등록", "q": "문의", "filter": "1-2"}
     # 이름을 고쳐도 상세는 다시 그리지 않고, 메일의 링크에는 새 버전이 남는다.
@@ -195,7 +201,7 @@ def test_change(tagged, db):  # noqa: F811
     expect(state(tagged)).to_have_text("바뀜 · 조건이 없어 저장할 수 없습니다.")
     expect(save(tagged)).to_be_disabled()
     expect(items(tagged)).to_have_count(3)
-    # 메일함을 옮기거나 [모두 보기]를 누르면 필터를 닫는다.
+    # 메일함을 옮기거나 [초기화]를 누르면 필터를 닫는다.
     tagged.locator('.filter[value="등록 완료"]').click()
     tagged.locator('.mailbar a[href^="#sent"]').click()
     expect(name(tagged)).to_have_text("저장 필터")
@@ -213,7 +219,7 @@ def test_draft_stays(virtual, tagged, db):  # noqa: F811
     draft = tagged.locator(".draft textarea")
     draft.fill("적던 글")
     save(tagged).click()
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     assert stored(db)[0][2] == 2
     expect(draft).to_have_value("적던 글")
     name(tagged).click()
@@ -262,7 +268,7 @@ def test_two_tabs(tagged, db):  # noqa: F811
     expect(state(late)).to_have_text("바뀜")
     tagged.locator(".search input").fill("문의")
     save(tagged).click()
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     # 목록을 읽은 뒤에 바뀌었으면 서버가 거절한다.
     save(late).click()
     expect(late.locator(".saved [role=alert]")).to_contain_text("먼저 바꾼 필터입니다")
@@ -270,7 +276,7 @@ def test_two_tabs(tagged, db):  # noqa: F811
     assert stored(db) == [("함께 연 필터", first, 2)] and conditions(late) == {"q": "바깥", "filter": "1-1"}
     late.reload()
     expect(state(late)).to_have_text("다른 곳에서 먼저 바뀜")
-    expect(save(late)).to_be_hidden()
+    expect(to_save(late)).to_have_count(0)
     name(late).click()
     expect(window(late).get_by_role("button", name="삭제")).to_be_disabled()
     late.keyboard.press("Escape")
@@ -304,18 +310,18 @@ def test_changed_elsewhere(tagged, db):  # noqa: F811
     expect(tagged.locator(".results")).not_to_have_attribute("aria-busy", "true")
     settle(tagged)
     expect(name(tagged)).to_have_text("지울 필터")
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     name(tagged).focus()
     held[0].continue_()
     expect(name(tagged)).to_have_text("저장 필터")
     expect(name(tagged)).to_be_focused()
-    expect(tagged.locator(".saved > :visible")).to_have_count(1)
+    expect(tagged.locator(".saved")).to_be_hidden()
     assert conditions(tagged) == {"state": "미등록", "q": "문의", "filter": "1-1"}
     items(tagged).first.click()
     expect(tagged.locator(".detail h2")).to_be_visible()
     tagged.locator('.filter[value="미등록"]').click()
     expect(items(tagged)).to_have_count(3)
-    expect(tagged.locator(".saved > :visible")).to_have_count(1)
+    expect(tagged.locator(".saved")).to_be_hidden()
     assert len(asked) == 1
 
     # 이 탭에서 저장한 것은 저장하기 전의 주소로 돌아와도 남이 바꾼 것이 아니다. 남이 이름을 고쳤으면 새 이름과 함께 알린다.
@@ -323,7 +329,7 @@ def test_changed_elsewhere(tagged, db):  # noqa: F811
     expect(save(tagged)).to_be_enabled()
     asked.clear()
     save(tagged).click()
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     assert len(asked) == 1
     away()
     tagged.evaluate("location.hash='mail?state=미등록&q=문의&filter=2-1'")
@@ -335,7 +341,7 @@ def test_changed_elsewhere(tagged, db):  # noqa: F811
     tagged.go_back()
     expect(name(tagged)).to_have_text("고친 이름")
     expect(state(tagged)).to_have_text("다른 곳에서 먼저 바뀜")
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     tagged.locator(".saved .latest").click()
     expect(state(tagged)).to_be_empty()
 
@@ -365,13 +371,13 @@ def test_not_mine(tagged, db):  # noqa: F811
         expect(items(tagged)).to_have_count(2)
         settle(tagged)
         expect(name(tagged)).to_have_text("저장 필터")
-        expect(tagged.locator(".saved > :visible")).to_have_count(1)
+        expect(tagged.locator(".saved")).to_be_hidden()
     answers = []
     tagged.goto("about:blank")
     tagged.on("response", lambda response: answers.append(response) if "/frontend/" not in response.url else None)
     tagged.goto(f"{tagged.base}/#mail?filter=1-1")
     expect(items(tagged)).to_have_count(3)
-    expect(tagged.locator(".all")).to_be_hidden()
+    expect(tagged.locator(".all")).to_be_disabled()
     name(tagged).click()
     expect(window(tagged).locator(".found")).to_have_text("저장한 필터가 없습니다.")
     expect(window(tagged).locator(".openedFilter")).to_be_hidden()
@@ -391,7 +397,7 @@ def test_unreadable(tagged, db):  # noqa: F811
     alert = tagged.locator(".results [role=alert]")
     expect(alert).to_contain_text("‘없는 태그’ 필터를 열 수 없습니다.")
     expect(items(tagged)).to_have_count(0)
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     # 새로고침해 필터를 아직 확인하지 못한 동안에도 전체 메일을 보이지 않는다.
     held = hold(tagged, "**/saved-filters/mail", "GET")
     tagged.reload()
@@ -399,10 +405,14 @@ def test_unreadable(tagged, db):  # noqa: F811
     held[0].continue_()
     expect(alert).to_contain_text("없는 태그가 들어 있습니다.")
     tagged.get_by_role("button", name="조건 고르기").click()
-    tagged.locator("#filterDialog").get_by_label("발주요청 포함").click()
-    tagged.locator("#filterDialog [type=submit]").click()
+    expect(panel(tagged).get_by_role("button", name="전체")).to_be_focused()
+    tagged.keyboard.press("Escape")
+    expect(condition(tagged, "period")).to_be_focused()
+    condition(tagged, "tags").click()
+    panel(tagged).get_by_label("발주요청 포함").click()
+    panel(tagged).get_by_role("button", name="적용").click()
     expect(items(tagged)).to_have_count(1)
-    expect(tagged.locator(".more")).to_be_focused()
+    expect(chosen(tagged)).to_have_text(["#발주요청"])
     expect(state(tagged)).to_have_text("바뀜")
     assert stored(db) == [("없는 태그", broken, 1)]
     save(tagged).click()
@@ -475,12 +485,35 @@ def test_day_off(tagged, today, db, monkeypatch):  # noqa: F811
     window(tagged).get_by_role("link").click()
     expect(tagged.locator(".results [role=alert]")).to_contain_text("쉬는 날은 보고일로 고를 수 없습니다")
     expect(name(tagged)).to_have_text("연말 보고")
-    expect(save(tagged)).to_be_hidden()
+    expect(to_save(tagged)).to_have_count(0)
     tagged.locator(".nextDay").click()
     expect(state(tagged)).to_have_text("바뀜")
     save(tagged).click()
     expect(state(tagged)).to_be_empty()
     assert stored(db)[0][1]["period"] == {"kind": "report", "day": "2026-12-29"}
+
+
+def test_save_button(tagged, db):  # noqa: F811
+    """[조건 저장]은 조건이 없으면 눌리지 않고, 연 필터가 없거나 바꾸지 않았으면 새 이름을 묻는다. 바꿨으면 그 필터에 저장한다."""
+    tagged.visit("mail")
+    expect(save(tagged)).to_be_disabled()
+    condition(tagged, "state").click()
+    panel(tagged).get_by_role("button", name="미등록").click()
+    for title in ("첫째", "둘째"):
+        expect(save(tagged)).to_have_attribute("title", "새 필터로 저장")
+        save(tagged).click()
+        expect(window(tagged).locator(".addFilter input")).to_be_focused()
+        tagged.keyboard.type(title)
+        tagged.keyboard.press("Enter")
+        expect(window(tagged)).to_be_hidden()
+        expect(tagged.locator(".saved b").first).to_have_text(title)
+        expect(save(tagged)).to_be_focused()
+    tagged.locator(".search input").fill("문의")
+    expect(save(tagged)).to_have_attribute("title", "‘둘째’ 필터에 저장")
+    save(tagged).click()
+    expect(state(tagged)).to_be_empty()
+    expect(window(tagged)).to_be_hidden()
+    assert stored(db) == [("첫째", UNREGISTERED, 1), ("둘째", {**UNREGISTERED, "words": "문의"}, 2)]
 
 
 def test_reader(tagged, db, monkeypatch):  # noqa: F811

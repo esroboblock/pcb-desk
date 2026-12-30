@@ -270,7 +270,7 @@ function drawMessages(target,messages,url,identity){
       <time>${safe(m.time)}</time><b>${safe(sent?m.recipients.join(', '):[m.sender,m.sender_address,m.company].filter(Boolean).join(' · '))}</b>
       <div>${safe(m.title)}</div><small>${sent?'':m.is_read||m.id==key?'읽음':'안 읽음'} ${m.attached?'📎 첨부':''} ${m.works?worksText(m):''}</small>${links?.tagsOf(m.id)||''}
       </a>`
-  if(!identity)return links.drawList(host,kind,Number(key)||0,item)
+  if(!identity)return links.drawList({form:target.querySelector('.conditions'),list:host,savedName:target.querySelector('.savedName')},kind,Number(key)||0,item)
   searchList(host,{page:kind,name:sent?'보낸 메일':'메일',hint:(sent?'받는 사람':'보낸 사람')+', 고객사, 제목, 본문',list,texts:mailTexts,
     more:()=>readBodies(list,url),failed:noBodies,none:'<p>메일이 없습니다.</p>',draw:found=>found.map(item).join('')})
 }
@@ -281,13 +281,16 @@ export async function redrawList(){
   if(!document.querySelector('.mailbox')||location.hash!==shownHash)return false
   return drawList()
 }
-// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리는 직원 화면에만 있다.
-export const mailbar=(page,identity)=>`<div class="mailbar">
-    <a href="#mail" class="${page==='mail'?'chosen':''}">받은 메일</a>
-    <a href="#sent" class="${page==='sent'?'chosen':''}">보낸 메일</a>
-    ${canSend?'<a href="#write">＋ 새 메일</a>':''}${identity?'':`<a href="#tags" class="${page==='tags'?'chosen':''}">태그 관리</a>`}
-    <b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>${extension&&!identity&&page!=='tags'?'<span class="mailExtension"></span>':''}
-    </div>`
+// 메일 화면 위의 줄. page는 고른 것(mail, sent, tags)이다. 태그 관리와 날짜, 저장 필터는 직원 화면에만 있다.
+export function mailbar(page,identity){
+  const link=(name,text)=>`<a href="#${name}" ${page===name?'class="chosen" aria-current="page"':''}>${text}</a>`
+  const boxes=link('mail','받은 메일')+link('sent','보낸 메일'),write=text=>canSend?`<a href="#write" class="${text}">＋ 새 메일</a>`:''
+  const who=`<b>${safe(identity?.name||"직원")} · ${safe(identity?.address||desk||'저장 메일')}</b><small>${mailMode==='virtual'?'가상 발송 전용 · 외부 전송 없음':sendLabel}</small>`
+  if(identity)return `<div class="mailbar">${boxes}${write('')}${who}</div>`
+  const today=new Date().toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric',weekday:'long'})
+  return `<div class="mailbar staff">${boxes}${link('tags','태그 관리')}<time>${today}</time>${who}
+    <div>${page==='tags'?'':'<button type="button" class="savedName" aria-haspopup="dialog">저장 필터</button>'}${write('compose')}</div>${extension&&page!=='tags'?'<span class="mailExtension"></span>':''}</div>`
+}
 export async function showMailbox(messages,url,identity,actions,dispatch){
   const [page,key,file]=route()
   if(page==='file')return showFilePage(document.getElementById('app'),url,key,file)
@@ -300,7 +303,7 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
   // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
   const fresh=target.querySelector('.mailbox')?.dataset.box!==box
-  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div><main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
   if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
     history=>showMailbox(links.messages(),url,identity,actions,history))
   drawMessages(target,messages,url,identity)

@@ -2,6 +2,14 @@
 .mailbar .chosen{background:var(--primary);color:var(--on-primary);border-radius:var(--radius-control);padding:7px 14px}
 .mailbar a{text-decoration:none}.mailbar a:not(.chosen):is(:hover,:focus-visible){text-decoration:underline}
 .mailbar small{margin-left:auto}
+/* 직원 화면. 지금 메일함의 이름이 화면의 제목이고, 하는 일의 단추는 오른쪽에 모은다. */
+.staff{gap:8px 18px;margin:var(--space-panel) 0 16px}
+.staff a:not(.compose){color:var(--text-muted);font-size:1rem}.staff .chosen{padding:0;background:none}.staff .chosen:not(.compose){color:var(--heading);font-weight:700}.staff .chosen:not([href="#tags"],.compose){font-size:var(--font-title)}
+.staff time{float:none;margin:0 8px;font-size:var(--font-body)}.staff b{color:var(--text-muted);font-size:var(--font-small);font-weight:400}.staff small{margin:0 0 0 -10px}.staff>div{display:flex;align-items:center;gap:12px;margin-left:auto}
+.staff .compose{padding:7px 16px;border-radius:var(--radius-control);background:var(--primary);color:var(--on-primary)}.staff .compose:is(:hover,:focus-visible){background:var(--primary-hover);text-decoration:none}
+/* 아래에 창이 뜨는 단추. 긴 글은 줄이고 화살표는 남긴다. */
+button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;padding:6px 28px 6px 12px;overflow:hidden;border-color:var(--border);background:var(--surface);color:var(--text);font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+:is(.savedName,.condition)::after{content:'▾';position:absolute;right:11px;color:var(--text-muted)}:is(.savedName,.condition):hover{background:var(--primary-subtle-2)}
 .mailExtension{display:contents}
 .mailbox{overflow-wrap:anywhere}
 /* 태그는 업무 상태의 색과 섞이지 않게 중립색만 쓴다. 사용하지 않는 태그는 글자와 점선으로 구분한다. */
@@ -16,19 +24,12 @@
 .mailTags .addTag{width:auto;min-height:32px;padding:4px 12px;font-size:var(--font-small)}
 :is(.mailTags,#finder,#tagDialog) [role=alert],.tagProblem{color:var(--danger);font-weight:400}.mailTags [role=alert]{flex-basis:100%}
 .tagTable td:nth-child(-n+2){white-space:pre-line;overflow-wrap:anywhere}.tagTable td:first-child{min-width:140px;font-weight:600}.tagTable td:nth-child(3){font-variant-numeric:tabular-nums}
-#tagDialog,#filterDialog,#savedDialog{overflow-wrap:anywhere}
-:is(#filterDialog,#savedDialog){width:min(560px,94%);max-height:90vh;padding:24px;border:0;border-radius:var(--radius-dialog);color:inherit}:is(#filterDialog,#savedDialog)::backdrop{background:var(--backdrop)}
-#filterDialog form{display:grid;gap:var(--space-panel)}
-#filterDialog fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-width:0;margin:0;padding:0;border:0}#filterDialog legend{margin-bottom:8px;padding:0;font-weight:600}
-#filterDialog label{display:flex;align-items:center;gap:6px;min-height:32px}#filterDialog fieldset>:is(small,.dates,.match,.choices,[type=search]){flex:1 0 100%;min-width:0}
+#tagDialog,#savedDialog{overflow-wrap:anywhere}
+#savedDialog{width:min(560px,94%);max-height:90vh;padding:24px;border:0;border-radius:var(--radius-dialog);color:inherit}#savedDialog::backdrop{background:var(--backdrop)}
 #savedDialog[open]{display:grid;gap:var(--space-panel)}#savedDialog .found{max-height:34vh}#savedDialog .found:focus-visible{outline-offset:-2px}#savedDialog [hidden],#savedDialog [role=alert]:empty{display:none}
 #savedDialog form{display:flex;flex-wrap:wrap;align-items:end;gap:var(--space-control)}#savedDialog label{display:grid;gap:7px;flex:1 1 220px;min-width:0}#savedDialog input{width:100%;min-width:0}#savedDialog form button{width:auto}#savedDialog form small{flex:1 0 100%}#savedDialog form small:empty{display:none}
 #savedDialog .hit{justify-content:space-between}#savedDialog .hit>div{min-width:0}#savedDialog .hit small{display:block}#savedDialog .hit em{flex:none}#savedDialog .readFilters{width:auto;min-height:32px;padding:4px 12px}#savedDialog [role=alert]{color:var(--danger);font-weight:400}
-:is(#filterDialog,#savedDialog) .productActions{position:sticky;bottom:-24px;margin-bottom:-24px;padding:12px 0 24px;background:var(--surface);border-top:1px solid var(--border-soft)}
-#filterDialog :is(.dates,.match){display:flex;flex-wrap:wrap;gap:8px 16px}#filterDialog [hidden]{display:none}
-#filterDialog .choices{max-height:30vh;overflow:auto;border:1px solid var(--border-soft);border-radius:var(--radius-panel)}#filterDialog .noTag{padding:14px}
-#filterDialog .hit button{width:auto;min-height:32px;padding:4px 12px;border-color:var(--border);background:var(--surface);color:var(--text);font-weight:400}#filterDialog .hit button+button{margin-left:-4px}
-#filterDialog .hit button:not([aria-pressed=true]):hover{background:var(--primary-subtle-2)}#filterDialog .hit [aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
+#savedDialog .productActions{position:sticky;bottom:-24px;margin-bottom:-24px;padding:12px 0 24px;background:var(--surface);border-top:1px solid var(--border-soft)}
 .mailbox section{min-width:0}
 .mailbox article,.draft output{white-space:pre-wrap}
 .mailbox p{padding:12px}
@@ -40,13 +41,35 @@
 .mailbox .search{position:sticky;top:0;z-index:1;margin:0;padding:12px;background:var(--surface);border-bottom:1px solid var(--border-soft)}
 .mailbox .search input{flex-basis:100%;max-width:none}
 .mailbox .search button{min-height:28px;padding:3px 9px;font-size:var(--font-small)}
-/* 저장 필터의 줄. 긴 이름은 줄을 바꿔 목록을 옆으로 밀지 않는다. */
-.saved{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;max-width:100%}.saved .savedName{max-width:100%;text-align:left}.saved .savedName.on{border-color:var(--primary);color:var(--text);font-weight:600}.saved .keep:enabled{border-color:var(--primary);color:var(--primary);font-weight:600}.saved [role=alert]{color:var(--danger);font-weight:400}.saved :is(small,[role=alert]):empty{display:none}
-.search.bare>:not(.saved){display:none}
-/* 붙박이로 두는 칸이 목록을 다 가리지 않게 칩이 많으면 칩만 따로 넘긴다. */
-.chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%;max-height:100px;overflow:auto}.chips:empty{display:none}
-.chips .tag{min-height:28px;padding-left:10px}.mailbox .chips .tag button{width:28px;min-height:26px;padding:0;border:0;background:none;font-size:1rem}.mailbox .chips .tag button:hover{background:var(--border-soft)}
-.total,.pages{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-control)}.total{flex:1 0 100%;justify-content:space-between;font-variant-numeric:tabular-nums}
+/* 직원 메일함의 조건 줄. 고른 조건의 단추는 글과 테두리로 구분한다. */
+.conditions{margin:0 0 16px;padding:12px;border:1px solid var(--border-soft);border-radius:var(--radius-panel);background:var(--surface)}
+.conditions>[type=search]{flex:1 1 240px;max-width:360px}.conditions button{color:var(--text)}.conditions :is(.picks,.ends){display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.conditions .picks{margin-inline:8px}.conditions .ends{margin-left:auto}
+.condition.on,.savedName.on,.conditions .keep.on:enabled{border-color:var(--primary);color:var(--primary);font-weight:600}.conditions .condition.on{color:var(--primary)}
+.conditions .all:enabled{color:var(--link)}.conditions .all:disabled{border-color:transparent!important;background:none!important}
+/* 연 저장 필터의 줄. 긴 이름은 줄을 바꾼다. */
+.saved{display:flex;flex:1 0 100%;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0;overflow-wrap:anywhere}.saved b{font-weight:600}.saved [role=alert]{color:var(--danger);font-weight:400}.saved :is(b,small):empty{display:none}
+#conditionPanel{position:absolute;inset:auto;width:max-content;max-width:min(440px,100vw - 16px);margin:0;padding:8px;overflow:auto;overflow-wrap:anywhere;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);color:inherit;box-shadow:0 6px 22px color-mix(in srgb,var(--text) 18%,transparent)}
+#conditionPanel [hidden]{display:none}#conditionPanel button{width:auto}#conditionPanel>small{max-width:300px;padding:8px}
+#conditionPanel .options button{display:block;width:100%;min-width:150px;padding:6px 12px;background:none;color:inherit;font-weight:400;text-align:left}#conditionPanel .options button:is(:hover,:focus-visible){background:var(--primary-subtle-2)}#conditionPanel .options [aria-pressed=true]{color:var(--primary);font-weight:600}#conditionPanel .options [aria-pressed=true]::after{content:' ✓'}
+#conditionPanel form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px}#conditionPanel form:not(.tagChoices) label{display:grid;gap:4px;font-size:var(--font-small)}
+#conditionPanel .tagChoices{width:400px;max-width:100%;gap:12px}.tagChoices>*{flex:1 0 100%;min-width:0}.tagChoices label{display:flex;align-items:center;gap:6px;min-height:28px}.tagChoices .match{display:flex;flex-wrap:wrap;gap:8px 16px}
+.tagChoices .choices{max-height:36vh;overflow:auto;border:1px solid var(--border-soft);border-radius:var(--radius-panel)}.tagChoices .noTag{padding:14px}.tagChoices .hit>div{flex:1}
+#conditionPanel .hit button{min-height:32px;padding:4px 12px;border-color:var(--border);background:var(--surface);color:var(--text);font-weight:400}#conditionPanel .hit button+button{margin-left:-4px}
+#conditionPanel .hit button:not([aria-pressed=true]):hover{background:var(--primary-subtle-2)}#conditionPanel .hit [aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
+/* [적용]은 태그가 많아도 창의 아래에 붙어 있다. */
+.tagChoices .apply{position:sticky;bottom:-8px;display:flex;justify-content:flex-end;margin:0 -8px -16px;padding:8px 8px 16px;background:var(--surface);border-top:1px solid var(--border-soft)}
+/* 목록의 머리와 쪽 넘기기는 붙박이고 메일만 움직인다. */
+.listHead,.conditions+.mailbox .pages{position:sticky;z-index:1;padding:8px 20px;background:var(--surface)}.listHead{top:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-bottom:1px solid var(--border-soft)}.conditions+.mailbox .pages{bottom:0;border-top:1px solid var(--border-soft)}
+.listHead[hidden],.pages[hidden]{display:none}
+.mailbox :is(.listHead,.pages) button{width:auto;min-height:28px;padding:3px 10px;border-color:var(--border);background:var(--surface);color:var(--text);font-size:var(--font-small);font-weight:400}.mailbox :is(.listHead,.pages) button:hover{background:var(--primary-subtle-2)}
+.mailbox .listHead [aria-pressed=true]{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
+/* 넓은 화면에서는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들을 뺀 높이를 두 칸이 채우고, 낮은 창에서는 320px을 지키고 페이지가 움직인다. */
+@media(min-width:1024px){
+body:has(>#app>.conditions){display:flex;flex-direction:column;height:100vh}
+#app:has(>.conditions){flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:var(--space-panel)}#app:has(>.conditions)>*{flex:none}
+#app>.conditions+.mailbox{flex:1 0 0;min-height:320px;grid-template-rows:minmax(0,1fr);align-items:stretch}#app>.conditions+.mailbox>section{max-height:none}
+}
+.pages{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:var(--space-control)}.total,.pages{font-variant-numeric:tabular-nums}.total{flex:1 0 100%}.total small:empty{display:none}
 .refused{display:grid;justify-items:center;gap:12px;padding:28px 18px;text-align:center}.refused p{margin:0;padding:0;color:var(--danger)}.refused button{width:auto}
 @media(max-width:780px){.mailbox section:first-child{max-height:330px}}
 .files{display:grid;gap:8px}
