@@ -256,18 +256,27 @@ const isOurs=address=>{
   return addresses.includes(name)||domains.includes(name.split('@').at(-1))
 }
 // 한 줄에 한 주소. 이름을 모르면 비워 두고 짐작하지 않는다. 이름의 글자 방향이 옆의 주소를 뒤집지 못하게 저마다 bdi로 감싼다.
-// 소속 자리(.addressOwner)는 직원 화면에만 있고, 사내 주소가 아니면 비어 있다.
+// 소속 자리(.addressOwner)는 직원 화면에만 있다. 메일 상세(edit)에서는 눌러서 연락처를 추가하거나 고치고, 업무의 연결된 메일에서는 이름만 보인다.
+const ownerHtml=(address,edit)=>isOurs(address)?'사내 주소':links.ownerHtml(address,edit)
 const mostPeople=6
-function peopleHtml(m,tab){
+function peopleHtml(m,tab,edit){
   const named=(list,names)=>(list||[]).map((address,i)=>[names?.[i]||'',address])
   const from=[m.sender===m.sender_address?'':m.sender||'',m.sender_address||''],to=named(m.recipients,m.recipient_names)
   const rows=[['보낸 사람',[from]],['받는 사람',to.length?to:[['','—']]],['참조',named(m.cc,m.cc_names)]]
     .flatMap(([kind,list])=>list.map(([name,address],i)=>({kind:i?'':kind,name,address})))
   const shown=rows.length>mostPeople?mostPeople-1:rows.length
-  const owner=(name,address)=>!links||!address.includes('@')?'':`<span class="addressOwner" data-address="${safe(address.toLowerCase())}" data-name="${safe(name)}">${isOurs(address)?'사내 주소':''}</span>`
+  const owner=(name,address)=>!links||!address.includes('@')?'':`<span class="addressOwner" data-address="${safe(address.toLowerCase())}" data-name="${safe(name)}" ${edit?'data-edit':''}>${ownerHtml(address.toLowerCase(),edit)}</span>`
   return `<div class="people">${rows.map(({kind,name,address},i)=>`<div class="person" ${i<shown?'':'hidden'}><small>${kind}</small>
       <bdi title="${safe(name)}">${safe(name)}</bdi><bdi class="address" title="${safe(address)}">${links&&address.includes('@')?`<a href="#all?addr=${encodeURIComponent(address.toLowerCase())}" ${tab}>${safe(address)}</a>`:safe(address)}</bdi>${owner(name,address)}</div>`).join('')}
     ${shown<rows.length?`<button type="button" class="quiet morePeople">외 ${rows.length-shown}명 보기</button>`:''}</div>`
+}
+// 연락처를 저장했거나 자료를 새로 읽었으면 열린 메일의 소속만 다시 채운다. 본문과 스크롤은 그대로 둔다.
+export function fillOwners(){
+  const fresh=document.createElement('template')
+  for(const el of document.querySelectorAll('.addressOwner')){
+    fresh.innerHTML=ownerHtml(el.dataset.address,'edit' in el.dataset)
+    if(fresh.content.textContent!==el.textContent)el.replaceChildren(fresh.content)
+  }
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('.morePeople')
@@ -279,7 +288,7 @@ document.addEventListener('click',event=>{
   focusText(hidden[0])
 })
 // 메일 원문. 직원 화면의 주소는 그 주소가 든 받은 메일과 보낸 메일을 함께 찾는 링크다. tab은 링크를 새 탭에 열게 하는 속성이다.
-export const letterHtml=(m,url,tab='')=>`${peopleHtml(m,tab)}
+export const letterHtml=(m,url,tab='',edit=false)=>`${peopleHtml(m,tab,edit)}
       <small>${[m.type&&'구분　'+m.type,m.company&&'고객사　'+m.company,'발신　'+(m.sent_at||'—'),'수신　'+(m.received_at||m.time||'—')].filter(Boolean).map(safe).join('　')}</small>
       <article>${safe(m.body)}</article>
       ${m.files.length?filesHtml(m,url):''}`
@@ -401,7 +410,7 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
       stamp:()=>latest().length+'/'+latest().reduce((last,m)=>Math.max(last,m.id),0),
       html:letter=>{
         const {company,type}=letter.id===id?{}:latest().find(m=>m.id===letter.id)||{}
-        return letterHtml({...letter,company,type},url)
+        return letterHtml({...letter,company,type},url,'',!identity)
       },
       async load(mid){
         try{return await mailRequest(url+'/'+mid,{})}

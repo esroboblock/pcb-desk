@@ -149,6 +149,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
 | `mail/tags.js` | 메일 목록과 상세의 태그, 후보, 고르는 작은 창(`#tagPanel`), 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
+| `mail/contacts.js` | 메일 상세의 주소마다 보이는 소속과, 연락처(고객사의 담당자)를 추가하거나 고치는 작은 창(`#contactPanel`). `createMailContacts`가 만들고 직원 화면에만 있다 |
 | `mail/guest.js` | 가상 고객 화면(guest.html)의 시작 |
 | `mail/style.css` | 메일과 첨부 창의 스타일 |
 | `common/search.js`, `common/search.css` | 목록의 찾기와 거르기, 낱말과 사양을 견주는 규칙, 조사 |
@@ -181,7 +182,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 상세는 연 메일 한 통을 먼저 그리고 대화(`/thread`)를 뒤에 읽어 앞뒤에 넣는다. 연 메일의 줄은 옮기지 않고, 내려 읽던 중이면 본문의 자리를 지킨다. 접힌 메일은 펼칠 때 읽으며
   그 전에는 `article`을 만들지 않는다. 펼친 메일과 읽은 원문은 같은 메일을 다시 그리는 동안 남는다. 늦게 온 답은 연 메일(`key`)과 메일 목록(`stamp`)이 그대로일 때만 쓴다.
 - 보낸 사람, 받는 사람, 참조는 한 줄에 한 주소씩 보인다(`peopleHtml`). 이름을 모르면 비워 둔다. 여섯 줄이 넘으면 다섯까지 보이고 나머지는 눌러서 본다. 줄 끝의 소속 자리(`.addressOwner`)에는
-  소문자로 바꾼 주소(`data-address`)와 이름(`data-name`)이 있고, 사내 주소가 아니면 비어 있다. 견적과 수주의 연결된 메일에도 있고 가상 고객 화면에는 없다.
+  소문자로 바꾼 주소(`data-address`)와 이름(`data-name`)이 있다. 견적과 수주의 연결된 메일에도 있고 가상 고객 화면에는 없다.
+- 소속은 `customers.contactsAt(주소)` 한 곳에서 찾는다. 메일 상세의 자리(`data-edit`)에는 누르는 단추를, 연결된 메일에는 이름만 넣는다. 자료를 새로 읽으면 `fillOwners`가 달라진 자리만 다시 채우고 본문과 스크롤은 두며,
+  소속 단추는 다시 그려질 수 있으므로 연락처 창은 메일 번호와 주소로 제자리를 찾는다.
+- 연락처 창은 바깥을 누를 때도 먼저 물을 수 있게 `popover=manual`이고 직접 닫는다. 화면의 `unsaved`와 따로 있어 `startNavigation`이 둘을 함께 본다. 저장의 답을 받지 못했으면 다시 저장할 때 자료를 먼저 읽고,
+  이미 저장된 고객사나 연락처면 다시 보내지 않는다.
 - 주소는 `#all?addr=주소`로 가는 링크다. `#all`(상세는 `#all/번호`)은 받은 메일과 보낸 메일을 함께 보는 목록이고 직원 화면에만 있다. 상세는 화면 이름이 아니라 그 메일의 `sent`로 그린다. 대화의 링크, 태그의 이름,
   삭제한 뒤에도 `#all`에 남는다. 주소를 빼거나 [초기화]하면 `#mail`로 간다. 바깥 모듈의 자리(`.mailExtension`)는 `#all`에 두지 않는다. 모듈이 아는 목록은 `mail`과 `sent`뿐이다.
 - 연 메일을 읽지 못해도 제목과 시각은 목록의 값으로, 대화는 따로 읽어 보인다. 답장, 태그, 삭제, 업무, 발송 정보는 원문을 읽은 뒤에 넣으며, 다시 읽어 되면 그 답으로 채운다(`whole`).

@@ -6,10 +6,11 @@ import {createMemo} from './common/memo.js'
 import {route,setShown,shownHash,startNavigation} from './common/navigation.js'
 import {can,safe} from './common/page.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
-import {connect,reportUnsaved,showMailbox} from './mail/view.js'
+import {connect,fillOwners,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
 import {createMailList,registered} from './mail/list.js'
 import {createMailTags} from './mail/tags.js'
+import {createMailContacts} from './mail/contacts.js'
 import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
 import {createKitsView} from './kits/view.js'
@@ -204,6 +205,7 @@ async function readData(){
   estimates.replace(catalog)
   orders.replace(catalog)
   drawWorks()
+  fillOwners()
   return true
 }
 const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${listNames[kind==='quote'?'estimates':kind]} 목록</a>`
@@ -252,6 +254,7 @@ async function render(){
   if(!same){
     savedDialog.close()
     conditionPanel.hidePopover()
+    mailContacts.close(false)
   }
   if(finder.stay!==location.hash)finder.close()
   if(deleteDialog.open)deleteDialog.close()
@@ -373,13 +376,14 @@ const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLi
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,our:()=>our,readMessages})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,our:()=>our,readMessages,ownerHtml:(...args)=>mailContacts.ownerHtml(...args)})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),productTable:(...args)=>products.table(...args),kitTable:list=>kits.table(list),can,
   openProductDialog:options=>products.openEditor(options),reason,redrawHere,tell,setUnsaved:check=>{unsaved=check}})
+const mailContacts=createMailContacts({customers,reread})
 const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders.all(),getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
@@ -406,7 +410,8 @@ const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>or
 const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
   sources:()=>({messages,rows,customers,products,kits,estimates,orders,specs})})
 
-startNavigation({load,unsaved:()=>unsaved()})
+// 연락처를 적는 작은 창은 화면과 따로 있으므로 함께 본다.
+startNavigation({load,unsaved:()=>unsaved()||mailContacts.unsaved()})
 
 // 검사가 지금 자료와 상태를 읽는다(conftest의 desk_value). 화면은 쓰지 않는다.
 export {customers,products,kits,quoteRequests,estimates,orders,specs,processes,rows,load,render,unsaved,lastRead,lastDraw,shownHash}
