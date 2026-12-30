@@ -293,9 +293,9 @@ def test_panel(tagged):  # noqa: F811
 
 
 def test_search_now(tagged):  # noqa: F811
-    """[검색]이나 Enter를 누르면 치는 동안 기다리던 것을 두고 바로 한 번만 묻는다."""
+    """[검색]이나 Enter를 누르면 치는 동안 기다리던 것을 두고 바로 한 번만 찾는다."""
     asked = []
-    tagged.on("request", lambda request: asked.append(request.url) if "/search?" in request.url else None)
+    tagged.on("request", lambda request: asked.append(request.url) if "/search?q=" in request.url else None)
     tagged.visit("mail")
     for press in (lambda: tagged.keyboard.press("Enter"), lambda: tagged.get_by_role("button", name="검색", exact=True).click()):
         asked.clear()
@@ -571,6 +571,129 @@ def test_width(tagged, today, db):  # noqa: F811
         condition(tagged, "tags").click()
         expect(panel(tagged).get_by_role("button", name="적용")).to_be_in_viewport(ratio=1)
         assert tagged.evaluate(over) == [], width
+
+
+def linked(page, title, text, waiting, done):  # noqa: F811
+    """그 메일의 줄에 업무 번호(text)가 있고, 미등록과 등록 완료의 수가 맞다."""
+    expect(items(page).filter(has_text=title)).to_contain_text(text)
+    for state, count in (("미등록", waiting), ("등록 완료", done)):
+        expect(page.locator(f'.filter[value="{state}"]')).to_have_text(f"{state} {count}")
+
+
+def state(page, name):  # noqa: F811
+    page.locator(f'.filter[value="{name}"]').click()
+
+
+def clear(page):  # noqa: F811
+    page.locator(".search .all").click()
+    expect(items(page)).to_have_count(3)
+
+
+def number(db):
+    return db.execute("SELECT number FROM quote WHERE id=1").fetchone()[0]
+
+
+def test_linked_elsewhere(tagged, db):  # noqa: F811
+    """열어 둔 메일함의 메일을 다른 곳에서 견적에 이으면, 새로고침하지 않아도 조건을 켜고 끌 때 번호와 수가 새것이다."""
+    tagged.visit("mail")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    state(tagged, "등록 완료")
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    expect(items(tagged)).to_have_count(2)
+    clear(tagged)
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+
+
+def test_unlinked_elsewhere(tagged, db):  # noqa: F811
+    """다른 곳에서 연결을 빼면 목록과 열어 둔 상세에서 번호가 함께 사라진다."""
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    tagged.visit("mail/2")
+    works = tagged.locator(".linkedEstimates")
+    expect(works).to_contain_text(number(db))
+    linked(tagged, "<새> 문의", number(db), 1, 2)
+    db.execute("DELETE FROM quote_mail WHERE mid=2")
+    state(tagged, "미등록")
+    linked(tagged, "<새> 문의", "—", 2, 1)
+    expect(works).to_contain_text("아직 없습니다.")
+    clear(tagged)
+    linked(tagged, "<새> 문의", "—", 2, 1)
+
+
+def test_linked_while_chosen(tagged, db):  # noqa: F811
+    """조건을 켜 둔 동안 연결이 바뀌었으면 조건을 풀 때 새로 읽는다. 확인하지 못하면 가진 목록을 그대로 두고 알리지 않는다."""
+    tagged.visit("mail?state=미등록")
+    linked(tagged, "바깥 문의", "—", 2, 1)
+    link_mail(db, {"estimate": 1, "mail": 3, "action": "link"})
+    clear(tagged)
+    linked(tagged, "바깥 문의", number(db), 1, 2)
+    state(tagged, "등록 완료")
+    expect(items(tagged)).to_have_count(2)
+    db.execute("DELETE FROM quote_mail WHERE mid=3")
+    tagged.route("**/messages/staff/search?*", lambda route: route.abort())
+    with tagged.expect_event("requestfailed"):
+        clear(tagged)
+    settle(tagged)
+    linked(tagged, "바깥 문의", number(db), 1, 2)
+    expect(tagged.locator(".results [role=alert]")).to_have_count(0)
+
+
+def test_linked_again(tagged, db):  # noqa: F811
+    """이미 등록 완료인 메일에 업무가 하나 더 이어지면 수는 같고 목록과 상세의 번호가 는다."""
+    tagged.visit("mail/1")
+    linked(tagged, "견적 요청", number(db), 2, 1)
+    with db.transaction():
+        order = create_order(db, new_order(model("보드")))
+        link_mail(db, {"order": order, "mail": 1, "action": "link"})
+    added = db.execute("SELECT number FROM sales_order WHERE id=%s", (order,)).fetchone()[0]
+    state(tagged, "등록 완료")
+    linked(tagged, "견적 요청", added, 2, 1)
+    expect(tagged.locator(".linkedOrders")).to_contain_text(added)
+
+
+def test_linked_while_writing(tagged, db):  # noqa: F811
+    """고른 거래 고객사와 초점, 적던 답장은 남고 연결된 업무만 새것이 된다. 고른 것이 없으면 등록하는 칸도 새것이고, 읽던 자리는 그대로다."""
+    long = letter(db, "긴 글", body="줄\n" * 200)
+    tagged.visit("mail/2")
+    customer, works = tagged.locator("#customer"), tagged.locator(".linkedEstimates")
+    customer.select_option("1")
+    customer.focus()
+    link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
+    # 단추로 초점을 옮기지 않고 조건만 바꾼다.
+    tagged.locator('.filter[value="등록 완료"]').dispatch_event("click")
+    expect(works).to_contain_text(number(db))
+    expect(customer).to_have_value("1")
+    expect(customer).to_be_focused()
+
+    tagged.visit(f"mail/{long}")
+    expect(customer).to_be_visible()
+    detail = tagged.locator(".mailbox .detail")
+    top = detail.evaluate("el=>el.scrollTop=300")
+    link_mail(db, {"order": 1, "mail": long, "action": "link"})
+    state(tagged, "등록 완료")
+    expect(tagged.locator(".linkedOrders")).to_have_count(1)
+    expect(customer).to_have_count(0)
+    assert detail.evaluate("el=>el.scrollTop") == top == 300
+
+    tagged.visit("reply/1")
+    tagged.locator(".draft [name=body]").fill("적던 답장")
+    link_mail(db, {"estimate": 1, "mail": 3, "action": "link"})
+    state(tagged, "등록 완료")
+    expect(items(tagged).filter(has_text="바깥 문의")).to_contain_text(number(db))
+    expect(tagged.locator(".draft [name=body]")).to_have_value("적던 답장")
+
+
+def test_nothing_changed(tagged):  # noqa: F811
+    """연결이 그대로면 조건을 켜고 꺼도 조회만 하고 자료를 새로 읽지 않는다."""
+    tagged.visit("mail")
+    asked = []
+    tagged.on("request", lambda request: asked.append(request.url.rpartition("/")[2].split("?")[0]))
+    state(tagged, "등록 완료")
+    expect(items(tagged)).to_have_count(1)
+    with tagged.expect_response("**/messages/staff/search?box=mail"):
+        clear(tagged)
+    settle(tagged)
+    assert asked == ["search", "search"]
 
 
 def test_find_by_tag(tagged, db):  # noqa: F811

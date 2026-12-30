@@ -14,7 +14,7 @@ from backend.common.documents import Invalid
 from backend.common.request import connect, read_json, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 from backend.mail import search, tags
-from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed
+from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed, works_version
 
 RECENT_REQUESTS = 25
 web = Blueprint("mail", __name__)
@@ -126,6 +126,7 @@ def mail_requests(db, box, service, section):
         item["can_link"] = can_send and item["can_compare"]
     if section == "overview":
         result["messages"] = service.messages()
+        result["works_version"] = works_version(db)
         result.update(tags.overview(db))
     return result
 
@@ -150,7 +151,9 @@ def is_workday(day):
 def mail_search(db, box, service):
     try:
         conditions = search.from_address(request.args.items(multi=True))
-        return search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        result = search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
+        # 찾은 뒤에 셈한다. 먼저 셈하면 그사이 바뀐 연결을 화면이 모른다.
+        return {**result, "works_version": works_version(db)}
     except workdays.NoReport as error:
         # 읽을 수 없는 조건과 달리 기간만 고치면 된다. period가 있으면 화면이 고칠 길을 연다.
         return fail(400, str(error), period={"next": error.next.isoformat()} if error.next else {})

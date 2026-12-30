@@ -57,7 +57,9 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
   견적부터 번호순이다. `original`은 그 견적을 접수한 원본 메일인지다. 옛 수주는 `number`가 null일 수 있다. 이어진 업무가 없으면 빈 배열이다.
   어느 업무가 이어졌는지는 `mail_store.WORKS` 한 곳에서 정한다. 원본(`quote.mid`), 견적에 이은 메일(`quote_mail`), 수주에 이은 메일(`order_mail`)을
   합치고, 같은 견적은 하나로 세며, 취소한 업무도 센다. **하나라도 있으면 등록 완료, 없으면 미등록이다.** 조회는 `WORKS`로, 화면은 `mail/list.js`의
-  `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다.
+  `registered`로 판정한다. 가상 고객의 목록과 `/data`에는 `works`가 없다. `/data`에 전부터 있던 원본 견적의 `qid`·`number`·`status`는 그대로 싣는다.
+- overview와 search의 응답에는 이어진 업무 전체의 표시값 `works_version`(`mail_store.works_version`)을 함께 싣는다. 연결이나 업무 번호가 바뀌면 값이 달라진다.
+  search는 찾은 **뒤에** 셈한다. 먼저 셈하면 그사이 바뀐 연결을 화면이 모른다.
 - 직원 메일함의 목록에는 메일을 이은 수주의 고객사를 `order_customers`(`[{id,name}]`, 겹치지 않게)로 싣는다. 보낸 회사(`company`)나 견적요청의 고객사(`customer`)와 달리
   여럿일 수 있다. 가상 고객의 목록에는 없다.
 
@@ -160,7 +162,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 1024px부터는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들의 높이를 숫자로 빼지 않고 `#app`을 세로 flex로 두어 남은 높이를 채운다. 낮은 창에서는 두 칸이 320px을 지키고 페이지가 움직인다.
 - 정렬은 화면에서만 한다. 시각순이고 시각이 같거나 없으면 번호순이다. 고른 차례는 `localStorage`에 두고 주소와 저장 필터에는 넣지 않는다. 읽거나 쓰지 못해도 최신순으로 그대로 쓴다
   (`common/page.js`의 `remembered`, `remember`).
-- 답에 화면이 모르는 메일이 있으면 overview를 한 번 새로 읽은 뒤 다시 묻는다.
+- 답에 화면이 모르는 메일이 있거나 답의 `works_version`이 가진 것과 다르면 한 번만 새로 읽은 뒤 다시 묻는다. 조건을 풀 때는 가진 메일을 바로 보이고,
+  조건 없는 search로 뒤에서 확인해 다를 때만 새로 읽는다. 확인하지 못해도 목록은 그대로 둔다.
+- 메일만 읽는 `readMessages`도 `works_version`이 달라졌으면 업무 자료까지 모두 읽는다. 메일만 바꾸면 목록은 새 연결, 상세는 옛 연결을 보이기 때문이다.
+- 자료를 모두 읽을 때마다 상세의 연결된 업무(`.linkedWork`)를 새로 그린다. 등록하는 칸(`.mailEntry`)은 고르거나 적은 것, 초점, 열린 창이 없을 때만 새로 그린다.
+  본문은 그대로라 스크롤이 남는다.
 - 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 받은 탭은 메일함을 새로 읽는다. 답장을
   적고 있거나 거래 고객사를 고른 화면은 그대로 둔다. 알림은 `window.onhashchange`를 부르므로 이것을
   `addEventListener`로 바꾸면 안 된다.

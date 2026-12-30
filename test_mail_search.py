@@ -13,7 +13,7 @@ from backend.mail import tags
 from backend.mail.search import from_address, period_range, read_conditions, search
 from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
-from mail_store import PostgresMailbox
+from mail_store import PostgresMailbox, works_version
 from test_mail_sync import LETTER
 from test_order import change, current_link, model, new_order
 from test_permissions import client
@@ -118,6 +118,11 @@ def test_works(db, quote):
     def known():
         return {row["title"]: row["works"] for row in desk.get("/messages/staff/overview").json["messages"]}
 
+    def version():
+        """이어진 업무 전체의 표시값. 목록과 조회에 같은 값을 싣는다."""
+        value, = {desk.get("/messages/staff/" + section).json["works_version"] for section in ("overview", "search?box=mail", "search?box=mail&q=없는말")}
+        return value
+
     def waiting():
         """'미등록'으로 저장해 둔 필터로 찾은 메일."""
         address = shown()[0]["address"].replace("mail?", "box=mail&")
@@ -130,15 +135,20 @@ def test_works(db, quote):
     app.estimates.draft_from_items(db, quote, record=app.record)
     assert db.execute("SELECT mid FROM quote_mail").fetchall() == [(1,)] and known() == expected
     # 기존 견적 둘에 추가 자료로 이은 메일. 고객사도 그 견적의 이름으로 찾는다.
+    before = version()
     db.execute("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s),(%s,%s)", (second, a, quote, a))
+    after = version()
+    assert before != after == version()
     expected["A"] = [work("quote", quote), work("quote", second)]
     assert (known(), waiting(), find(db, words="다른 고객"), find(db, words="테스트 다른")) == (expected, "D", "AB", "AB")
     set_canceled(db, {"quote": second, "canceled": True, "reason": "중복"})
     PostgresMailbox(db, "staff").detail(d)
     tags.change_mail_tag(db, dict(action="add", mail=d, tag=tags.add_tag(db, {"name": "확인", "description": ""})))
     db.execute("UPDATE mail SET reply_to=%s WHERE id=%s", (d, letter(db, "답", sent=True)))
-    assert (known(), waiting()) == ({**expected, "답": []}, "D")
+    # 연결이 그대로면 취소나 태그, 새 메일이 있어도 표시값은 같다.
+    assert (known(), waiting(), version()) == ({**expected, "답": []}, "D", after)
     db.execute("DELETE FROM quote_mail WHERE mid=%s", (a,))
+    assert version() == before
     app.link_mail(db, {**current_link(db, order, c), "action": "remove"})
     assert (known()["A"], known()["C"], waiting()) == ([], [], "ACD")
     # 가상 고객의 목록과 /data에는 없다.
@@ -288,7 +298,7 @@ def test_route(db, quote, monkeypatch):
     monkeypatch.setattr(workdays, "now", lambda: NOW)
     ask = lambda query, who=client(): (lambda answer: (answer.status_code, answer.json))(who.get("/messages/staff/search?" + query))  # noqa: E731
     assert ask("box=mail&replied=yes&receipt=direct") == (200, {"ids": [2], "counts": {"미등록": 1, "등록 완료": 0}, "period": None, "undated": 0,
-                                                               "conditions": {"direction": "received", "receipt": "direct", "replied": True}})
+                                                               "conditions": {"direction": "received", "receipt": "direct", "replied": True}, "works_version": works_version(db)})
     assert (ask("box=mail")[1]["ids"], ask("box=sent")[1]["ids"]) == ([2, 1], [3])
     assert ask("box=mail&period=report")[1]["period"] == {"from": "2026-12-21T17:00:00+09:00", "to": "2026-12-22T17:00:00+09:00"}
     # 기간만 셈하지 못한 때는 고칠 길을 함께 알린다.
