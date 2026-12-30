@@ -316,8 +316,22 @@ def test_choose_the_original(external, desk, db, web):  # noqa: F811
     pick, link = desk.get_by_label("발송 요청 선택"), desk.get_by_role("button", name="원본 연결")
     expect(pick.locator("option")).to_have_count(3)
     expect(link).to_be_disabled()
+    # 고르지 않았으면 다른 탭의 알림에 새 목록을 보이고, 고른 동안에는 그대로 둔다.
+    writer = new_tab(desk)
+    writer.goto(f"{desk.base}/#customers")
+
+    def told(title):
+        mail_sync.register(db, **dict(sent_letter(jobs[keys[0]]), original_id=None, title=title, uid=title))
+        listen(desk)
+        writer.evaluate("new BroadcastChannel('mail:'+new URL('./',location.href).pathname).postMessage('refresh')")
+        heard(desk)
+
+    told("새 발신")
+    expect(items(desk).filter(has_text="새 발신")).to_have_count(1)
     pick.select_option(keys[1])
     expect(desk.locator(".detail")).to_contain_text("요청과 다른 항목 · 제목")
+    told("또 다른 발신")
+    expect(pick).to_have_value(keys[1])
     pick.select_option(keys[0])
     expect(desk.locator(".detail")).to_contain_text("주소·제목·본문·첨부 일치")
     expect(desk.locator('.detail a[href="#orders/1"]')).to_be_visible()

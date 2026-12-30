@@ -35,14 +35,19 @@ async function accountText(m){
     return '외부 메일'
   }
 }
-// 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 적던 답장이나 고른 업무가 있는 화면은 그대로 둔다.
+// 메일을 보내거나 원본을 이으면 같은 주소를 연 다른 탭에 알린다. 적거나 고른 것이 있는 화면은 그대로 둔다.
+// 접수 칸은 화면을 옮길 때 묻는 것(unsaved)과 같은 것을 본다. 저절로 고른 고객사와 숨긴 칸은 지키지 않는다.
+// 새 고객사를 적는 창은 화면을 다시 그리면 닫히므로 함께 지킨다. 원본 연결은 고르기만 했으면 옮길 때 묻지 않지만 여기서는 지킨다.
+const keeping=()=>document.querySelector('.draft,#customerDialog[open]')||links?.unsaved()||document.querySelector('.originalPick')?.value
 const delivery=new BroadcastChannel('mail:'+new URL('./',location.href).pathname)
 export const announceTags=()=>delivery.postMessage('tags')
 delivery.onmessage=({data})=>{
   // 태그만 바뀌었으면 적던 답장도 그대로 두고 태그만 새로 읽는다. 태그가 보이지 않는 화면과 가상 고객 화면은 읽지 않는다.
   if(data==='tags')return links&&document.querySelector('.mailbox,.tagTable')&&links.readMessages().catch(()=>{})
-  if(document.querySelector('.mailbox')&&!document.querySelector('.draft')&&
-     !document.querySelector('.detail select:valid'))window.onhashchange()
+  if(!document.querySelector('.mailbox')||keeping())return
+  // 옮기는 중이거나 가상 고객 화면이면 화면을 옮길 때와 같게 한다.
+  if(links&&location.hash===shownHash)links.load(keeping)
+  else window.onhashchange()
 }
 const mailSettings=document.querySelector('meta[name=delivery]')
 const mailMode=mailSettings?.content||'off'
@@ -446,7 +451,7 @@ function showWork(host,item){
 function manualLink(panel,url,m,requests){
   const choices=requests.filter(r=>r.can_compare&&r.source===m.provider&&r.account===m.account&&r.parent!==m.id)
   if(!choices.length)return
-  const select=element('select'),button=element('button','원본 연결',{disabled:true})
+  const select=element('select','',{className:'originalPick'}),button=element('button','원본 연결',{disabled:true})
   const note=element('small'),info=element('div')
   select.setAttribute('aria-label','발송 요청 선택')
   select.add(new Option('연결할 발송 요청 선택',''))
@@ -488,7 +493,7 @@ function showRequests(host,url,{requests,more_requests,all},showHistory){
   const list=element('div')
   host.replaceChildren()
   if(!requests.length)return
-  const refresh=element('button','결과 새로고침',{onclick:links.load})
+  const refresh=element('button','결과 새로고침',{onclick:()=>links.load()})
   host.append(element('b',all?'외부 발송 요청 전체':'외부 발송 요청'),refresh)
   if(all)host.append(element('small',' 전체 목록은 자동 갱신을 멈춥니다. 새로고침하면 최근 요청을 표시합니다.'))
   if(more_requests){

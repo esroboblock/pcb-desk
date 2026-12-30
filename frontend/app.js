@@ -6,7 +6,7 @@ import {createMemo} from './common/memo.js'
 import {route,setShown,shownHash,startNavigation} from './common/navigation.js'
 import {can,safe} from './common/page.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
-import {connect,fillOwners,reportUnsaved,showMailbox} from './mail/view.js'
+import {connect,fillOwners,redrawList,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
 import {createMailList,registered} from './mail/list.js'
 import {createMailWorks} from './mail/works.js'
@@ -138,14 +138,15 @@ async function openSaved(result,redraw,made=true){
 const refocus=selector=>{if(document.activeElement===document.body)app.querySelector(selector)?.focus()}
 let messages=[],worksVersion,our={addresses:[],domains:[]},dispatches=[],loadVersion=0,lastRead,lastDraw=0,messageReads=0,messagesKept=0
 // 그리지 않는 갱신(refresh)에 밀리면 그 갱신이 끝난 뒤에 그린다. 다른 load에 밀리면 그쪽이 그린다.
-async function load(){
+// keeping은 읽는 사이 적거나 고른 것이 생겼는지 본다. 생겼으면 화면은 두고 메일 목록만 새로 그린다.
+async function load(keeping){
   const draw=++lastDraw,at=location.hash,shown=shownHash
   let read=refresh()
   while(!await read&&draw===lastDraw)read=lastRead
   // 읽는 사이 화면을 옮겼으면 곧 올 hashchange가 그린다. 여기서 먼저 그리면 두 번 그려 그사이 적은 값이 사라진다.
   // 찾기와 삭제는 hashchange 없이 주소와 shownHash를 함께 바꾸므로 여기서 그린다.
   const renamed=shownHash!==shown&&location.hash===shownHash
-  if(draw===lastDraw&&(location.hash===at||renamed))await render()
+  if(draw===lastDraw&&(location.hash===at||renamed))await (keeping?.()?redrawList():render())
 }
 // 다른 갱신이 나중에 시작됐으면 늦게 온 응답을 버리고 false를 돌려준다.
 // 읽지 못한 오류에는 저장한 뒤에 부른 쪽이 알릴 글(saved)을 담는다. 저장 결과를 모르는 것과 구분하게 한다.
@@ -303,7 +304,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLi
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,our:()=>our,readMessages,ownerHtml:(...args)=>mailContacts.ownerHtml(...args)})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,unsaved:()=>unsaved(),messages:()=>messages,our:()=>our,readMessages,ownerHtml:(...args)=>mailContacts.ownerHtml(...args)})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),

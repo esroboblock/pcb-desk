@@ -3,8 +3,8 @@ import pytest
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_late_reply import settle  # noqa: E402
-from test_mail_browser import both, desk, permit, virtual  # noqa: E402,F401
+from test_late_reply import finish, hold_reads, reading, settle  # noqa: E402
+from test_mail_browser import both, desk, heard, items, listen, new_tab, permit, virtual  # noqa: E402,F401
 from test_mail_works_browser import link  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 from test_virtual_mail import enabled  # noqa: E402,F401
@@ -438,3 +438,98 @@ def test_entry_hidden_and_back(letters, db, chosen):
     letters.evaluate("location.hash='mail/1'")
     expect(letters.locator('.turn[data-mail="1"]')).to_be_visible()
     assert letters.asked == [] and letters.errors == []
+
+
+def notify(page, db, title):  # noqa: F811
+    """새 메일을 넣고, 다른 탭이 메일을 보냈을 때와 같은 알림을 보낸다."""
+    db.execute("INSERT INTO mail(sender,title) VALUES ('담당자',%s)", (title,))
+    listen(page)
+    page.other.evaluate("new BroadcastChannel('mail:'+new URL('./',location.href).pathname).postMessage('refresh')")
+    heard(page)
+
+
+@pytest.fixture
+def told(letters):
+    letters.other = new_tab(letters)
+    letters.other.goto(f"{letters.base}/#customers")
+    return letters
+
+
+@both
+@pytest.mark.parametrize("joined", [True, False], ids=["ordered", "unregistered"])
+def test_told_with_a_suggested_customer(told, db, joined):
+    """저장된 담당자의 메일이라 고객사가 저절로 골라졌어도, 고르거나 적은 것이 없으면 다른 탭의 알림에 새 메일을 보인다. 접수 칸이 숨어 있어도 같다."""
+    if joined:
+        link(db, 2, order=1)
+    told.visit("mail/2")
+    customer = told.locator("#customer")
+    expect(customer.locator("option:checked")).to_have_text("한빛전자")
+    expect(customer).to_be_hidden() if joined else expect(customer).to_be_visible()
+    # 태그 창과 업무를 찾는 창은 다시 그려도 열려 있고 적던 것이 남는다.
+    told.get_by_role("button", name="＋ 태그", exact=True).click()
+    told.locator("#tagPanel input[type=search]").fill("발주")
+    notify(told, db, "첫 알림")
+    expect(items(told).filter(has_text="첫 알림")).to_have_count(1)
+    expect(told.locator("#tagPanel input[type=search]")).to_have_value("발주")
+    told.keyboard.press("Escape")
+    told.get_by_role("button", name="기존 업무 연결").click()
+    found = told.locator("#finder")
+    found.locator("[value='quote/1']").check()
+    found.locator("[name=note]").fill("적던 메모")
+    notify(told, db, "둘째 알림")
+    expect(items(told).filter(has_text="둘째 알림")).to_have_count(1)
+    expect(found.locator("[value='quote/1']")).to_be_checked()
+    expect(found.locator("[name=note]")).to_have_value("적던 메모")
+    assert told.errors == []
+
+
+@both
+def test_told_while_writing(told, db):
+    """고객사나 담당자를 직접 바꿨거나 새 고객사를 적고 있으면 그대로 둔다. 연락처 창에 적던 것은 화면을 다시 그려도 남는다."""
+    customer, person = told.locator("#customer"), told.locator(".contactPick select")
+    told.visit("mail/2")
+    owner(told, ONE).locator("button").click()
+    name = panel(told).locator("[name=name]")
+    name.fill("적던 이름")
+    notify(told, db, "창을 연 동안")
+    expect(items(told).filter(has_text="창을 연 동안")).to_have_count(1)
+    expect(name).to_have_value("적던 이름")
+    expect(name).to_be_focused()
+    told.keyboard.press("Escape")
+    expect(panel(told)).to_be_hidden()
+
+    told.get_by_role("button", name="＋ 고객사 추가").click()
+    fresh = told.locator("#customerDialog input").first
+    fresh.fill("적던 고객사")
+    notify(told, db, "고객사를 적는 동안")
+    expect(fresh).to_be_visible()
+    expect(fresh).to_have_value("적던 고객사")
+    told.locator("#customerDialog").get_by_role("button", name="취소").click()
+
+    person.select_option(label=f"구매팀 · {MANY}")
+    notify(told, db, "담당자를 고른 동안")
+    expect(person.locator("option:checked")).to_contain_text("구매팀")
+    customer.select_option(label="세림전자")
+    notify(told, db, "고객사를 고른 동안")
+    expect(customer.locator("option:checked")).to_have_text("세림전자")
+    customer.select_option("")
+    notify(told, db, "고객사를 비운 동안")
+    expect(customer).to_have_value("")
+    assert told.errors == []
+
+
+@both
+@pytest.mark.parametrize("mail", [2, 3], ids=["suggested", "unknown"])
+def test_choosing_while_told(told, db, mail):
+    """알림을 받고 새로 읽는 사이에 고객사를 고르면 고른 것은 남고 목록에 새 메일이 보인다."""
+    told.visit(f"mail/{mail}")
+    customer = told.locator("#customer")
+    expect(customer).to_be_visible()
+    hold_reads(told)
+    notify(told, db, "읽는 사이")
+    reading(told)
+    customer.select_option(label="세림전자")
+    finish(told)
+    expect(items(told).filter(has_text="읽는 사이")).to_have_count(1)
+    expect(customer.locator("option:checked")).to_have_text("세림전자")
+    assert told.errors == []
