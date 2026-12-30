@@ -441,6 +441,25 @@ def test_picker_stays(tagged, db):
     expect(panel).to_be_hidden()
     expect(adding).to_be_focused()
     expect(adding).to_have_attribute("aria-expanded", "false")
+    # 연 뒤에 상세를 다시 그려도 Esc나 [×]로 닫으면 지금의 단추로 돌아온다. 다른 칸을 눌러 닫으면 그 칸에 둔다.
+    words = tagged.get_by_role("searchbox", name="메일 찾기", exact=True)
+    for close in ("Escape", "×", "다른 칸"):
+        adding.focus()
+        tagged.keyboard.press("Enter")
+        expect(panel.locator("[type=search]")).to_be_focused()
+        tagged.evaluate("window.onhashchange()")
+        settle(tagged)
+        if close == "Escape":
+            tagged.keyboard.press("Escape")
+        elif close == "×":
+            panel.get_by_role("button", name="닫기").click()
+        else:
+            words.click()
+        expect(panel).to_be_hidden()
+        expect(words if close == "다른 칸" else adding).to_be_focused()
+        if close == "Escape":
+            tagged.keyboard.press("Tab")
+            expect(tagged.get_by_role("button", name="메일 삭제")).to_be_focused()
     adding.click()
     tagged.evaluate("location.hash='mail/1'")
     expect(shown(tagged)).to_have_count(3)
@@ -482,6 +501,15 @@ def test_other_page(tagged, db):
     expect(panel).to_be_hidden()
     settle(tagged)
     assert sent == [] and attached(db, 2) == []
+    # 받은 메일과 보낸 메일을 함께 보는 목록에서 연 상세에서도 고른다.
+    tagged.visit("all/2")
+    adding.click()
+    box(tagged, "발주요청").click()
+    expect(tagged.locator('.tagName[data-tag="1"]')).to_be_visible()
+    settle(tagged)
+    assert len(sent) == 1 and attached(db, 2) == [1]
+    expect(panel).to_be_visible()
+    change_mail_tag(db, {"action": "remove", "mail": 2, "tag": 1})
 
     db.execute("INSERT INTO mail(sender,title) SELECT '담당자','문의 '||n FROM generate_series(1,2) n")
     for mid, in db.execute("SELECT id FROM mail WHERE title LIKE '문의 _'").fetchall():

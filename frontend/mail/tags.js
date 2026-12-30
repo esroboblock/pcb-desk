@@ -76,7 +76,7 @@ export function createMailTags({host,dialog,readMessages,tell}){
   // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 두고, 상세를 떠나면(leave) 비운다.
   let shown,suggested=[]
   // 주소가 그 메일의 상세인지. 다른 화면에도 같은 번호가 있으므로 화면까지 본다. 뒤에 붙은 조건은 보지 않는다.
-  const details=['mail','sent'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
+  const details=['mail','sent','all'],viewing=mid=>details.includes(route()[0])&&route()[1]===String(mid)
   function leave(){
     panel.hidePopover()
     shown=undefined
@@ -212,7 +212,9 @@ export function createMailTags({host,dialog,readMessages,tell}){
     if(!shown?.adding)return
     shown.adding.setAttribute('aria-expanded',newState==='open')
     // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 메일 본문처럼 Tab으로 갈 수 없는 칸도 빈 곳이다. 다른 칸을 눌렀으면 그대로 둔다.
-    if(newState==='closed'&&document.activeElement.tabIndex<0)shown.adding.focus({preventScroll:true})
+    // 연 뒤에 상세를 다시 그렸으면 브라우저가 돌려줄 단추가 없어 초점이 닫힌 창 안에 남아 있다가 사라진다.
+    const at=document.activeElement
+    if(newState==='closed'&&(at.tabIndex<0||panel.contains(at)))shown.adding.focus({preventScroll:true})
   })
 
   // 태그 관리 화면(#tags). 지우지 않고 사용하지 않게 바꾼다.

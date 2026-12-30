@@ -1,6 +1,6 @@
 // 메일 상세의 대화. 연 메일 한 통을 먼저 보이고, 답장으로 이어진 메일은 뒤에 읽어 접힌 채로 앞뒤에 넣는다.
 import {route} from '../common/navigation.js'
-import {safe,shortTime} from '../common/page.js'
+import {focusText,safe,shortTime} from '../common/page.js'
 import {searched} from '../common/search.js'
 
 // 지금 그린 대화. 같은 메일을 다시 그리면 펼친 것(open), 읽은 원문(letters), 이어진 메일(found)을 이어 쓴다.
@@ -8,9 +8,9 @@ let now
 // 고른 차례는 다른 메일을 열어도 남는다.
 let newest=false
 
-// 같은 메일함의 메일은 지금 조건을 두고, 다른 메일함의 메일은 그 메일함으로 옮길 때처럼 받은 메일에만 쓰는 조건을 뺀 주소로 연다.
+// 받은 메일과 보낸 메일을 함께 보는 중이면 그 목록에 남는다. 같은 메일함의 메일은 지금 조건을 두고, 다른 메일함의 메일은 그 메일함으로 옮길 때처럼 받은 메일에만 쓰는 조건을 뺀 주소로 연다.
 export function address({id,sent}){
-  const box=sent?'sent':'mail',here=route()[0]||'mail'
+  const here=route()[0]||'mail',box=here==='all'?here:sent?'sent':'mail'
   const other=document.querySelector(`.mailbar a[href^="#${box}"]`)?.getAttribute('href').split('?').slice(1).join('?')
   return `#${box}/${id}${box===here?searched[box]||'':other?'?'+other:''}`
 }
@@ -95,7 +95,7 @@ function line(m){
   el.dataset.mail=m.id
   el.innerHTML=`<div class="turnHead"><button type="button" class="quiet toggle" aria-label="${safe(`${name} · ${m.title}`)}">${name}</button>
     ${m.id===now.item.id?'':`${m.sent||m.is_read?'':'<small class="dot" title="안 읽음">안 읽음</small>'}<a class="turnTitle" href="${safe(address(m))}">${safe(m.title)}</a>`}
-    ${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}<time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time></div><div class="turnBody" tabindex="-1"></div>`
+    ${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}<time title="${safe(m.time||'')}">${safe(shortTime(m.time))}</time></div><div class="turnBody"></div>`
   now.lines.set(m.id,el)
   el.querySelector('.toggle').onclick=()=>{
     if(now.open.delete(m.id))return drawLetter(m)
@@ -118,7 +118,8 @@ function drawLetter(m){
   // 누른 단추는 사라진다. 한 통뿐이면 접는 단추가 보이지 않으므로 원문의 자리로 초점을 옮긴다.
   host.querySelector('button').onclick=()=>{
     openLetter(m)
-    ;(now.host.matches('.alone')?host:el.querySelector('.toggle')).focus({preventScroll:true})
+    if(now.host.matches('.alone'))focusText(host)
+    else el.querySelector('.toggle').focus({preventScroll:true})
   }
 }
 // 한 번 읽은 원문은 바뀌지 않으므로 접었다 펼칠 때 다시 읽지 않는다.

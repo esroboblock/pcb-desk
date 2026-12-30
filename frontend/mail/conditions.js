@@ -48,11 +48,11 @@ export function createConditions({panel,getTags,change}){
   }
   const option=(name,value)=>value?options[name].find(([given])=>given===value)?.[1]||value:''
 
-  const html=sent=>Object.entries(names).filter(([name])=>!sent||!receivedOnly.includes(name))
+  const html=kind=>Object.entries(names).filter(([name])=>kind!=='sent'||!receivedOnly.includes(name))
     .map(([name,text])=>`<button type="button" class="condition" value="${name}" aria-haspopup="dialog" aria-expanded="false">${text}</button>`).join('')
   // 바깥을 눌러 닫히는 창이라, 연 단추를 다시 누르면 먼저 닫힌 뒤에 click이 온다. 누르기 시작할 때 열려 있었는지 적어 두고 다시 열지 않는다.
   function listen(form){
-    for(const button of form.querySelectorAll('.condition')){
+    for(const button of form.querySelectorAll('.condition[value]')){
       button.onpointerdown=()=>{pressed=button===opener&&isOpen()}
       button.onclick=()=>{
         const again=pressed||button===opener&&isOpen()
@@ -62,14 +62,28 @@ export function createConditions({panel,getTags,change}){
       }
     }
   }
-  function draw(form,{disabled}){
+  // 메일에서 눌러 고른 주소. 창이 없고, 누르면 빠진다.
+  function drawAddress(form,address){
+    let pick=form.querySelector('.addressPick')
+    if(address===null)return pick?.remove()
+    if(!pick){
+      form.querySelector('.picks').insertAdjacentHTML('afterbegin','<button type="button" class="condition on addressPick"></button>')
+      pick=form.querySelector('.addressPick')
+    }
+    pick.textContent='주소 '+address
+    pick.title=address
+    pick.setAttribute('aria-label',`주소 ${address} 빼기`)
+  }
+  function draw(form,{disabled,kind}){
     const next=hashQuery()
-    for(const button of form.querySelectorAll('.condition')){
+    drawAddress(form,next.get('addr'))
+    for(const button of form.querySelectorAll('.condition[value]')){
       const name=button.value,[short,full]=chosen(name,next)
       button.textContent=short||names[name]
       button.classList.toggle('on',!!short)
-      button.disabled=disabled
-      button.title=full
+      const barred=kind==='all'&&receivedOnly.includes(name)
+      button.disabled=disabled||barred
+      button.title=barred?'받은 메일에만 쓰는 조건이라 보낸 메일과 함께 볼 때는 고를 수 없습니다.':full
       if(full)button.setAttribute('aria-label',`${names[name]}: ${full}`)
       else button.removeAttribute('aria-label')
     }

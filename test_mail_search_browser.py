@@ -692,6 +692,75 @@ def test_come_back(tagged, db):  # noqa: F811
     expect(tagged.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
 
 
+@pytest.mark.parametrize("web", ["/", "/next/"], indirect=True)
+def test_by_address(tagged, db):  # noqa: F811
+    """주소를 누르면 그 주소가 든 받은 메일과 보낸 메일을 함께 찾는다. 열고 돌아오거나 새로고침해도 남고, 주소를 빼면 나머지 조건은 둔 채 받은 메일로 돌아온다."""
+    got = letter(db, "참조로 온 메일", cc=["Kim@Buyer.example"], received_at=NOW)
+    sent = letter(db, "보낸 메일의 답", sent=True, recipients=["kim@buyer.example", "x@buyer.example"], sent_at=NOW - timedelta(hours=1))
+    letter(db, "비슷한 주소", cc=["akim@buyer.example", "kim@buyer.example.com"])
+    change_mail_tag(db, {"action": "add", "mail": got, "tag": 1})
+    tagged.visit(f"mail/{got}?q=참조&receipt=direct")
+    tagged.get_by_role("link", name="Kim@Buyer.example").click()
+    tagged.wait_for_url("**/#all?addr=kim%40buyer.example")
+    expect(titles(tagged)).to_have_text(["참조로 온 메일", "보낸 메일의 답"])
+    expect(items(tagged).locator(".marks > small:last-child")).to_have_text(["받은 메일", "보낸 메일"])
+    expect(items(tagged).nth(1).locator(".who")).to_have_text("kim@buyer.example 외 1")
+    expect(tagged.locator(".mailbar .chosen")).to_have_count(0)
+    pick = tagged.get_by_role("button", name="주소 kim@buyer.example 빼기")
+    expect(pick).to_have_text("주소 kim@buyer.example")
+    for name in ("receipt", "replied"):
+        expect(condition(tagged, name)).to_be_disabled()
+        assert "받은 메일에만" in condition(tagged, name).get_attribute("title")
+
+    # 어느 쪽을 열어도 목록이 그대로이고, 상세는 그 메일의 것이다.
+    items(tagged).nth(1).click()
+    expect(tagged.locator(".detail h2")).to_have_text("보낸 메일의 답")
+    expect(tagged.locator(".mailEntry, .deleteRecord")).to_have_count(0)
+    assert f"#all/{sent}?addr=" in tagged.url
+    tagged.reload()
+    expect(tagged.locator(".detail h2")).to_have_text("보낸 메일의 답")
+    expect(items(tagged)).to_have_count(2)
+    items(tagged).nth(0).click()
+    expect(tagged.locator(".mailEntry, .deleteRecord")).to_have_count(2)
+    expect(tagged.locator('.tagName[data-tag="1"]')).to_have_attribute("href", "#all?tags=1")
+    # 메뉴로 다른 화면에 다녀와도 그 자리다.
+    tagged.locator("#quotes").click()
+    expect(tagged.locator(".mailbox")).to_have_count(0)
+    tagged.locator("#mail").click()
+    expect(tagged.locator(".detail h2")).to_have_text("참조로 온 메일")
+    expect(items(tagged)).to_have_count(2)
+
+    # 다른 조건과 함께 쓰고, 주소를 빼면 그 조건은 남는다.
+    tagged.locator('.filter[value="미등록"]').click()
+    expect(items(tagged)).to_have_count(2)
+    pick.press("Enter")
+    expect(tagged.locator(".mailbar .chosen").first).to_have_text("받은 메일")
+    assert tagged.url.partition("#")[2].startswith("mail?") and conditions(tagged) == {"state": "미등록"}
+    expect(tagged.locator(".conditions [type=search]")).to_be_focused()
+    expect(pick).to_have_count(0)
+    tagged.go_back()
+    expect(items(tagged)).to_have_count(2)
+    # 받은 메일만 보려고 옮기면 주소가 남고, 거기서 빼면 그 자리에 있는다.
+    tagged.locator('.mailbar a[href^="#mail"]').click()
+    expect(titles(tagged)).to_have_text(["참조로 온 메일"])
+    expect(condition(tagged, "receipt")).to_be_enabled()
+    pick.click()
+    assert conditions(tagged) == {"state": "미등록"}
+    tagged.visit("all?addr=kim@buyer.example")
+    tagged.locator(".conditions .all").click()
+    expect(tagged.locator(".mailbar .chosen").first).to_have_text("받은 메일")
+    assert tagged.url.endswith("#mail")
+    tagged.visit("all?addr=nobody@buyer.example")
+    expect(tagged.locator(".results")).to_have_text("고른 조건에 맞는 메일이 없습니다.")
+
+    # 지우면 목록에 남는다.
+    tagged.visit(f"all/{got}?addr=kim@buyer.example")
+    tagged.locator(".deleteRecord").click()
+    tagged.locator(".confirmDelete").click()
+    expect(titles(tagged)).to_have_text(["보낸 메일의 답"])
+    assert tagged.url.endswith("#all?addr=kim%40buyer.example") and tagged.errors == []
+
+
 def linked(page, title, text, waiting, done):  # noqa: F811
     """그 메일의 줄에 업무 번호(text)가 있고, 미등록과 등록 완료의 수가 맞다."""
     expect(items(page).filter(has_text=title)).to_contain_text(text)

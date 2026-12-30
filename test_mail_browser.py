@@ -337,6 +337,54 @@ def virtual(enabled, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MAIL_MODE", "virtual")
 
 
+def people(host):
+    """주소 줄마다 구분, 이름, 주소, 소속."""
+    return host.locator(".person:visible").evaluate_all("rows => rows.map(row => [...row.children].map(el => el.textContent))")
+
+
+@both
+def test_people(virtual, desk, db):
+    """한 줄에 한 주소를 이름과 함께 보이고, 이름을 모르면 비운다. 우리 주소에는 사내 주소라고 보인다. 이름의 HTML과 긴 글은 글자로만 보인다. 가상 고객에게는 소속이 없다."""
+    long = "a" * 60 + "@" + ("b" * 60 + ".") * 3 + "example"
+    odd = "<b>굵게</b>\u202e" + "긴이름" * 60
+    mid = mail_sync.register(db, **{**LETTER, "uid": "people", "original_id": "<people@example.test>", "title": "주소", "sender": "박민수", "recipients": ["Desk@Example.test", "sales@example.test"],
+                                    "recipient_names": ["영업팀", ""], "cc": ["Kim@Buyer.example", long], "cc_names": ["김영수", odd], "files": ()})
+    desk.visit(f"mail/{mid}")
+    detail = desk.locator(".detail")
+    expect(detail.locator(".person")).to_have_count(5)
+    assert people(detail) == [["보낸 사람", "박민수", "visitor@example.test", ""], ["받는 사람", "영업팀", "Desk@Example.test", "사내 주소"], ["", "", "sales@example.test", ""],
+                              ["참조", "김영수", "Kim@Buyer.example", ""], ["", odd[:200].rstrip(), long, ""]]
+    assert detail.locator(".addressOwner").nth(3).evaluate("el => ({...el.dataset})") == {"address": "kim@buyer.example", "name": "김영수"}
+    for width in (1024, 1440):
+        desk.set_viewport_size({"width": width, "height": 800})
+        assert detail.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert detail.locator(".person").last.bounding_box()["height"] < 40
+
+    # 이름도 주소도 모르는 옛 메일. 받는 사람이 많으면 다섯 줄까지 보인다.
+    db.execute("UPDATE mail SET sender_address=NULL,recipients='{}',cc='{}' WHERE id=2")
+    desk.visit("mail/2")
+    expect(detail.locator(".person")).to_have_count(2)
+    assert people(detail) == [["보낸 사람", "둘째 담당", ""], ["받는 사람", "", "—"]]
+    db.execute("UPDATE mail SET recipients=%s WHERE id=2", ([f"p{n}@example.test" for n in range(7)],))
+    desk.visit("mail/2")
+    detail.get_by_role("button", name="외 3명 보기").press("Enter")
+    assert len(people(detail)) == 8 and desk.evaluate("document.activeElement.textContent").strip().endswith("p4@example.test")
+    # 견적서의 연결된 메일에도 같이 보인다.
+    db.execute("UPDATE mail SET recipients=%s WHERE id=1", (["desk@example.test"],))
+    desk.visit("quote/1")
+    desk.locator("#linkedMails summary").first.click()
+    expect(desk.locator("#linkedMails .addressOwner").last).to_have_text("사내 주소")
+
+    guest = new_tab(desk)
+    guest.goto(f"{desk.base}/guest?box=a@example.test#write")
+    guest.locator(".draft [name=title]").fill("가상 문의")
+    guest.locator(".draft button").click()
+    expect(guest.locator(".detail .person")).to_have_count(2)
+    assert people(guest.locator(".detail"))[1] == ["받는 사람", "", "desk@example.test"]
+    expect(guest.locator(".addressOwner, .person a")).to_have_count(0)
+    assert guest.errors == [] and desk.errors == []
+
+
 @both
 def test_virtual_customer(virtual, desk):
     """가상 고객은 이름과 주소를 적어 메일함을 연다. 직원 화면과 서로 새 메일을 알리고, 적은 고객은 다음에 고를 수 있다."""
