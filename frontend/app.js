@@ -134,7 +134,7 @@ async function openSaved(result,redraw,made=true){
 }
 // 다시 그린 뒤 누른 자리로 초점을 돌려준다. 그사이 다른 칸에 적고 있으면 그대로 둔다.
 const refocus=selector=>{if(document.activeElement===document.body)app.querySelector(selector)?.focus()}
-let messages=[],worksVersion,dispatches=[],loadVersion=0,lastRead,lastDraw=0,messageReads=0,messagesKept=0
+let messages=[],worksVersion,our={addresses:[],domains:[]},dispatches=[],loadVersion=0,lastRead,lastDraw=0,messageReads=0,messagesKept=0
 // 그리지 않는 갱신(refresh)에 밀리면 그 갱신이 끝난 뒤에 그린다. 다른 load에 밀리면 그쪽이 그린다.
 async function load(){
   const draw=++lastDraw,at=location.hash,shown=shownHash
@@ -171,6 +171,7 @@ async function readMessages(){
 function keepMessages(overview){
   messages=overview.messages
   worksVersion=overview.works_version
+  our=overview.our
   dispatches={requests:overview.requests,more_requests:overview.more_requests}
   rows=messages.filter(m=>!m.sent)
   mailTags.replace(overview)
@@ -372,7 +373,7 @@ const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLi
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
-connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
+connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,our:()=>our,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),

@@ -95,6 +95,12 @@ button:is(.savedName,.condition){position:relative;width:auto;max-width:240px;pa
 .turnTitle{flex:1;min-width:0;overflow:hidden;color:var(--text);font-weight:400;text-overflow:ellipsis;text-decoration:none;white-space:nowrap}.dot+.turnTitle{font-weight:700}.turnTitle:is(:hover,:focus-visible){text-decoration:underline}.turnHead i{flex:none;font-style:normal}.turnHead time{margin-left:auto}.turnHead .dot{position:static;flex:none}
 .turnBody{display:grid;gap:var(--space-panel);min-width:0;padding:6px 14px 14px}.turnBody:empty{display:none}
 .alone .turn{border:0}.alone .turnHead{display:none}.alone .turnBody{padding:0}
+/* 보낸 사람, 받는 사람, 참조. 구분, 이름, 주소, 소속의 칸을 모든 줄이 함께 쓴다. 긴 이름과 주소는 줄이고 가리키면 모두 보인다. */
+.people{display:grid;grid-template-columns:max-content fit-content(30%) minmax(0,1fr) fit-content(45%);gap:4px 14px;min-width:0;font-size:var(--font-body)}
+.person{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;min-height:26px}.person[hidden]{display:none}.person small{color:var(--text-muted)}
+.person bdi{min-width:0;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}
+.addressOwner{grid-column:4;min-width:0;padding:0;border-radius:0;background:none;color:var(--text-muted);font-size:var(--font-small);font-weight:400;text-align:right}
+.people .morePeople{grid-column:2/-1;justify-self:start;width:auto;min-height:28px;padding:3px 10px;font-size:var(--font-small);font-weight:400}
 /* 넓은 화면에서는 페이지가 아니라 목록과 상세가 따로 움직인다. 위쪽 줄들을 뺀 높이를 두 칸이 채우고, 낮은 창에서는 320px을 지키고 페이지가 움직인다. */
 @media(min-width:1024px){
 body:has(>#app>.conditions){display:flex;flex-direction:column;height:100vh}
