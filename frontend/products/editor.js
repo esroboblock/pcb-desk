@@ -329,6 +329,11 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
       if(same.hasChildNodes())same.scrollIntoView({block:'nearest'})
       if(document.activeElement===document.body)focusText(notice)
     }
+    // 저장한 뒤에도 창이 남으므로, 더블클릭의 둘째 클릭이나 누르고 있는 Enter가 다시 켜진 단추로 한 번 더 저장하지 않게 한다.
+    if(creating&&!locked){
+      form.querySelector('[type=submit]').onclick=event=>{if(event.detail>1)event.preventDefault()}
+      form.onkeydown=event=>{if(event.key==='Enter'&&event.repeat&&event.target.tagName!=='TEXTAREA')event.preventDefault()}
+    }
     form.onsubmit=event=>{
       event.preventDefault()
       if(locked)return

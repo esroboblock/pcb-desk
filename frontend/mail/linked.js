@@ -59,7 +59,7 @@ function showBeside(host,mails,key){
   if(!shown.length)return false
   if(aside.key!==key)aside={key,tops:new Map()}
   const {tops}=aside,label=({m,tag})=>safe(`${tag} · ${m.title}`)
-  host.innerHTML=`<div class="besideTop">${shown.length>1?`<select aria-label="메일 고르기">${shown.map(s=>`<option value="${s.m.id}">${label(s)}</option>`).join('')}</select>`:`<b>${label(shown[0])}</b>`}</div>
+  host.innerHTML=`<div class="besideTop">${shown.length>1?`<select aria-label="메일 고르기">${shown.map(s=>`<option value="${s.m.id}">${label(s)}</option>`).join('')}</select>`:`<b title="${label(shown[0])}">${label(shown[0])}</b>`}</div>
     <div class="besideLetter" tabindex="0" role="region" aria-label="메일"></div>`
   const pick=host.querySelector('select'),place=host.querySelector('.besideLetter')
   async function draw(){

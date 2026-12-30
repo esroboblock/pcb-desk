@@ -16,7 +16,7 @@
 #productDialog.beside .formBody{flex:1;display:grid;grid-auto-rows:max-content;gap:18px;min-width:0;min-height:0;overflow:auto;padding:24px}
 #productDialog.beside .formFoot{display:grid;gap:10px;padding:12px 24px 20px;border-top:1px solid var(--border)}
 .besideMail{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border)}
-.besideTop{padding:24px 24px 12px;overflow-wrap:anywhere}
+.besideTop{padding:24px 24px 12px;overflow-wrap:anywhere}.besideTop b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .besideLetter{flex:1;min-height:0;overflow:auto;padding:0 24px 24px;overflow-wrap:anywhere}.besideLetter:focus-visible{outline-offset:-2px}.besideLetter .letter{max-height:none;margin:0;overflow:visible}
 @media(max-width:1023px){#productDialog.beside[open]{grid-template:minmax(0,2fr) minmax(0,3fr)/minmax(0,1fr)}.besideMail{border-right:0;border-bottom:1px solid var(--border)}}
 .productTitle,.productActions{display:flex;align-items:center;justify-content:space-between;gap:14px}

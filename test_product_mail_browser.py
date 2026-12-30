@@ -121,7 +121,10 @@ def test_read_and_write(desk):
     desk.keyboard.press("Escape")
     expect(window(desk)).to_be_hidden()
     desk.evaluate("location.hash = 'quotes/o1'")
+    # 앞 견적요청의 표에도 [data-open="1"]이 있으므로 발주가 그려진 뒤에 누른다.
+    expect(desk.locator("#app h2").first).to_contain_text("SO-")
     desk.locator('[data-open="1"]').click()
+    expect(window(desk)).to_be_visible()
     expect(window(desk).locator(".besideTop")).to_have_text("연결 메일 · 추가 도면")
     expect(pick).to_have_count(0)
     settle(desk)
@@ -194,6 +197,90 @@ def test_one_after_another(desk, db):
     expect(desk.locator("#memoText")).to_have_value("적던 메모")
     assert db.execute("SELECT name,material FROM product WHERE name LIKE '%% 보드' ORDER BY id DESC LIMIT 2").fetchall() == [("둘째 보드", "로저스"), ("첫 보드", "로저스")]
     assert desk.asked == []
+
+
+def opened(desk, copy):
+    """새 등록이나 복사 창을 열고, 보낸 저장과 저장 단추에 온 클릭의 detail을 모은다."""
+    desk.visit("quote/1")
+    desk.locator('[data-copy="1"]' if copy else "#products .newProduct").click()
+    expect(body(desk).locator("article")).to_be_visible()
+    sent = []
+    desk.on("request", lambda request: sent.append(request) if request.url.endswith("/quote-items") else None)
+    desk.evaluate("""() => {
+        window.clicks = []
+        document.addEventListener('click', event => {if (event.target.matches('#productDialog [type=submit]')) clicks.push(event.detail)}, true)
+    }""")
+    field(desk, "name").fill("새 보드")
+    return sent
+
+
+def stored(db):
+    return db.execute("""SELECT (SELECT count(*) FROM product WHERE name='새 보드'),
+                                (SELECT count(*) FROM quote_item WHERE quote_id=1 AND spec->>'name'='새 보드')""").fetchone()
+
+
+@both
+@pytest.mark.parametrize("copy", [False, True], ids=["new", "copy"])
+def test_double_click_after_saved(desk, db, copy):
+    """더블클릭 사이에 저장과 다시 그리기가 끝나 단추가 다시 켜져도 하나만 저장한다. 따로 누르면 같은 이름으로 하나 더 등록한다."""
+    sent = opened(desk, copy)
+    button = window(desk).locator("[type=submit]")
+    spot = button.bounding_box()
+    x, y = spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2
+    desk.mouse.move(x, y)
+    desk.mouse.down()
+    desk.mouse.up()
+    expect(said(desk)).to_have_text("등록되었습니다.")
+    expect(button).to_be_enabled()
+    desk.mouse.down(click_count=2)
+    desk.mouse.up(click_count=2)
+    settle(desk)
+    assert desk.evaluate("clicks") == [1, 2]
+    assert len(sent) == 1 and stored(db) == (1, 1)
+    expect(said(desk)).to_have_text("등록되었습니다.")
+    button.click()
+    expect(products(desk).filter(has_text="새 보드")).to_have_count(2)
+    assert len(sent) == 2 and stored(db) == (2, 2)
+
+
+@both
+@pytest.mark.parametrize("copy", [False, True], ids=["new", "copy"])
+def test_held_enter(desk, db, copy):
+    """Enter를 누르고 있어도 하나만 저장한다. 떼었다가 다시 누르면 하나 더 등록한다. 특이사항에서는 줄이 이어서 바뀐다."""
+    sent = opened(desk, copy)
+    field(desk, "name").focus()
+    desk.keyboard.down("Enter")
+    expect(said(desk)).to_have_text("등록되었습니다.")
+    expect(field(desk, "name")).to_be_focused()
+    for _ in range(3):
+        desk.keyboard.down("Enter")
+    window(desk).locator("[type=submit]").focus()
+    desk.keyboard.down("Enter")
+    settle(desk)
+    desk.keyboard.up("Enter")
+    assert len(sent) == 1 and stored(db) == (1, 1)
+    field(desk, "name").press("Enter")
+    expect(products(desk).filter(has_text="새 보드")).to_have_count(2)
+    assert len(sent) == 2 and stored(db) == (2, 2)
+    field(desk, "note").fill("")
+    field(desk, "note").focus()
+    desk.keyboard.down("Enter")
+    desk.keyboard.down("Enter")
+    desk.keyboard.up("Enter")
+    expect(field(desk, "note")).to_have_value("\n\n")
+
+
+def test_long_title(desk, db):
+    """메일이 한 통이고 제목이 아주 길어도 두 줄까지만 보여 본문을 읽을 자리가 남는다."""
+    title = "아주 긴 제목 " * 120
+    db.execute("UPDATE mail SET title=%s WHERE id=2", (title,))
+    desk.set_viewport_size({"width": 900, "height": 700})
+    desk.visit("quotes/o1")
+    desk.locator('[data-open="1"]').click()
+    expect(body(desk).locator("article")).to_be_visible()
+    heading = window(desk).locator(".besideTop b")
+    assert heading.bounding_box()["height"] < 60 and body(desk).bounding_box()["height"] > 120
+    assert title.strip() in heading.get_attribute("title")
 
 
 @both
