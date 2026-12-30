@@ -106,7 +106,7 @@ load부터 준비된다. 데이터 저장소는 view 인스턴스의 고객사�
 재사용한다. get/search/options는 매 호출 최신 배열을 읽어 재조회 후 참조를 보존하지
 않는다. 이벤트는 렌더링한 버튼에 onclick을 대입하여 누적하지 않는다.
 
-메일은 보낸 회사(sender_company_id), 견적요청의 고객사(customer_id), 연결된 수주의 고객사(order_customers)
+메일은 보낸 회사(sender_company_id)나 이어진 업무(works, 원본과 추가 자료로 이은 견적, 수주)의 고객사
 가운데 하나라도 같으면 넣는다. 여러 경로가 맞아도 메일 한 통은 한 번만 센다. 요청은 전달된 기존 qid 정렬 목록, 제품/KIT는 기존
 배열 순서를 유지한다. 공용 검색어 URL/목록 복귀·navigation 미저장 보호는 유지한다.
 전용 스타일은 없으며 기존 common.css와 inline 업무 공유 스타일을 재사용한다.
