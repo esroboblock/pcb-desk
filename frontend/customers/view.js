@@ -202,7 +202,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
   }
   // 고객사를 추가하거나(done) 이름을 고친다(customer). name은 채워 둘 이름이다.
   const openEditor=({customer,name='',done})=>openForm({heading:`고객사 ${customer?'이름 고치기':'추가'}`,submit:customer?'저장':'추가',
-    note:customer?'이미 만든 견적서와 사양서에 적힌 이름은 바뀌지 않습니다.':'',
+    note:customer?'이미 접수한 견적과 발주, 만든 견적서와 사양서에는 전의 이름이 그대로 남고, 새로 접수하는 것부터 고친 이름이 적힙니다.':'',
     fields:'<label>고객사명 (필수)<input name="name" maxlength="100" required autocomplete="off"></label>',values:{name:customer?customer.name:name.trim()},
     url:customer?'./customer-names':'./customers',data:customer&&{customer:customer.id,version:customer.version},
     idOf:result=>Number(result.headers.get('Location').split('/').pop()),same:'customer',has:get,keep:(id,{name})=>{customers=[...customers,{id,name,version:1}]},

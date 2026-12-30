@@ -77,7 +77,7 @@ erDiagram
 | 제품 | `product` | 고객사 한 곳에 속한다. 제품 코드는 등록할 때 `P-0012`처럼 제품 ID로 만들고 같은 고객사 안에서 영문 대소문자를 구분하지 않고 고유하다. 기본 사양, 세부 사양, 가로·세로 크기(mm), 특이사항은 선택 입력이다. |
 | 키트 | `kit` | 처음 선택한 제품의 고객사에 속한다. 같은 고객사 제품만 구성할 수 있으며 복합 외래 키로 검증한다. 가로·세로 개수와 자동 계산하거나 직접 입력한 크기(mm)를 보관한다. |
 | 키트 구성 | `kit_product` | 키트별 제품과 수량을 보관하고 `position` 순서로 표시한다. 수량 합은 가로 개수와 세로 개수의 곱과 같고 최소 1개다. |
-| 견적 | `quote` | 원본 메일, 고객사, 번호, 담당자, 메모, 작성 양식, 단계, 취소 상태와 사유, 복사한 원본을 보관한다. |
+| 견적 | `quote` | 원본 메일, 고객사, 번호, 담당자, 메모, 작성 양식, 단계, 취소 상태와 사유, 복사한 원본을 보관한다. 접수할 때의 고객사명, 담당자명, 이메일, 전화를 `party`에 남기고 화면과 발행본이 이것을 쓴다. |
 | 구 견적요청 순번 | `quote_counter` | 과거 자료용으로만 보관한다. |
 | 견적요청 아이템 | `quote_item` | 요청과 같은 고객사의 제품을 연결하고 구분, ARRAY, KIT 크기를 기록한다. 직접 작성한 미등록 품목의 제품 ID는 비울 수 있다. 수량별 가격은 별도 행에 있다. 같은 요청에서 제품과 적용 사양이 같은 행은 하나만 허용한다. |
 | 제품 조합 | `quote_combo` | 한 KIT에 함께 배열할 요청 품목을 묶고 KIT 크기를 한 번만 저장한다. 품목은 조합 하나에만 들 수 있고 복합 외래 키로 같은 견적요청의 품목만 묶는다. |
@@ -114,9 +114,9 @@ erDiagram
 | customers | customer | add, rename, deactivate(사용 안 함), activate(다시 사용), contact_add(담당자 저장), contact_edit, contact_deactivate, contact_activate, contact_remove, delete | 담당자 ID |
 | products | product | create, copy, edit(제품명·사양·특이사항), resize, delete | |
 | products | kit | save(등록·구성 변경), delete | |
-| quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
+| quotes | quote | receive, item_add, item_edit, item_remove, combo_create, combo_size, combo_release, memo, party(적힌 담당자 바로잡기), cancel, resume, delete | 접수 메일, 품목 또는 조합 ID |
 | estimates | estimate | create, copy, sheet, prices, complete, send(발신 기록), unsend(발신 기록 되돌리기), revise, discard, cancel, resume, mail_link, mail_note, mail_remove, delete | 복사 원본 견적서, 연결 메일 또는 되돌린 기록 ID |
-| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
+| orders | sales_order | create, model_add, model_edit, model_remove, model_release(투입), model_cancel(취소), model_resume(대기 복귀), model_analyze(분석 완료), memo, contact(담당자 바꾸기), party(적힌 담당자 바로잡기), mail_link, mail_note, mail_remove, delete | 모델, 연결 메일 또는 담당자 ID |
 | specifications | spec_sheet | create, edit, recall(회수), delete | |
 | processes | process_place | enter(들어옴), move(옮김), remove(빼기). 대상 ID는 사양서 ID | 찍은 기록(`process_scan`) ID |
 | mail | mail | virtual_send, virtual_reply, collect, delete(직원 수신함에서 삭제), tag_add(태그 붙이기), tag_remove(태그 떼기) | 답장 대상 메일 또는 태그 ID |

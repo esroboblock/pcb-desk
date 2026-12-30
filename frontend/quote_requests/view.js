@@ -3,7 +3,7 @@
 import {createOrderAnalysis} from './analysis.js'
 
 export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,mailPanel,bindMails,mailsOf,reason,refocus,redrawHere,madeNote,
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,mailPanel,bindMails,mailsOf,partyPanel,bindParty,reason,refocus,redrawHere,madeNote,
   estimates,getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
 let data=[]
 const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText:kits.arrayText,stateBadge,backLink,
@@ -17,7 +17,7 @@ function analysisRequests(){
     if(!active.length||e.stage!=='분석 중')continue
     const original=requestsById.get(e.id)
     requestsById.set(e.id,{...original,qid:e.id,number:e.number,created:e.created,customer_id:e.customer_id,
-      customer:e.customer,status:e.status,stage:e.stage,cancel_reason:e.cancel_reason,title:original?.title||'재분석 · '+e.customer,memo:original?.memo||'',
+      customer:e.customer,party:e.party,quote_version:e.version,status:e.status,stage:e.stage,cancel_reason:e.cancel_reason,title:original?.title||'재분석 · '+e.customer,memo:original?.memo||'',
       direct:!original,reanalysis:active,issued:e.revisions.length>0,review_version:e.review_version})
   }
   return [...requestsById.values()]
@@ -321,7 +321,7 @@ async function register(mid,customerId,contact,person){
 function renderList(){
   host.innerHTML='<h1>제품 분석 목록</h1><div id="list"></div>'
   searchList(host.querySelector('#list'),{page:'quotes',name:'견적요청이나 발주',hint:'요청 번호, 고객사, 제목, 견적·발주, 제품명, 업무 메모',list:lines(),
-    texts:r=>[number(r),r.legacy_number,r.customer,r.title,r.source,r.memo,...r.names],states:['접수','분석 중','견적 대기','작성 중','발행 완료','발송 완료','취소'],stateOf:r=>r.status,
+    texts:r=>[number(r),r.legacy_number,r.customer,customers.get(r.customer_id)?.name,r.title,r.source,r.memo,...r.names],states:['접수','분석 중','견적 대기','작성 중','발행 완료','발송 완료','취소'],stateOf:r=>r.status,
     draw:found=>`<section>${drawTable(found,true)}</section>`,
     none:'<section><center>아직 등록된 견적요청이 없습니다.<p><a href="#mail">메일에서 등록하기 →</a></p></center></section>'})
 }
@@ -332,7 +332,7 @@ function render(id){
   if(!m){location.hash='quotes';return}
   const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts(),previousMails=host.querySelector(`#linkedMails[data-quote="${m.qid}"]`)
   const linkable=(can('quotes')||can('estimates'))&&m.status!=='취소'
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${partyPanel(m.party,linkable)}${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}
     <div id="related">${mailPanel(linkable)}</div></section>`
   // 원본 메일은 위에 따로 있으므로 추가 자료로 이은 메일만 넣는다.
   bindMails({id:m.qid,original:m.id,mails:mailsOf(m.qid).filter(l=>!l.original)},linkable,'estimate',{previous:previousMails})
@@ -341,6 +341,7 @@ function render(id){
   if(m.direct)setUnsaved(()=>false)
   else setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))
   bindItems(m)
+  bindParty('quote',m.qid,()=>m.quote_version,m.party)
   restore()
   const issue=host.querySelector('#issue'),version=m.review_version??itemsOf(m.qid)[0]?.review_version
   if(issue)issue.onclick=()=>{

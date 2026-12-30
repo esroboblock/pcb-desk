@@ -134,7 +134,7 @@ function openLink(id){
   const ready=()=>works().some(w=>w.key===chosen&&!w.why)
   const drawButton=()=>{finder.querySelector('.productActions button:last-child').disabled=sending||!ready()}
   function draw(words){
-    const hits=works().filter(w=>(!kind||w.kind===kind)&&hasWords(words,[w.number,w.old,w.customer,...w.models])),shown=hits.slice(0,foundLimit)
+    const hits=works().filter(w=>(!kind||w.kind===kind)&&hasWords(words,[w.number,w.old,w.customer,customers.get(w.customer_id)?.name,...w.models])),shown=hits.slice(0,foundLimit)
     // 보이지 않는 업무를 고른 채로 잇지 않는다.
     if(!shown.some(w=>w.key===chosen))chosen=''
     drawButton()

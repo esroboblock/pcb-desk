@@ -361,7 +361,8 @@ def test_same_names(sheet, db):
         sheet.locator(".view").click()
     paper = opened.value
     expect(paper.locator(".specHead")).to_contain_text("1번 CTRL: 50옴 관리")
-    # 번호는 칸의 글보다 나중에 찍히므로 이름 뒤에 읽힌다.
+    # 종이는 미리보기의 답을 받은 뒤에 보인다. 번호는 칸의 글보다 나중에 찍히므로 이름 뒤에 읽힌다.
+    expect(paper.locator("#papers")).to_be_visible()
     printed = pdf_text(paper.pdf(prefer_css_page_size=True))
     assert re.search(r"CTRL1CTRL2.*3$", printed), printed
 
@@ -1240,6 +1241,7 @@ def test_full_page(sheet, db):
     paper = sheet.context.browser.new_page(device_scale_factor=2)
     paper.goto(f"{sheet.base}/#specs/1/print")
     expect(paper.locator(".specModels tbody tr")).to_have_count(30)
+    expect(paper.locator("#papers")).to_be_visible()
     assert len(re.findall(rb"/Type\s*/Page\b", paper.pdf(prefer_css_page_size=True))) == 1
     paper.emulate_media(media="print")
     # 낱말마다 한 줄인지 본다. 머리글은 두 줄까지 쓴다.
@@ -1270,6 +1272,7 @@ def test_print(sheet, db):
     expect(paper.locator('.specModels td').first).to_have_text("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
     expect(paper.locator(".specPaper").locator("[contenteditable],select,button")).to_have_count(0)
     assert paper.title() == f"사양서_{db.execute('SELECT number FROM spec_sheet').fetchone()[0]}_테스트 전자"
+    expect(paper.locator("#papers")).to_be_visible()
 
     def pages():
         data = paper.pdf(prefer_css_page_size=True)
@@ -1319,6 +1322,7 @@ def test_qr(sheet, db):
     paper = opened.value
     assert paper.locator(".specPaper img").evaluate(ready)
     paper.evaluate(watch_print)
+    expect(paper.locator("#papers")).to_be_visible()
     data = paper.pdf(prefer_css_page_size=True)
     paper.locator(".printBar button").first.click()
     expect(paper).to_have_title("인쇄함")

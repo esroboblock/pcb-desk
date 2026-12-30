@@ -5,7 +5,7 @@ import {hashQuery} from '../common/navigation.js'
 const productKeys=['name','note','material','layers','thickness','cu_inner','cu_outer','psr_top','psr_bottom','silk_top','silk_bottom','finish','width','height',
   'drill_holes','min_drill','min_line','min_gap','vcut','via']
 export const setKeys=['array_none','array_cols','array_rows','kit_width','kit_height']
-export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,
+export function createOrdersView({host:app,finder,cancelDialog,safe,can,customers,products,estimates,getSpecs,getRows,getMessages,searchList,hasWords,having,backLink,number,stateBadge,partyPanel,bindParty,
   memoPanel,bindMemo,memoOf,mailPanel,bindMails,pickMails,askUnread,registered,openFinder,foundLimit,moreFound,reason,refocus,redrawHere,reread,openSaved,tell,unsaved,setUnsaved}){
 let orders=[]
 function replace(catalog){
@@ -20,7 +20,7 @@ function replace(catalog){
     }
   }
   orders=catalog.orders.map(data=>{
-    const o={...data,customer:customers.get(data.customer_id).name,mails:catalog.order_mails.filter(l=>l.order_id===data.id)}
+    const o={...data,customer:data.party.customer,mails:catalog.order_mails.filter(l=>l.order_id===data.id)}
     o.models=catalog.order_models.filter(m=>m.order_id===o.id).map(m=>({...m,order:o,made:made.get(m.id)||[]}))
     return o
   })
@@ -212,7 +212,7 @@ function renderOrders(id){
   newOrder.onclick=()=>{location.hash='orders/new'}
   const host=app.querySelector('#list')
   searchList(host,{page:'orders',name:'모델',hint:'모델명, 고객사, 발주 번호, 사양, 메모, 메일 제목',list:models,
-    texts:m=>[...modelTexts(m),m.order.customer,...m.order.mails.map(l=>titles.get(l.mid))],
+    texts:m=>[...modelTexts(m),m.order.customer,customers.get(m.order.customer_id).name,...m.order.mails.map(l=>titles.get(l.mid))],
     states:modelStates,stateOf:m=>m.status,
     none:!can('orders')?'<section>아직 올린 발주 모델이 없습니다.</section>':'<section><center>아직 올린 발주 모델이 없습니다.<p><a href="#orders/new">발주 모델 추가하기 →</a></p></center></section>',
     draw:found=>`<section><table class="models"><tr><th class="pick"><input type="checkbox" ${can('estimates')?'':'disabled'} aria-label="보이는 모델 모두 고르기" ${found.every(m=>chosen.has(m.id))?'checked':''}></th><th>모델</th><th>구분</th><th>사양</th><th>수량</th><th>등록일</th><th>상태</th></tr>
@@ -269,7 +269,7 @@ function renderOrder(o){
   const previousMemo=o&&app.querySelector('#orderForm')&&memoOf('order',o.id),previousMails=previousMemo&&app.querySelector('#linkedMails')
   app.innerHTML=`<h1>${o?'발주 상세':'발주 모델 추가'}</h1><section class="detail">${backLink('orders')}
     ${o?`<div><h2>${orderNo(o)}　${customers.link(o.customer_id,o.customer)}</h2><small>받은 날　${o.created}</small></div>`:'<div id="orderOwner"></div>'}
-    ${o&&!can('orders')?`<small>담당자　${safe(customers.contact(o.contact_id)?.name||'없음')}</small>`:'<div class="contactPick" hidden></div>'}${o?'':'<div class="contactSave" hidden></div>'}
+    ${o&&!can('orders')?'':'<div class="contactPick" hidden></div>'}${o?partyPanel(o.party,can('orders')):''}${o?'':'<div class="contactSave" hidden></div>'}
     ${received.length?`<div class="note">이 메일로 이미 올린 발주가 있습니다. 모델을 더하려면 그 발주를 열어 주세요.${received.map(o=>orderLine(o)).join('')}</div>`:''}
     ${memoPanel('order',o?.id||'new',o||{memo:''},!!o)}
     <div id="products"><b>발주 모델　<span></span></b>
@@ -516,7 +516,10 @@ function renderOrder(o){
   })
   const unsavedNote=()=>dirty()?'저장하지 않은 발주 모델이 있습니다. 먼저 저장해 주세요.':memoDirty()?'업무 메모를 먼저 저장해 주세요.':''
   if(o)bindEstimates(o,unsavedNote)
-  if(o)person?.show(o.customer_id)
+  if(o){
+    person?.show(o.customer_id)
+    bindParty('order',o.id,()=>o.version,o.party)
+  }
   async function saveContact(){
     const note=unsavedNote(),failed=message=>{
       if(pick.isConnected)person.reset()

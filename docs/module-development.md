@@ -34,6 +34,7 @@ frontend/records.js           # 기록의 이름과 상세 화면의 삭제 단�
 frontend/common/api.js        # 통신과 오류 메시지
 frontend/common/navigation.js # 화면 전환과 미저장 보호, 지금 화면의 주소
 frontend/common/page.js       # 권한과 글자 바꾸기
+frontend/common/party.js      # 견적과 수주에 적힌 담당자를 보이고 고치는 칸
 frontend/common/search.js     # 목록의 찾기와 거르기 (search.css)
 frontend/common/finder.js     # 찾기 창
 frontend/common/memo.js       # 견적요청과 수주가 함께 쓰는 업무 메모 칸

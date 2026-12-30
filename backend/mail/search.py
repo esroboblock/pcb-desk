@@ -263,7 +263,7 @@ def search(db, conditions, *, addresses, now, is_workday=workdays.is_workday):
             SELECT m.id,m.id IN (SELECT mid FROM {WORKS} w),{at} IS NOT NULL
             FROM mailbox_entry b JOIN mail m ON m.id=b.mid LEFT JOIN external_mail x ON x.mid=m.id
             LEFT JOIN customer s ON s.id=m.sender_company_id
-            LEFT JOIN (SELECT mid,string_agg(k.name,E'\n') AS names FROM {WORKS} w JOIN customer k ON k.id=customer_id GROUP BY mid) n ON n.mid=m.id
+            LEFT JOIN (SELECT mid,string_agg(concat_ws(E'\n',w.company,k.name),E'\n') AS names FROM {WORKS} w JOIN customer k ON k.id=customer_id GROUP BY mid) n ON n.mid=m.id
             WHERE {' AND '.join(where)} ORDER BY m.id DESC
         """, values).fetchall()
     found = [(mid, registered) for mid, registered, dated in rows if dated or not period]

@@ -29,6 +29,7 @@
 | POST /estimate-sheet | `save_sheet` | 기본 204. `return_rows: true`이면 200과 저장한 행(품목·가격 ID 포함). 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
 | POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |
+| POST /quote-party | `correct_party` | 204. `quote`, `version`, `person`, `email`, `phone`을 받는다. 견적에 적힌 담당자만 바로잡고 `version`을 올린다. 다른 화면에서 먼저 바꿨거나 취소한 견적이면 409 |
 | POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다. 취소한 견적이면 409이고 나머지 단계는 모두 된다 |
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404, 분석 중인 모델이면 409 |

@@ -3,6 +3,7 @@ import threading
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 import app
 import identity
@@ -91,7 +92,7 @@ def test_change_in_an_order(db, send):
 
 
 def test_estimate(db, quote):
-    """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다."""
+    """견적서의 담당자와 연락처는 이은 담당자, 주소가 같은 담당자, 보낸 사람 차례다. 신규 견적은 고른 담당자다. 이은 담당자는 업무에 적힌 것이다."""
     def head(**data):
         with db.transaction():
             if "quote" in data:
@@ -114,7 +115,7 @@ def test_estimate(db, quote):
     assert [head(quote=1), head(order_models=[1])] == [("김 과장", "02-000-1111"), ("이 대리", "02-000-2222")]
     chosen = person(db, 1, "최 부장", "choi@example.test")
     for kind in ("quote", "sales_order"):
-        db.execute(f"UPDATE {kind} SET contact_id=%s", (chosen,))
+        db.execute(f"UPDATE {kind} SET contact_id=%s,party=%s", (chosen, Jsonb(customers.party(db, 1, chosen))))
     # 이은 담당자에게 전화가 없으면 다른 사람의 전화를 적지 않는다.
     assert [head(quote=1), head(order_models=[1])] == [("최 부장", "")] * 2
     assert [head(customer=1), head(customer=1, contact_id=chosen), head(customer=1, contact_id=chosen - 1)] == [("", ""), ("최 부장", ""), ("이 대리", "02-000-2222")]

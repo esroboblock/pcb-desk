@@ -5,6 +5,7 @@ import {foundLimit,moreFound,openFinder} from './common/finder.js'
 import {createMemo} from './common/memo.js'
 import {route,setShown,shownHash,startNavigation} from './common/navigation.js'
 import {can,safe} from './common/page.js'
+import {createParty} from './common/party.js'
 import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} from './common/search.js'
 import {connect,fillOwners,redrawList,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
@@ -308,6 +309,7 @@ const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getT
 reportUnsaved(check=>{unsaved=check})
 connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,drawRows:mailList.drawRows,addDeletion:()=>records.addDeletion(),rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,unsaved:()=>unsaved(),messages:()=>messages,our:()=>our,readMessages,ownerHtml:(...args)=>mailContacts.ownerHtml(...args)})
 const memo=createMemo({app,safe,can,reason,refresh})
+const parties=createParty({app,dialog:customerDialog,safe,redrawHere,refocus,tell,unsaved:()=>unsaved()})
 const cancelReason=createCancelDialog({dialog:cancelDialog,safe,tell})
 const customers=createCustomersView({host:app,dialog:customerDialog,reread,unsaved:()=>unsaved(),
   getRelatedData:()=>({rows,products:products.all(),kits:kits.all()}),safe,hasWords,searchList,backLink,
@@ -322,15 +324,15 @@ const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSp
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,reread,openSaved})
 const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  ...memo,estimates:()=>estimates.all(),estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,mailPanel,bindMails,mailsOf:id=>estimates.mailsOf(id),reason,refocus,redrawHere,madeNote,
+  ...memo,...parties,estimates:()=>estimates.all(),estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,mailPanel,bindMails,mailsOf:id=>estimates.mailsOf(id),reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,getOrders:()=>orders,getMessages:()=>messages,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:cancelReason,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
-  number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
+  number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,...parties,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf:e=>orders.ordersOf(e),orderLine:(...args)=>orders.line(...args),orderable:e=>orders.orderable(e),orderNo:o=>orders.number(o),estimatesOf:(...args)=>orders.estimatesOf(...args),
   confirmQuoted:(...args)=>orders.confirmQuoted(...args),findModel:id=>orders.findModel(id),modelTexts:m=>orders.modelTexts(m),quantityText:n=>orders.quantityText(n),
   getRows:()=>rows,getOrders:()=>orders.all(),shownHash:()=>shownHash,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const orders=createOrdersView({host:app,finder,cancelDialog:cancelReason,safe,can,customers,products,estimates,
-  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,mailPanel,bindMails,pickMails,askUnread,registered,openFinder,foundLimit,moreFound,
+  getSpecs:()=>specs,getRows:()=>rows,getMessages:()=>messages,searchList,hasWords,having,backLink,number,stateBadge,...memo,...parties,mailPanel,bindMails,pickMails,askUnread,registered,openFinder,foundLimit,moreFound,
   reason,refocus,redrawHere,reread,openSaved,tell,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
 const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reason,
   paper:sheet=>specs.paper(sheet)})
