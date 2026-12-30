@@ -251,7 +251,9 @@ async function render(){
   setShown(location.hash)
   document.title=appTitle
   unsaved=()=>false
-  for(const dialog of [productDialog,memoDialog,cancelDialog,customerDialog,tagDialog])dialog.close()
+  for(const dialog of [memoDialog,cancelDialog,customerDialog,tagDialog])dialog.close()
+  // 이어서 등록하는 저장이 다시 그리는 동안에만 제품 창을 둔다. 그사이 다른 화면으로 옮겼으면 닫는다.
+  if(productDialog.stay!==location.hash)productDialog.close()
   // 다른 탭의 알림으로 같은 목록을 다시 그릴 때는 고르던 조건을 남긴다.
   if(!same){
     savedDialog.close()
@@ -299,7 +301,7 @@ function renderPage(){
   return quoteRequests.render(id)
 }
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
-const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
+const {letterEntry,keepLetters,showBeside,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>kind==='estimate'?{mails:estimates.mailsOf(id)}:orders.all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
@@ -315,7 +317,7 @@ const mailContacts=createMailContacts({customers,reread})
 const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSpec,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getQuoteItems:()=>quoteRequests.items(),getCombos:()=>kits.combos(),getRows:()=>rows,getOrders:()=>orders.all(),getKits:()=>kits.all(),
   kitTable:list=>kits.table(list),kitSizeText:i=>kits.sizeText(i),arrayText:i=>kits.arrayText(i),
-  reason,redrawHere,reread,openSaved,tell,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo:o=>orders.number(o),
+  reason,redrawHere,reread,openSaved,tell,showBeside,quoteScreen:request=>quoteRequests.screen(request),setKeys,openFinder,foundLimit,moreFound,having,finder,number,orderNo:o=>orders.number(o),
   bindRows:(...args)=>estimates.bindRows(...args)})
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,reread,openSaved})

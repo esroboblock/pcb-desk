@@ -143,7 +143,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | 파일 | 하는 일 |
 |---|---|
 | `mail/view.js` | 메일함, 읽기, 쓰기, 첨부 창과 새 탭, 발송 요청, 원본 고르기. 직원과 가상 고객 화면이 함께 쓴다 |
-| `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 견적요청에 펼쳐 두는 메일. `createLinkedMails`가 만든다 |
+| `mail/linked.js` | 견적서와 수주 아래의 연결된 메일, 발주를 올리기 전에 이을 메일 고르기, 견적요청에 펼쳐 두는 메일, 제품 창의 왼쪽에 보이는 메일. `createLinkedMails`가 만든다 |
 | `mail/list.js` | 직원 메일함의 목록, 등록 여부의 탭과 정렬, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
 | `mail/thread.js` | 메일 상세의 대화. 직원과 가상 고객 화면이 함께 쓴다. 원문을 그리고 읽는 함수는 `view.js`가 넘긴다 |
 | `mail/works.js` | 받은 메일 상세의 관련 업무. 이어진 업무와 같은 업무의 다른 메일, 접수하는 칸, [기존 업무 연결] 창. `createMailWorks`가 만들고 직원 화면에만 있다 |

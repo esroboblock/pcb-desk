@@ -1,6 +1,8 @@
 // 제품 사양 입력과 공용 편집창. 호출 업무는 저장/복귀 callback을 제공한다.
+import {focusText} from '../common/page.js'
+
 export function createProductEditor({app,safe,can,setKeys,customers,getProduct,getProducts,getCombos,
-  reason,redrawHere,reread,openSaved,tell,quoteScreen,findItem,nameKey,productFacts}){
+  reason,redrawHere,reread,openSaved,tell,showBeside,quoteScreen,findItem,nameKey,productFacts}){
 const productDialog=document.querySelector('#productDialog')
 // 새 제품에만 넣는 처음 값이다. 수정과 복사에서는 저장된 값만 보여 준다. 발주에 적는 새 모델은 빈칸으로 열고 제품 분석에서 넣는다.
 const newSpecs={material:'FR-4',layers:2,thickness:1.6,finish:'HASL',drill_holes:8000,min_drill:0.3,
@@ -129,15 +131,23 @@ function readSpecs(form){
   return data
 }
 /* read는 이 양식이 읽은 값({seen})이다. 함께 보내 그사이 다른 사람이 바꾼 값을 덮어쓰지 않는다. 저장하면 보낸 값으로 바꾼다.
-   다시 그리지 못한 채 이어서 저장해도 제 저장과 부딪히지 않고, 새로 읽은 자료에 남이 바꾼 것이 있으면 여전히 알게 된다. */
-async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,...read})}={}){
+   다시 그리지 못한 채 이어서 저장해도 제 저장과 부딪히지 않고, 새로 읽은 자료에 남이 바꾼 것이 있으면 여전히 알게 된다.
+   next가 있으면 저장한 뒤에도 창을 두고 이어서 등록한다. 뒤의 화면을 다시 그린 다음에 부른다. */
+async function submitProduct(form,url,extra,{read,next,body=data=>({...data,...extra,...read})}={}){
   const notice=form.querySelector('[role=status]')
-  const button=form.querySelector('[type=submit]')
+  const buttons=form.querySelectorAll('[type=submit],.reset')
+  const lock=on=>{for(const button of buttons)button.disabled=on}
   let data
+  notice.classList.remove('done')
   try{data=readSpecs(form)}catch(error){notice.textContent=error.message;return}
-  const redraw=redrawHere()
+  const at=location.hash,back=redrawHere(),here=()=>form.isConnected&&productDialog.open&&location.hash===at
+  // 다시 그리는 동안에만 창을 둔다. 표시가 남으면 다른 까닭으로 그릴 때 닫혀야 할 창이 남는다.
+  const redraw=!next?back:Object.assign(async()=>{
+    productDialog.stay=at
+    try{return await back()}finally{productDialog.stay=undefined}
+  },back)
   let made=false
-  button.disabled=true
+  lock(true)
   try{
     const result=await fetch(url,{method:'POST',body:JSON.stringify(body(data))})
     if(!result.ok){
@@ -153,9 +163,24 @@ async function submitProduct(form,url,extra,{read,body=data=>({...data,...extra,
       const message=app.querySelector('#products [role=status],#productSpecs [role=status]')
       if(message)message.textContent=extra.action==='create'?'제품을 등록하고 요청에 추가했습니다.':
         extra.action==='add'?'품목을 요청에 추가했습니다.':extra.action?'제품을 저장했습니다.':'제품 사양을 저장했습니다.'
-    }else if(extra.action==='create')alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
-  }catch(error){tell(notice,error.saved||'새로고침 후 저장 여부를 확인해 주세요.')}
-  finally{button.disabled=made}
+    }else if(extra.action==='create'&&!here())alert(`‘${data.name}’ 제품을 등록하고 요청에 추가했습니다.`)
+    if(next&&here()){
+      made=false
+      lock(false)
+      next(true)
+    }
+  }catch(error){
+    // 답을 받지 못했으면 뒤의 화면을 새로 그려 등록됐는지 보이고 나서 단추를 켠다. 다시 그리지 못했으면 켜지 않는다.
+    if(next&&!error.saved&&here()){
+      made=true
+      if(await redraw().then(()=>here(),()=>false)){
+        made=false
+        lock(false)
+        return next(false)
+      }
+    }
+    tell(notice,error.saved||'새로고침 후 저장 여부를 확인해 주세요.')
+  }finally{lock(made)}
 }
 // 먼저 바뀐 것이 있어 저장하지 못했으면 자료만 새로 읽는다. 적은 값은 그대로 두고, 창이면 닫을 때 뒤의 화면을 다시 그린다.
 // 제품 분석에서는 부르지 않는다. 마칠 때 화면이 읽은 사양과 견주므로, 몰래 새로 읽으면 보지 않은 값으로 마칠 수 있다.
@@ -192,8 +217,9 @@ function followType(form){
 // request가 있으면 견적요청의 품목을 저장하고, order가 있으면 발주 화면에 모델로 담고, 없으면 제품 목록에 제품을 등록한다.
 // order.analysis가 있으면 제품 분석에서 연 발주 모델이고 바로 저장한다.
 // item과 copy로 수정과 복사를 구분한다.
-function openProductDialog({customer,request,order,item,variant,copy=false,name=''}={}){
-  const dialog=document.querySelector('#productDialog')
+// mails와 key를 받으면 왼쪽에 메일을 함께 보인다. 보일 메일이 없으면 양식만 있는 창이다.
+function openProductDialog({customer,request,order,item,variant,copy=false,name='',mails=[],key}={}){
+  const dialog=productDialog
   const editing=item&&!copy,model=request||order
   const {analysis}=order||{},readOnly=!can(request||analysis?'quotes':order?'orders':'products')
   const locked=readOnly||!!request&&!['접수','분석 중'].includes(request.status)||!!order&&editing&&!(analysis?['분석']:['분석','대기']).includes(item.status)
@@ -214,90 +240,139 @@ function openProductDialog({customer,request,order,item,variant,copy=false,name=
     editing&&item.type==='반복'&&!locked?'하나라도 바꾸면 구분이 반복에서 수정으로 바뀝니다. 다르게 하려면 구분을 직접 고르세요.':'',
     editing&&item.combo_id&&!locked?'조합한 제품의 KIT 크기는 요청 제품 표의 KIT 사이즈에서 고칩니다.':'',
   ].filter(Boolean)
-  dialog.innerHTML=`<form class="measure">
-    <h2 id="productHeading">${variant?'다른 사양 추가':'제품 '+(locked?'보기':editing?'수정':'등록')}</h2>
-    ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
-    ${model?'':`<div class="pickCustomer"><label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
-      <option value="">고객사 선택</option>${customers.options(customer)}
-    </select></label>${customer?'':customers.addButton()}</div>`}
-    <label>제품명 (필수)<input name="name" maxlength="100" required></label>
-    ${model&&!editing&&!variant?'<div class="sameName" aria-live="polite"></div>':''}
-    ${model?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
-    ${specFields(!!model)}
-    ${model?`<b>ARRAY</b>
-    <div class="pair">
-      <label>가로 개수<input type="number" name="array_cols" min="1"></label>
-      <label>세로 개수<input type="number" name="array_rows" min="1"></label>
-      <label class="check"><input type="checkbox" name="array_none">ARRAY 없음</label>
-    </div>`:`<b>키트 배열</b>
-    <div class="fields">
-      <label>가로 개수<input type="number" name="cols" min="1" value="1" required></label>
-      <label>세로 개수<input type="number" name="rows" min="1" value="1" required></label>
-    </div>
-    <small id="kitPreview"></small>`}
-    ${detailFields()}
-    <div role="status"></div>
-    <div class="productActions"><button type="button">${locked?'닫기':'취소'}</button>
-      ${locked?'':`<button type="submit">${variant?'요청에 추가':order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></form>`
-  const form=dialog.querySelector('form'),read={seen:item}
-  if(request&&(editing||variant)&&!locked)form.dataset.quoteItem=''
-  bindSpecs(form,values)
-  // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
-  if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
-  if(model)form.elements.type.value=editing?item.type:variant?'수정':'신규'
-  if(editing&&item.type==='반복')followType(form)
-  function previewKit(){
-    const {cols,rows,width,height}=form.elements
-    const count=cols.valueAsNumber*rows.valueAsNumber
-    const preview=form.querySelector('#kitPreview')
-    if(!cols.validity.valid||!rows.validity.valid||!Number.isSafeInteger(count)){
-      preview.textContent='가로와 세로 개수를 1 이상의 정수로 입력하세요.'
-      return
-    }
-    const x=width.valueAsNumber,y=height.valueAsNumber
-    const w=x*cols.valueAsNumber,h=y*rows.valueAsNumber
-    const label=`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 1개 · `
-    preview.textContent=label+(w>0&&h>0&&Number.isFinite(w+h)
-      ?`${Number(w.toPrecision(15))} × ${Number(h.toPrecision(15))} mm`
-      :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
-  }
-  if(!model){
-    customers.bindAdd(form,()=>'',id=>{
-      form.elements.customer_id.innerHTML='<option value="">고객사 선택</option>'+customers.options(id)
-      form.elements.customer_id.focus()
-    })
-    form.addEventListener('input',previewKit)
-    previewKit()
-  }
-  if(model&&!editing&&!variant)bindSameName(form,order||quoteScreen(request))
-  if(locked)form.querySelectorAll('input,select,textarea').forEach(el=>el.disabled=true)
-  form.querySelector('.productActions [type=button]').onclick=()=>dialog.close()
-  form.onsubmit=event=>{
-    event.preventDefault()
-    if(locked)return
-    if(analysis)return submitProduct(form,'./order-analysis',{action:'update'},{body:data=>order.body(data,item)})
-    if(order){
-      try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
-        form.querySelector('[role=status]').textContent=error.message
+  const read={seen:item},reset=!locked&&!!(request||analysis),creating=!!request&&!editing&&!variant
+  // [초기화]는 양식만 새로 그린다. 왼쪽의 메일은 그대로 둔다.
+  function drawForm(){
+    const form=document.createElement('form')
+    form.className='measure'
+    form.innerHTML=`<div class="formBody"><h2 id="productHeading">${variant?'다른 사양 추가':'제품 '+(locked?'보기':editing?'수정':'등록')}</h2>
+      ${notes.map(note=>`<small class="note">${safe(note)}</small>`).join('')}
+      ${model?'':`<div class="pickCustomer"><label>고객사 (필수)<select name="customer_id" required ${customer?'disabled':''}>
+        <option value="">고객사 선택</option>${customers.options(customer)}
+      </select></label>${customer?'':customers.addButton()}</div>`}
+      <label>제품명 (필수)<input name="name" maxlength="100" required></label>
+      ${model&&!editing&&!variant?'<div class="sameName" aria-live="polite"></div>':''}
+      ${model?`<label>구분<select name="type">${itemTypes.map(type=>`<option>${type}</option>`).join('')}</select></label>`:''}
+      ${specFields(!!model)}
+      ${model?`<b>ARRAY</b>
+      <div class="pair">
+        <label>가로 개수<input type="number" name="array_cols" min="1"></label>
+        <label>세로 개수<input type="number" name="array_rows" min="1"></label>
+        <label class="check"><input type="checkbox" name="array_none">ARRAY 없음</label>
+      </div>`:`<b>키트 배열</b>
+      <div class="fields">
+        <label>가로 개수<input type="number" name="cols" min="1" value="1" required></label>
+        <label>세로 개수<input type="number" name="rows" min="1" value="1" required></label>
+      </div>
+      <small id="kitPreview"></small>`}
+      ${detailFields()}</div>
+      <div class="formFoot"><div role="status"></div>
+      <div class="productActions"><div><button type="button" class="closeForm">${locked?'닫기':'취소'}</button>${reset?'<button type="button" class="reset">초기화</button>':''}</div>
+        ${locked?'':`<button type="submit">${variant?'요청에 추가':order&&!analysis?editing?'담기':'모델 추가':editing?'저장':request?'등록 후 요청에 추가':'등록'}</button>`}</div></div>`
+    dialog.querySelector('form')?.remove()
+    dialog.append(form)
+    if(request&&(editing||variant)&&!locked)form.dataset.quoteItem=''
+    bindSpecs(form,values)
+    // 조합 원본을 수정할 때만 KIT 크기를 보내지 않아 해제 후 쓸 개별 크기를 남긴다.
+    if(editing&&combo)for(const name of ['kit_width','kit_height'])form.elements[name].disabled=true
+    if(model)form.elements.type.value=editing?item.type:variant?'수정':'신규'
+    if(editing&&item.type==='반복')followType(form)
+    function previewKit(){
+      const {cols,rows,width,height}=form.elements
+      const count=cols.valueAsNumber*rows.valueAsNumber
+      const preview=form.querySelector('#kitPreview')
+      if(!cols.validity.valid||!rows.validity.valid||!Number.isSafeInteger(count)){
+        preview.textContent='가로와 세로 개수를 1 이상의 정수로 입력하세요.'
         return
       }
-      return dialog.close()
+      const x=width.valueAsNumber,y=height.valueAsNumber
+      const w=x*cols.valueAsNumber,h=y*rows.valueAsNumber
+      const label=`제품 ${count.toLocaleString('ko-KR')}개로 구성된 키트 1개 · `
+      preview.textContent=label+(w>0&&h>0&&Number.isFinite(w+h)
+        ?`${Number(w.toPrecision(15))} × ${Number(h.toPrecision(15))} mm`
+        :'제품 크기를 입력하면 키트 크기가 계산됩니다.')
     }
-    submitProduct(form,request?'./quote-items':'./products',
-      editing?{action:'update',quote:request.qid,item:item.id,...(request.reanalysis?{version:item.review_version}:{})}:
-      variant?{action:'add',quote:request.qid,product:variant.id}:
-      request?{action:'create',quote:request.qid,copy}:
-      customer?{customer_id:customer}:{},
-      editing?{read}:{})
+    if(!model){
+      customers.bindAdd(form,()=>'',id=>{
+        form.elements.customer_id.innerHTML='<option value="">고객사 선택</option>'+customers.options(id)
+        form.elements.customer_id.focus()
+      })
+      form.addEventListener('input',previewKit)
+      previewKit()
+    }
+    const lookAgain=model&&!editing&&!variant?bindSameName(form,order||quoteScreen(request)):undefined
+    if(locked)form.querySelectorAll('input,select,textarea').forEach(el=>el.disabled=true)
+    form.querySelector('.closeForm').onclick=()=>dialog.close()
+    if(reset)form.querySelector('.reset').onclick=()=>{
+      drawForm()
+      dialog.querySelector('form :is(input,select,textarea):enabled').focus()
+    }
+    const notice=form.querySelector('[role=status]')
+    let typed=false
+    form.addEventListener('input',()=>{
+      typed=true
+      // 다음 제품까지 등록된 것으로 보이지 않게 한다.
+      if(notice.classList.contains('done'))notice.textContent=''
+    })
+    // 이어서 등록할 수 있게 창을 맞춘다. known은 등록된 것을 아는지다. 답을 기다리는 동안 적거나 메일을 보고 있었으면 초점을 옮기지 않는다.
+    function next(known){
+      lookAgain()
+      notice.classList.toggle('done',known)
+      notice.textContent=known?'등록되었습니다.':'저장 결과를 확인하지 못했습니다. 뒤의 요청 제품에 없더라도 아직 처리 중일 수 있으니, 잠시 뒤 확인하고 다시 등록해 주세요.'
+      if(known){
+        if(typed||dialog.querySelector('.besideMail')?.contains(document.activeElement))return
+        form.elements.name.focus()
+        form.elements.name.select()
+        return
+      }
+      const same=form.querySelector('.sameName')
+      if(same.hasChildNodes())same.scrollIntoView({block:'nearest'})
+      if(document.activeElement===document.body)focusText(notice)
+    }
+    // 저장한 뒤에도 창이 남으므로, 더블클릭의 둘째 클릭이나 누르고 있는 Enter가 다시 켜진 단추로 한 번 더 저장하지 않게 한다.
+    if(creating&&!locked){
+      form.querySelector('[type=submit]').onclick=event=>{if(event.detail>1)event.preventDefault()}
+      form.onkeydown=event=>{if(event.key==='Enter'&&event.repeat&&event.target.tagName!=='TEXTAREA')event.preventDefault()}
+    }
+    form.onsubmit=event=>{
+      event.preventDefault()
+      if(locked)return
+      if(analysis)return submitProduct(form,'./order-analysis',{action:'update'},{body:data=>order.body(data,item)})
+      if(order){
+        try{order.keep(readSpecs(form),editing&&item,copy)}catch(error){
+          form.querySelector('[role=status]').textContent=error.message
+          return
+        }
+        return dialog.close()
+      }
+      typed=false
+      submitProduct(form,request?'./quote-items':'./products',
+        editing?{action:'update',quote:request.qid,item:item.id,...(request.reanalysis?{version:item.review_version}:{})}:
+        variant?{action:'add',quote:request.qid,product:variant.id}:
+        request?{action:'create',quote:request.qid,copy}:
+        customer?{customer_id:customer}:{},
+        editing?{read}:creating?{next}:{})
+    }
+    return form
   }
+  dialog.replaceChildren()
+  dialog.classList.remove('beside')
+  const form=drawForm()
   dialog.showModal()
   dialog.scrollTop=0
+  if(!mails.length)return
+  const side=document.createElement('div')
+  side.className='besideMail'
+  dialog.prepend(side)
+  if(!showBeside(side,mails,key))return side.remove()
+  dialog.classList.add('beside')
+  form.querySelector('.formBody').scrollTop=0
+  if(locked)form.querySelector('.closeForm').focus()
 }
 // 새로 등록하려는 이름의 제품이 이 고객사에 이미 있으면 알린다. 그래도 같은 이름으로 등록할 수 있다.
 function bindSameName(form,screen){
   const {name}=form.elements,notice=form.querySelector('.sameName')
-  const owned=getProducts().filter(p=>p.customer_id===screen.customer_id),used=screen.used()
-  let shown=''
+  let owned,used,shown=''
   const show=()=>{
     const key=nameKey(name.value)
     if(key===shown)return
@@ -305,6 +380,13 @@ function bindSameName(form,screen){
     const same=key?owned.filter(p=>nameKey(p.name)===key):[]
     notice.innerHTML=same.length?`같은 이름의 제품이 있습니다.${same.map(p=>`<div class="hit"><div><b>${safe(p.name)}</b><small>${productFacts(p)}</small></div>
       <button type="button" class="quiet" data-same-product="${p.id}">${used.has(p.id)&&screen.variant?'다른 사양 추가':'이 제품 넣기'}</button></div>`).join('')}`:''
+  }
+  // 등록한 뒤에는 새 제품 목록으로 다시 본다.
+  const lookAgain=()=>{
+    owned=getProducts().filter(p=>p.customer_id===screen.customer_id)
+    used=screen.used()
+    shown=''
+    show()
   }
   form.addEventListener('input',show)
   notice.onclick=event=>{
@@ -314,7 +396,8 @@ function bindSameName(form,screen){
     productDialog.close()
     findItem(screen,`${p.name} ${p.code}`)
   }
-  show()
+  lookAgain()
+  return lookAgain
 }
 return {specFields,detailFields,bindSpecs,submitProduct,open:openProductDialog}
 }

@@ -39,7 +39,8 @@ def test_from_mail_to_process(page, web, db):  # noqa: F811
         dialog.locator(f"[name={name}]").fill(value)
     dialog.locator("[name=array_none]").check()
     dialog.locator("[type=submit]").click()
-    expect(dialog).to_be_hidden()
+    expect(dialog.locator("form [role=status]")).to_have_text("등록되었습니다.")
+    dialog.get_by_role("button", name="취소").click()
 
     # 견적요청 → 견적서
     review_items(page)

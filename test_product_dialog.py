@@ -121,7 +121,7 @@ def test_quote_single_kit_requires_pcs_in_dialog(page, db):
     dialog.locator("[name=width]").fill("50")
     dialog.locator("[name=height]").fill("40")
     submit.click()
-    expect(dialog).to_be_hidden()
+    expect(dialog.locator("form [role=status]")).to_have_text("등록되었습니다.")
     assert len(sent) == 1
     assert db.execute("""SELECT p.width,p.height,i.kit_width,i.kit_height FROM quote_item i JOIN product p ON p.id=i.product_id
                          WHERE p.name='단품'""").fetchone() == (50, 40, 60, 45)
@@ -161,7 +161,8 @@ def test_copy_combo(page, db):
     height.fill("60")
     dialog.locator("[name=name]").fill("복사본")
     dialog.locator("[type=submit]").click()
-    expect(dialog).to_be_hidden()
+    expect(dialog.locator("form [role=status]")).to_have_text("등록되었습니다.")
+    cancel.click()
     expect(page.locator("tr").filter(has_text="복사본").locator("[data-pick]")).to_be_enabled()
     page.locator('[data-open="1"]').click()
     expect(width).to_be_disabled()

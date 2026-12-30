@@ -68,14 +68,15 @@ def test_editor_entrypoints_and_returns(web, db, quote):
         page = browser.new_page()
         errors, saves = [], []
         page.on('pageerror', lambda error: errors.append(str(error)))
-        page.on('request', lambda r: saves.append(r.url) if r.method == 'POST' else None)
+        # 창의 왼쪽에 보일 메일을 읽는 것은 저장이 아니다.
+        page.on('request', lambda r: saves.append(r.url) if r.method == 'POST' and '/messages/' not in r.url else None)
         dialog = page.locator('#productDialog')
         def visit(where, selector):
             page.goto(web + '/#' + where)
             expect(page.locator(selector)).to_be_visible()
             desk_wait(page, 'desk=>desk.shownHash === location.hash')
         def cancel():
-            dialog.locator('.productActions [type=button]').click()
+            dialog.locator('.closeForm').click()
             expect(dialog).to_be_hidden()
         try:
             visit('products', '#app .newProduct')
