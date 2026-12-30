@@ -2,7 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from flask import current_app, has_app_context
+from flask import current_app, g, has_app_context, has_request_context
 from psycopg.types.json import Jsonb
 
 from .documents import Conflict, Invalid
@@ -81,6 +81,8 @@ def prepare(db, kind, key, document, changes=None, *, issue=False):
 
 def snapshot(db, kind, key, revision, version, actor, number, document, extensions):
     for task in registry(kind).tasks:
+        if has_request_context():
+            g.setdefault("publication_jobs", []).append((kind, key, revision, task))
         db.execute("INSERT INTO publication_task(kind,document_id,revision,task) VALUES (%s,%s,%s,%s)",
                    (kind, key, revision, task))
     stamp, = db.execute("SELECT clock_timestamp()").fetchone()
@@ -98,3 +100,35 @@ def replay(db, kind, key, version):
     else:
         row = db.execute("SELECT publication FROM spec_sheet WHERE id=%s FOR UPDATE", (key,)).fetchone()
     return row and row[0] and row[0]["version"] == version
+
+
+def issued(db, kind, key, revision):
+    """기존 발행본은 당시 남아 있는 원본만 읽는다."""
+    if kind == "estimate":
+        row = db.execute("""SELECT coalesce(r.publication,jsonb_build_object('id',q.id,'number',q.number,
+                             'revision',r.revision,'issued',r.completed,'extensions','{}'::jsonb,
+                             'document',jsonb_build_object('sheet',r.sheet,'specs',r.specs)))
+                          FROM quote_revision r JOIN quote q ON q.id=r.quote_id
+                          WHERE q.id=%s AND r.revision=%s""", (key, revision)).fetchone()
+    elif kind == "spec" and revision == 1:
+        row = db.execute("""SELECT coalesce(publication,jsonb_build_object('id',id,'number',number,'revision',1,
+                             'extensions','{}'::jsonb,'document',jsonb_build_object('head',head,'rows',rows)))
+                          FROM spec_sheet WHERE id=%s AND number IS NOT NULL""", (key,)).fetchone()
+    else:
+        raise ValueError
+    if not row:
+        raise Conflict("발행한 문서만 출력할 수 있습니다.")
+    return row[0]
+
+
+def retry(db, kind, key, revision, name):
+    """작업은 같은 연결에서 기록하거나 외부에 고유 키를 전달한다."""
+    with db.transaction():
+        pending = db.execute("""SELECT done FROM publication_task WHERE kind=%s AND document_id=%s
+                                AND revision=%s AND task=%s FOR UPDATE""", (kind, key, revision, name)).fetchone()
+        if not pending or pending[0]:
+            return False
+        registry(kind).tasks[name](db, (kind, key, revision, name), issued(db, kind, key, revision))
+        db.execute("""UPDATE publication_task SET done=true WHERE kind=%s AND document_id=%s
+                      AND revision=%s AND task=%s""", (kind, key, revision, name))
+        return True

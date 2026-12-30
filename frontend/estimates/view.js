@@ -1,3 +1,4 @@
+import {editors,output} from '../common/publication.js'
 import {hashQuery} from '../common/navigation.js'
 import {quoteRequest} from '../common/api.js'
 // 견적서의 목록과 상세, 표를 적는 화면, 상태와 리비전, 인쇄. 표의 규칙은 sheet.js에 있다.
@@ -399,7 +400,7 @@ function renderFixedSheet(e){
     ${e.reviews.map(review=>`<small class="note">${review.position}번 줄 가격 확인 필요 · ${safe(review.reason)}</small>`).join('')}
     <section id="reanalysis" hidden></section>
     ${fixedSheet()}${memoNotes(e.sheet.rows)}
-    <footer id="estimateActions"><small>${can('estimates')?notes[e.status]:'조회 전용입니다.'}</small><span>${printLink(e.id)}${e.status==='견적 대기'?'<button type="button" data-act="start">작성 시작</button>':''}
+    <footer id="estimateActions"><small>${can('estimates')?notes[e.status]:'조회 전용입니다.'}</small><span>${['발행 완료','발송 완료'].includes(e.status)?printLink(e.id,e.revisions[0]?.revision):''}${e.status==='견적 대기'?'<button type="button" data-act="start">작성 시작</button>':''}
       ${['발행 완료','발송 완료'].includes(e.status)?'<button type="button" class="quiet" data-act="revise">개정 시작</button>':''}
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
     ${relatedPanel(false,linkable(e))}${orderPanel(e)}${revisionTable(e)}</section>`
@@ -461,7 +462,8 @@ function renderSheet(e){
   }
   let version=e.version
   const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
-  const content=()=>JSON.stringify([head(),grid.rows()])
+  const changes={}
+  const content=()=>JSON.stringify([head(),grid.rows(),changes])
   let saved=content(),sent,held=false,completing=false
   const dirty=()=>content()!==saved
   const review=rows=>reanalysisPanel(e,rows,dirty)
@@ -518,17 +520,14 @@ function renderSheet(e){
     store()
   }
   // 팝업 차단에 걸리지 않도록 누른 즉시 새 탭을 열고 저장한 뒤 견적서를 보여 준다.
-  form.querySelector('#openPrint').onclick=async()=>{
-    grid.commit()
-    if(!form.reportValidity())return
-    const tab=open('about:blank')
-    if(!tab)return alert('새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요.')
-    const before=dirty()
-    if(before&&!await store())return tab.close()
-    tab.location=new URL('#quote-print/'+e.id,location.href)
-    // 저장하는 동안 더 바뀐 것이 있으면 그 안내를 남긴다.
-    if(form.isConnected&&!dirty())status.textContent=(before?'저장했습니다. ':'')+'아직 완료하지 않았습니다.'
-  }
+  form.querySelector('#openPrint').remove()
+  editors('estimate',form,e.extensions,changes,()=>({head:head(),rows:grid.rows()}),values=>{
+    const entries=Object.entries(values)
+    if(entries.some(([key])=>!fields.includes(form.elements[key])||form.elements[key].type==='checkbox'))throw Error('수정할 수 없는 견적 조건입니다.')
+    for(const [key,value] of entries)form.elements[key].value=value
+    update()
+  },status)
+
   // 적은 것을 저장한 뒤 이어서 완료한다. 저장하지 못했거나 그사이 더 바뀌었거나 떠났으면 완료하지 않는다.
   form.querySelector('[data-act=complete]').onclick=async()=>{
     grid.commit()
@@ -558,7 +557,7 @@ function renderSheet(e){
     sent=content()
     const submitted=grid.rows()
     try{
-      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:submitted,return_rows:true})})
+      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:submitted,return_rows:true,extensions:changes})})
       if(result.status===409){
         const message=await reason(result,'다른 화면에서 이 견적서를 먼저 저장했습니다.')
         if(!form.isConnected||location.hash!==shownHash())return alert(message)
@@ -612,7 +611,8 @@ function renderSheet(e){
 const printLink=(id,revision)=>`<a class="printLink" href="#quote-print/${id}${revision?'/'+revision:''}" target="_blank">견적서 보기 · PDF ↗</a>`
 // 저장한 견적서만 새 탭에 연다. 번호와 리비전은 화면에만 보이고 종이에는 넣지 않는다.
 function renderPrint(id,revision){
-  const e=data.find(e=>e.id===Number(id)),shown=revision?e?.revisions.find(r=>r.revision===Number(revision)):e
+  const e=data.find(e=>e.id===Number(id))
+  const shown=e?.revisions.find(r=>r.revision===Number(revision||e.revision||e.revisions[0]?.revision))
   if(!shown?.sheet){
     host.innerHTML='<h1>견적서 보기</h1><section class="empty">견적서를 찾을 수 없습니다. <a href="#estimates">견적서 목록 →</a></section>'
     return
@@ -625,6 +625,7 @@ function renderPrint(id,revision){
       <button type="button">인쇄 / PDF 저장</button></div><div id="papers"></div>`
   host.querySelector('.printBar button').onclick=()=>window.print()
   sheetPages(host.querySelector('#papers'),{head,rows})
+  output('estimate',e.id,shown.revision,host.querySelector('.printBar'),host.querySelector('#papers'))
 }
 // 메일과 견적요청 없이 고객사만 골라 빈 견적서를 만든다.
 function startEstimate(){
