@@ -13,6 +13,7 @@ classic script를 모두 없앴다. 화면, HTTP 주소와 응답, 권한, 이�
 | 메일 삭제, 견적서와 수주에 메일을 잇는 것 | `backend/mail/service.py`. 문서를 잠그는 함수는 견적서와 수주가 넘긴다 |
 | 태그의 추가·고치기·사용 여부, 메일에 붙이고 떼기 | `backend/mail/tags.py`. Flask를 쓰지 않고 이력을 남기는 함수를 넘겨받는다 |
 | 직원 메일함의 조회 조건과 조회 | `backend/mail/search.py`. Flask를 쓰지 않는다. 오늘과 보고 업무일, 보고일의 구간, 근무일 달력은 `backend/common/workdays.py` |
+| 답장으로 이어진 대화, 첨부를 zip 하나로 묶기 | `backend/mail/thread.py`, `backend/mail/archive.py`. Flask를 쓰지 않는다 |
 | 메일의 저장과 읽기, 답장할 수 있는지 | `mail_store.py` |
 | 바깥 메일의 등록, 발송 요청의 선점과 결과, 원본 대조 | `mail_sync.py` |
 | 바깥의 분류 프로그램이 태그를 읽고 붙이고 떼기 | `mail_tags.py`. 규칙은 `backend/mail/tags.py`의 함수를 그대로 부른다 |
@@ -34,6 +35,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | GET /messages/주소/bodies | 찾을 때 쓰는 본문 |
 | POST /messages/주소/번호 | 메일 하나. 직원이 읽은 것으로 표시한다 |
 | GET /messages/주소/번호/첨부 | 내려받기. 뒤에 `/view`를 붙이면 미리 보기 |
+| GET /messages/주소/번호/thread | 그 메일이 든 대화(`messages`)를 오래된 순서로. 읽은 것으로 표시하지 않는다 |
+| GET /messages/주소/번호/files.zip | 그 메일의 첨부를 zip 하나로 |
 | POST /messages/주소 | 보내기, 답장, 다시 보내기(`retry`), 원본 견주기(`compare`)와 잇기(`link`) |
 | GET /messages/staff/overview, progress, requests, history | 직원 화면의 메일과 발송 요청 |
 | GET /messages/staff/search | 조건에 맞는 메일 모두의 번호와 등록 여부마다의 수, 실제 기간. [아래](#조회-조건) |
@@ -49,6 +52,11 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 예외를 응답으로 바꾸는 차례. `LinkConflict`는 `RetryConflict`를 이어받으므로 먼저 잡아야 까닭을 알린다.
 - 가상 메일을 쓰는지, 발신 계정이 무엇인지는 앱마다 다르므로 요청 때 `current_app.config`에서 읽는다.
 - 실행 파일은 내려받기도 막는다. 미리 보기의 종류는 서버가 정하고 `nosniff`를 붙인다.
+- 대화는 저장된 답장 관계(`mail.reply_to`)와 메일 머리글로 잇는다. 머리글은 같은 계정(`source`, `account`)에서 가져온 메일끼리만 견주고, Message-ID,
+  In-Reply-To, References 가운데 하나라도 같으면 같은 대화다. 가운데 메일이 없어도 이어진다. 제목은 보지 않는다. 그 메일함에 있는 메일만
+  찾고 보인다. 200통이 넘으면 연 메일과 최근 메일을 합쳐 200통만 싣고 `more`를 true로 한다.
+- zip에서도 실행 파일은 뺀다. 화면은 상세의 `files`에서 `kind`가 `blocked`인 것으로 빠진 파일을 안다. 남는 것이 없으면 403, 첨부가 없는 메일은 404다.
+  폴더 밖으로 풀리는 이름과 윈도우가 쓰지 못하는 글자는 `_`로 바꾸고, 같은 이름(대소문자만 다른 것도)에는 `(2)`를 붙인다.
 - 삭제는 메일을 잠그고 직원이 받은 메일인지, 이어진 견적요청·견적서·수주와 답장이 있는지 본다. 바깥 메일과
   가상 메일, 발송 요청이 답장하는 메일은 원문을 두고 직원 메일함에서만 뺀다.
 - 태그는 overview의 응답에만 싣는다. `tags`는 태그 전부와 메일 수, `mail_tags`는 메일마다 붙은 태그의 번호다.
