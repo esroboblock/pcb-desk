@@ -24,7 +24,7 @@ function periodText({kind,day,from,to},range){
 // 이어진 업무가 하나라도 있으면 등록 완료다. 취소한 업무도 센다. 서버의 조회와 같은 규칙이다.
 export const registered=m=>m.works.length>0
 
-export function createMailList({dialog,savedDialog,getTags,getMessages,readMessages}){
+export function createMailList({dialog,savedDialog,getTags,getMessages,getWorks,readMessages}){
   // host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
   let host,kind,item,view,failure,drawn,first=0,opened,follow
   // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
@@ -39,6 +39,12 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
     return next
   }
   const settle=done=>{for(const resolve of waiting.splice(0))resolve(done)}
+  const ask=next=>requestJSON(`./messages/staff/search?${new URLSearchParams([...next,['box',kind]])}`,undefined,'조건에 맞는 메일을 찾지 못했습니다.')
+  // 목록을 읽은 뒤에 메일이 왔거나 다른 곳에서 업무의 연결이 바뀌었는지 서버의 답으로 안다.
+  function outdated(answer){
+    const known=new Set(getMessages().map(m=>m.id))
+    return answer.works_version!==getWorks()||answer.ids.some(id=>!known.has(id))
+  }
 
   // id는 열어 둔 메일이다. 그 메일이 있는 쪽을 보이고, 그 뒤에는 넘긴 쪽을 지킨다. 새 답까지 그리면 끝나는 약속을 돌려준다.
   function draw(next,box,id,html){
@@ -119,12 +125,22 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
   // 조건을 바꿔 주소에 남기고 첫 쪽부터 보인다. 다른 화면으로 옮기는 중이면 그 주소를 건드리지 않는다.
   function change(edit,delay=0){
     if(location.hash!==shownHash)return
-    const next=hashQuery()
+    const next=hashQuery(),had=asked().size
     edit(next)
     first=0
     follow=false
     rewrite(next)
-    return update(delay)
+    const shown=update(delay)
+    if(had&&!asked().size)check()
+    return shown
+  }
+  // 조건을 풀면 가진 메일을 바로 다 보이고, 그것이 옛것인지는 뒤에서 확인한다. 확인하지 못해도 목록은 그대로 둔다.
+  async function check(){
+    const current=turn,place=host
+    try{
+      const answer=await ask([])
+      if(current===turn&&place.isConnected&&outdated(answer))await readMessages()
+    }catch{}
   }
   function rewrite(next){
     searched[kind]=next.size?'?'+next:''
@@ -159,10 +175,9 @@ export function createMailList({dialog,savedDialog,getTags,getMessages,readMessa
       const stale=()=>current!==turn||!place.isConnected
       let answer,problem
       try{
-        answer=await requestJSON(`./messages/staff/search?${next}&box=${kind}`,undefined,'조건에 맞는 메일을 찾지 못했습니다.')
-        // 목록을 읽은 뒤에 온 메일이면 메일부터 새로 읽는다. 읽으면 다시 그리며 새로 묻는다.
-        const known=new Set(getMessages().map(m=>m.id))
-        if(!stale()&&!reread&&answer.ids.some(id=>!known.has(id))){
+        answer=await ask(next)
+        // 가진 자료가 옛것이면 한 번만 새로 읽는다. 읽으면 다시 그리며 새로 묻는다.
+        if(!stale()&&!reread&&outdated(answer)){
           reread=true
           await readMessages()
         }

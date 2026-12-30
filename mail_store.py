@@ -15,6 +15,12 @@ WORKS = """(SELECT mid,'quote' AS kind,id,number,customer_id,true AS original FR
     UNION ALL SELECT l.mid,'order',o.id,o.number,o.customer_id,false FROM order_mail l JOIN sales_order o ON o.id=l.order_id)"""
 
 
+def works_version(db):
+    """직원 메일함의 메일에 이어진 업무 전체의 표시값. 연결이나 업무 번호가 바뀌면 달라져, 화면이 가진 목록이 옛것인지 안다."""
+    return db.execute(f"""SELECT coalesce(md5(string_agg(w::text,' ' ORDER BY mid,kind,id)),'') FROM {WORKS} w
+                          WHERE mid IN (SELECT mid FROM mailbox_entry WHERE mailbox='staff')""").fetchone()[0]
+
+
 class RetryConflict(Exception):
     """이미 저장한 발송 키로 다른 원문을 보냈다."""
 
