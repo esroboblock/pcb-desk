@@ -47,6 +47,9 @@ def test_only_the_list_is_read_again(embedded, page, db):  # noqa: F811
     expect(items).to_have_count(1)
     expect(page.locator(".detail")).to_contain_text("<공용> 메일 · ")
     expect(page.locator(".detail")).not_to_contain_text("staff-1")
+    # 도구 줄이 있어도 페이지는 움직이지 않고 두 칸이 남은 높이를 채운다.
+    assert page.evaluate("""() => [document.documentElement.scrollHeight <= innerHeight,
+      ...[...document.querySelectorAll('.mailbox>section')].map(el => innerHeight - el.getBoundingClientRect().bottom < 40)]""") == [True, True, True]
     page.locator("#customer").select_option("2")
     db.execute("INSERT INTO mail(sender,title,body) VALUES ('다른 담당','새 문의','센서'), ('다른 담당','인사','안녕')")
     read = []

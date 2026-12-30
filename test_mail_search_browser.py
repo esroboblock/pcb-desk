@@ -574,6 +574,124 @@ def test_width(tagged, today, db):  # noqa: F811
         assert tagged.evaluate(over) == [], width
 
 
+def test_divider(tagged, db):  # noqa: F811
+    """목록과 상세 사이의 막대를 끌거나 화살표로 너비를 바꾸고, 두 번 누르면 반으로 돌아간다. 고른 너비는 새로고침해도 남고 틀린 값은 버린다."""
+    db.execute("INSERT INTO mail(sender,title,body) SELECT '담당자','문의 '||n,repeat('긴 글',2000) FROM generate_series(1,60) n")
+    tagged.set_viewport_size({"width": 1440, "height": 900})
+    tagged.visit("mail/10")
+    bar, both = tagged.get_by_role("separator", name="목록 너비"), tagged.locator(".mailbox>section")
+
+    def width(value, kept):
+        """막대의 값과 실제 너비의 비율(%), 브라우저에 남은 값."""
+        expect(bar).to_have_attribute("aria-valuenow", str(value))
+        first, second = both.evaluate_all("els => els.map(el => el.getBoundingClientRect().width)")
+        assert abs(first / (first + second) * 100 - value) < .6
+        assert tagged.evaluate("localStorage.getItem('desk.mail.width')") == kept
+
+    def drag(distance):
+        box = bar.bounding_box()
+        tagged.mouse.move(box["x"] + 3, box["y"] + 100)
+        tagged.mouse.down()
+        tagged.mouse.move(box["x"] + 3 + distance, box["y"] + 100, steps=4)
+        tagged.mouse.up()
+
+    width(50, None)
+    bar.focus()
+    for key, value in (("ArrowLeft", 48), ("ArrowRight", 50), ("Home", 28), ("ArrowLeft", 28), ("End", 65), ("ArrowRight", 65)):
+        tagged.keyboard.press(key)
+        width(value, str(value))
+    tagged.reload()
+    width(65, "65")
+    bar.dblclick()
+    width(50, "50")
+    unit = sum(both.evaluate_all("els => els.map(el => el.getBoundingClientRect().width)")) / 100
+    drag(-10 * unit)
+    width(40, "40")
+    drag(-2000)
+    width(28, "28")
+    drag(3000)
+    width(65, "65")
+    for wrong in ("넓게", "", "0", "90", "NaN"):
+        tagged.evaluate("value => localStorage.setItem('desk.mail.width', value)", wrong)
+        tagged.reload()
+        width(50, wrong)
+
+    # 어느 너비에서도 페이지는 움직이지 않고 두 칸이 따로 움직인다. 좁은 화면에는 막대가 없다.
+    for size in (1024, 1366, 1440, 1920):
+        tagged.set_viewport_size({"width": size, "height": 800})
+        for key in ("Home", "End"):
+            bar.press(key)
+            assert tagged.evaluate("""() => {
+              const page = document.documentElement, [list, detail] = document.querySelectorAll('.mailbox>section')
+              list.scrollTop = 200; detail.scrollTop = 100
+              return [page.scrollWidth <= innerWidth, page.scrollHeight <= innerHeight, list.scrollTop, detail.scrollTop,
+                [list, detail].every(el => el.scrollWidth <= el.clientWidth)]
+            }""") == [True, True, 200, 100, True], (size, key)
+    tagged.set_viewport_size({"width": 1000, "height": 800})
+    expect(bar).to_be_hidden()
+
+
+def test_come_back(tagged, db):  # noqa: F811
+    """다른 화면에 갔다가 뒤로 가거나 메뉴의 [받은 메일]로 돌아오면 조건, 쪽, 고른 메일, 두 칸의 스크롤이 그대로다."""
+    db.execute("INSERT INTO mail(sender,title,body) SELECT '박대리','문의 '||n,repeat('긴 글',3000) FROM generate_series(1,130) n")
+    db.execute("INSERT INTO mail_tag(mail_id,tag_id) SELECT max(id),1 FROM mail")
+    tagged.set_viewport_size({"width": 1440, "height": 900})
+    span, menu = tagged.locator(".pages small"), tagged.locator("#mail")
+    places = "() => [...document.querySelectorAll('.mailbox>section')].map(el => el.scrollTop)"
+    scroll = "tops => document.querySelectorAll('.mailbox>section').forEach((el, n) => {el.scrollTop = tops[n]})"
+
+    def leave(route="customers"):
+        tagged.evaluate("route => {location.hash = route}", route)
+        expect(tagged.locator(".mailbox")).to_have_count(0)
+
+    def back(title, shown, tops):
+        expect(tagged.locator(".detail h2")).to_have_text(title)
+        expect(tagged.locator(".deleteRecord")).to_be_visible()
+        expect(span).to_have_text(shown)
+        settle(tagged)
+        assert tagged.evaluate(places) == tops
+
+    for start, total in (("mail", 133), ("mail?q=박대리", 130)):
+        tagged.visit(start)
+        # 고른 메일과 다른 쪽을 보고 있어도 그대로다.
+        items(tagged).nth(3).click()
+        title = tagged.locator(".active .headline b").inner_text()
+        expect(tagged.locator(".detail h2")).to_have_text(title)
+        address = tagged.url
+        tagged.locator(".pages button").last.click()
+        expect(span).to_have_text(f"51–100 / {total}통")
+        for go in (tagged.go_back, menu.click, tagged.go_back):
+            tagged.evaluate(scroll, [700, 300])
+            leave()
+            go()
+            back(title, f"51–100 / {total}통", [700, 300])
+            assert tagged.url == address
+        if start != "mail":
+            continue
+        # 답장을 쓰다 그만두고 와도 읽던 자리다. 답장에서 바로 떠나면 메뉴는 메일로 온다. 눌러 위로 올라가지 않게 신호만 보낸다.
+        for go in (tagged.go_back, lambda: (leave(), menu.click())):
+            tagged.get_by_text("답장", exact=True).dispatch_event("click")
+            expect(tagged.locator(".draft")).to_be_visible()
+            go()
+            back(title, f"51–100 / {total}통", [700, 300])
+
+    # 다른 메일을 바로 열면 그 메일이 있는 쪽이고 처음부터 보인다.
+    leave()
+    tagged.evaluate("location.hash = 'mail/1?q=견적'")
+    expect(tagged.locator(".detail h2")).to_have_text("견적 요청")
+    leave()
+    tagged.evaluate("location.hash = 'mail/20'")
+    expect(tagged.locator(".active")).to_be_visible()
+    expect(span).to_have_text("101–133 / 133통")
+    assert tagged.evaluate(places)[1] == 0
+
+    # 보낸 메일을 보다 갔으면 보낸 메일로 온다.
+    tagged.visit("sent")
+    leave("estimates")
+    menu.click()
+    expect(tagged.locator(".mailbar a.chosen")).to_have_text("보낸 메일")
+
+
 def linked(page, title, text, waiting, done):  # noqa: F811
     """그 메일의 줄에 업무 번호(text)가 있고, 미등록과 등록 완료의 수가 맞다."""
     expect(items(page).filter(has_text=title)).to_contain_text(text)

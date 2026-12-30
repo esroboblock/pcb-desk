@@ -242,6 +242,7 @@ async function render(){
   const target=canonicalAddress()
   if(target)history.replaceState(null,'',target)
   const same=location.hash===shownHash,restoreFocus=same?keepFocus():()=>{}
+  mailList.leave()
   setShown(location.hash)
   document.title=appTitle
   unsaved=()=>false
@@ -259,6 +260,7 @@ async function render(){
   if(version!==loadVersion)return
   if(finder.open)finder.redraw()
   records.addDeletion()
+  mailList.returnTo()
 }
 function renderPage(){
   specs.leave()
@@ -367,7 +369,7 @@ function drawEntry(panel,m){
 const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
-const mailList=createMailList({panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
+const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
 connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})
 const memo=createMemo({app,safe,can,reason,refresh})

@@ -43,7 +43,9 @@ function addDeletion(){
   const bar=document.createElement('div')
   bar.className='detailActions'
   const first=section.firstElementChild
-  section.prepend(bar)
+  // 메일은 태그와 [답장]이 있는 맨 위의 줄에 함께 둔다.
+  if(kind==='mail')first.querySelector('.mailTags').after(bar)
+  else section.prepend(bar)
   if(kind!=='mail'&&first?.matches('a'))bar.append(first)
   const button=document.createElement('button')
   button.type='button'

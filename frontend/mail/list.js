@@ -1,6 +1,6 @@
 // 직원 메일함의 목록. 어느 메일이 맞는지는 서버가 정하고, 여기서는 조건을 주소에 남기고 맞는 메일을 나누어 보인다.
 import {requestJSON} from '../common/api.js'
-import {hashQuery,setShown,shownHash} from '../common/navigation.js'
+import {hashQuery,route,setShown,shownHash} from '../common/navigation.js'
 import {remember,remembered,safe} from '../common/page.js'
 import {having,josa,searched} from '../common/search.js'
 import {createConditions,rangeText,receivedOnly,reportDay} from './conditions.js'
@@ -20,9 +20,51 @@ function shortTime(m,today){
 // 새것부터. 시각이 같거나 없으면 번호로 가르고, 시각이 없는 옛 메일은 가장 오래된 것으로 본다.
 const newestFirst=list=>list.map(m=>[dated(m)?m.time:'',m]).sort(([a,m],[b,n])=>a<b?1:a>b?-1:n.id-m.id).map(([,m])=>m)
 
-export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,readMessages,tagsOf,orderNo}){
+// 목록과 상세 사이의 막대. 목록의 너비(%)를 끌거나 화살표로 바꾸고, 두 번 누르면 처음으로 돌아간다. 고른 값은 이 브라우저에 남는다.
+const [narrowest,half,widest]=[28,50,65]
+function listenDivider(bar){
+  const box=bar.parentElement
+  let width,held
+  const valid=value=>value>=narrowest&&value<=widest
+  function draw(value){
+    width=Math.round(Math.min(widest,Math.max(narrowest,value))*10)/10
+    box.style.setProperty('--list',width)
+    bar.setAttribute('aria-valuenow',Math.round(width))
+  }
+  const choose=value=>{draw(value);remember('mail.width',width)}
+  const kept=Number(remembered('mail.width'))
+  bar.setAttribute('aria-valuemin',narrowest)
+  bar.setAttribute('aria-valuemax',widest)
+  draw(valid(kept)?kept:half)
+  bar.onkeydown=event=>{
+    const next={ArrowLeft:width-2,ArrowRight:width+2,Home:narrowest,End:widest}[event.key]
+    // Alt와 화살표는 브라우저의 뒤로 가기다.
+    if(next===undefined||event.altKey||event.ctrlKey||event.metaKey)return
+    event.preventDefault()
+    choose(next)
+  }
+  bar.ondblclick=()=>choose(half)
+  bar.onpointerdown=event=>{
+    if(event.button)return
+    held={x:event.clientX,width,moved:false}
+    bar.setPointerCapture(event.pointerId)
+  }
+  bar.onpointermove=event=>{
+    if(!held)return
+    held.moved=true
+    draw(held.width+(event.clientX-held.x)/(box.clientWidth-bar.offsetWidth)*100)
+  }
+  bar.onlostpointercapture=()=>{
+    if(held?.moved)remember('mail.width',width)
+    held=undefined
+  }
+}
+
+export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWorks,readMessages,tagsOf,orderNo}){
   // form은 목록 위의 조건 줄, host는 지금 그린 목록의 자리, view는 마지막으로 보인 답이다. 새 답을 기다리는 동안에는 view를 그대로 보인다.
   let form,host,kind,view,failure,drawn,first=0,opened,follow
+  // last는 마지막으로 본 메일의 주소, left는 메일 화면을 떠날 때 그 주소와 보던 자리, back은 돌아와서 아직 되돌리지 않은 자리다.
+  let last,left,back
   // pending은 지금 주소의 답을 기다리는 중이라는 뜻이다.
   let turn=0,timer,pending=false,rereads=0,waiting=[]
   const saved=createSavedFilters({dialog:savedDialog,point,redraw:()=>show()}),conditions=createConditions({panel,getTags,change})
@@ -57,12 +99,14 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
       ({form,list:host}=place)
       view=failure=drawn=opened=undefined
       first=0
+      back=left?.address===address()?left:undefined
       build(box==='sent',place.savedName)
+      listenDivider(host.parentElement.querySelector('.divider'))
     }
     kind=box
     if(id!==opened){
       opened=id
-      follow=!!id
+      follow=!!id&&!back
     }
     const now=hashQuery(),value=now.get('filter'),newest=saved.follow(value)
     if(newest!==value){
@@ -72,6 +116,17 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
     const words=now.get('q')||'',input=form.querySelector('input')
     if(input.value!==words)input.value=words
     return update()
+  }
+  const address=()=>location.hash||'#mail'
+  // 화면을 옮기거나 다시 그리기 전에 부른다. 답장을 쓰다 돌아오면 원문을 읽던 자리로 간다.
+  function leave(){
+    if(!host?.isConnected||!last)return
+    const detail=host.parentElement.querySelector('.detail'),read=(shownHash||'#mail')===last&&detail.querySelector('article')
+    left={address:last,first:back?back.first:first,top:back?back.top:host.scrollTop,detail:read?detail.scrollTop:left?.address===last?left.detail:0}
+  }
+  // 상세를 다 그린 뒤 읽던 자리로 돌려놓는다. 바로 앞에 보던 메일일 때만이다.
+  function returnTo(){
+    if(host?.isConnected&&left?.address===address())host.parentElement.querySelector('.detail').scrollTop=left.detail
   }
   let places
   function build(sent,name){
@@ -131,6 +186,7 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
     edit(next)
     first=0
     follow=false
+    back=undefined
     rewrite(next)
     const shown=update(delay)
     if(had&&!asked().size)check()
@@ -205,6 +261,7 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
     saved.draw(places,{asking,waiting:pending,failed:!!failure,conditions:asking&&answered&&!failure?view.conditions:undefined})
     const gate=asking?'':saved.gate()
     const refused=failure?.status===400,period=refused&&failure.answer?.period,shown=failure||gate?undefined:view,wanted=new Set(shown?.ids),found=all.filter(m=>wanted.has(m.id))
+    if(answered&&back&&shown)first=back.first
     if(answered&&follow&&shown){
       const spot=found.findIndex(m=>m.id===opened)
       if(spot>=0)first=spot-spot%pageSize
@@ -237,6 +294,10 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
     const target=el=>el.getAttribute('href').split('?')[0],focused=results.contains(document.activeElement)&&document.activeElement.closest('.item'),kept=focused&&target(focused)
     results.innerHTML=drawn=html
     if(kept)[...results.querySelectorAll('.item')].find(el=>target(el)===kept)?.focus({preventScroll:true})
+    if(answered&&back&&shown){
+      host.scrollTop=back.top
+      back=undefined
+    }
   }
   // 한 줄에 두 단. 윗단은 누구의 무슨 메일이 언제 왔는지, 아랫단은 태그와 이어진 업무의 번호다. 줄이 이미 링크라 번호는 글자로만 보인다.
   function row(m){
@@ -260,12 +321,14 @@ export function createMailList({panel,savedDialog,getTags,getMessages,getWorks,r
   }
   // 받은 메일과 보낸 메일을 오가도 조건을 가져간다. 받은 메일에만 쓰는 조건은 빼고, 돌아와도 되살리지 않는다.
   // 메일함도 필터의 조건이므로 다른 메일함으로 옮기면 연 필터를 닫는다.
+  // 위쪽 메뉴의 [받은 메일]은 마지막으로 본 메일의 주소로 온다. 쓰던 답장과 새 메일은 넣지 않는다.
   function carry(){
+    if(['','mail','sent'].includes(route()[0]))nav.setAttribute('href',last=address())
     for(const box of ['mail','sent']){
       const next=box===kind?hashQuery():asked()
       if(box==='sent')for(const name of receivedOnly)next.delete(name)
       document.querySelector(`.mailbar a[href^="#${box}"]`)?.setAttribute('href','#'+box+(next.size?'?'+next:''))
     }
   }
-  return {draw}
+  return {draw,leave,returnTo}
 }

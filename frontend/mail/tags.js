@@ -52,12 +52,10 @@ export function createMailTags({host,finder,dialog,readMessages,tell}){
     return saved
   }
 
-  // 메일 제목 아래의 태그 줄. 받은 메일과 보낸 메일이 함께 쓴다.
-  function showLine(title,mid){
-    const line=document.createElement('div'),busy=new Set()
-    line.className='mailTags'
+  // 상세 맨 위의 태그 자리(line)를 채운다. 받은 메일과 보낸 메일이 함께 쓴다.
+  function showLine(line,mid){
+    const busy=new Set()
     line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag">＋ 태그</button>':''}<b role="alert"></b>`
-    title.after(line)
     const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),problem=line.querySelector('[role=alert]')
     const buttons=()=>[...list.querySelectorAll('button')]
     const focusAt=at=>(buttons()[at]||adding).focus({preventScroll:true})

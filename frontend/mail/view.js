@@ -301,7 +301,7 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
   const box=(sent?'sent':'mail')+' '+(identity?.address||desk)
   // 새 메일이 오거나 다른 메일을 골라도 찾기 칸은 다시 만들지 않는다.
   const fresh=target.querySelector('.mailbox')?.dataset.box!==box
-  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section><section class="detail"></section></main>`
+  if(fresh)target.innerHTML=`${mailbar(sent?'sent':'mail',identity)}<div class="dispatch"></div>${identity?'':'<form class="search conditions" role="search"></form>'}<main class="mailbox" data-box="${safe(box)}"><section></section>${identity?'':'<div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="목록 너비"></div>'}<section class="detail"></section></main>`
   if(sent&&!identity)showRequests(target.querySelector('.dispatch'),url,dispatch,
     history=>showMailbox(links.messages(),url,identity,actions,history))
   drawMessages(target,messages,url,identity)
@@ -324,20 +324,19 @@ export async function showMailbox(messages,url,identity,actions,dispatch){
     const replyNotice=canSend?'현재 발송 방식이나 계정으로 이 메일에 답장할 수 없습니다.':sendLabel
     if(page==='reply'&&!m.can_reply)return panel.textContent=replyNotice
     if(page==='reply')return compose(panel,url,identity,m)
-    panel.innerHTML=`<h2>${safe(m.title)}</h2>
+    panel.innerHTML=`<div class="detailTop">${links?'<div class="mailTags"></div>':''}${m.can_reply?`<a href="#reply/${id}">답장</a>`:''}</div>
+      <h2>${safe(m.title)}</h2>${m.can_reply?'':`<small>${replyNotice}</small>`}
       ${letterHtml(m,url,m.reply_to?'원문　'+link(m.reply_to):'')}
       ${m.sent&&m.source==='virtual'?'<small>가상 발송 · 외부 전송 없음</small>':''}
       ${m.provider?`<small>${safe(from)} · ${safe(m.folder)} · ${safe(m.uidvalidity||'—')} / ${safe(m.uid)}
         ${m.request_id?stateLabels[m.dispatch_state]+' · '+safe(m.result)+' · '+safe(m.request_id):''}</small>`:''}
-      ${m.can_reply?`<a href="#reply/${id}">답장</a>`:`<small>${replyNotice}</small>`}
       ${m.replies.map(r=>'회신　'+link(r.id)).join('<br>')}`
     if(sent&&actions&&m.provider){
       showWork(panel,m)
       if(!m.request_id)manualLink(panel,url,m,dispatch.requests)
     }
     if(!sent&&actions)actions(panel,id)
-    // 구분과 보낸 회사도 제목 바로 뒤에 들어가므로 그 뒤에 넣어 태그가 제목 바로 아래에 오게 한다.
-    links?.showTags(panel.querySelector('h2'),id)
+    links?.showTags(panel.querySelector('.mailTags'),id)
   }catch(error){panel.textContent=error.message}
 }
 
