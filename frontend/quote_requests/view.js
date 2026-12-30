@@ -26,7 +26,7 @@ const itemsOf=qid=>data.filter(i=>i.quote_id===qid)
 const targets=request=>request.reanalysis?itemsOf(request.qid).filter(i=>request.reanalysis.some(r=>r.item===i.id)):itemsOf(request.qid)
 // 다시 그린 표에 저장하지 않은 입력과 선택을 돌려준다. 그리기 직전에 불러야 자료를 읽는 동안 적은 값까지 남는다.
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
-const changed=el=>el.type==='checkbox'?el.checked!==el.defaultChecked:el.value!==savedValue(el)
+const changed=el=>['checkbox','radio'].includes(el.type)?el.checked!==el.defaultChecked:el.value!==savedValue(el)
 function keepDrafts(){
   const focused=document.activeElement
   const drafts=[...host.querySelectorAll('[data-draft]')].filter(changed)
@@ -34,6 +34,8 @@ function keepDrafts(){
     for(const old of drafts){
       const el=host.querySelector(`[data-draft="${old.dataset.draft}"]`)
       if(!el||el.disabled)continue
+      // 후보가 바뀐 제품은 이전에 골랐던 품목을 자동으로 확정하지 않는다.
+      if(old.type==='radio'&&el.closest('fieldset').dataset.candidates!==old.closest('fieldset').dataset.candidates)continue
       el.checked=old.checked
       // 바뀐 근거를 이전 화면의 미저장 승계 선택으로 승인하지 않는다.
       if(old.value==='승계'&&el.dataset.source!==old.dataset.source)continue
@@ -64,7 +66,7 @@ function sentDrafts(panel,key){
   }
 }
 // 품목 표에 적고 저장하지 않은 값이 있는지 본다. 조합하려고 고른 것은 세지 않는다.
-const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick])')].some(changed)
+const typed=()=>[...host.querySelectorAll('[data-draft]:not([data-pick],[data-default-item])')].some(changed)
 // 재분석 중인 견적은 취소해도 직전 단계의 사양팀이 재개한다.
 const editableStage=r=>!r.issued&&['접수','분석 중'].includes(r.stage||r.status)
 const stateControl=r=>`<span class="state">${r.status==='취소'?cancelDialog.reasonButton('quote',r.qid,number(r),stateBadge(r)):stateBadge(r)}${!can('quotes')||!editableStage(r)?'':
@@ -132,7 +134,7 @@ function reviewCell(item,editable,again){
   const sourceName={order_model:'발주 모델',quote_item:'견적요청 품목',estimate:'견적서'}[evidence?.kind]
   if(!editable||(!again&&item.confirmed_at)){
     const label={분석:'분석 중',불필요:'재분석 불필요',승계:'기존 분석 승계',기존:'기존 견적서'}[result]||result
-    const defaults=item.confirmed_at&&result==='완료'&&(required||item.update_product)
+    const defaults=item.confirmed_at&&result==='완료'&&item.update_product
     const proof=result==='승계'&&sourceName?`<br><small>${sourceName} #${safe(evidence.id)}</small>`:''
     return `<td>${label}${proof}${defaults?'<br><small>제품 기본 사양 갱신</small>':''}${item.confirmed_at?`<br><small>확정　${safe(item.confirmed_at.slice(0,16))}</small>`:''}</td>`
   }
@@ -147,9 +149,26 @@ function reviewCell(item,editable,again){
     </select><button type="button" data-save-review="${id}" disabled>검토 저장</button></div>
     ${stale?`<small>${warning}</small>`: ''}
     ${source?`<small>${sourceName} #${safe(source.id)}의 분석 결과를 이어 쓸 수 있습니다.</small>`:''}
-    ${required?'<small data-auto-update>신규는 견적의뢰 시 제품 기본 사양을 자동 갱신합니다.</small>':
+    ${required?`<small data-auto-update>${item.default_options?'아래에서 제품 기본 사양을 선택하세요.':'신규는 견적의뢰 시 제품 기본 사양을 자동 갱신합니다.'}</small>`:
       `<label hidden><input type="checkbox" data-update-product="${id}" data-draft="review/${id}/update" ${item.update_product?'checked':''}> 제품 기본 사양 갱신</label>`}
   </td>`
+}
+// 기본 사양이 다른 완료 품목만 제품별로 묶는다. 견적의 각 품목은 그대로 인계한다.
+function chooseDefaults(items){
+  const groups=new Map()
+  items.forEach((item,index)=>{
+    if(!item.default_options?.length)return
+    if(!groups.has(item.product_id))groups.set(item.product_id,[])
+    groups.get(item.product_id).push({item,index})
+  })
+  return [...groups.entries()].map(([product,lines])=>{
+    const candidates=safe(JSON.stringify(lines.map(({item})=>[item.id,item.review_version,item.default_options])))
+    return `<fieldset class="defaultSpecs" data-candidates="${candidates}"><legend>${safe(lines[0].item.name)} · 제품 기본 사양 선택</legend>
+      <small>견적에는 각 품목의 사양을 유지합니다. 제품 기본 사양으로 갱신할 품목을 하나 골라 주세요.</small>
+      ${lines.map(({item,index})=>`<label><input type="radio" required name="default-${product}" value="${item.id}"
+        data-default-item="${item.id}" data-draft="default/${item.id}">
+        ${index+1}번 · ${safe(item.default_options.join(' · '))}</label>`).join('')}</fieldset>`
+  }).join('')
 }
 function itemPanel(request){
   const items=targets(request)
@@ -161,7 +180,7 @@ function itemPanel(request){
       <tbody>${items.map(i=>`<tr><td class="name"><button type="button" data-open="${i.id}">${safe(i.name)}</button></td>
        <td>${i.type}</td><td>${products.sizeText(i)}${i.thickness?` · 두께 ${safe(i.thickness)} mm`:''}</td>
        <td>${kits.arrayText(i)}</td>${reviewCell(i,editable,true)}</tr>`).join('')}</tbody></table></div>
-       <small role="status"></small></div>`
+       ${editable?chooseDefaults(items):''}<small role="status"></small></div>`
   return `<div id="products"><b>요청 제품　<span>${items.length}</span></b>
     ${editable&&items.length?'<small class="note">제품명을 눌러 사양을 확인하세요. 검토 결과를 저장한 뒤 견적의뢰를 하면 사양이 확정됩니다.</small>':''}
     <div class="itemTable"><table><thead><tr><th>선택</th><th>제품명</th><th>구분</th><th>제품 크기</th><th>ARRAY</th>${combined?'<th>KIT 사이즈 (mm)</th>':''}<th>분석 검토</th><th>관리</th></tr></thead>
@@ -173,7 +192,7 @@ function itemPanel(request){
     }).join('')||'<tr><td colspan="7">[제품 찾기]로 등록된 제품을 넣거나 새 제품을 등록해 주세요.</td></tr>'}</tbody></table></div>
     <div class="tableActions"><button type="button" class="findItem">제품 찾기</button><button type="button" class="newProduct">＋ 제품 등록</button>
       <button type="button" class="combine" disabled title="제품을 2개 이상 선택해 주세요.">조합하기</button></div>
-    <small role="status"></small></div>`
+    ${editable?chooseDefaults(items):''}<small role="status"></small></div>`
 }
 function bindItems(request){
   const quote=request.qid
@@ -216,9 +235,11 @@ function bindItems(request){
   }
   const saveCombo=(data,message)=>save(data,message,{url:'./quote-combos',saved:data.combo?`combo/${data.combo}/`:'pick/'})
   const issue=host.querySelector('#issue')
+  panel.querySelectorAll('[data-default-item]').forEach(choice=>choice.onchange=syncIssue)
   function syncIssue(){
-    if(issue)issue.disabled=!!host.querySelector('#remainingReview')||!!panel.querySelector('.review button:enabled')
+    if(issue)issue.disabled=!!host.querySelector('#remainingReview')||!!panel.querySelector('.review button:enabled, [data-default-item]:invalid')
   }
+  syncIssue()
   for(const item of targets(request)){
     const select=panel.querySelector(`[data-review="${item.id}"]`)
     if(!select)continue
@@ -304,7 +325,9 @@ function render(id){
     if(host.querySelector('.review button:enabled'))return alert('품목 검토를 먼저 저장해 주세요.')
     if(typed())return alert('조합의 KIT 사이즈를 먼저 저장해 주세요.')
     if(unsaved())return alert('업무 메모를 먼저 저장해 주세요.')
-    issueEstimate(m.qid,version,issue)
+    const choices=[...host.querySelectorAll('#products [data-default-item]')]
+    if(choices.some(input=>!input.checkValidity()))return alert('제품별 기본 사양을 선택해 주세요.')
+    issueEstimate(m.qid,version,issue,choices)
   }
 }
 return {replace:items=>{data=items},items:()=>data,list:requests,lines,table,render,menu,showReason,register,screen,typed}

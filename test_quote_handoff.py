@@ -367,3 +367,134 @@ def test_invalid_review_source(db, quote):
         assert desk.post("/quote-review", json=dict(payload, source=source)).status_code == 409
     assert items(db)[1]["analysis_source"] is None
     assert not db.execute("SELECT id FROM business_history WHERE action='item_review'").fetchall()
+
+
+def review_two_new_specs(db, quote):
+    app.update_item(db, dict(action="update", quote=quote, item=1, seen=seen(db, item=1),
+                             type="신규", thickness=1.6, array_cols=1, array_rows=1))
+    app.update_item(db, dict(action="add", quote=quote, product=1, type="신규", thickness=2,
+                             array_cols=1, array_rows=1))
+    review(db, 1, "완료")
+    review(db, 2, "불필요")
+    review(db, 3, "완료")
+
+
+@pytest.mark.parametrize("chosen,thickness", [(1, 1.6), (3, 2)])
+def test_choose_one_default_and_keep_both_confirmed_specs(db, quote, chosen, thickness):
+    review_two_new_specs(db, quote)
+    before = items(db)
+    assert seen(db, product=1)["thickness"] is None
+    response = client("quotes").post("/estimates", json=dict(handoff(db), default_items=[chosen]))
+    assert response.status_code == 201, response.data
+    assert seen(db, product=1)["thickness"] == thickness
+    after = items(db)
+    assert [iid for iid, item in after.items() if item["update_product"]] == [chosen]
+    for iid, value in ((1, 1.6), (3, 2)):
+        options = before[iid]["default_options"]
+        assert options and all(isinstance(option, str) and option for option in options)
+        assert any("두께" in option for option in options)
+        assert after[iid]["thickness"] == value
+        assert after[iid]["confirmed_at"] and after[iid]["analysis_result"] == "완료"
+        assert after[iid]["analysis_source"] == dict(kind="quote_item", id=iid)
+    assert not before[2].get("default_options")
+    assert {r["quote_item"]: r["spec"]["thickness"] for r in sheet_of(db, quote)["rows"]} == {1: 1.6, 2: None, 3: 2}
+
+
+@pytest.mark.parametrize("selection", [None, [], [1, 1], [1, 3], [2], [3, 2], [999]])
+def test_default_selection_is_exact_and_atomic(db, quote, selection):
+    review_two_new_specs(db, quote)
+    payload = handoff(db)
+    if selection is not None:
+        payload["default_items"] = selection
+    before = items(db)
+    history = db.execute("SELECT id FROM business_history ORDER BY id").fetchall()
+    response = client("quotes").post("/estimates", json=payload)
+    assert response.status_code == 409, response.data
+    assert items(db) == before
+    assert seen(db, product=1)["thickness"] is None
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+    assert db.execute("SELECT id FROM business_history ORDER BY id").fetchall() == history
+
+
+def test_default_selection_requires_current_review_version(db, quote):
+    review_two_new_specs(db, quote)
+    payload = dict(handoff(db), default_items=[1])
+    review(db, 2, "완료")
+    before = items(db)
+    assert client("quotes").post("/estimates", json=payload).status_code == 409
+    assert items(db) == before
+    assert seen(db, product=1)["thickness"] is None
+    assert not db.execute("SELECT id FROM estimate").fetchall()
+
+
+@pytest.mark.parametrize("extra_array", [False, True])
+def test_single_default_spec_ignores_array_differences(db, quote, extra_array):
+    app.update_item(db, dict(action="update", quote=quote, item=1, seen=seen(db, item=1),
+                             type="신규", thickness=1.6, array_cols=1, array_rows=1))
+    if extra_array:
+        app.update_item(db, dict(action="add", quote=quote, product=1, type="신규", thickness=1.6,
+                                 array_cols=2, array_rows=1))
+        review(db, 3, "완료")
+    review(db, 1, "완료")
+    review(db, 2, "불필요")
+    assert all(not item.get("default_options") for item in items(db).values())
+    issue(db)
+    assert seen(db, product=1)["thickness"] == 1.6
+    assert sorted(line["array_cols"] for line in items(db).values() if line["product_id"] == 1) == (
+        [1, 2] if extra_array else [1])
+
+
+def test_choose_one_default_per_product_in_same_handoff(db, quote):
+    review_two_new_specs(db, quote)
+    app.update_item(db, dict(action="update", quote=quote, item=2, seen=seen(db, item=2),
+                             type="신규", thickness=1.2, array_cols=1, array_rows=1))
+    app.update_item(db, dict(action="add", quote=quote, product=3, type="신규", thickness=1.8,
+                             array_cols=1, array_rows=1))
+    for iid in (2, 4):
+        review(db, iid, "완료")
+    before = items(db)
+    desk = client("quotes")
+    request = handoff(db)
+    for wrong in ([1], [4], [1, 3]):
+        rejected = desk.post("/estimates", json=dict(request, default_items=wrong))
+        assert rejected.status_code == 409, rejected.data
+        assert items(db) == before
+        assert db.execute("SELECT thickness FROM product WHERE customer_id=1").fetchall() == [(None,), (None,)]
+    response = desk.post("/estimates", json=dict(request, default_items=[4, 1]))
+    assert response.status_code == 201, response.data
+    assert db.execute("SELECT id,thickness FROM product WHERE customer_id=1 ORDER BY id").fetchall() == [(1, 1.6), (3, 1.8)]
+    assert {iid for iid, item in items(db).items() if item["update_product"]} == {1, 4}
+
+
+@pytest.mark.parametrize("invalid", [1, "1", [True], ["1"], [None]])
+def test_default_selection_rejects_malformed_ids(db, quote, invalid):
+    review_two_new_specs(db, quote)
+    before = items(db)
+    data = dict(handoff(db), default_items=invalid)
+    response = client("quotes").post("/estimates", json=data)
+    assert response.status_code in (400, 409), response.data
+    assert items(db) == before
+    assert seen(db, product=1)["thickness"] is None
+
+
+def test_concurrent_default_choices_commit_once(db, quote, web):
+    review_two_new_specs(db, quote)
+    request = handoff(db)
+    assert simultaneous(web + "/estimates", *(dict(request, default_items=[iid]) for iid in (1, 3))) == [201, 409]
+    selected, = [item for item in items(db).values() if item["update_product"]]
+    assert seen(db, product=1)["thickness"] == selected["thickness"]
+    assert db.execute("SELECT count(*) FROM business_history WHERE action='handoff'").fetchone() == (1,)
+
+
+def test_detail_only_default_choice_preserves_item_specs(db, quote):
+    db.execute("DELETE FROM quote_item")
+    for drill in (0.2, 0.3):
+        app.update_item(db, dict(action="add", quote=quote, product=1, type="신규", thickness=1.6, min_drill=drill))
+    ids = list(items(db))
+    for iid in ids:
+        review(db, iid, "완료")
+    assert [item["default_options"] for item in items(db).values()] == [["최소드릴 0.2"], ["최소드릴 0.3"]]
+    response = client("quotes").post("/estimates", json=dict(handoff(db), default_items=[ids[1]]))
+    assert response.status_code == 201
+    assert seen(db, product=1)["min_drill"] == 0.3
+    assert [row["spec"]["min_drill"] for row in sheet_of(db, quote)["rows"]] == [0.2, 0.3]
