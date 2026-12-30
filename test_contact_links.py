@@ -87,7 +87,24 @@ def test_change_in_an_order(db, send):
     assert db.execute("SELECT contact_id,version FROM sales_order").fetchone() == (mine, version + 1)
     assert [change(mine, version + 1), change(None, version + 1)] == [204, 204]  # 같은 담당자면 이력이 없다.
     assert db.execute("SELECT contact_id,version FROM sales_order").fetchone() == (None, version + 2)
-    assert history(db, "sales_order") == [("sales_order", str(oid), "contact", related) for related in (mine, None)]
+    assert [row[2:] for row in history(db, "sales_order")] == [("contact", mine), ("contact_release", mine), ("contact", None)]
+
+
+def test_remove_after_releasing(db, send):
+    """발주에서 뺀 담당자도 이력에 번호가 남으므로 지우지 않는다. 업무에 쓴 적이 없으면 주소록의 이력이 있어도 지운다."""
+    ids = {name: send("/customer-contacts", action="add", customer=1, name=name, address="")[1] for name in ("지정", "올릴 때", "바꿈", "발주 삭제", "오등록")}
+    change = lambda oid, contact: send("/order-contacts", order=oid, contact_id=contact,  # noqa: E731
+                                       version=db.execute("SELECT version FROM sales_order WHERE id=%s", (oid,)).fetchone()[0])[0]
+    for contact in (None, ids["올릴 때"], ids["바꿈"], ids["발주 삭제"]):
+        assert send("/orders", **new_order(model("제어")), contact_id=contact)[0] == 201
+    first, second, third, fourth = (oid for oid, in db.execute("SELECT id FROM sales_order ORDER BY id"))
+    assert [change(first, ids["지정"]), change(first, None), change(second, None), change(third, ids["지정"]), change(third, None)] == [204] * 5
+    owner = app.create_app(user_provider=lambda: identity.Actor("editor", "작성자", {"orders"})).test_client()
+    assert owner.delete(f"/records/orders/{fourth}", headers={"X-Item-Count": "1"}).status_code == 200
+    assert db.execute("SELECT count(*) FROM sales_order WHERE contact_id IS NOT NULL").fetchone() == (0,)
+    remove = lambda name: send("/customer-contacts", contact=ids[name], version=1, action="remove")  # noqa: E731
+    assert [remove(name)[0] for name in ("지정", "올릴 때", "바꿈", "발주 삭제")] == [409] * 4
+    assert "[사용 안 함]" in remove("올릴 때")[1]["message"] and remove("오등록")[0] == 204
 
 
 def test_estimate(db, quote):
@@ -151,7 +168,7 @@ def test_a_new_person_at_the_same_address(db, send):
     assert send("/customer-contacts", contact=new, version=1, action="edit", name="박담당", address="park@example.test")[0] == 204
     assert state(old, 3, "activate")[0] == 204
     # 이어진 담당자는 지우지 않는다.
-    kept = (409, {"message": "견적이나 발주에 이어진 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요."})
+    kept = (409, {"message": "견적이나 발주에 이은 적이 있는 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요."})
     assert [state(old, 4, "remove"), state(new, 2, "remove")] == [kept] * 2 and state(idle, 1, "remove")[0] == 204
     assert [row[2:] for row in history(db, "customer")] == [("contact_deactivate", old), ("contact_add", new), ("contact_edit", old), ("contact_edit", new),
                                                             ("contact_activate", old), ("contact_remove", idle)]

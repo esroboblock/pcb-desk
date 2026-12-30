@@ -168,6 +168,8 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     form.onsubmit=async event=>{
       event.preventDefault()
       if(submit.disabled)return
+      // 저장한 뒤 화면을 다시 그리는 창이면, 답이 오기 전에 창을 닫아도 뒤의 화면에 적지 못하게 한다.
+      const release=done?()=>{}:freeze()
       const redraw=redrawHere(),written=Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]))
       let stored=false
       lock(true)
@@ -193,6 +195,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       }catch(error){tell(status,error.saved||unsure)}
       finally{
         lock(false)
+        release()
         // 저장했는데 다시 읽지 못했으면 한 번 더 눌러 둘이 되지 않게 한다.
         submit.disabled=stored
       }
@@ -222,16 +225,21 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     const button=el.querySelector('.addCustomer')
     if(button)button.onclick=()=>openEditor({name:name(),done})
   }
-  // 고객사 화면의 저장. 답을 기다리는 동안 box를 잠그고, 저장하면 화면을 다시 그린다.
-  async function send(url,data,box,status){
-    const redraw=redrawHere()
-    box.inert=true
+  // 저장하면 화면을 다시 그려 그사이 적은 값이 사라지므로, 답을 기다리고 다시 그릴 때까지 지금 화면 전체를 잠근다. 푸는 함수를 돌려준다.
+  function freeze(){
+    const parts=[...host.children]
+    for(const el of parts)el.inert=true
+    return ()=>{for(const el of parts)el.inert=false}
+  }
+  // 고객사 상세의 저장
+  async function send(url,data,status){
+    const redraw=redrawHere(),release=freeze()
     try{
       const result=await fetch(url,{method:'POST',body:JSON.stringify(data)})
       if(!result.ok)return tell(status,await reason(result,'저장하지 못했습니다. 새로고침해 확인해 주세요.'))
       await redraw()
     }catch(error){tell(status,error.saved||'저장 결과를 확인하려면 새로고침해 주세요.')}
-    finally{box.inert=false}
+    finally{release()}
   }
   // 고객사 상세의 담당자 표. 한 번에 한 줄만 고친다.
   function bindContacts(form,id){
@@ -252,7 +260,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
     }
     async function save(data){
       saving=true
-      await send('./customer-contacts',data,form,status)
+      await send('./customer-contacts',data,status)
       saving=false
     }
     form.onsubmit=event=>{
@@ -264,7 +272,7 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       if(!act)return
       // 삭제하거나 사용 여부를 바꿔도 화면을 다시 그리므로 고치던 값이 사라진다.
       if(act!=='cancel'&&changed()&&!confirm('고치던 담당자가 있습니다. 저장하지 않고 넘어갈까요?'))return
-      const asks={remove:'담당자를 삭제할까요? 견적이나 발주에 이어진 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요.',
+      const asks={remove:'담당자를 삭제할까요? 견적이나 발주에 이은 적이 있는 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요.',
         deactivate:'담당자를 더 사용하지 않을까요? 담당자를 고르거나 메일 주소로 찾을 때 나오지 않습니다. 이미 이어진 견적과 발주는 그대로입니다.',activate:''}
       if(act in asks){
         if(!asks[act]||confirm(`‘${c.name||c.address}’ ${asks[act]}`))save({contact:c.id,version:c.version,action:act})
@@ -323,10 +331,9 @@ export function createCustomersView({host,dialog,reread,unsaved,getRelatedData,s
       <div class="productTitle"><h3>보유 제품 <span>${items.length}</span></h3><button class="newProduct" ${can('products')&&active(c)?'':'disabled'}>＋ 제품 등록</button></div>
       <section>${items.length?productTable(items,requests):'<div class="empty">등록된 제품이 없습니다.</div>'}</section>
       <h3>보유 키트</h3>${kits.some(k=>k.customer_id===c.id)?kitTable(kits.filter(k=>k.customer_id===c.id)):'<section class="empty">등록된 키트가 없습니다.</section>'}`
-    const head=host.querySelector('.detail')
     function changeState(){
       if(active(c)&&!confirm(`‘${c.name}’ 고객사를 더 사용하지 않을까요? 새 견적요청, 견적, 발주, 제품에서 고를 수 없습니다. 이미 이어진 업무와 담당자는 그대로입니다.`))return
-      send('./customer-states',{customer:c.id,version:c.version,active:!active(c)},head,head.querySelector('[role=status]'))
+      send('./customer-states',{customer:c.id,version:c.version,active:!active(c)},host.querySelector('.detail [role=status]'))
     }
     for(const [button,open] of [['#renameCustomer',()=>openEditor({customer:c})],['#customerState',changeState],['#newContact',()=>openContact({customer:c.id})]])host.querySelector(button).onclick=()=>{
       if(unsaved())return alert('저장하지 않은 내용이 있습니다. 먼저 저장해 주세요.')

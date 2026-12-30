@@ -3,7 +3,7 @@ import pytest
 
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from test_late_reply import settle, wait_for  # noqa: E402
+from test_late_reply import hold, hold_reads, reading, settle, wait_for  # noqa: E402
 from test_orders_browser import add_product, desk, line, page, permit, submit  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
@@ -160,7 +160,7 @@ def test_contacts_of_a_customer(letters, db, monkeypatch):
     expect(status).to_have_text("다른 화면에서 고치거나 지운 담당자입니다. 새로고침해 확인해 주세요.")
     first.get_by_role("button", name="삭제").click()
     expect(rows).to_contain_text(["먼저 고침"])
-    assert letters.asked[1:] == ["‘이 대리’ 담당자를 삭제할까요? 견적이나 발주에 이어진 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요.", "‘<b>김</b>’ 담당자를 삭제할까요? 견적이나 발주에 이어진 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요."]
+    assert letters.asked[1:] == ["‘이 대리’ 담당자를 삭제할까요? 견적이나 발주에 이은 적이 있는 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요.", "‘<b>김</b>’ 담당자를 삭제할까요? 견적이나 발주에 이은 적이 있는 담당자는 삭제할 수 없으니 [사용 안 함]을 눌러 주세요."]
     assert saved(db) == [(1, "먼저 고침", "lee.new@example.test")]
     permit(monkeypatch, "quotes")
     letters.visit("customers/1")
@@ -177,7 +177,7 @@ def test_stop_using_a_contact(letters, db):
     letters.visit("customers/1")
     first, status = letters.locator('.contacts [data-contact="1"]'), letters.locator(".contacts [role=status]")
     first.get_by_role("button", name="삭제").click()
-    expect(status).to_have_text("견적이나 발주에 이어진 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요.")
+    expect(status).to_have_text("견적이나 발주에 이은 적이 있는 담당자라 삭제할 수 없습니다. 더 쓰지 않으려면 [사용 안 함]을 눌러 주세요.")
     first.get_by_role("button", name="사용 안 함").click()
     expect(first.locator("em")).to_have_text("사용 안 함")
     expect(letters.locator(".contacts tbody tr").last).to_contain_text("김담당")
@@ -267,3 +267,56 @@ def test_new_products_of_a_stopped_customer(letters, db):
     for work in ({}, {"quote": qid}, {"order": 1}, {"quote": 1}):
         assert letters.evaluate("work=>fetch('./products',{method:'POST',body:JSON.stringify({name:'목록 신규',customer_id:1,...work})}).then(r=>r.status)", work) == 409
     assert count("목록 신규") == 0
+
+
+@both
+def test_wait_for_a_late_answer(letters, db):
+    """고객사 화면은 저장의 답을 받고 다시 그릴 때까지 잠겨, 그사이 적은 담당자의 값이 사라지는 일이 없다. 저장하지 못하면 풀고 까닭을 알린다."""
+    db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김담당','kim@example.test')")
+    letters.visit("customers/1")
+    row, state, badge = letters.locator('.contacts [data-contact="1"]'), letters.locator("#customerState"), letters.locator(".detail h2 em")
+    edit = row.get_by_role("button", name="고치기", include_hidden=True)
+
+    def locked():
+        # 잠긴 자리는 눌러도 닿지 않는다.
+        for button in (edit, state, letters.locator("#renameCustomer"), letters.locator("#newContact")):
+            assert button.evaluate("""el=>{
+              const {x,y,width,height}=el.getBoundingClientRect()
+              const hit=document.elementFromPoint(x+width/2,y+height/2)
+              el.focus()
+              return !!el.closest('[inert]')&&!el.contains(hit)&&document.activeElement!==el
+            }""")
+
+    # 사용 안 함과 다시 사용은 위쪽 단추, 셋째는 담당자 표의 단추다.
+    for press, url in ((state, "**/customer-states"), (state, "**/customer-states"), (row.get_by_role("button", name="사용 안 함"), "**/customer-contacts")):
+        stopped = badge.count()
+        held = hold(letters, url)
+        press.click()
+        wait_for(letters, held)
+        locked()
+        hold_reads(letters)
+        held[0].continue_()
+        reading(letters)
+        locked()
+        letters.evaluate("()=>{const go=window.reads;window.reads=null;go.forEach(done=>done())}")
+        expect(letters.locator("[inert]")).to_have_count(0)
+        expect(badge).to_have_count(stopped if press is not state else 1 - stopped)
+        letters.unroute(url)
+        letters.visit("customers/1")
+
+    # 이름을 고치는 창을 답이 오기 전에 닫아도 뒤의 화면은 잠겨 있다.
+    held = hold(letters, "**/customer-names")
+    letters.locator("#renameCustomer").click()
+    letters.locator("#customerDialog").get_by_label("고객사명").fill("새 이름")
+    letters.locator("#customerDialog").get_by_role("button", name="저장").click()
+    wait_for(letters, held)
+    letters.locator("#customerDialog").get_by_role("button", name="취소").click()
+    locked()
+    held[0].continue_()
+    expect(letters.locator(".detail h2")).to_have_text("새 이름")
+
+    db.execute("UPDATE customer SET version=version+1 WHERE id=1")
+    state.click()
+    expect(letters.locator(".detail [role=status]")).to_have_text("다른 화면에서 고치거나 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
+    edit.click()
+    expect(letters.get_by_label("담당자 이름")).to_be_focused()
