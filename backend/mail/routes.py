@@ -14,6 +14,8 @@ from backend.common.documents import Invalid
 from backend.common.request import connect, read_json, record, require_change, require_quote_identity, save
 from backend.common.responses import fail, json_response
 from backend.mail import search, tags
+from backend.mail.archive import archive
+from backend.mail.thread import thread
 from mail_store import Mailbox, PostgresMailbox, ReplyBlocked, RetryConflict, address, reply_allowed, works_version
 
 RECENT_REQUESTS = 25
@@ -62,6 +64,15 @@ def mailbox(view):
 MAILBOX_PATH = "/messages/<string(minlength=0):box>"
 
 
+def file_response(way, mime, body, filename):
+    response = Response(body, content_type=mime)
+    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(filename)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
+
+
 @web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>")
 @web.get(MAILBOX_PATH + "/<string(minlength=0):mid>/<string(minlength=0):fid>/view", defaults={"inline": True})
 @mailbox
@@ -73,12 +84,20 @@ def mail_file(db, box, service, mid, fid, inline=False):
     else:
         preview.check(file["filename"])
         way, mime, body = "attachment", "application/octet-stream", file["content"]
-    response = Response(body, content_type=mime)
-    response.headers["Content-Disposition"] = f"{way}; filename*=UTF-8''" + quote(file["filename"])
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if mime != "application/pdf":  # 브라우저의 PDF 보기는 이 제한 안에서 열리지 않는다.
-        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
+    return file_response(way, mime, body, file["filename"])
+
+
+@web.get(MAILBOX_PATH + "/<int:mid>/files.zip")
+@mailbox
+def mail_files(db, box, service, mid):
+    filename, body = archive(db, box, mid)
+    return file_response("attachment", "application/zip", body, filename)
+
+
+@web.get(MAILBOX_PATH + "/<int:mid>/thread")
+@mailbox
+def mail_thread(db, box, service, mid):
+    return thread(db, box, mid)
 
 
 @web.get(MAILBOX_PATH)
