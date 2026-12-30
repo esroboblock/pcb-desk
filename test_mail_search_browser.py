@@ -860,7 +860,7 @@ def test_unlinked_elsewhere(tagged, db):  # noqa: F811
     """다른 곳에서 연결을 빼면 목록과 열어 둔 상세에서 번호가 함께 사라진다."""
     link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
     tagged.visit("mail/2")
-    works = tagged.locator(".linkedEstimates")
+    works = tagged.locator(".linkedWork")
     expect(works).to_contain_text(number(db))
     linked(tagged, "<새> 문의", number(db), 1, 2)
     db.execute("DELETE FROM quote_mail WHERE mid=2")
@@ -899,14 +899,14 @@ def test_linked_again(tagged, db):  # noqa: F811
     added = db.execute("SELECT number FROM sales_order WHERE id=%s", (order,)).fetchone()[0]
     state(tagged, "등록 완료")
     linked(tagged, "견적 요청", added, 2, 1)
-    expect(tagged.locator(".linkedOrders")).to_contain_text(added)
+    expect(tagged.locator(".linkedWork")).to_contain_text(added)
 
 
 def test_linked_while_writing(tagged, db):  # noqa: F811
     """고른 거래 고객사와 초점, 적던 답장은 남고 연결된 업무만 새것이 된다. 고른 것이 없으면 등록하는 칸도 새것이고, 읽던 자리는 그대로다."""
     long = letter(db, "긴 글", body="줄\n" * 200)
     tagged.visit("mail/2")
-    customer, works = tagged.locator("#customer"), tagged.locator(".linkedEstimates")
+    customer, works = tagged.locator("#customer"), tagged.locator(".linkedWork")
     customer.select_option("1")
     customer.focus()
     link_mail(db, {"estimate": 1, "mail": 2, "action": "link"})
@@ -922,8 +922,8 @@ def test_linked_while_writing(tagged, db):  # noqa: F811
     top = detail.evaluate("el=>el.scrollTop=300")
     link_mail(db, {"order": 1, "mail": long, "action": "link"})
     state(tagged, "등록 완료")
-    expect(tagged.locator(".linkedOrders")).to_have_count(1)
-    expect(customer).to_have_count(0)
+    expect(tagged.locator('.linkedWork a[href="#orders/1"]')).to_be_visible()
+    expect(customer).to_be_hidden()
     assert detail.evaluate("el=>el.scrollTop") == top == 300
 
     tagged.visit("reply/1")
@@ -941,7 +941,7 @@ def opened(page, mid):  # noqa: F811
 
 def test_linked_between_answers(tagged, db):  # noqa: F811
     """메일의 답과 업무의 답 사이에 연결이 바뀌면 둘을 다시 읽어 목록과 상세가 같은 연결을 보인다. 어느 답이 늦어도 같다."""
-    works = tagged.locator(".linkedEstimates")
+    works = tagged.locator(".linkedWork")
     tagged.visit("mail")
     held = hold(tagged, "**/messages/staff/overview", "GET")
     with tagged.expect_response("**/products"):
@@ -966,7 +966,7 @@ def test_linked_between_answers(tagged, db):  # noqa: F811
 
 def test_linked_every_time(tagged, db):  # noqa: F811
     """읽을 때마다 연결이 바뀌면 세 번에서 멈춘다. 어긋난 것을 알고 있으므로 조건을 고르면 새로 읽어 맞춘다."""
-    works, pair, times = tagged.locator(".linkedEstimates"), {}, []
+    works, pair, times = tagged.locator(".linkedWork"), {}, []
     tagged.visit("mail")
 
     def between(route):

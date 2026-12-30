@@ -44,7 +44,9 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
 
 
 def register(db, data, *, record=None):
-    """고객사의 번호나 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다."""
+    """고객사의 번호나 이름으로 접수한다. 화면은 다시 읽어 확인하므로 번호를 돌려주지 않는다.
+
+    이미 접수한 메일이면 고객사와 담당자가 저장된 것과 같을 때만 성공이다. 답을 받지 못해 다시 보낸 것은 거절하지 않고, 먼저 접수한 사람과 다르게 고른 것은 알린다."""
     owner, contact, person = data["customer"], data.get("contact", False), data.get("contact_id")
     if type(owner) is int:
         # 화면은 번호를 보낸다. 이름은 그사이 고쳤거나 다른 고객사가 쓰고 있을 수 있다.
@@ -54,7 +56,16 @@ def register(db, data, *, record=None):
         owner = customers.find_customer(db, owner)
     if not owner or type(contact) is not bool or contact and person is not None:
         raise ValueError
-    receive(db, data["id"], owner, contact=contact, person=person, record=record)
+    qid = receive(db, data["id"], owner, contact=contact, person=person, record=record)
+    if contact:
+        _, address = incoming_sender(db, data["id"])
+        # 저장하려던 주소가 담당자로 없으면 0이다. 누구를 고른 것과도, 고르지 않은 것과도 다르다.
+        person = customers.contact_at(db, owner, address) or (0 if address.strip() else None)
+    number, *saved, name = db.execute("""
+        SELECT q.number,q.customer_id,q.contact_id,c.name FROM quote q JOIN customer c ON c.id=q.customer_id WHERE q.id=%s
+    """, (qid,)).fetchone()
+    if saved != [owner, person]:
+        raise Conflict(f"이미 견적 {number}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")
 
 
 def lock_quote(db, qid):

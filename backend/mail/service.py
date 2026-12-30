@@ -25,6 +25,9 @@ def link_mail(db, kind, rid, data, *, lock, record=None):
     if len(note.strip()) > MAX_TEXT:
         raise Invalid(f"메모는 {MAX_TEXT}자 이내로 입력해 주세요.")
     table, key = LINKS[kind]
+    if action == "link":
+        # 잇는 동안 다른 화면에서 삭제하지 못하게 한다. 발주를 올릴 때처럼 문서보다 먼저 잠가야 서로를 기다리지 않는다.
+        lock_mail(db, mid, "FOR SHARE")
     lock(db, rid)
     # 편집 화면이 읽은 행의 버전이다. 메모가 같아도 연결을 다시 만들면 xmin이 바뀐다.
     if action != "link":
@@ -48,8 +51,9 @@ def link_mail(db, kind, rid, data, *, lock, record=None):
         if updated[1] and record is not None:
             record(db, kind, rid, "mail_note", related=mid)
         return updated[0]
-    # 잇는 동안 다른 화면에서 삭제하지 못하게 한다.
-    lock_mail(db, mid, "FOR SHARE")
+    # 견적서를 만들기 전에는 원본 메일이 연결 표에 없다.
+    if kind == "estimate" and db.execute("SELECT 1 FROM quote WHERE id=%s AND mid=%s", (rid, mid)).fetchone():
+        raise Conflict("이 견적을 접수한 원본 메일입니다.")
     linked = db.execute(f"""INSERT INTO {table}({key},mid,note) VALUES(%s,%s,%s)
                             ON CONFLICT({key},mid) DO NOTHING RETURNING xmin::text""", (rid, mid, note.strip())).fetchone()
     if not linked:

@@ -9,6 +9,7 @@ import {having,hasWords,josa,matchesSpec,nameKey,plainText,searched,searchList} 
 import {connect,reportUnsaved,showMailbox} from './mail/view.js'
 import {createLinkedMails} from './mail/linked.js'
 import {createMailList,registered} from './mail/list.js'
+import {createMailWorks} from './mail/works.js'
 import {createMailTags} from './mail/tags.js'
 import {createCustomersView} from './customers/view.js'
 import {createProductsView} from './products/view.js'
@@ -203,7 +204,7 @@ async function readData(){
   oldEstimates=new Map(catalog.estimate_map.map(({estimate_id,quote_id})=>[estimate_id,quote_id]))
   estimates.replace(catalog)
   orders.replace(catalog)
-  drawWorks()
+  mailWorks.redraw()
   return true
 }
 const backLink=kind=>`<a href="#${kind}${searched[kind]||''}">← ${listNames[kind==='quote'?'estimates':kind]} 목록</a>`
@@ -290,86 +291,12 @@ function renderPage(){
   if(page==='customers')return customers.render(id,list)
   if(page==='products')return products.render(id,list)
   if(page==='tags')return mailTags.render()
-  if(inbox)return showMailbox(messages,'./messages/staff',null,mailActions,dispatches)
+  if(inbox)return showMailbox(messages,'./messages/staff',null,mailWorks.show,dispatches)
   return quoteRequests.render(id)
 }
-// 메일 상세의 업무 칸. 자료를 새로 읽을 때마다 연결된 업무(.linkedWork)는 새로 그리고, 등록하는 칸(.mailEntry)은 고르거나 적은 것이 없을 때만 새로 그린다.
-let drawWorks=()=>{}
-function mailActions(panel,id){
-  const m=rows.find(r=>r.id===id)
-  const title=panel.querySelector('.mailTitle')
-  if(m.type)title.insertAdjacentHTML('afterend',`<small>구분　${m.type}</small>`)
-  if(m.company)title.insertAdjacentHTML('afterend',customers.link(m.sender_company_id,m.company))
-  panel.insertAdjacentHTML('beforeend','<div class="linkedWork"></div><div class="mailEntry"></div>')
-  const linked=panel.querySelector('.linkedWork'),entry=panel.querySelector('.mailEntry')
-  const written=()=>JSON.stringify([...entry.querySelectorAll('select,input')].map(el=>[el.value,el.checked]))
-  let first
-  function draw(m,whole){
-    linked.innerHTML=linkedWork(m)
-    if(!whole)return
-    drawEntry(entry,m)
-    first=written()
-  }
-  drawWorks=()=>{
-    const m=rows.find(r=>r.id===id)
-    if(panel.isConnected&&m)draw(m,written()===first&&!entry.contains(document.activeElement)&&!openDialog())
-  }
-  draw(m,true)
-}
-const ordersOf=id=>orders.all().filter(o=>o.mails.some(l=>l.mid===id))
-function linkedWork(m){
-  const linked=estimates.all().filter(e=>e.mails.some(l=>l.mid===m.id&&!l.original)),received=ordersOf(m.id)
-  return `${m.qid?`<footer><b>원본 메일로 접수한 견적</b><div>
-      <a href="#quote/${m.qid}">${number(m)} · ${safe(m.customer)} ↗</a> ${stateBadge(m)}</div></footer>`:''}
-    <footer class="linkedEstimates"><b>연결된 견적서</b><div>${linked.map(e=>`<div><a href="#quote/${e.id}">${estimates.number(e)} · ${safe(e.customer)} ↗</a> ${stateBadge(e)}</div>`).join('')||'<small>아직 없습니다.</small>'}</div></footer>
-    ${received.length?`<footer class="linkedOrders"><b>수주</b><div>${received.map(o=>orders.line(o)).join('')}</div></footer>`:''}`
-}
-function drawEntry(panel,m){
-  panel.replaceChildren()
-  if(ordersOf(m.id).length)return
-  // 저장된 담당자의 메일이면 고객사를 골라 둔다. 올리는 것은 사람이 한다.
-  const id=m.id,known=m.qid?{}:customers.suggest(m)
-  panel.innerHTML=`<footer>${m.qid?`<small>발주 메일이면 발주 모델을 추가할 수 있습니다.</small>`:
-    `<div class="contactNote"><small hidden></small><div class="contactSave" hidden></div></div><select id="customer" required aria-label="거래 고객사">
-    <option value="">거래 고객사 선택</option>${customers.options(known.id)}
-    </select>${can('quotes')||can('orders')?customers.addButton():''}<div class="contactPick" hidden></div><button id="register">＋ 견적요청 등록</button>`}<button id="receive">＋ 발주 모델 추가</button></footer>`
-  const select=panel.querySelector('#customer'),receive=panel.querySelector('#receive')
-  receive.disabled=!can('orders')
-  let contact,person
-  if(select){
-    select.disabled=!can('quotes')&&!can('orders')
-    panel.querySelector('#register').disabled=!can('quotes')
-    const note=panel.querySelector('.contactNote small')
-    contact=customers.contactChoice(panel.querySelector('.contactSave'),m)
-    const chosenOwner=()=>select.disabled?undefined:Number(select.value)||undefined
-    const drawContact=()=>contact.show(chosenOwner(),!!person.value())
-    person=customers.contactPicker(panel.querySelector('.contactPick'),{mail:m,changed:drawContact})
-    note.textContent=known.note
-    select.onchange=()=>{
-      // 골라 둔 까닭이나 후보는 고객사를 바꾸면 맞지 않는다.
-      note.hidden=!known.note||(Number(select.value)||undefined)!==known.id
-      person.show(chosenOwner())
-      drawContact()
-    }
-    select.onchange()
-    customers.bindAdd(panel,()=>'',added=>{
-      select.innerHTML=`<option value="">거래 고객사 선택</option>${customers.options(added)}`
-      select.onchange()
-      select.focus()
-    })
-    panel.querySelector('#register').onclick=()=>{
-      if(select.reportValidity())quoteRequests.register(id,Number(select.value),contact.value(),person.value())
-    }
-  }
-  receive.onclick=()=>{
-    const picked=contact?.picked()??null,chosen=person?.picked()??null
-    location.hash=`orders/new?mail=${id}`+(select?.value?'&customer='+select.value:'')+(picked===null?'':'&contact='+Number(picked))+(chosen===null?'':'&person='+chosen)
-  }
-}
-
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
 const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
-  current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
+  current:(kind,id)=>kind==='estimate'?{mails:estimates.mailsOf(id)}:orders.all().find(o=>o.id===id)})
 const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
@@ -388,7 +315,7 @@ const products=createProductsView({host:app,safe,can,customers,nameKey,matchesSp
 const kits=createKitsView({host:app,products,safe,can,searchList,backLink,
   quoteTable:list=>quoteRequests.table(list),getRows:()=>rows,getEstimates:()=>estimates.all(),reason,redrawHere,reread,openSaved})
 const quoteRequests=createQuoteRequestsView({host:app,cancelDialog:cancelReason,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  ...memo,estimates:()=>estimates.all(),estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  ...memo,estimates:()=>estimates.all(),estimateLinks:(...args)=>estimates.links(...args),issueEstimate:(...args)=>estimates.issue(...args),letterEntry,keepLetters,mailPanel,bindMails,mailsOf:id=>estimates.mailsOf(id),reason,refocus,redrawHere,madeNote,
   getRows:()=>rows,getOrders:()=>orders,getMessages:()=>messages,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check},shownHash:()=>shownHash})
 const estimates=createEstimatesView({host:app,finder,memoDialog,cancelDialog:cancelReason,safe,can,customers,products,kits,hasWords,having,searchList,backLink,
   number,stateBadge,openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
@@ -403,6 +330,8 @@ const processes=createProcessesView({host:app,dialog:deleteDialog,safe,can,reaso
 const specs=createSpecificationsView({host:app,finder,processes,getOrders:()=>orders.all(),getRows:()=>rows,getEstimates:()=>estimates.all(),findModel:orders.findModel,orderLine:orders.line,orderNo:orders.number,safe,can,josa,customers,
   nameKey,plainText,matchesSpec,openFinder,bothSides:products.bothSides,arrayText:i=>kits.arrayText(i),quantityText:orders.quantityText,reason,load,refresh,
   cancelDialog:cancelReason,searchList,backLink,stateBadge,redrawHere,refocus,unsaved:()=>unsaved(),setUnsaved:check=>{unsaved=check}})
+const mailWorks=createMailWorks({finder,customers,quoteRequests,estimates,orders,getRows:()=>rows,getMessages:()=>messages,stateBadge,openDialog,reread,tell,
+  setUnsaved:check=>{unsaved=check}})
 const records=createRecords({host:app,dialog:deleteDialog,safe,can,reason,redrawHere,
   sources:()=>({messages,rows,customers,products,kits,estimates,orders,specs})})
 

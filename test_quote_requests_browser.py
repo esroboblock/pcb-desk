@@ -51,7 +51,7 @@ def test_from_mail_to_memo(desk, db):
     desk.locator("#customer").select_option(label="테스트 전자")
     desk.locator("#register").click()
     link = desk.locator('.detail a[href="#quote/2"]')
-    expect(link).to_contain_text("테스트 전자")
+    expect(desk.locator(".linkedWork")).to_contain_text("테스트 전자")
     expect(desk.locator("#count")).to_have_text("2")
     link.click()
     expect(desk.locator("#app h1")).to_have_text("제품 분석 상세")

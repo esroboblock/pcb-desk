@@ -3,7 +3,7 @@
 import {createOrderAnalysis} from './analysis.js'
 
 export function createQuoteRequestsView({host,cancelDialog,safe,can,customers,products,kits,searchList,backLink,number,stateBadge,
-  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,reason,refocus,redrawHere,madeNote,
+  memoPanel,bindMemo,memoOf,estimateLinks,issueEstimate,letterEntry,keepLetters,mailPanel,bindMails,mailsOf,reason,refocus,redrawHere,madeNote,
   estimates,getRows,getOrders,getMessages,unsaved,setUnsaved,shownHash}){
 let data=[]
 const analysis=createOrderAnalysis({host,safe,can,customers,products,getOrders,getMessages,arrayText:kits.arrayText,stateBadge,backLink,
@@ -293,11 +293,15 @@ const screen=request=>({place:'요청',quote:request.qid,customer_id:request.cus
     await redraw()
   }})
 // 받은 메일을 견적요청으로 접수한다. contact면 보낸 사람을 고객사의 담당자로 함께 저장하고, person은 고른 담당자다. 떠난 뒤에 접수됐으면 알린다.
+// 다른 사람이 먼저 접수했거나 이어 거절됐으면(409) true를 돌려준다.
 async function register(mid,customerId,contact,person){
   const redraw=redrawHere()
   try{
     const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact,contact_id:person})})
-    if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
+    if(!response.ok){
+      alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
+      return response.status===409
+    }
     if(!await redraw())alert(madeNote('quotes',mid))
   }catch(error){alert(error.saved?madeNote('quotes',mid):'제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
 }
@@ -313,8 +317,13 @@ function render(id){
   if(/^o\d+$/.test(id))return analysis.render(Number(id.slice(1)))
   const m=analysisRequests().find(r=>r.qid==id)
   if(!m){location.hash='quotes';return}
-  const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts()
-  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}</section>`
+  const previous=m.direct?null:memoOf('quote',m.qid),restore=keepDrafts(),previousMails=host.querySelector(`#linkedMails[data-quote="${m.qid}"]`)
+  const linkable=(can('quotes')||can('estimates'))&&m.status!=='취소'
+  host.innerHTML=`<h1>제품 분석 상세</h1><section class="detail">${backLink('quotes')}<h2>${number(m)}　${stateControl(m)}</h2>${m.legacy_number?`<small>이전 번호　${safe(m.legacy_number)}</small>`:''}<small>등록　${m.created}</small>${m.direct?'':memoPanel('quote',m.qid,m)}${itemPanel(m)}${estimateLinks(m,handoffState(targets(m)))}${m.direct?'':`<div class="linked letters"><div>${letterEntry(m,'원본 메일')}${m.contact_id?`<small>담당자　${safe(customers.contact(m.contact_id)?.name||'이름 없음')}</small>`:''}</div></div>`}
+    <div id="related">${mailPanel(linkable)}</div></section>`
+  // 원본 메일은 위에 따로 있으므로 추가 자료로 이은 메일만 넣는다.
+  bindMails({id:m.qid,original:m.id,mails:mailsOf(m.qid).filter(l=>!l.original)},linkable,'estimate',{previous:previousMails})
+  host.querySelector('#linkedMails').dataset.quote=m.qid
   if(!m.direct)keepLetters(host.querySelector('.linked'),'quote/'+m.qid)
   if(m.direct)setUnsaved(()=>false)
   else setUnsaved(bindMemo('quote',m.qid,()=>getRows().find(r=>r.qid===m.qid),previous))

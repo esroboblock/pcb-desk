@@ -29,13 +29,13 @@
 | POST /estimate-sheet | `save_sheet` | 기본 204. `return_rows: true`이면 200과 저장한 행(품목·가격 ID 포함). 먼저 저장한 사람이 있으면 409 |
 | POST /prices | `save_prices` | 204. 이전 키트 견적서의 수량과 단가 |
 | POST /estimate-status | `change_status` | 204. 취소, 재개, 완료, 발신 기록과 되돌리기, 새 리비전, 새 리비전 취소 |
-| POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다 |
+| POST /estimate-mails | `link_mail` | 204와 `Mail-Version`. `estimate`만 받는다. 취소한 견적이면 409이고 나머지 단계는 모두 된다 |
 | GET /estimate-rows/번호/제품 | `product_row` | 200. 견적서의 한 줄. 다른 고객사의 제품이면 404 |
 | GET /estimate-rows/번호/orders/모델 | `order_model_row` | 200. 취소한 모델이면 404, 분석 중인 모델이면 409 |
 | GET /estimate-models/번호?revision=n | `models` | 200. `revision`이 없으면 마지막으로 보낸 것, 없으면 마지막으로 완료한 것. 완료한 리비전이 없거나 취소한 견적서면 409, 번호가 잘못되면 400 |
 | GET·DELETE /records/estimates/번호 | `deletion_info`, `delete_estimate` | 삭제 요청은 발행 전에도 409로 거절한다 |
 
-POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그인한 사람이면 읽는다.
+POST 다섯은 견적서(estimates) 변경 권한을 본다. 메일 연결만 견적요청(quotes) 권한으로도 된다. GET 셋은 로그인한 사람이면 읽는다.
 
 서비스에는 Flask가 없다. 연결은 호출자가 넘기고 이력(`record`)도 넘겨받는다. 넘기지 않으면 이력을
 남기지 않으므로 요청 안에서 부를 때는 `app.py`에 남긴 옛 이름(`create_estimate`, `copy_estimate`,
@@ -49,10 +49,11 @@ POST 다섯은 견적서(estimates) 변경 권한을 본다. GET 셋은 로그�
 지켜야 하는 차례
 - 고치기: 견적 잠금(FOR UPDATE) → 상태와 버전 확인 → 저장 → 이력.
 - 발주 모델로 만들기: 고른 모델의 발주를 번호 순서로 잠근 뒤 모델을 읽는다.
-- 메일 연결: 문서 잠금 → 연결의 버전 확인 → 저장 → 이력. 새로 이을 때만 메일도 FOR SHARE로 잠근다.
+- 메일 연결: 문서 잠금 → 연결의 버전 확인 → 저장 → 이력. 새로 이을 때는 메일(FOR SHARE)을 문서보다 먼저 잠근다. 발주를 올릴 때와 같은 차례다.
   연결은 견적서의 내용이 아니므로 견적서의 버전을 올리지 않는다.
 - 발신은 대상 `revision`과 현재 견적 버전을 확인한다. 정정은 발행본과 `send_id`가 일치하는 유효 기록만 받는다. 화면에서 확인하지 못한 발주가 있으면 409와 현재 발주를 반환한다. 정정 후에는 남은 유효 발신 시각을 다시 계산한다. 이전 발행본과 개정 중인 초안의 상태에는 영향을 주지 않는다.
 - 원본 메일과 견적은 해제하거나 삭제할 수 없다.
+- 화면의 연결된 메일은 취소한 견적에서만 읽기 전용이다. 견적서를 만들기 전에는 제품 분석 상세에 같은 칸이 있고, 다른 화면은 `mailsOf(번호)`로 읽는다.
 
 ## 계산이 두 곳에 있는 까닭
 
