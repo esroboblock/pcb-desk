@@ -6,6 +6,7 @@ import psycopg
 import pytest
 
 import app
+from backend import desk
 from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
@@ -314,23 +315,27 @@ def test_route(db, quote, monkeypatch):
 
 
 def test_one_moment(db, quote, monkeypatch):
-    """찾은 뒤 표시값을 셈하기 전에 연결이 바뀌어도 둘은 같은 때의 것이다. 어긋나면 화면이 옛 결과를 최신으로 안다."""
+    """조회한 뒤 표시값을 셈하기 전에 연결이 바뀌어도 둘은 같은 때의 것이다. 어긋나면 화면이 옛 결과를 최신으로 안다."""
     a = letter(db, "A")
-    before = works_version(db)
+    app.estimates.draft_from_items(db, quote, record=app.record)
 
-    def changed(statement):
-        """조회가 끝나고 표시값을 셈하기 직전에 다른 연결에서 statement를 저장한다. (찾은 번호, 표시값)."""
+    def changed(module, address, statement):
+        """표시값을 셈하기 직전에 다른 연결에서 statement를 저장한 응답. 표시값은 저장하기 전의 것이어야 한다."""
         def late(connection):
             db.execute(statement, (quote, a))
             return works_version(connection)
-        monkeypatch.setattr(routes, "works_version", late)
-        answer = client().get("/messages/staff/search?box=mail&state=등록 완료").json
-        return answer["ids"], answer["works_version"]
+        before = works_version(db)
+        with monkeypatch.context() as patched:
+            patched.setattr(module, "works_version", late)
+            answer = client().get(address).json
+        assert answer["works_version"] == before != works_version(db)
+        return answer
 
-    assert changed("INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s)") == ([1], before)
-    after = works_version(db)
-    assert after != before
-    assert changed("DELETE FROM quote_mail WHERE quote_id=%s AND mid=%s") == ([a, 1], after)
+    link, remove = "INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s)", "DELETE FROM quote_mail WHERE quote_id=%s AND mid=%s"
+    found = "/messages/staff/search?box=mail&state=등록 완료"
+    assert [changed(routes, found, statement)["ids"] for statement in (link, remove)] == [[1], [a, 1]]
+    linked = [{row["mid"] for row in changed(desk, "/products", statement)["mails"]} for statement in (link, remove)]
+    assert [a in mids for mids in linked] == [False, True]
 
 
 def test_given_workdays(db, quote, caplog):
