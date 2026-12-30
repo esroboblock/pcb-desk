@@ -6,10 +6,11 @@ import psycopg
 import pytest
 
 import app
+from backend import desk
 from backend.common import workdays
 from backend.common.documents import Invalid
 from backend.common.workdays import KST
-from backend.mail import tags
+from backend.mail import routes, tags
 from backend.mail.search import from_address, period_range, read_conditions, search
 from backend.quote_requests.service import set_canceled
 from mail_sync import enqueue, register
@@ -311,6 +312,30 @@ def test_route(db, quote, monkeypatch):
     assert ask("box=mail&tags=7") == (400, {"message": "없는 태그가 들어 있습니다."})
     assert ask("box=mail&q=%00")[0] == 400
     assert user.get("/messages/a@example.test/search?box=mail").status_code == 404
+
+
+def test_one_moment(db, quote, monkeypatch):
+    """조회한 뒤 표시값을 셈하기 전에 연결이 바뀌어도 둘은 같은 때의 것이다. 어긋나면 화면이 옛 결과를 최신으로 안다."""
+    a = letter(db, "A")
+    app.estimates.draft_from_items(db, quote, record=app.record)
+
+    def changed(module, address, statement):
+        """표시값을 셈하기 직전에 다른 연결에서 statement를 저장한 응답. 표시값은 저장하기 전의 것이어야 한다."""
+        def late(connection):
+            db.execute(statement, (quote, a))
+            return works_version(connection)
+        before = works_version(db)
+        with monkeypatch.context() as patched:
+            patched.setattr(module, "works_version", late)
+            answer = client().get(address).json
+        assert answer["works_version"] == before != works_version(db)
+        return answer
+
+    link, remove = "INSERT INTO quote_mail(quote_id,mid) VALUES (%s,%s)", "DELETE FROM quote_mail WHERE quote_id=%s AND mid=%s"
+    found = "/messages/staff/search?box=mail&state=등록 완료"
+    assert [changed(routes, found, statement)["ids"] for statement in (link, remove)] == [[1], [a, 1]]
+    linked = [{row["mid"] for row in changed(desk, "/products", statement)["mails"]} for statement in (link, remove)]
+    assert [a in mids for mids in linked] == [False, True]
 
 
 def test_given_workdays(db, quote, caplog):

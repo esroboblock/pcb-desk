@@ -149,10 +149,11 @@ def is_workday(day):
 @web.get("/messages/staff/search", defaults={"box": "staff"})
 @mailbox
 def mail_search(db, box, service):
+    # 찾은 결과와 표시값이 같은 때의 것이어야 한다. 그사이 바뀐 연결이 표시값에만 들면 화면이 옛 결과를 최신으로 안다.
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     try:
         conditions = search.from_address(request.args.items(multi=True))
         result = search.search(db, conditions, addresses=(current_app.config["MAIL_FROM"], virtual_mail.STAFF), now=workdays.now(), is_workday=is_workday)
-        # 찾은 뒤에 셈한다. 먼저 셈하면 그사이 바뀐 연결을 화면이 모른다.
         return {**result, "works_version": works_version(db)}
     except workdays.NoReport as error:
         # 읽을 수 없는 조건과 달리 기간만 고치면 된다. period가 있으면 화면이 고칠 길을 연다.
