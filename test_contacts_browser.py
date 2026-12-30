@@ -229,3 +229,41 @@ def test_stop_using_a_customer(letters, db):
     assert "‘테스트 전자’ 고객사를 더 사용하지 않을까요?" in letters.asked[-1]
     expect(letters.locator(".detail h2 em")).to_have_text("사용 안 함")
     assert db.execute("SELECT active,version FROM customer WHERE id=1").fetchone() == (False, 4)
+
+
+def test_new_products_of_a_stopped_customer(letters, db):
+    """사용하지 않는 고객사라도 진행 중인 견적요청과 발주에서는 신규 제품을 등록하고 분석을 마친다. 제품 목록과 고객사 화면에서는 등록하지 못한다."""
+    db.execute("UPDATE customer SET active=false,version=version+1 WHERE id=1")
+    mid, = db.execute("INSERT INTO mail(sender,title) VALUES ('담당자','진행 중') RETURNING id").fetchone()
+    qid, = db.execute("INSERT INTO quote(mid,customer_id) VALUES (%s,1) RETURNING id", (mid,)).fetchone()
+    count = lambda name: db.execute("SELECT count(*) FROM product WHERE customer_id=1 AND name=%s", (name,)).fetchone()[0]  # noqa: E731
+    box = letters.locator("#productDialog")
+
+    letters.visit(f"quote/{qid}")
+    letters.locator("#products .newProduct").click()
+    box.locator("[name=name]").fill("요청 신규")
+    box.locator("[type=submit]").click()
+    expect(box.locator("[role=status]")).to_have_text("등록되었습니다.")
+    assert count("요청 신규") == 1
+
+    letters.visit("orders/1")
+    letters.locator("#orderForm .newProduct").click()
+    box.locator("[name=name]").fill("발주 신규")
+    box.locator("[type=submit]").click()
+    letters.locator('#orderForm tr:has-text("발주 신규") [name=quantity]').fill("5")
+    submit(letters).click()
+    expect(letters.locator('#orderForm tr:has-text("발주 신규")')).to_contain_text("분석")
+    letters.visit("quotes/o1")
+    letters.locator("[data-finish]").click()
+    expect(letters.locator("[data-finish]")).to_have_count(0)
+    assert count("발주 신규") == 1
+
+    letters.visit("customers/1")
+    expect(letters.locator("#app .newProduct")).to_be_disabled()
+    letters.visit("products")
+    letters.locator("#app .newProduct").click()
+    expect(box.locator("[name=customer_id] option")).to_have_text(["고객사 선택", "다른 고객"])
+    # 업무의 번호를 함께 보내도 제품 목록의 등록은 업무로 보지 않는다.
+    for work in ({}, {"quote": qid}, {"order": 1}, {"quote": 1}):
+        assert letters.evaluate("work=>fetch('./products',{method:'POST',body:JSON.stringify({name:'목록 신규',customer_id:1,...work})}).then(r=>r.status)", work) == 409
+    assert count("목록 신규") == 0
