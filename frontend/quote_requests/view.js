@@ -28,7 +28,8 @@ const targets=request=>request.reanalysis?itemsOf(request.qid).filter(i=>request
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
 const changed=el=>['checkbox','radio'].includes(el.type)?el.checked!==el.defaultChecked:el.value!==savedValue(el)
 function keepDrafts(){
-  const focused=document.activeElement,key=host.contains(focused)&&focused.dataset.draft,selected=!!String(getSelection())
+  const focused=document.activeElement,key=host.contains(focused)&&focused.dataset.draft
+  const {selectionStart,selectionEnd,selectionDirection}=focused
   const drafts=[...host.querySelectorAll('[data-draft]')].filter(changed)
   return ()=>{
     for(const old of drafts){
@@ -43,16 +44,12 @@ function keepDrafts(){
       el.value=old.value
       el.dispatchEvent(new Event('change',{bubbles:true}))
     }
-    // 누르기만 하고 아직 바꾸지 않은 칸에도 이어서 적을 수 있게 초점을 돌려준다.
+    // 누르기만 하고 아직 바꾸지 않은 칸에도 초점과 커서, 골라 둔 글자를 돌려준다.
     const el=key&&host.querySelector(`[data-draft="${key}"]`)
     if(!el||document.activeElement!==document.body)return
     el.focus({preventScroll:true})
-    if(el.type!=='number')return
-    // 숫자 칸의 커서 자리는 읽을 수 없다. 골라 둔 글자는 다시 고르고, 아니면 끝에서 이어 적게 한다.
-    if(selected)return el.select()
-    const {value}=el
-    el.value=''
-    el.value=value
+    // 고르거나 표시하는 칸에는 커서가 없다.
+    if(Number.isInteger(selectionStart))el.setSelectionRange(selectionStart,selectionEnd,selectionDirection)
   }
 }
 // 저장한 칸은 다시 그릴 때 새 값을 보여 준다. 보낸 뒤에 고친 칸은 적던 값으로 남긴다. key로 시작하는 칸을 함께 보낸다.

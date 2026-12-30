@@ -360,33 +360,66 @@ def test_same_product_different_specs(desk, db):
 
 
 def test_field_pressed_while_saving(desk, db):
-    """검토를 저장하고 표를 다시 그리는 사이에 누르기만 한 칸도 초점이 남아 이어서 적을 수 있다. 다른 칸으로 옮겼으면 빼앗지 않는다."""
+    """검토를 저장하고 표를 다시 그려도 KIT 칸의 초점과 커서, 골라 둔 글자, 적던 소수점이 남아 이어서 적은 값이 그대로 저장된다."""
+    db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,120,90)")
+    db.execute("UPDATE quote_item SET combo_id=1")
+    width, memo = desk.locator("#products [name=kit_width]"), desk.locator("#memoText")
+
+    def redrawn(act, decision):
+        """검토를 저장한 뒤 자료를 다시 읽는 답이 오기 전에 act를 한다."""
+        desk.unroute_all()
+        held = hold(desk, "**/overview", "GET")
+        desk.locator('[data-review="1"]').select_option(decision)
+        desk.locator('[data-save-review="1"]').click()
+        wait_for(desk, held)
+        act()
+        held[0].continue_()
+        said(desk, "검토 결과를 저장했습니다.")
+
+    def press(*keys):
+        width.click()
+        for key in keys:
+            desk.keyboard.press(key)
+
+    cases = ((("End", "Shift+ArrowLeft"), "7", 127), (("End", "."), "7", 120.7), (("Home", "ArrowRight"), "5", 1520),
+             (("End",), "5", 1205), (("Home", "Shift+End"), "7", 7))
+    for number, (keys, typed, saved) in enumerate(cases):
+        db.execute("UPDATE quote_combo SET kit_width=120")
+        desk.visit("quote/1")
+        redrawn(lambda: press(*keys), "분석" if number % 2 else "완료")
+        expect(width).to_be_focused()
+        desk.keyboard.type(typed)
+        desk.keyboard.press("Enter")
+        said(desk, "조합의 KIT 사이즈를 저장했습니다.")
+        assert float(db.execute("SELECT kit_width FROM quote_combo").fetchone()[0]) == saved, keys
+
+    # 다른 칸으로 옮겼으면 초점을 빼앗지 않는다.
+    redrawn(lambda: (width.click(), memo.click()), "분석")
+    expect(memo).to_be_focused()
+
+
+def test_kit_size_text(desk, db):
+    """KIT 칸은 숫자만 받는다. 틀린 글자는 저장을 보내지 않고, 앞뒤 빈칸은 빼며 비우면 미입력이 된다."""
     db.execute("INSERT INTO quote_combo(quote_id,kit_width,kit_height) VALUES (1,120,90)")
     db.execute("UPDATE quote_item SET combo_id=1")
     desk.visit("quote/1")
-    width, memo = desk.locator("#products [name=kit_width]"), desk.locator("#memoText")
-    for item, press, typed, expected in ((1, lambda: (width.click(), width.press("End")), "5", "1205"), (2, lambda: width.select_text(), "7", "7")):
-        held = hold(desk, "**/overview", "GET")
-        desk.locator(f'[data-review="{item}"]').select_option("완료")
-        desk.locator(f'[data-save-review="{item}"]').click()
-        wait_for(desk, held)
-        press()
-        held[0].continue_()
-        said(desk, "검토 결과를 저장했습니다.")
-        expect(width).to_be_focused()
-        desk.keyboard.type(typed)
-        expect(width).to_have_value(expected)
-        width.fill("120")
-        desk.unroute_all()
-    held = hold(desk, "**/overview", "GET")
-    desk.locator('[data-review="1"]').select_option("분석")
-    desk.locator('[data-save-review="1"]').click()
-    wait_for(desk, held)
-    width.click()
-    memo.click()
-    held[0].continue_()
-    said(desk, "검토 결과를 저장했습니다.")
-    expect(memo).to_be_focused()
+    size = "SELECT kit_width::float,kit_height::float FROM quote_combo"
+    width, height = desk.locator("#products [name=kit_width]"), desk.locator("#products [name=kit_height]")
+    sent = []
+    desk.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
+    for wrong in ("12a", "1,200", "-5", "1e3", "1.2.3", ".", "1 2"):
+        width.fill(wrong)
+        width.press("Enter")
+        assert width.evaluate("el => !el.validity.valid && el.title"), wrong
+    settle(desk)
+    assert not sent and db.execute(size).fetchone() == (120, 90)
+    for texts, saved in (((" 130.5 ", ".5"), (130.5, .5)), ((" ", ""), (None, None))):
+        width.fill(texts[0])
+        height.fill(texts[1])
+        height.press("Enter")
+        said(desk, "조합의 KIT 사이즈를 저장했습니다.")
+        assert db.execute(size).fetchone() == saved
+        desk.visit("quote/1")
 
 
 def test_finder_closed_late(desk, db):
