@@ -50,8 +50,10 @@ def register(db, data, *, record=None):
         # 화면은 번호를 보낸다. 이름은 그사이 고쳤거나 다른 고객사가 쓰고 있을 수 있다.
         if not customers.get_customer(db, owner, lock=True):
             raise Conflict("다른 화면에서 삭제한 고객사입니다. 새로고침해 확인해 주세요.")
-    else:
+    elif isinstance(owner, str):
         owner = customers.find_customer(db, owner)
+    else:
+        raise ValueError
     if not owner or type(contact) is not bool or contact and person is not None:
         raise ValueError
     receive(db, data["id"], owner, contact=contact, person=person, record=record)

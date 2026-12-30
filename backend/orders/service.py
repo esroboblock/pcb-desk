@@ -85,6 +85,14 @@ def prepare_models(db, owner, oid, raws, *, authorize=None):
     if not isinstance(raws, list):
         raise ValueError
     models = [read_model(raw) for raw in raws]
+    # 견적서의 저장, 완료와 같이 견적, 제품, 발주 모델의 차례로 잠근다. 차례가 다르면 서로를 기다리다 한쪽이 실패한다.
+    # write_models가 견적의 단계를 바꿀 수 있으므로, 같은 견적의 발주끼리도 여기서 차례를 지키게 한다.
+    estimates = {model["estimate"] for model in models} - {None}
+    found = db.execute("""SELECT e.id,e.sheet IS NOT NULL,e.canceled FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
+                          WHERE e.id=ANY(%s) AND coalesce(q.customer_id,e.customer_id)=%s ORDER BY 1 FOR NO KEY UPDATE OF e""",
+                       (list(estimates), owner)).fetchall()
+    if len(found) != len(estimates):
+        raise Conflict("다른 화면에서 삭제한 견적서의 모델이 있습니다. 새로고침해 확인해 주세요.")
     # 한 주문에 두 번 고른 제품도 번호 순서로 한 번만 잠근다.
     chosen = {model["product"] for model in models} - {None}
     with db.cursor(row_factory=dict_row) as cursor:
@@ -93,12 +101,6 @@ def prepare_models(db, owner, oid, raws, *, authorize=None):
             (list(chosen), owner))}
     if len(current) != len(chosen):
         raise Conflict(ITEM_GONE)
-    estimates = {model["estimate"] for model in models} - {None}
-    found = db.execute("""SELECT e.id,e.sheet IS NOT NULL,e.canceled FROM estimate e LEFT JOIN quote q ON q.id=e.quote_id
-                          WHERE e.id=ANY(%s) AND coalesce(q.customer_id,e.customer_id)=%s ORDER BY 1 FOR SHARE OF e""",
-                       (list(estimates), owner)).fetchall()
-    if len(found) != len(estimates):
-        raise Conflict("다른 화면에서 삭제한 견적서의 모델이 있습니다. 새로고침해 확인해 주세요.")
     with db.cursor(row_factory=dict_row) as cursor:
         waiting = {r["id"]: r for r in cursor.execute(
             "SELECT * FROM order_model WHERE order_id=%s AND status='대기' ORDER BY id FOR UPDATE", (oid,))}

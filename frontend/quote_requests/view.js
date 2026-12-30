@@ -28,7 +28,8 @@ const targets=request=>request.reanalysis?itemsOf(request.qid).filter(i=>request
 const savedValue=el=>el.options?([...el.options].find(o=>o.defaultSelected)||el.options[0]).value:el.defaultValue
 const changed=el=>['checkbox','radio'].includes(el.type)?el.checked!==el.defaultChecked:el.value!==savedValue(el)
 function keepDrafts(){
-  const focused=document.activeElement
+  const focused=document.activeElement,key=host.contains(focused)&&focused.dataset.draft
+  const {selectionStart,selectionEnd,selectionDirection}=focused
   const drafts=[...host.querySelectorAll('[data-draft]')].filter(changed)
   return ()=>{
     for(const old of drafts){
@@ -42,8 +43,13 @@ function keepDrafts(){
       if(el.options&&![...el.options].some(option=>option.value===old.value))continue
       el.value=old.value
       el.dispatchEvent(new Event('change',{bubbles:true}))
-      if(old===focused)el.focus({preventScroll:true})
     }
+    // 누르기만 하고 아직 바꾸지 않은 칸에도 초점과 커서, 골라 둔 글자를 돌려준다.
+    const el=key&&host.querySelector(`[data-draft="${key}"]`)
+    if(!el||document.activeElement!==document.body)return
+    el.focus({preventScroll:true})
+    // 고르거나 표시하는 칸에는 커서가 없다.
+    if(Number.isInteger(selectionStart))el.setSelectionRange(selectionStart,selectionEnd,selectionDirection)
   }
 }
 // 저장한 칸은 다시 그릴 때 새 값을 보여 준다. 보낸 뒤에 고친 칸은 적던 값으로 남긴다. key로 시작하는 칸을 함께 보낸다.
@@ -281,11 +287,15 @@ function bindItems(request){
   }
 }
 // 제품 찾기가 제품을 넣을 견적요청이다. 발주 화면도 같은 이름의 함수를 넘긴다. add는 넣지 못한 까닭을 돌려준다.
-const screen=request=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
+const screen=(request,opened=location.hash)=>({place:'요청',quote:request.qid,customer_id:request.customer_id,
   used:()=>new Set(itemsOf(request.qid).map(i=>i.product_id)),
   variant:variant=>products.openEditor({request,variant}),
   create:name=>products.openEditor({request,name}),
-  onClose:()=>host.querySelector('#products .findItem')?.focus({preventScroll:true}),
+  // 닫혔다는 신호는 늦게 올 수 있다. 그사이 다른 화면으로 옮겼거나 다른 칸을 눌렀으면 초점을 빼앗지 않는다.
+  onClose(){
+    if(location.hash!==opened||shownHash()!==opened||document.activeElement.matches('input,select,textarea'))return
+    host.querySelector('#products .findItem')?.focus({preventScroll:true})
+  },
   async add(p,array){
     const redraw=redrawHere()
     const result=await fetch('./quote-items',{method:'POST',body:JSON.stringify({quote:request.qid,action:'add',product:p.id,...array})})
