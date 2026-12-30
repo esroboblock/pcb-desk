@@ -368,7 +368,7 @@ function drawEntry(panel,m){
 // 업무 화면의 조립. 만드는 동안에는 상대 모듈을 읽지 않으므로 함수로 넘기고, 자료는 쓸 때마다 최신 것을 읽는다.
 const {letterEntry,keepLetters,mailPanel,bindMails,pickMails,askUnread}=createLinkedMails({host:app,finder,getMessages:()=>messages,refresh,
   current:(kind,id)=>({estimate:estimates,order:orders})[kind].all().find(o=>o.id===id)})
-const mailTags=createMailTags({host:app,finder,dialog:tagDialog,readMessages,tell})
+const mailTags=createMailTags({host:app,dialog:tagDialog,readMessages,tell})
 const mailList=createMailList({nav:mailNav,panel:conditionPanel,savedDialog,getTags:mailTags.all,getMessages:()=>messages,getWorks:()=>worksVersion,readMessages,tagsOf:mailTags.tagsOf,orderNo:o=>orders.number(o)})
 reportUnsaved(check=>{unsaved=check})
 connect({showTags:mailTags.showLine,tagNames:mailTags.namesOf,drawList:mailList.draw,rows:()=>rows,estimates:()=>estimates.all(),orders:()=>orders.all(),orderNo:o=>orders.number(o),redrawHere,tell,load,messages:()=>messages,readMessages})

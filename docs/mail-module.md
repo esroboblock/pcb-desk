@@ -135,7 +135,7 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 | `mail/list.js` | 직원 메일함의 목록, 등록 여부의 탭과 정렬, 조건 줄의 찾기와 초기화, 쪽 넘기기. `createMailList`가 만든다. 가상 고객의 목록은 `common/search.js`를 그대로 쓴다 |
 | `mail/conditions.js` | 조건 줄의 단추와 그 아래에 뜨는 작은 창. `list.js`가 `createConditions`로 만든다 |
 | `mail/filters.js` | [저장 필터]와 [조건 저장], 연 필터의 줄과 창. `list.js`가 `createSavedFilters`로 만든다 |
-| `mail/tags.js` | 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
+| `mail/tags.js` | 메일 목록과 상세의 태그, 후보, 고르는 작은 창(`#tagPanel`), 태그 관리 화면(`#tags`). `createMailTags`가 만들고 직원 화면에만 있다 |
 | `mail/guest.js` | 가상 고객 화면(guest.html)의 시작 |
 | `mail/style.css` | 메일과 첨부 창의 스타일 |
 | `common/search.js`, `common/search.css` | 목록의 찾기와 거르기, 낱말과 사양을 견주는 규칙, 조사 |
@@ -163,7 +163,8 @@ mail_store.py, mail_sync.py, virtual_mail.py, preview.py는 저장소의 맨 위
 - 목록의 너비는 막대(`.divider`)가 `.mailbox`의 `--list`(%)에 적고 `localStorage`에 남긴다. 28~65이고 처음은 50이다. 틀린 값은 버린다. 막대와 조건 줄은 직원 화면에만 있다.
 - 메일 화면을 떠나거나 다시 그리기 전에 `leave`가 쪽과 두 칸의 스크롤을 적어 둔다. 바로 앞에 보던 것과 주소가 같을 때만 되돌리고, 다르면 고른 메일이 있는 쪽을 처음부터 보인다. 조건이 있으면
   답이 온 뒤에 되돌린다. 위쪽 메뉴의 링크는 목록을 그릴 때마다 마지막 메일의 주소로 맞추며 `#reply`와 `#write`는 넣지 않는다.
-- 상세의 맨 위는 `.detailTop` 한 줄이다. 태그의 자리(`.mailTags`)는 `showTags`가 채우고 [메일 삭제]는 records.js가 넣는다. 글자가 '답장'인 것은 화면에 하나만 둔다.
+- 상세의 맨 위는 `.detailTop` 한 줄이다. 태그의 자리(`.mailTags`)는 `showTags`가 채운다. 태그를 고르는 창은 `#app` 밖에 하나만 있어 같은 메일을 다시 그려도 남는다.
+  태그마다 마지막에 고른 상태를 `choose`가 기억해, 저장하는 중에 다시 바꾸면 끝난 뒤 다를 때만 한 번 더 보낸다. [메일 삭제]는 records.js가 넣는다. 글자가 '답장'인 것은 화면에 하나만 둔다.
 - 정렬은 화면에서만 한다. 시각순이고 시각이 같거나 없으면 번호순이다. 고른 차례는 `localStorage`에 두고 주소와 저장 필터에는 넣지 않는다. 읽거나 쓰지 못해도 최신순으로 그대로 쓴다
   (`common/page.js`의 `remembered`, `remember`).
 - 답에 화면이 모르는 메일이 있거나 답의 `works_version`이 가진 것과 다르면 새로 읽은 뒤 다시 묻는다(세 번까지). 조건을 풀 때는 가진 메일을 바로 보이고,

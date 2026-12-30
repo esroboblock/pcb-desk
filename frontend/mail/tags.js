@@ -1,15 +1,15 @@
 // 메일의 태그. 메일 목록과 상세의 태그, 고르는 창, 태그 관리 화면. 직원 화면에만 있다.
 import {reason} from '../common/api.js'
-import {foundLimit,moreFound,openFinder} from '../common/finder.js'
+import {route} from '../common/navigation.js'
 import {can,safe} from '../common/page.js'
 import {hasWords,having} from '../common/search.js'
 import {announceTags,mailbar,redrawList} from './view.js'
 
-export function createMailTags({host,finder,dialog,readMessages,tell}){
-  let tags=[],attached={},picker
+export function createMailTags({host,dialog,readMessages,tell}){
+  let tags=[],attached={}
   const get=id=>tags.find(t=>t.id===id)
   const tagsOn=mid=>attached[mid]?tags.filter(t=>attached[mid].includes(t.id)):[]
-  const tagHtml=(t,button='')=>`<span class="tag ${t.active?'':'inactive'}" data-tag="${t.id}">#${safe(t.name)}${t.active?'':' · 사용 안 함'}${button}</span>`
+  const tagHtml=t=>`<span class="tag ${t.active?'':'inactive'}" data-tag="${t.id}">#${safe(t.name)}${t.active?'':' · 사용 안 함'}</span>`
   // 메일 목록의 한 줄에 넣을 태그. 태그가 없으면 아무것도 넣지 않는다.
   function tagsOf(mid){
     const own=tagsOn(mid)
@@ -52,76 +52,158 @@ export function createMailTags({host,finder,dialog,readMessages,tell}){
     return saved
   }
 
+  // 태그마다 마지막에 고른 상태. 저장하는 중에 다시 바꾸면 끝난 뒤 다를 때만 한 번 더 보낸다. 실패하면 저장된 상태로 돌아간다.
+  const choosing=new Map(),keyOf=(mid,tag)=>mid+'/'+tag
+  const chosen=(mid,tag)=>choosing.get(keyOf(mid,tag))?.on??!!attached[mid]?.includes(tag)
+  function choose(mid,tag,on,show){
+    const key=keyOf(mid,tag),now=choosing.get(key)
+    if(now){
+      now.on=on
+      return now.done
+    }
+    const job={on}
+    choosing.set(key,job)
+    draw()
+    return job.done=(async()=>{
+      let sent
+      do sent=job.on
+      while(await change(mid,tag,sent?'add':'remove',show)&&job.on!==sent)
+      choosing.delete(key)
+      draw()
+    })()
+  }
+
+  // 지금 상세에 보이는 태그 줄. suggested는 그 메일을 여는 때 정한 후보라 같은 메일을 다시 그려도 그대로 둔다.
+  let shown,suggested=[]
+  const often=()=>tags.filter(t=>t.active&&t.count).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'ko')).slice(0,5).map(t=>t.id)
+  const say=(mid,message)=>{
+    if(panelOpen()&&shown.mid===mid)tell(panel.querySelector('[role=alert]'),message)
+    else if(shown?.mid===mid)tell(shown.problem,message)
+    else alert(message)
+  }
   // 상세 맨 위의 태그 자리(line)를 채운다. 받은 메일과 보낸 메일이 함께 쓴다.
   function showLine(line,mid){
-    const busy=new Set()
-    line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag">＋ 태그</button>':''}<b role="alert"></b>`
-    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),problem=line.querySelector('[role=alert]')
-    const buttons=()=>[...list.querySelectorAll('button')]
-    const focusAt=at=>(buttons()[at]||adding).focus({preventScroll:true})
+    if(shown?.mid!==mid){
+      panel.hidePopover()
+      suggested=often()
+    }
+    line.innerHTML=`<div class="tagList"></div>${can('mail')?'<button type="button" class="quiet addTag" aria-haspopup="dialog" aria-expanded="false">＋ 태그</button>':''}<b role="alert"></b>`
+    const list=line.querySelector('.tagList'),adding=line.querySelector('.addTag'),box=route()[0]
+    shown={mid,adding,problem:line.querySelector('[role=alert]')}
+    const spots=kind=>[...list.querySelectorAll(kind)]
+    // 누른 것이 사라지면 같은 종류의 그 자리로, 없으면 [＋ 태그]로 옮긴다.
+    const focusAt=({kind,tag,at})=>(list.querySelector(`${kind}[data-tag="${tag}"]`)||spots(kind)[at]||adding)?.focus({preventScroll:true})
+    const spotOf=el=>{
+      const kind=['.tagName','.tagOff','.tagOn'].find(name=>el.matches(name))
+      return {kind,tag:el.dataset.tag,at:spots(kind).indexOf(el)}
+    }
+    let last
     draw=()=>{
       if(!line.isConnected)return
-      const at=buttons().indexOf(document.activeElement)
-      list.innerHTML=tagsOn(mid).map(t=>tagHtml(t,can('mail')?`<button type="button" aria-label="${safe(t.name)} 태그 떼기" ${busy.has(t.id)?'disabled':''}>×</button>`:'')).join('')
-      line.hidden=!adding&&!list.children.length
-      if(at>=0)focusAt(at)
-      if(picker?.isConnected&&finder.open)finder.redraw()
+      const own=tagsOn(mid),busy=t=>choosing.has(keyOf(mid,t.id))?'disabled':'',name=t=>safe(t.name)
+      const more=adding?suggested.map(get).filter(t=>t?.active&&!own.includes(t)):[]
+      const html=own.map(t=>`<span class="tag ${t.active?'':'inactive'}"><a class="tagName" data-tag="${t.id}" href="#${box}?tags=${t.id}">#${name(t)}${t.active?'':' · 사용 안 함'}</a>${
+        adding?`<button type="button" class="tagOff" data-tag="${t.id}" aria-label="${name(t)} 태그 떼기" ${busy(t)}>×</button>`:''}</span>`).join('')
+        +(own.length&&more.length?'<span class="tagBar"></span>':'')
+        +more.map(t=>`<button type="button" class="tagOn" data-tag="${t.id}" aria-label="${name(t)} 태그 붙이기" title="${safe(t.description)}" ${busy(t)}>＋ ${name(t)}</button>`).join('')
+      if(html!==last){
+        const spot=list.contains(document.activeElement)&&spotOf(document.activeElement)
+        list.innerHTML=last=html
+        if(spot)focusAt(spot)
+      }
+      line.hidden=!adding&&!own.length
+      drawPanel()
     }
     draw()
     if(!adding)return
     list.onclick=async event=>{
       const button=event.target.closest('button')
       if(!button)return
-      const at=buttons().indexOf(button),tag=Number(button.parentElement.dataset.tag)
-      problem.textContent=''
-      busy.add(tag)
-      button.disabled=true
-      await change(mid,tag,'remove',message=>tell(problem,message))
-      busy.delete(tag)
-      if(!line.isConnected)return
-      draw()
+      const spot=spotOf(button)
+      shown.problem.textContent=''
+      await choose(mid,Number(spot.tag),spot.kind==='.tagOn',message=>say(mid,message))
       // 막힌 단추는 초점을 잃는다. 그사이 다른 곳을 누르지 않았으면 그 자리로 돌려준다.
-      if(document.activeElement===document.body)focusAt(at)
+      if(line.isConnected&&document.activeElement===document.body)focusAt(spot)
     }
+    adding.setAttribute('aria-expanded',panelOpen())
+    // 바깥을 눌러 닫히는 창이라, 다시 누르면 먼저 닫힌 뒤에 click이 온다. 누르기 시작할 때 열려 있었는지 적어 둔다.
+    let pressed
+    adding.onpointerdown=()=>{pressed=panelOpen()}
     adding.onclick=()=>{
-      problem.textContent=''
-      openPicker(mid,problem)
+      const again=pressed||panelOpen()
+      pressed=false
+      if(again)panel.hidePopover()
+      else openPanel()
     }
   }
-  // 고르면 바로 저장하고, 이어서 고를 수 있게 창은 열어 둔다.
-  function openPicker(mid,problem){
-    const form=picker=openFinder('태그 붙이기','태그 이름, 설명',words=>{
-      const usable=tags.filter(t=>t.active),own=tagsOn(mid),hits=usable.filter(t=>hasWords(words,['#'+t.name,t.description]))
-      return hits.slice(0,foundLimit).map(t=>`<div class="hit"><div><b>#${safe(t.name)}</b>${t.description&&`<small>${safe(t.description)}</small>`}</div>
-        ${own.includes(t)?'<em>붙음</em>':`<button type="button" data-tag="${t.id}" aria-label="${safe(t.name)} 태그 붙이기">붙이기</button>`}</div>`).join('')+moreFound(hits.length)
-        ||`<small>${usable.length?`${safe(having(words.trim()))}태그가 없습니다.`:'사용하는 태그가 없습니다. 태그 관리에서 추가해 주세요.'}</small>`
-    },'<b role="alert"></b><div role="status"></div><div class="productActions"><a href="#tags">태그 관리</a><button type="button">닫기</button></div>')
-    const words=form.elements.words,found=form.querySelector('.found'),refused=form.querySelector('[role=alert]'),status=form.querySelector('[role=status]')
-    const open=()=>form.isConnected&&finder.open,redraw=finder.redraw
-    // 저장한 뒤의 읽기가 늦게 끝나 다시 그려도 다음 단추로 옮긴 초점을 돌려준다.
-    finder.redraw=()=>{
-      const tag=found.contains(document.activeElement)&&document.activeElement.dataset.tag
-      redraw()
-      if(tag)(found.querySelector(`[data-tag="${tag}"]`)||words).focus({preventScroll:true})
+
+  // [＋ 태그] 아래에 뜨는 작은 창. 체크할 때마다 저장하고 창은 열어 둔다. #app 밖에 하나만 두어 상세를 다시 그려도 남는다.
+  const panel=document.createElement('div')
+  panel.id='tagPanel'
+  panel.popover='auto'
+  panel.setAttribute('role','dialog')
+  panel.setAttribute('aria-label','메일 태그')
+  document.body.append(panel)
+  const panelOpen=()=>panel.matches(':popover-open')
+  let rows
+  function openPanel(){
+    shown.problem.textContent=''
+    panel.innerHTML=`<header><b>메일 태그</b><button type="button" class="quiet" aria-label="닫기">×</button></header>
+      <input type="search" autocomplete="off" aria-label="태그 찾기" placeholder="태그 이름, 설명"><b role="alert"></b><div class="choices"></div><small class="noTag"></small>
+      <footer><small>선택한 메일 한 통에만 적용됩니다.</small><a href="#tags">태그 관리</a></footer>`
+    rows=undefined
+    panel.querySelector('header button').onclick=()=>panel.hidePopover()
+    panel.querySelector('input').oninput=find
+    panel.querySelector('.choices').onchange=({target})=>{
+      const {mid}=shown
+      panel.querySelector('[role=alert]').textContent=''
+      choose(mid,Number(target.value),target.checked,message=>say(mid,message))
     }
-    // 다른 탭이 메일을 보내 화면을 다시 그려도 창은 남긴다.
-    finder.stay=location.hash
-    finder.onclose=()=>{if(document.activeElement===document.body)host.querySelector('.addTag')?.focus({preventScroll:true})}
-    found.onclick=async event=>{
-      const button=event.target.closest('button')
-      if(!button||found.inert)return
-      const t=get(Number(button.dataset.tag))
-      refused.textContent=status.textContent=''
-      found.inert=true
-      const saved=await change(mid,t.id,'add',message=>tell(open()?refused:problem,message))
-      found.inert=false
-      if(!open())return
-      if(saved)status.textContent=`#${t.name} 태그를 붙였습니다.`
-      if(document.activeElement===words)return
-      words.focus()
-      words.select()
-    }
+    // 닫으면 브라우저가 연 때의 초점으로 돌려준다.
+    shown.adding.focus({preventScroll:true})
+    panel.showPopover()
+    drawPanel()
+    place()
+    panel.querySelector('input').focus()
   }
+  // 목록이 그대로면 체크만 바꿔 초점과 찾던 말이 남게 한다.
+  function drawPanel(){
+    if(!panelOpen())return
+    const list=panel.querySelector('.choices'),html=tags.filter(t=>t.active)
+      .map(t=>`<label><input type="checkbox" value="${t.id}"><b>#${safe(t.name)}</b><small>${safe(t.description)}</small></label>`).join('')
+    if(html!==rows){
+      const at=list.contains(document.activeElement)&&document.activeElement.value
+      list.innerHTML=rows=html
+      if(at)(list.querySelector(`[value="${at}"]`)||panel.querySelector('input')).focus({preventScroll:true})
+    }
+    for(const box of list.querySelectorAll('input'))box.checked=chosen(shown.mid,Number(box.value))
+    find()
+  }
+  function find(){
+    const words=panel.querySelector('[type=search]').value.trim(),labels=[...panel.querySelectorAll('.choices label')],none=panel.querySelector('.noTag')
+    for(const label of labels)label.hidden=!hasWords(words,[...label.children].map(el=>el.textContent))
+    none.hidden=labels.some(label=>!label.hidden)
+    none.textContent=none.hidden?'':labels.length?`${having(words)}태그가 없습니다.`:'사용하는 태그가 없습니다. 태그 관리에서 추가해 주세요.'
+    panel.querySelector('.choices').hidden=!none.hidden
+  }
+  // 단추 바로 아래에 두고, 오른쪽 끝에서는 안쪽으로 당긴다. 상세나 페이지가 움직이면 따라간다.
+  function place(){
+    if(!panelOpen()||!shown.adding.isConnected)return
+    const box=shown.adding.getBoundingClientRect(),top=Math.max(8,box.bottom+4)
+    panel.style.maxHeight=Math.max(220,innerHeight-top-12)+'px'
+    panel.style.left=Math.max(8,Math.min(box.left,document.documentElement.clientWidth-panel.offsetWidth-8))+'px'
+    panel.style.top=top+'px'
+  }
+  addEventListener('resize',place)
+  addEventListener('scroll',event=>{if(!panel.contains(event.target))place()},true)
+  // 다른 화면이나 다른 메일로 옮기면 닫는다.
+  addEventListener('hashchange',()=>{if(route()[1]!==String(shown?.mid))panel.hidePopover()})
+  panel.addEventListener('toggle',({newState})=>{
+    if(!shown.adding)return
+    shown.adding.setAttribute('aria-expanded',newState==='open')
+    // 바깥의 빈 곳을 눌러 닫았으면 초점을 단추로 돌려준다. 다른 칸을 눌렀으면 그대로 둔다.
+    if(newState==='closed'&&document.activeElement===document.body)shown.adding.focus({preventScroll:true})
+  })
 
   // 태그 관리 화면(#tags). 지우지 않고 사용하지 않게 바꾼다.
   function render(){
