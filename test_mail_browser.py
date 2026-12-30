@@ -350,9 +350,9 @@ def test_people(virtual, desk, db):
     desk.visit(f"mail/{mid}")
     detail = desk.locator(".detail")
     expect(detail.locator(".person")).to_have_count(5)
-    assert people(detail) == [["보낸 사람", "박민수", "visitor@example.test", ""], ["받는 사람", "영업팀", "Desk@Example.test", "사내 주소"], ["", "", "sales@example.test", ""],
-                              ["참조", "김영수", "Kim@Buyer.example", ""], ["", odd[:200].rstrip(), long, ""]]
-    assert detail.locator(".addressOwner").nth(3).evaluate("el => ({...el.dataset})") == {"address": "kim@buyer.example", "name": "김영수"}
+    assert people(detail) == [["보낸 사람", "박민수", "visitor@example.test", "＋ 연락처"], ["받는 사람", "영업팀", "Desk@Example.test", "사내 주소"], ["", "", "sales@example.test", "＋ 연락처"],
+                              ["참조", "김영수", "Kim@Buyer.example", "＋ 연락처"], ["", odd[:200].rstrip(), long, "＋ 연락처"]]
+    assert detail.locator(".addressOwner").nth(3).evaluate("el => ({...el.dataset})") == {"address": "kim@buyer.example", "name": "김영수", "edit": ""}
     for width in (1024, 1440):
         desk.set_viewport_size({"width": width, "height": 800})
         assert detail.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -366,7 +366,7 @@ def test_people(virtual, desk, db):
     db.execute("UPDATE mail SET recipients=%s WHERE id=2", ([f"p{n}@example.test" for n in range(7)],))
     desk.visit("mail/2")
     detail.get_by_role("button", name="외 3명 보기").press("Enter")
-    assert len(people(detail)) == 8 and desk.evaluate("document.activeElement.textContent").strip().endswith("p4@example.test")
+    assert len(people(detail)) == 8 and desk.evaluate("document.activeElement.textContent").strip().startswith("p4@example.test")
     # 견적서의 연결된 메일에도 같이 보인다.
     db.execute("UPDATE mail SET recipients=%s WHERE id=1", (["desk@example.test"],))
     desk.visit("quote/1")
