@@ -401,3 +401,32 @@ def test_same_receipt_again(desk, db):  # noqa: F811
     expect(works(desk)).to_contain_text("최초 접수 메일")
     expect(desk.locator("#register")).to_be_hidden()
     assert desk.asked == []
+
+
+@both
+def test_customer_mails(desk, db):  # noqa: F811
+    """고객사 목록의 메일 수와 상세의 연결된 메일은 메일함에서 고객사 이름으로 찾은 것과 같다. 추가 자료로만 이은 메일도 나오고, 두 업무로 이어도 한 번이며, 업무를 취소해도 남고, 연결을 빼면 사라진다."""
+    letter(db, "이어지지 않은 메일")
+    both_ids = lambda place, selector: desk.locator(f'{place} a[href^="#mail/"]{selector}').evaluate_all(  # noqa: E731
+        "links => links.map(a => Number(a.hash.split('/')[1].split('?')[0])).sort()")
+
+    def shown(*ids):
+        desk.visit("customers")
+        expect(desk.locator("#app tr", has=desk.get_by_role("link", name="테스트 전자", exact=True)).locator("td").nth(1)).to_have_text(f"{len(ids)}건")
+        desk.visit("customers/1")
+        expect(desk.locator("#app h3", has_text="연결된 메일")).to_have_text(f"연결된 메일 {len(ids)}")
+        assert both_ids("#app table", "") == list(ids)
+        desk.visit("mail?q=테스트 전자")
+        expect(items(desk)).to_have_count(len(ids))
+        assert both_ids(".results", ".item") == list(ids)
+
+    shown(1, 2)
+    link(db, 3, estimate=1)
+    shown(1, 2, 3)
+    link(db, 3, order=1)
+    shown(1, 2, 3)
+    db.execute("DELETE FROM order_mail WHERE mid=3")
+    db.execute("UPDATE quote SET canceled=true,cancel_reason='일정 변경' WHERE id=1")
+    shown(1, 2, 3)
+    db.execute("DELETE FROM quote_mail WHERE mid=3")
+    shown(1, 2)
