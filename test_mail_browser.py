@@ -129,9 +129,9 @@ def test_to_the_work(desk, db):
     expect(links).to_have_count(2)
     assert [link.get_attribute("href") for link in links.all()] == ["#quote/1", "#orders/1"]
     expect(links.first).to_contain_text(number)
-    expect(desk.locator("#register")).to_have_count(0)
-    expect(desk.locator("#receive")).to_have_count(0)
     desk.get_by_role("button", name="견적·수주 접수").click()
+    expect(desk.locator("#register")).to_be_hidden()
+    expect(desk.locator("#receive")).to_be_hidden()
     expect(desk.locator('.mailEntry a[href="#orders/1"]')).to_be_visible()
     links.first.click()
     expect(desk.locator('#linkedMails [data-mail="1"]')).to_contain_text("원본 메일")
@@ -148,7 +148,7 @@ def test_to_the_work(desk, db):
     desk.locator("#customer").select_option("1")
     desk.locator("#register").click()
     expect(desk.locator('.detail a[href="#quote/2"]')).to_be_visible()
-    expect(desk.locator("#customer")).to_have_count(0)
+    expect(desk.locator("#customer")).to_be_hidden()
     expect(desk.locator("#receive")).to_be_enabled()
     assert db.execute("SELECT customer_id FROM quote WHERE id=2").fetchone() == (1,)
 

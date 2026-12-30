@@ -302,3 +302,102 @@ def test_both_boxes(desk, db):  # noqa: F811
     expect(desk.locator(".detail h2")).to_have_text("견적 요청")
     assert desk.evaluate("location.hash.split('?')[0]") == "#all/1" and "addr=kim" in desk.url
     expect(items(desk)).to_have_count(2)
+
+
+def entry(page, register, receive, customer):  # noqa: F811
+    """접수 칸에 보이는 것: 두 단추와 고객사를 고르는 칸."""
+    for selector, shown in (("#register", register), ("#receive", receive), ("#customer", customer)):
+        expect(page.locator(selector)).to_be_visible(visible=shown)
+
+
+@both
+@pytest.mark.parametrize("chosen", [False, True])
+def test_entry_of_an_ordered_mail(desk, db, chosen):  # noqa: F811
+    """수주에 이은 메일은 견적요청으로도 발주로도 새로 접수할 수 없다. 이은 직후에도 다시 열어도 까닭과 그 발주로 가는 길이 보인다. 연결을 빼면 고른 고객사와 단추가 돌아온다."""
+    _, order = numbers(db)
+    toggle, note = desk.get_by_role("button", name="견적·수주 접수"), desk.locator(".mailEntry")
+
+    def refused():
+        entry(desk, False, False, False)
+        expect(note).to_contain_text("수주에 이은 메일이라 견적요청으로 새로 등록할 수 없습니다.")
+        expect(note).to_contain_text("[기존 업무 연결]")
+        expect(note.locator('a[href="#orders/1"]')).to_contain_text(order)
+
+    def join(key):
+        found = finder(desk)
+        pick(found, key)
+        submit(found).click()
+        expect(found).to_be_hidden()
+
+    desk.visit("mail/2")
+    entry(desk, True, True, True)
+    if chosen:
+        desk.locator("#customer").select_option("2")
+    join("order/1")
+    expect(works(desk)).to_have_count(1)
+    if not chosen:
+        # 고른 것이 없으면 이어진 업무가 생길 때 칸을 접는다.
+        expect(note).to_be_hidden()
+        toggle.click()
+    refused()
+    # 다른 곳에서 수주의 연결을 뺐다. 견적에 추가 자료로만 이은 메일은 새로 접수할 수 있다.
+    db.execute("DELETE FROM order_mail WHERE mid=2")
+    join("quote/1")
+    expect(works(desk).locator('a[href="#quote/1"]')).to_be_visible()
+    if not chosen and note.is_hidden():
+        toggle.click()
+    entry(desk, True, True, True)
+    expect(desk.locator("#customer")).to_have_value("2" if chosen else "")
+    # 다시 이어 숨긴 값은 옮길 때 묻지 않는다. 자료를 새로 읽어도 그 발주의 링크에 둔 초점은 남는다.
+    join("order/1")
+    expect(works(desk)).to_have_count(2)
+    if note.is_hidden():
+        toggle.click()
+    refused()
+    link(db, 3, order=1)
+    desk.locator(".conditions [type=search]").fill("문의")
+    note.locator("a").focus()
+    expect(works(desk).locator('[data-mate="3"]')).to_be_visible()
+    expect(note.locator("a")).to_be_focused()
+    items(desk).filter(has_text="바깥 문의").click()
+    expect(desk.locator(".detail h2")).to_have_text("바깥 문의")
+    assert desk.asked == []
+    desk.visit("mail/2")
+    toggle.click()
+    refused()
+
+
+@both
+def test_received_by_another(desk, db):  # noqa: F811
+    """다른 사람이 먼저 다른 고객사로 접수했으면 까닭을 알리고 그 견적을 보인다. 고른 고객사는 남아 발주로 가져갈 수 있다."""
+    desk.visit("mail/2")
+    desk.locator("#customer").select_option("2")
+    app.create_quote(db, 2, 1)
+    number, = db.execute("SELECT number FROM quote WHERE mid=2").fetchone()
+    desk.locator("#register").click()
+    expect(works(desk)).to_contain_text(number)
+    said, = desk.asked
+    assert number in said and "테스트 전자" in said
+    entry(desk, False, True, True)
+    expect(desk.locator("#customer")).to_have_value("2")
+    expect(desk.locator(".mailEntry")).to_contain_text("이미 견적요청으로 접수한 메일이라 다시 등록할 수 없습니다.")
+    expect(desk.locator(".entryNote")).to_be_focused()
+    expect(items(desk).filter(has_text="문의").filter(has_text=number)).to_have_count(1)
+    assert db.execute("SELECT customer_id FROM quote WHERE mid=2").fetchall() == [(1,)]
+    # 새로 열면 고르게 하지 않는다.
+    desk.asked.clear()
+    desk.agree = True
+    desk.reload()
+    desk.get_by_role("button", name="견적·수주 접수").click()
+    entry(desk, False, True, False)
+
+
+def test_same_receipt_again(desk, db):  # noqa: F811
+    """저장은 됐는데 답을 받지 못해 같은 내용으로 다시 보내면 알림 없이 접수된 것으로 보인다."""
+    desk.visit("mail/2")
+    desk.locator("#customer").select_option("1")
+    app.create_quote(db, 2, 1)
+    desk.locator("#register").click()
+    expect(works(desk)).to_contain_text("최초 접수 메일")
+    expect(desk.locator("#register")).to_be_hidden()
+    assert desk.asked == []

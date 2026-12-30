@@ -293,11 +293,15 @@ const screen=request=>({place:'요청',quote:request.qid,customer_id:request.cus
     await redraw()
   }})
 // 받은 메일을 견적요청으로 접수한다. contact면 보낸 사람을 고객사의 담당자로 함께 저장하고, person은 고른 담당자다. 떠난 뒤에 접수됐으면 알린다.
+// 다른 사람이 먼저 접수했거나 이어 거절됐으면(409) true를 돌려준다.
 async function register(mid,customerId,contact,person){
   const redraw=redrawHere()
   try{
     const response=await fetch('./quotes',{method:'POST',body:JSON.stringify({id:mid,customer:customerId,contact,contact_id:person})})
-    if(!response.ok)return alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
+    if(!response.ok){
+      alert(await reason(response,'변경하지 못했습니다. 연결 상태를 확인하세요.'))
+      return response.status===409
+    }
     if(!await redraw())alert(madeNote('quotes',mid))
   }catch(error){alert(error.saved?madeNote('quotes',mid):'제품 분석 목록을 새로고침해 등록 여부를 확인해 주세요.')}
 }

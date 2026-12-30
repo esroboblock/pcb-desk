@@ -5,6 +5,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from test_late_reply import settle  # noqa: E402
 from test_mail_browser import both, desk, permit, virtual  # noqa: E402,F401
+from test_mail_works_browser import link  # noqa: E402
 from test_product_dialog import page  # noqa: E402,F401
 from test_virtual_mail import enabled  # noqa: E402,F401
 
@@ -344,6 +345,15 @@ def test_unknown_without_address(letters, db, reached, fixed, existing):
     assert len(sent) == 2 and saved(db) == [*before, last]
 
 
+def read_again(page):  # noqa: F811
+    """다른 화면에서 바뀐 것을 읽게, 메일 4를 함께 받은 다른 사람의 연락처를 고친다."""
+    owner(page, ONE, 4).locator("button").click()
+    phone = panel(page).locator("[name=phone]")
+    phone.fill(phone.input_value() + "1")
+    panel(page).get_by_role("button", name="변경 저장").click()
+    expect(panel(page)).to_be_hidden()
+
+
 @both
 @pytest.mark.parametrize("first", [False, True], ids=["customer-first", "contact-first"])
 def test_sender_of_another_customer(letters, db, first):
@@ -369,13 +379,8 @@ def test_check_by_hand_stays(letters, db):
     check, note = keep.locator("input"), keep.locator("small")
 
     def forget():
-        """다른 화면에서 보낸 사람을 지우고, 이 화면은 다른 연락처를 고치며 자료를 새로 읽는다."""
         db.execute("DELETE FROM customer_contact WHERE address=%s", (NEW,))
-        owner(letters, ONE, 4).locator("button").click()
-        phone = panel(letters).locator("[name=phone]")
-        phone.fill(phone.input_value() + "1")
-        panel(letters).get_by_role("button", name="변경 저장").click()
-        expect(panel(letters)).to_be_hidden()
+        read_again(letters)
 
     def start():
         letters.visit("all/4")
@@ -402,3 +407,34 @@ def test_check_by_hand_stays(letters, db):
     expect(check).not_to_be_checked()
     forget()
     expect(check).to_be_checked()
+
+
+@both
+@pytest.mark.parametrize("chosen", [False, True], ids=["untouched", "chosen"])
+def test_entry_hidden_and_back(letters, db, chosen):
+    """업무가 이어져 접수 칸이 숨은 동안 연락처를 추가해도, 다시 보일 때 고른 고객사와 담당자가 맞다. 고르지 않았으면 비어 있고, 숨은 동안에는 옮길 때 묻지 않는다."""
+    db.execute("UPDATE mail SET recipients=%s WHERE id=4", ([ONE],))
+    customer, person, where = letters.locator("#customer"), letters.locator(".contactPick select"), letters.locator(".mailEntry")
+    toggle = letters.get_by_role("button", name="견적·수주 접수")
+    letters.visit("mail/4")
+    if chosen:
+        customer.select_option(label="세림전자")
+        expect(person).to_have_value("")
+    link(db, 4, order=1)
+    read_again(letters)
+    expect(customer).to_be_hidden()
+    add_sender(letters, "세림전자")
+    db.execute("DELETE FROM order_mail WHERE mid=4")
+    read_again(letters)
+    if where.is_hidden():
+        toggle.click()
+    expect(customer.locator("option:checked")).to_have_text("세림전자" if chosen else "거래 고객사 선택")
+    if chosen:
+        expect(person.locator("option:checked")).to_contain_text("김영수")
+        expect(letters.locator(".contactSave")).to_be_hidden()
+    link(db, 4, order=1)
+    read_again(letters)
+    expect(customer).to_be_hidden()
+    letters.evaluate("location.hash='mail/1'")
+    expect(letters.locator('.turn[data-mail="1"]')).to_be_visible()
+    assert letters.asked == [] and letters.errors == []
