@@ -119,10 +119,11 @@ def test_sheet_under_board(tab, db, models, sheets, web):  # noqa: F811
     with db.transaction():
         data = body(db, *models[:2], sheet=1, version=1)
         data["head"]["cells"]["special"] = "다른 기기에서 고침"
-        app.save_spec(db, data)
+        with pytest.raises(app.Conflict):
+            app.save_spec(db, data)
     type_in(tab, sheets[0])
     expect(result(tab)).to_have_class("same")
-    expect(paper).to_contain_text("다른 기기에서 고침")
+    expect(paper).not_to_contain_text("다른 기기에서 고침")
     # 답이 거절이면 지운다.
     tab.route("**/process-scan", lambda route: route.abort(), times=1)
     type_in(tab, sheets[1])
@@ -823,29 +824,17 @@ def test_other_screens(tab, db, sheets, web):  # noqa: F811
     place = tab.locator(".specPlace")
     tab.goto(f"{web}/#specs/1")
     expect(place).to_contain_text("아직 찍지 않았습니다")
-    expect(tab.locator(".specModels .drop")).to_have_count(2)
-    # 열어 둔 사이 공정에서 찍히면 모델을 뺀 저장은 막고 까닭을 알린다.
+    expect(tab.locator(".specModels .drop")).to_have_count(0)
+    expect(tab.locator(".save")).to_be_disabled()
+    expect(tab.locator(".specModels [contenteditable]")).to_have_count(0)
     scan(web, sheets[0], "P2")
     db.execute("UPDATE process_place SET entered='2026-12-31T15:05:00Z'")
-    tab.once("dialog", lambda dialog: dialog.accept())
-    tab.locator(".specModels .drop").first.click()
-    tab.locator(".save").click()
-    expect(tab.locator(".specTools [role=status]")).to_contain_text("모델을 더하거나 빼거나 수량을 바꿀 수 없습니다")
-    tab.once("dialog", lambda dialog: dialog.accept())
     tab.reload()
     expect(place).to_contain_text("도금 2027-01-01 00:05")
     expect(tab.locator(".bring")).to_be_disabled()
-    expect(tab.locator(".specModels .drop")).to_have_count(0)
     expect(tab.locator('.specModels [data-key="quantity"], .specModels [data-key="kit"]')).to_have_count(0)
-    expect(tab.locator(".specNotes")).to_contain_text("모델과 수량은 바꿀 수 없습니다")
-    # 나머지 칸은 고쳐 저장한다.
-    tab.locator('.specModels [data-line="0"] [data-key="finish"]').fill("금도금")
-    tab.locator(".save").click()
-    expect(tab.locator(".specTools [role=status]")).to_have_text("저장했습니다.")
-    expect(tab.locator(".bring")).to_be_disabled()
-    # 삭제는 까닭을 알리고 막는다.
     tab.locator(".deleteRecord").click()
-    expect(tab.locator("#deleteDialog")).to_contain_text("공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다.")
+    expect(tab.locator("#deleteDialog")).to_contain_text("발행한 사양서는 삭제할 수 없습니다.")
     expect(tab.locator("#deleteDialog .confirmDelete")).to_have_count(0)
     tab.keyboard.press("Escape")
     # 수주 상세에도 보인다.
@@ -855,14 +844,14 @@ def test_other_screens(tab, db, sheets, web):  # noqa: F811
     tab.goto(f"{web}/#process")
     tab.reload()
     expect(column(tab, "P2").locator("small")).to_have_text("01-01 00:05")
-    # 잘못 찍은 것을 빼면 모델을 다시 바꿀 수 있고 삭제는 그대로 막는다.
+    # 잘못 찍은 것을 빼도 발행한 구성은 고치거나 지울 수 없다.
     choose(tab, "P2")
     tab.locator(".takeOut").click()
     tab.locator("#deleteDialog .confirmDelete").click()
     expect(result(tab)).to_contain_text("도금에서 뺐습니다.")
     tab.goto(f"{web}/#specs/1")
     expect(place).to_contain_text("공정에서 뺐습니다")
-    expect(tab.locator(".bring")).to_be_enabled()
-    expect(tab.locator(".specModels .drop")).to_have_count(2)
+    expect(tab.locator(".bring")).to_be_disabled()
+    expect(tab.locator(".specModels .drop")).to_have_count(0)
     tab.locator(".deleteRecord").click()
-    expect(tab.locator("#deleteDialog")).to_contain_text("공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다.")
+    expect(tab.locator("#deleteDialog")).to_contain_text("발행한 사양서는 삭제할 수 없습니다.")

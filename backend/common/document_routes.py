@@ -18,7 +18,7 @@ def options(kind):
         abort(404)
     config = registry(kind)
     return json_response(dict(default=config.default, forms=["basic", *config.forms],
-                              editors=[dict(name=name, fields=m.fields, region=m.region, buttons=m.buttons or [name])
+                              editors=[dict(name=name, version=m.version, fields=m.fields, region=m.region, buttons=m.buttons or [name])
                                        for name, m in config.modules.items() if m.editor or m.calculate]))
 
 

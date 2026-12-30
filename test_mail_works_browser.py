@@ -44,7 +44,7 @@ def link(db, mid, note="", **to):
 
 
 def numbers(db):
-    return [db.execute(f"SELECT number FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order")]
+    return [db.execute(f"SELECT coalesce(number,'초안 #'||id) FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order")]
 
 
 @both
@@ -374,6 +374,8 @@ def test_received_by_another(desk, db):  # noqa: F811
     desk.locator("#customer").select_option("2")
     app.create_quote(db, 2, 1)
     number, = db.execute("SELECT number FROM quote WHERE mid=2").fetchone()
+    assert number is None
+    number = "초안 #2"
     desk.locator("#register").click()
     expect(works(desk)).to_contain_text(number)
     said, = desk.asked

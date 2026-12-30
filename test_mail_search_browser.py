@@ -841,7 +841,7 @@ def clear(page):  # noqa: F811
 
 
 def number(db):
-    return db.execute("SELECT number FROM quote WHERE id=1").fetchone()[0]
+    return db.execute("SELECT number FROM quote WHERE id=1").fetchone()[0] or "초안 #1"
 
 
 def test_linked_elsewhere(tagged, db):  # noqa: F811

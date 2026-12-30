@@ -45,7 +45,7 @@ def test_hold_and_save(db, models):  # noqa: F811
     # 저장하면 이 화면이 쥔 것을 모두 푼다.
     assert held(db) == [(c, YOURS, "이담당")] and hold(you, YOURS, a, b, c) == {a: None}
     assert hold(you, YOURS, c) == {} and held(db) == [(c, YOURS, "이담당")]
-    assert db.execute("SELECT DISTINCT area FROM business_history ORDER BY 1").fetchall() == [("orders",), ("specifications",)]
+    assert db.execute("SELECT DISTINCT area FROM business_history ORDER BY 1").fetchall() == [("specifications",)]
     # 있던 사양서에 더할 때도 같다. 쥐지 않은 모델은 전처럼 저장된다.
     assert me.post("/specs", json=body(db, a, c, sheet=1, version=1, screen=MINE)).status_code == 409
     assert me.post("/specs", json=body(db, a, d, sheet=1, version=1, screen=MINE)).status_code == 204
@@ -118,4 +118,4 @@ def test_at_the_same_time(db, models, web):  # noqa: F811
         done = [save.result() for save in saves]
         assert all(code in (201, 409) for code in done) and gone.result() in (200, 204)
         [beat.result() for beat in beats]
-    assert db.execute("SELECT count(*) FROM order_model WHERE status='투입'").fetchone()[0] == done.count(201)
+    assert db.execute("SELECT count(*) FROM spec_claim").fetchone()[0] == done.count(201)

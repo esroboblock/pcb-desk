@@ -207,8 +207,12 @@ def transition(db, data, *, record, actor):
         if not number:
             number = next_number(db, "estimate_counter", "E-")
             db.execute("UPDATE quote SET number=%s WHERE id=%s", (number, eid))
+        company, contact, details = db.execute("""SELECT c.name,cc.name,cc.phone FROM quote q
+            JOIN customer c ON c.id=q.customer_id LEFT JOIN customer_contact cc ON cc.id=q.contact_id
+            WHERE q.id=%s""", (eid,)).fetchone()
         frozen = publication.snapshot(db, "estimate", eid, revision, data["version"], actor, number,
-                                      {"sheet": issued, "specs": specs, "customer_id": draft["customer"]}, extensions)
+                                      {"sheet": issued, "specs": specs, "customer_id": draft["customer"],
+                                       "company": company, "contact": contact, "phone": details}, extensions)
         db.execute("INSERT INTO quote_revision(quote_id,revision,sheet,specs,publication) VALUES(%s,%s,%s,%s,%s)",
                    (eid, revision, Jsonb(issued), Jsonb(specs), frozen))
         index_revision(db, eid, revision, issued)
@@ -237,11 +241,13 @@ def transition(db, data, *, record, actor):
                    (action == "cancel", reason, eid))
         if action == "resume" and revision:
             # 전환 전에 취소된 발행 건만 해당한다. 진행 중이던 개정 양식을 발행본으로 간주하지 않는다.
-            db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false FROM quote_revision r
+            db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false,
+                          extensions=coalesce(r.publication->'extensions','{}'::jsonb) FROM quote_revision r
                           WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     elif action == "discard":
         reanalysis.restore_links(db, eid)
         db.execute("""UPDATE quote q SET sheet=r.sheet,drafting=false,version=version+1,
+                      extensions=coalesce(r.publication->'extensions','{}'::jsonb),
                       stage=CASE WHEN r.sent IS NULL THEN '발행 완료' ELSE '발송 완료' END
                       FROM quote_revision r WHERE q.id=%s AND r.quote_id=q.id AND r.revision=%s""", (eid, revision))
     else:
@@ -710,7 +716,9 @@ def catalog(db):
                                             FROM estimate e JOIN quote q ON q.id=e.id ORDER BY e.id DESC""").fetchall(),
             "price_reviews": cursor.execute("SELECT quote_id,position,reason FROM quote_price_review ORDER BY quote_id,position").fetchall(),
             "estimate_map": cursor.execute("SELECT estimate_id,quote_id FROM legacy_estimate_map ORDER BY estimate_id").fetchall(),
-            "revisions": cursor.execute("""SELECT quote_id AS estimate_id,revision,sheet,completed,sent,publication FROM quote_revision
+            "revisions": cursor.execute("""SELECT quote_id AS estimate_id,revision,
+                                                   coalesce(publication#>'{document,sheet}',sheet) AS sheet,
+                                                   completed,sent,publication FROM quote_revision
                                            ORDER BY quote_id,revision DESC""").fetchall(),
             "sends": cursor.execute("SELECT id,quote_id AS estimate_id,revision,sent,sender FROM quote_send ORDER BY id").fetchall(),
             "unsends": cursor.execute("SELECT id,quote_id AS estimate_id,revision,send_id,sent,undone,reason,actor FROM quote_unsend ORDER BY id").fetchall(),

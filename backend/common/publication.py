@@ -34,14 +34,17 @@ class Registry:
             return {}
         entry = deepcopy(values[name])
         if module.read:
-            return module.read(entry["version"], entry["value"])
+            decoded = module.read(entry["version"], entry["value"])
+            if decoded is None:
+                raise ValueError("지원하지 않는 확장 형식입니다.")
+            return decoded
         if entry["version"] != module.version:
             raise ValueError
         return entry["value"]
 
     def available(self, values, action):
         decoded = {}
-        for name in self.modules.keys() | set(self.required.get(action, ())):
+        for name in sorted(self.modules.keys() | set(self.required.get(action, ()))):
             try:
                 decoded[name] = self.decode(name, values)
             except Exception:

@@ -114,9 +114,9 @@ def test_saving_keeps_the_sheet(desk, db):
 
 
 @both
-@pytest.mark.parametrize("button", ["저장", "견적서 보기 · PDF"])
 @pytest.mark.parametrize("find,hit", [(".findRow", '[data-product="3"]'), (".findOrder", "[data-order-model]")])
-def test_line_added_while_saving(desk, db, button, find, hit):
+def test_line_added_while_saving(desk, db, find, hit):
+    button = "저장"
     """저장하는 동안 찾기 창으로 넣은 줄은 남고, 아직 저장하지 않았다고 알린다. 다시 저장하면 함께 저장된다."""
     order_from(db, None, model("전원", quantity=40))
     finish_analysis(db)
@@ -145,40 +145,14 @@ def test_line_added_while_saving(desk, db, button, find, hit):
     assert not desk_value(desk, "desk=>desk.unsaved()") and [line["cells"]["model"] for line in sheet_of(db)["rows"]] == ["적은 보드", "전원", "전원"]
 
 
-def test_print_tab_opens_before_saving(desk, db):
-    """[견적서 보기 · PDF]는 누른 즉시 새 탭을 열고 저장한 뒤 견적서를 보인다. 저장하지 못하면 그 탭을 닫는다."""
+def test_draft_print_rejected(desk, db):
     desk.visit("quote/1")
     type_cell(desk, "인쇄할 보드")
-    for answer in ("거절", "저장"):
-        held = hold(desk, "**/estimate-sheet")
-        with desk.expect_popup() as opened:
-            desk.locator("#openPrint").click()
-        tab = opened.value
-        wait_for(desk, held)
-        assert tab.url == "about:blank"
-        if answer == "거절":
-            with tab.expect_event("close"):
-                held[0].fulfill(status=400, json={"message": "저장할 수 없습니다."})
-            expect(said(desk)).to_have_text("저장할 수 없습니다.")
-            expect(grid_cell(desk)).to_have_text("인쇄할 보드")
-        else:
-            held[0].continue_()
-            expect(tab.locator('#papers [data-line="0"] [data-key=model]')).to_have_text("인쇄할 보드")
-            expect(said(desk)).to_have_text("저장했습니다. 아직 완료하지 않았습니다.")
-        desk.unroute_all()
-    # 바뀐 것이 없으면 저장하지 않고, 새 탭을 열지 못하면 알리기만 한다.
-    sent = []
-    desk.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
-    with desk.expect_popup() as opened:
-        desk.locator("#openPrint").click()
-    expect(opened.value.locator("#papers .paper")).to_be_visible()
-    desk.evaluate("window.open=()=>null")
-    type_cell(desk, "막힌 보드")
-    desk.locator("#openPrint").click()
-    assert desk.asked == ["새 탭을 열지 못했습니다. 브라우저의 팝업 차단을 확인해 주세요."] and not sent
+    expect(desk.locator("#openPrint")).to_have_count(0)
+    assert desk.request.get(desk.url.split("#")[0]+"documents/estimate/1/1/print").status == 409
+    expect(grid_cell(desk)).to_have_text("인쇄할 보드")
 
 
-@both
 def test_finder_goes_to_the_last_line(desk, db):
     """제품과 수주 모델 찾기는 넣은 뒤에도 열려 있고, 닫으면 마지막에 넣은 줄로 간다. 넣지 않고 닫으면 그 자리에 있다."""
     order_from(db, None, model("발주한 보드", quantity=40))
@@ -270,6 +244,15 @@ def test_save_and_complete(desk, db):
     assert desk.asked == ["발행하면 이 내용이 R1로 남고 고칠 수 없습니다. 발행할까요?"]
     assert sent == ["estimate-sheet", "estimate-status"]
     assert db.execute("SELECT revision,sheet->'rows'->0->'cells'->>'price' FROM quote_revision").fetchall() == [(1, "2500")]
+    for _ in range(2):
+        with desk.expect_popup() as opened:
+            desk.locator(".printLink").first.click()
+        paper = opened.value
+        expect(paper.locator("#papers")).to_be_visible()
+        expect(paper.locator(".printBar button").first).to_be_enabled()
+        assert paper.pdf().startswith(b"%PDF")
+        paper.close()
+
 
 
 @pytest.mark.parametrize("why", ["먼저 저장함", "줄이 더해짐", "떠남", "완료 실패"])
@@ -279,6 +262,7 @@ def test_saved_but_not_completed(desk, db, why):
     finish_reanalysis(db)
     desk.visit("quote/1")
     number = db.execute("SELECT number FROM estimate").fetchone()[0]
+    number = number or "초안 #1"
     if why == "먼저 저장함":
         save(db, [row(model="먼저 저장한 보드", **FULL)])
     type_cell(desk, "1500", "price")
@@ -633,6 +617,7 @@ def test_estimates_on_other_screens(desk, db):
     change(db, "complete")
     app.create_estimate(db, {"customer": 1})
     number, = db.execute("SELECT number FROM estimate WHERE id=1").fetchone()
+    assert number is not None
     desk.visit("mail/1")
     linked = desk.locator(".linkedWork footer", has_text="최초 접수 메일")
     expect(linked.locator("a")).to_have_text(f"{number} ↗")
@@ -657,6 +642,7 @@ def test_external_mail_of_an_estimate(external, desk, db, web):  # noqa: F811
     import mail_sync
 
     number, = db.execute("SELECT number FROM estimate").fetchone()
+    number = number or "초안 #1"
     desk.goto(f"{web}/#write")
     expect(desk.locator('.draft [name=work] option[value="quote_id/1"]')).to_contain_text(number)
     expect(desk.locator('.draft [name=work] option[value="estimate_id/1"]')).to_have_count(0)

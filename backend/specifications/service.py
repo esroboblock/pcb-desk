@@ -174,10 +174,14 @@ def save(db, data, *, lock_models, move_models, record, actor=None, make_number=
         return issue(db, data, lock_models, move_models, record, actor, make_number)
     if set(data) - {"head", "rows", "sheet", "version", "number", "screen", "extensions", "source"}:
         raise ValueError
+    if type(data["rows"]) is not list or type(data["head"]) is not dict:
+        raise ValueError
+    if any(type(row) is not dict or type(row["seen"]) is not dict or set(row["seen"]) != {"spec", "quantity", "due_date"} for row in data["rows"]):
+        raise ValueError
     if set(data["head"]) - {"cells", "manual"} or any(set(row) - {"model", "cells", "seen"} for row in data["rows"]):
         raise ValueError
     head, rows, sid = read_head(data["head"]), read_rows(data["rows"]), data.get("sheet")
-    number = read_new_number(data.get("number", ""))
+    number = read_new_number(data["number"]) if "number" in data else None
     screen = holds.read_screen(data["screen"]) if "screen" in data else None
     wanted = {row["model"] for row in rows}
     before = set()
@@ -186,28 +190,32 @@ def save(db, data, *, lock_models, move_models, record, actor=None, make_number=
         lock_sheet(db, sid, data["version"])
         if db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sid,)).fetchone()[0]:
             raise Conflict("발행한 사양서는 복사해 정정해 주세요.")
-        if "source" in data or "number" in data:
+        if "source" in data:
             raise ValueError
-        before = {mid for mid, in db.execute("SELECT model_id FROM spec_claim WHERE sheet_id=%s", (sid,))}
-    if sid is not None:
         earlier = dict(db.execute("SELECT model_id,evidence FROM spec_claim WHERE sheet_id=%s", (sid,)).fetchall())
+        before = set(earlier)
         if any(raw["model"] in earlier and earlier[raw["model"]] != raw["seen"] for raw in data["rows"]):
             raise Conflict("확보한 모델의 수주 내용이 바뀌었습니다.")
-    lock_models(db, wanted | before)
     holds.lock(db)
+    lock_models(db, wanted | before)
     check_targets(db, sid, data["rows"], holds.others(db, wanted - before, screen, actor))
     if sid is None:
+        if "version" in data:
+            raise ValueError
         source = data.get("source")
-        if source is not None and not db.execute("SELECT id FROM spec_sheet WHERE id=%s AND number IS NOT NULL", (source,)).fetchone():
+        if source is not None and (type(source) is not int or not db.execute("SELECT id FROM spec_sheet WHERE id=%s AND number IS NOT NULL", (source,)).fetchone()):
             raise ValueError
         sid, = db.execute("""INSERT INTO spec_sheet(requested_number,made,head,rows,source_id)
                              VALUES(%s,(now() AT TIME ZONE 'Asia/Seoul')::date,%s,%s,%s) RETURNING id""",
                           (number, Jsonb(head), Jsonb(rows), source)).fetchone()
+        if source:
+            db.execute("UPDATE spec_sheet SET extensions=(SELECT extensions FROM spec_sheet WHERE id=%s) WHERE id=%s",
+                       (source, sid))
         created = sid
         record(db, "spec_sheet", sid, "create")
     else:
-        db.execute("UPDATE spec_sheet SET head=%s,rows=%s,version=version+1 WHERE id=%s",
-                   (Jsonb(head), Jsonb(rows), sid))
+        db.execute("UPDATE spec_sheet SET head=%s,rows=%s,requested_number=coalesce(%s,requested_number),version=version+1 WHERE id=%s",
+                   (Jsonb(head), Jsonb(rows), number, sid))
         record(db, "spec_sheet", sid, "edit")
     publication.prepare(db, "spec", sid, dict(head=head, rows=rows), data.get("extensions"))
     db.execute("DELETE FROM spec_claim WHERE sheet_id=%s", (sid,))
@@ -227,12 +235,29 @@ def issue(db, data, lock_models, move_models, record, actor, make_number):
     number, requested, head = db.execute("SELECT number,requested_number,head FROM spec_sheet WHERE id=%s", (sid,)).fetchone()
     if number:
         raise Conflict("이미 발행한 사양서입니다.")
+    if not rows:
+        raise Conflict("모델을 하나 이상 넣어 주세요.")
     claims = dict(db.execute("SELECT model_id,evidence FROM spec_claim WHERE sheet_id=%s", (sid,)).fetchall())
     if claims.keys() != {row["model"] for row in rows} or not claims:
         raise Conflict("모델 확보 상태를 확인해 주세요.")
     lock_models(db, claims)
     check_targets(db, sid, [dict(row, seen=claims[row["model"]]) for row in rows], {})
-    document = dict(head=head, rows=rows, models={str(k): v for k, v in claims.items()})
+    # 타 업무의 기준정보가 바뀌어도 재출력에는 이때의 회사·담당자·주문 수량과 가격 근거를 쓴다.
+    captured = db.execute("""SELECT jsonb_object_agg(m.id,jsonb_build_object(
+                             'evidence',c.evidence,'order',o.number,'customer',u.name,
+                             'contact',coalesce(nullif(p.name,''),sender.name,person.sender,qr.sheet#>>'{head,person}',''),
+                             'phone',coalesce(p.phone,sender.phone),'company_id',o.customer_id,'type',m.type,'product',m.product_id,
+                             'estimate',m.estimate_id,'revision',m.revision,'price',m.price_id))
+                             FROM spec_claim c JOIN order_model m ON m.id=c.model_id
+                             JOIN sales_order o ON o.id=m.order_id JOIN customer u ON u.id=o.customer_id
+                             LEFT JOIN customer_contact p ON p.id=o.contact_id
+                             LEFT JOIN LATERAL (SELECT e.sender,e.sender_address FROM order_mail l JOIN mail e ON e.id=l.mid
+                                                WHERE l.order_id=o.id ORDER BY l.linked,l.mid LIMIT 1) person ON true
+                             LEFT JOIN LATERAL (SELECT name,phone FROM customer_contact WHERE customer_id=o.customer_id
+                                                AND lower(address)=lower(person.sender_address) AND address<>'' ORDER BY id LIMIT 1) sender ON true
+                             LEFT JOIN quote_revision qr ON qr.quote_id=m.estimate_id AND qr.revision=m.revision
+                             WHERE c.sheet_id=%s""", (sid,)).fetchone()[0]
+    document = dict(head=head, rows=rows, models=captured)
     extensions = publication.prepare(db, "spec", sid, document, issue=True)
     number = issue_number(db, requested, make_number)
     frozen = publication.snapshot(db, "spec", sid, 1, version, actor and actor.actor_id, number, document, extensions)
@@ -240,7 +265,7 @@ def issue(db, data, lock_models, move_models, record, actor, make_number):
                   made=(now() AT TIME ZONE 'Asia/Seoul')::date WHERE id=%s""", (number, frozen, sid))
     move_models(db, claims, "투입", sid)
     db.execute("DELETE FROM spec_claim WHERE sheet_id=%s", (sid,))
-    record(db, "spec_sheet", sid, "edit")
+    record(db, "spec_sheet", sid, "issue")
 
 
 def models_in(db, sid):
@@ -281,6 +306,14 @@ def deletion_info(db, sid, *, lock=False):
     elif processes.recorded(db, sid):
         info["blocked"] = "공정에서 찍은 기록이 있는 사양서는 삭제할 수 없습니다."
     return info
+
+
+def cancel(db, sid, version, record):
+    lock_sheet(db, sid, version)
+    if db.execute("SELECT number FROM spec_sheet WHERE id=%s", (sid,)).fetchone()[0]:
+        raise Conflict("발행한 사양서는 회수할 수 있습니다.")
+    db.execute("DELETE FROM spec_sheet WHERE id=%s", (sid,))
+    record(db, "spec_sheet", sid, "delete")
 
 
 def delete(db, sid, count, *, lock_models, move_models, record):

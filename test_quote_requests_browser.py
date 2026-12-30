@@ -261,6 +261,8 @@ def test_requests_on_other_screens(desk, db):
     app.create_estimate(db, handoff_data(db, 1))
     app.insert_line(db, 1, 2, 10)
     made, received = (n for n, in db.execute("SELECT number FROM quote ORDER BY id"))
+    assert made is None and received is None
+    made, received = "초안 #1", "초안 #2"
     heads = ["요청 번호", "고객사", "제목", "제품 종류", "업무 메모", "등록 일시", "상태"]
     for route, numbers in (("customers/1", [received, made]), ("products/1", [received, made]), ("kits/2", [made])):
         desk.visit(route)

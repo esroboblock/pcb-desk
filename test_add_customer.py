@@ -69,6 +69,7 @@ def test_rename(db, send):
     app.create_order(db, new_order(model("제어", 1)))
     with db.transaction():
         app.save_spec(db, body(db, 1, head={"cells": {"company": "테스트 전자"}, "manual": []}))
+        app.save_spec(db, dict(sheet=1, version=1, action="issue"))
     assert send("/customer-names", customer=1, version=1, name="테스트  Electronics")[0] == 204
     assert send("/customer-names", customer=1, version=1, name="늦은 이름") == (409, {"message": "다른 화면에서 고치거나 삭제한 고객사입니다. 새로고침해 확인해 주세요."})
     assert send("/customer-names", customer=1, version=2, name=" 다른  고객") == (409, {"message": "이미 있는 고객사입니다: 다른 고객", "customer": 2})

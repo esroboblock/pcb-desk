@@ -67,7 +67,7 @@ def register(db, data, *, record=None):
         SELECT q.number,q.customer_id,q.contact_id,c.name FROM quote q JOIN customer c ON c.id=q.customer_id WHERE q.id=%s
     """, (qid,)).fetchone()
     if saved != [owner, person]:
-        raise Conflict(f"이미 견적 {number or qid}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")
+        raise Conflict(f"이미 견적 {number or f"초안 #{qid}"}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")
 
 
 def lock_quote(db, qid):

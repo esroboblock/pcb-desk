@@ -244,7 +244,8 @@ def test_new_models_wait_for_analysis(db, registered_products, web):
     change(db, 1, "대기")
     assert shown(web)[0] == "대기" and user.get("/estimate-rows/1/orders/1").status_code == 200
     assert user.post("/estimates", json=refused[2][1]).status_code == 201
-    assert user.post("/specs", json=refused[1][1]).status_code == 201 and shown(web)[0] == "투입"
+    assert user.post("/specs", json=refused[1][1]).status_code == 201
+    assert user.post("/specs", json=dict(action="issue", sheet=1, version=1)).status_code == 204 and shown(web)[0] == "투입"
 
 
 def test_analyzed_products_are_not_taken_again(db, quote):
@@ -861,7 +862,7 @@ def test_estimate_from_orders(db, ordered, web):
         {"cells": {"model": "다", "type": "신규", "pcs": "7"}, "product": 5, "order_model": 3}]
     # 담당자는 받은 메일 가운데 먼저 이은 메일의 보낸 사람이다. 메일은 모두 잇는다.
     assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "다른 사람")
-    assert db.execute("SELECT quote_id,customer_id,number LIKE 'E-%%' FROM estimate").fetchone() == (None, 1, True)
+    assert db.execute("SELECT quote_id,customer_id,number LIKE 'E-%%' FROM estimate").fetchone() == (None, 1, None)
     assert db.execute("SELECT mid,note FROM estimate_mail ORDER BY mid").fetchall() == [(2, ""), (3, "")]
     # 다시 불러오면 같은 사양과 수량이 된다.
     db.execute("UPDATE estimate SET drafting=false")

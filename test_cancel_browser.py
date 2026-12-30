@@ -55,7 +55,7 @@ def box(desk):
 
 
 def number(db, qid):
-    return db.execute("SELECT number FROM quote WHERE id=%s", (qid,)).fetchone()[0]
+    return db.execute("SELECT number FROM quote WHERE id=%s", (qid,)).fetchone()[0] or f"초안 #{qid}"
 
 
 def start(desk, button, rid):

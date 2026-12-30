@@ -154,6 +154,10 @@ def josa(text):
 def new_number(table, name, done):
     """마지막에 만든 문서의 번호를 넣은 알림글이다."""
     def note(db):
+        if table in ("quote", "estimate"):
+            key, number = db.execute(f"SELECT id,number FROM {table} ORDER BY id DESC LIMIT 1").fetchone()
+            assert number is None
+            return f"{name} {josa(f'초안 #{key}')} {done}."
         return f"{name} {josa(db.execute(f'SELECT number FROM {table} ORDER BY id DESC LIMIT 1').fetchone()[0])} {done}."
     return note
 
@@ -282,7 +286,7 @@ SAVES = {
                   "#quote/1", "#products [role=status]", "제품을 등록하고 요청에 추가했습니다.",
                   lambda db: "‘새 보드’ 제품을 등록하고 요청에 추가했습니다."),
     "요청 등록": Save("mail/2", register, "quotes", "SELECT count(*)=4 FROM quote",
-                  "#mail/2", '.detail a[href="#quote/4"]', "E-", new_number("quote", "견적요청", "등록했습니다")),
+                  "#mail/2", '.detail a[href="#quote/4"]', "초안 #4", new_number("quote", "견적요청", "등록했습니다")),
     "제품 등록": Save("products", create_product, "products", "SELECT count(*)=8 FROM product",
                   "#products/8", "#app h2", "새 보드",
                   lambda db: f"제품 {db.execute('SELECT code FROM product WHERE id=8').fetchone()[0]} · 새 보드를 등록했습니다."),
@@ -293,7 +297,7 @@ SAVES = {
     "키트 고치기": Save("kits/2/edit", save_kit, "kits", "SELECT width=80 FROM kit WHERE id=2", "#kits/2", "#app h2", "저장한 키트"),
     "견적서 생성": Save("quote/1", lambda page: page.locator("#issue").click(), "estimates", "SELECT count(*)=3 FROM estimate",
                    "#quote/1", "#app h1", "견적서 상세",
-                   lambda db: f"견적서 {josa(db.execute('SELECT number FROM quote WHERE id=1').fetchone()[0])} 만들었습니다.",
+                   lambda db: f"견적서 {josa('초안 #1')} 만들었습니다.",
                    prepare=lambda db: handoff_data(db, 1)),
     "견적서 복사": Save("quote/2", lambda page: page.locator("[data-act=copy]").click(), "estimates",
                    "SELECT count(*)=3 FROM estimate", "#quote/4", "#app h1", "견적서 상세",
@@ -798,15 +802,16 @@ def test_searching_while_status_changes(desk, db):
     desk.keyboard.press("Escape")
     expect(desk.locator("#cancelDialog")).to_be_hidden()
     search = desk.locator(".search input")
-    search.type("E- 전자")
+    search.type("초안 # 전자")
     for _ in range(3):
         search.press("ArrowLeft")
     held[0].continue_()
     expect(desk.locator("tr", has=desk.locator('[data-estimate="2"]')).locator("em")).to_have_text("취소")
     expect(search).to_be_focused()
     desk.keyboard.type("2")
-    expect(search).to_have_value("E-2 전자")
-    expect(desk.locator("[data-estimate]")).to_have_count(2)
+    expect(search).to_have_value("초안 #2 전자")
+    expect(desk.locator("[data-estimate]")).to_have_count(1)
+    expect(desk.locator("[data-estimate=\"2\"]")).to_have_count(1)
 
 
 def test_copy_while_typing(desk, db):
@@ -985,7 +990,7 @@ def test_other_sheet_is_untouched(desk, db):
     """견적서를 저장하고 다른 견적서로 갔으면 그 견적서의 상태와 버튼, 안내를 바꾸지 않는다."""
     late = send(desk, SAVES["견적서 표"])
     desk.evaluate("location.hash='#quote/3'")
-    expect(desk.locator("#app h2").first).to_contain_text("0003")
+    expect(desk.locator("#app h2").first).to_contain_text("초안 #3")
     type_cell(desk, "둘째 모델")
     note = desk.locator("#completeNote").inner_text()
     desk.asked.clear()
@@ -1047,6 +1052,8 @@ def test_scan_right_after_saving(desk, db):
     move(desk, "process")
     finish(desk)
     assert desk.evaluate("window.drawn") == 1
+    assert db.execute("SELECT number FROM spec_sheet").fetchone() == (None,)
+    app.save_spec(db, dict(sheet=1, version=1, action="issue"))
     number, = db.execute("SELECT number FROM spec_sheet").fetchone()
     process, box = desk.locator(".scanPanel select"), desk.locator(".scanForm input")
     process.select_option("P1")
@@ -1090,8 +1097,8 @@ def test_saved_sheet_is_shown(desk, db):
     """저장한 뒤 그대로 있으면 저장한 사양서를 한 번 그린다."""
     save_new_spec(desk)
     finish(desk)
-    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
-    expect(desk.locator("h1")).to_have_text(f"사양서 {number}")
+    assert db.execute("SELECT number FROM spec_sheet").fetchone() == (None,)
+    expect(desk.locator("h1")).to_have_text("사양서 초안 #1")
     expect(desk).to_have_url(f"{desk.base}/#specs/1")
     assert desk.evaluate("window.drawn") == 1
 
@@ -1125,7 +1132,7 @@ def test_searching_while_mail_is_reread(desk, db):
     ("quote/4", save_prices, "prices", "#pricing [role=status]:text-is('저장했습니다.')", kit_estimate),
     ("quote/1", save_memo, "quote-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
     ("orders/2", save_memo, "order-memo", "#memo [role=status]:text-is('업무 메모를 저장했습니다.')", None),
-    ("specs/new", save_spec, "specs", "h1:has-text('사양서 W-')", None),
+    ("specs/new", save_spec, "specs", "h1:has-text('사양서 초안 #')", None),
 ], ids=["발주", "새 발주", "견적서 표", "키트 단가", "요청 메모", "발주 메모", "사양서"])
 def test_leaving_while_saving(desk, db, route, act, url, saved, prepare):
     """저장을 보낸 뒤 나가면 저장하는 중이라고 묻는다. 실패하면 다시 저장하지 않은 내용이고, 저장했으면 묻지 않는다."""

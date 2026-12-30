@@ -22,6 +22,8 @@ def test_legacy_routes_have_separate_namespaces(desk, db):
     change(db, "complete", eid=other)
     db.execute("INSERT INTO legacy_estimate_map(estimate_id,quote_id) VALUES (1,%s),(2,%s)", (other, eid))
     first, second = [number for number, in db.execute("SELECT number FROM quote ORDER BY id")]
+    assert first is None and db.execute("SELECT id FROM quote WHERE id=1").fetchone() == (eid,)
+    first = f"초안 #{eid}"
     desk.visit("quotes/1")
     expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/1")
     expect(desk.locator("#app h2")).to_contain_text(first)
@@ -47,9 +49,10 @@ def test_legacy_routes_have_separate_namespaces(desk, db):
 
 
 @both
-def test_sales_handoff_preserves_number_and_original_mail(desk, db):
-    """원본은 고정한다. 영업에서 작성 시작 후 같은 번호를 쓰고, 복사본은 같은 메일에 자동 등록하지 않는다."""
+def test_sales_handoff_keeps_internal_id_and_original_mail(desk, db):
+    """원본은 고정한다. 영업에서 작성 시작 후에도 내부 ID를 쓰고, 복사본은 같은 메일에 자동 등록하지 않는다."""
     before, = db.execute("SELECT number FROM quote WHERE id=1").fetchone()
+    assert before is None
     app.create_estimate(db, handoff_data(db, 1))
     desk.visit("quote/1")
     expect(desk.locator("#estimateState")).to_contain_text("견적 대기")
@@ -64,10 +67,10 @@ def test_sales_handoff_preserves_number_and_original_mail(desk, db):
     desk.locator("[data-act=copy]").click()
     expect(desk).to_have_url(desk.url.split("#")[0] + "#quote/2")
     expect(desk.locator('#linkedMails [data-mail="1"]')).to_have_count(0)
-    expect(desk.locator('a[href="#quote/1"]')).to_contain_text(before)
+    expect(desk.locator('a[href="#quote/1"]')).to_contain_text("초안 #1")
     original, copy = db.execute("SELECT number,mid,copied_from FROM quote ORDER BY id").fetchall()
     assert original == (before, 1, None)
-    assert copy[0] != before and copy[1:] == (None, 1)
+    assert copy[0] is None and copy[1:] == (None, 1)
 
 
 @both

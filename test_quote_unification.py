@@ -38,7 +38,7 @@ def transfer(db, quote):
     assert response.status_code == 201, response.data
 
 
-def test_receipt_number_and_immutable_origin(db, quote, web):
+def test_receipt_without_number_and_immutable_origin(db, quote, web):
     mid, related = mails(db, 2)
     body = {"id": mid, "customer": "테스트 전자"}
     assert simultaneous(web + "/quotes", body, body) == [204, 204]
@@ -281,3 +281,37 @@ def test_pre_unification_tab_cannot_overwrite_another_customer(db, quote, migrat
     assert client("estimates").post("/estimate-sheet", json=dict(payload, estimate=3)).status_code == 204
     assert db.execute("SELECT sheet FROM quote WHERE id=1").fetchone() == converted[0]
     assert db.execute("SELECT sheet->'head'->>'company',version FROM quote WHERE id=3").fetchone() == ("다른 고객", 2)
+
+
+def test_extension_validation_then_same_number_and_output(db, quote, monkeypatch):
+    from backend.common.publication import Registry
+    transfer(db, quote)
+    act(quote, "start")
+    draft(db, quote)
+    version = sales()[quote]["version"]
+    url = f"/documents/estimate/{quote}/1/"
+    monkeypatch.setenv("DATABASE_URL", db.info.dsn)
+    registry = Registry(required={"issue": ("trade",)})
+    user = app.create_app(documents={"estimate": registry}).test_client()
+    command = dict(estimate=quote, action="complete", version=version)
+    headers = {"X-Quote-Identity": "unified-v1"}
+    assert user.get(url+"preview").status_code == 409
+    assert user.post("/estimate-status", json=command, headers=headers).status_code == 409
+    assert db.execute("SELECT number,version FROM quote").fetchone() == (None, version)
+    registry.required.clear()
+    assert user.post("/estimate-status", json=command, headers=headers).status_code == 204
+    frozen = user.get(url+"print").json
+    assert frozen["id"] == quote and frozen["revision"] == 1 and frozen["number"].startswith("E-")
+    assert frozen["actor"] and frozen["issued"]
+    db.execute("UPDATE customer SET name='새 이름' WHERE id=1")
+    act(quote, "revise")
+    assert user.get(f"/documents/estimate/{quote}/2/pdf").status_code == 409
+    draft(db, quote, "정정")
+    act(quote, "complete")
+    assert user.post("/estimate-status", json=command, headers=headers).status_code == 204
+    assert user.get(url+"print").json == frozen
+    assert user.get(f"/documents/estimate/{quote}/2/print").json["number"] == frozen["number"]
+    assert db.execute("SELECT revision FROM quote_revision ORDER BY revision").fetchall() == [(1,), (2,)]
+    book = user.get(url+"excel")
+    assert book.status_code == 200 and frozen["number"] in book.text and "새 이름" not in book.text
+    assert "application/vnd.ms-excel" in book.content_type

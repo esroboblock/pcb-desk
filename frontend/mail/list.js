@@ -316,7 +316,7 @@ export function createMailList({nav,panel,savedDialog,getTags,getMessages,getWor
     const customers=[...new Set([m.company,...m.works.map(w=>w.customer.name)].filter(Boolean))].join(', ')
     const [who,whole]=m.sent?[m.recipients[0]+(m.recipients.length>1?` 외 ${m.recipients.length-1}`:''),m.recipients.join(', ')]:
       [customers||m.sender||m.sender_address||'',[customers,m.sender,m.sender_address].filter(Boolean).join(' · ')]
-    const unread=!m.sent&&!m.is_read&&m.id!==opened,works=m.works.map(w=>w.kind==='order'?orderNo(w):w.number).join(', ')
+    const unread=!m.sent&&!m.is_read&&m.id!==opened,works=m.works.map(w=>w.kind==='order'?orderNo(w):w.number||("초안 #"+w.id)).join(', ')
     return `<a class="item mail ${unread?'unread':''} ${m.id===opened?'active':''}" href="#${kind}/${m.id}${searched[kind]}">
       ${unread?'<small class="dot" title="안 읽음">안 읽음</small>':''}<b class="who" title="${safe(whole)}">${safe(who)}</b>
       <div class="headline"><b title="${safe(m.title)}">${safe(m.title)}</b>${m.attached?'<i role="img" aria-label="첨부" title="첨부">📎</i>':''}</div>

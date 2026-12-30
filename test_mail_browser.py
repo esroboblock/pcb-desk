@@ -124,6 +124,8 @@ def test_find_and_read(desk):
 def test_to_the_work(desk, db):
     """이은 견적과 수주로 간다. 접수한 메일에서는 접수 칸이 접혀 있고, 이미 이은 발주가 있으면 새로 올리는 대신 그 발주로 간다. 고른 고객사는 발주로 넘어간다."""
     number, = db.execute("SELECT number FROM quote").fetchone()
+    assert number is None
+    number = "초안 #1"
     desk.visit("mail/1")
     links = desk.locator(".linkedWork a")
     expect(links).to_have_count(2)
@@ -451,6 +453,7 @@ def test_virtual_customer(virtual, desk):
 def test_work_numbers(desk, db):
     """목록에 이어진 업무의 번호가 모두 보인다. 기존 견적에 추가 자료로 이으면 미등록의 수가 줄고, 빼면 돌아온다."""
     quote, order = (db.execute(f"SELECT number FROM {table} WHERE id=1").fetchone()[0] for table in ("quote", "sales_order"))
+    quote = quote or "초안 #1"
     line, filters = (lambda title: items(desk).filter(has_text=title).locator(".works")), desk.locator(".filter")
 
     def linked(works, *counts):

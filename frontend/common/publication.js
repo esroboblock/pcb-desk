@@ -17,7 +17,13 @@ export async function editors(kind, target, stored, changes, read, apply, status
       region.append(button)
       button.onclick=async()=>{
         const ticket=++latest
-        const input=()=>JSON.stringify({document:read(),extensions:stored,button:title})
+        const input=()=>{
+          const extensions={...stored}
+          for(const entry of options.editors){
+            if(Object.hasOwn(changes,entry.name))extensions[entry.name]={version:entry.version,value:changes[entry.name]}
+          }
+          return JSON.stringify({document:read(),extensions,button:title})
+        }
         const body=input()
         try{
           const response=await fetch(endpoint+'/editor/'+encodeURIComponent(module.name),{

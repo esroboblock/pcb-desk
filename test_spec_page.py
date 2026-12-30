@@ -348,7 +348,7 @@ def test_same_names(sheet, db):
     assert special.inner_text() == "1번 CTRL: 50옴 관리\n2번 CTRL: 150옴 관리"
     # 저장하고 다시 열어도, 인쇄한 종이에서도 같은 번호다. 열기만 해서는 고친 것이 되지 않는다.
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     head, kept = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
     assert head["cells"]["special"] == swapped and [row["cells"]["name"] for row in kept] == ["CTRL", "CTRL", "전원 보드"]
     sheet.reload()
@@ -356,6 +356,7 @@ def test_same_names(sheet, db):
     expect(sheet.locator(".save")).to_be_disabled()
     expect(sheet.locator(".specTools [role=status]")).to_be_empty()
     expect(told).to_have_count(0)
+    publish(sheet)
     with sheet.expect_popup() as opened:
         sheet.locator(".view").click()
     paper = opened.value
@@ -394,30 +395,29 @@ def test_changed_names(sheet, db):
     special.fill(both)
     expect(told).to_have_count(0)
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     sheet.reload()
     expect(field(sheet, "name", 1)).to_have_text("CTRL")
     assert special.inner_text() == both
     expect(sheet.locator(".save")).to_be_disabled()
     expect(told).to_have_count(0)
+    publish(sheet)
     with sheet.expect_popup() as opened:
         sheet.locator(".view").click()
     expect(opened.value.locator(".specHead")).to_contain_text("2번 CTRL: 50옴 관리")
+    expect(opened.value.locator("#papers")).to_be_visible()
     printed = pdf_text(opened.value.pdf(prefer_css_page_size=True))
     assert re.search(r"1\S* CTRL: 150.*2\S* CTRL: 50.*CTRL1CTRL2$", printed), printed
-    # 공정에 들어간 사양서도 제품명을 고치면 따라간다. 특이사항이 빈 채 저장한 것은 비어 있는 그대로 두고 알리기만 한다.
+    # 공정에 들어간 사양서에서는 모델과 제조 조건을 고치지 못한다.
     number, = db.execute("SELECT number FROM spec_sheet").fetchone()
     assert sheet.request.post(f"{sheet.base}/process-scan", data={"text": number, "process": "P1"}).status == 200
     sheet.reload()
     expect(sheet.locator(".bring")).to_be_disabled()
-    field(sheet, "name", 1).fill("CTRL-3")
-    assert special.inner_text() == "CTRL: 150옴 관리\nCTRL-3: 50옴 관리"
+    expect(sheet.locator(".save")).to_be_disabled()
+    expect(sheet.locator(".specPaper [contenteditable]")).to_have_count(0)
     db.execute("UPDATE spec_sheet SET head=head#-'{cells,special}'")
-    sheet.reload()
-    expect(told).to_have_count(2)
-    field(sheet, "name", 1).fill("CTRL-4")
-    expect(told).to_have_text([notice + "CTRL: 150옴 관리", notice + "CTRL-4: 50옴 관리"])
-    expect(special).to_be_empty()
+    opened.value.reload()
+    expect(opened.value.locator(".specHead")).to_contain_text("2번 CTRL: 50옴 관리")
 
 
 def test_same_names_with_others(sheet, db):
@@ -456,7 +456,7 @@ def test_cleared_sizes(sheet, db):
     field(sheet, "array", 0).fill("")
     drop(0)
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     # 둘째 줄은 예전에 저장한 줄이고, 첫 줄은 ARRAY만 지우고 저장한 줄이다.
     db.execute("""UPDATE spec_sheet SET rows=jsonb_set(rows#-'{1,cells,pcs_size}'#-'{1,cells,array}'#-'{1,cells,kit_size}','{0,cells,kit_size}','"160*90"')""")
     db.execute("""UPDATE order_model SET spec=spec||'{"kit_width":160,"kit_height":90}'""")
@@ -485,7 +485,7 @@ def test_long_notes_and_old_sheets(sheet, db, monkeypatch):
     assert sizes == [["50*40.5", "3*2", "160*90"], ["", "무", "160*90"], ["50*40.5", "", "160*90"]]
     field(sheet, "array", 2).fill("1*1")
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     head, rows = db.execute("SELECT head,rows FROM spec_sheet").fetchone()
     assert head["cells"]["special"] == f"제어 보드: {note}\n전원 보드: {'나' * 300}" and "special" not in head["manual"]
     assert [[row["cells"].get(key) for key in ("pcs_size", "array", "kit_size")] for row in rows] == [["50*40.5", "3*2", "160*90"], [None, "무", "160*90"], ["50*40.5", "1*1", "160*90"]]
@@ -590,18 +590,21 @@ def test_finder_rereads(sheet, db):
     assert len(names(sheet)) == 5 and "못 읽은 보드" not in names(sheet)
 
 
+def publish(page):
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_text("발행 · 투입", exact=True).click()
+    expect(page.locator("h1")).to_contain_text("사양서 W-")
+
+
 def test_save_edit_and_delete(sheet, db):
     save, status = sheet.locator(".save"), sheet.locator(".specTools [role=status]")
     pick(sheet, "제어 보드", "센서 보드")
     field(sheet, "special").fill("한 줄\n둘째 줄")
     field(sheet, "layers").fill("6")
     save.click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
-    number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
-    expect(sheet.locator(".specHead .number")).to_have_text(number)
+    expect(sheet.locator("h1")).to_contain_text("초안 #1")
     expect(save).to_be_disabled()
-    assert db.execute("SELECT spec->>'name',sheet_id FROM order_model WHERE status='투입' ORDER BY id").fetchall() == [
-        ("제어 보드", 1), ("센서 보드", 1), ("투입한 보드", None)]
+    assert db.execute("SELECT count(*) FROM spec_claim").fetchone() == (2,)
     # 고친 칸은 다시 연 뒤에도 모델을 빼고 넣을 때 그대로 둔다. 뺐다가 저장하기 전에는 다시 넣을 수 있다.
     sheet.reload()
     assert field(sheet, "special").inner_text() == "한 줄\n둘째 줄"
@@ -614,6 +617,8 @@ def test_save_edit_and_delete(sheet, db):
     pick(sheet, "전원 보드")
     save.click()
     expect(status).to_have_text("저장했습니다.")
+    publish(sheet)
+    number, = db.execute("SELECT number FROM spec_sheet").fetchone()
     assert db.execute("SELECT spec->>'name' FROM order_model WHERE sheet_id=1 ORDER BY id").fetchall() == [("전원 보드",), ("센서 보드",)]
     assert db.execute("SELECT status FROM order_model WHERE spec->>'name'='제어 보드'").fetchone() == ("대기",)
     # 수주 목록에서 사양서 번호로 찾아 사양서로 간다. 사양서에 든 모델은 수주에서 되돌리지 못한다.
@@ -630,12 +635,9 @@ def test_save_edit_and_delete(sheet, db):
     sheet.locator(".specRow a", has_text=number).click()
     # 수주 삭제도 막고 사양서를 삭제하면 모두 대기로 돌아간다.
     assert app.delete_record(db, "orders", 1, 3)[0] == 409
-    sheet.get_by_role("button", name="사양서 삭제").click()
-    expect(sheet.locator("#deleteDialog")).to_contain_text("수주 대기로 돌아갑니다")
-    sheet.locator(".confirmDelete").click()
-    expect(sheet.locator("h1")).to_have_text("사양서 목록 0")
-    assert db.execute("SELECT count(*) FROM order_model WHERE status='투입'").fetchone() == (1,)
-    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (0,)
+    expect(sheet.locator(".save")).to_be_disabled()
+    assert app.delete_record(db, "specs", 1, 0)[0] == 409
+    assert db.execute("SELECT count(*) FROM spec_sheet").fetchone() == (1,)
 
 
 def test_refused_save_keeps_values(sheet, web, db):
@@ -647,7 +649,9 @@ def test_refused_save_keeps_values(sheet, web, db):
     other.goto(f"{web}/#specs/new")
     other.locator(".bring").click()
     pick(other, "센서 보드")
+    other.once("dialog", lambda dialog: dialog.accept())
     other.locator(".save").click()
+    other.get_by_text("발행 · 투입", exact=True).click()
     expect(other.locator("h1")).to_contain_text("W-")
     db.execute("UPDATE order_model SET quantity=77 WHERE spec->>'name'='전원 보드'")
     status, save = sheet.locator(".specTools [role=status]"), sheet.locator(".save")
@@ -663,7 +667,7 @@ def test_refused_save_keeps_values(sheet, web, db):
     pick(sheet, "전원 보드")
     expect(field(sheet, "quantity", 1)).to_have_text("77")
     save.click()
-    expect(sheet.locator("h1")).to_contain_text("0002")
+    expect(sheet.locator("h1")).to_contain_text("초안 #2")
     expect(field(sheet, "panels")).to_have_text("12")
 
 
@@ -749,7 +753,7 @@ def test_taken_while_writing(sheet, db):
     expect(notes).to_be_empty()
     expect(sheet.locator(".specModels tr.taken")).to_have_count(0)
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     expect(field(sheet, "panels")).to_have_text("12")
     assert db.execute("SELECT count(*) FROM order_model_hold").fetchone() == (0,)
 
@@ -788,12 +792,17 @@ def test_type_the_number(sheet, db):
     expect(number).to_have_text("test-1")
     field(sheet, "panels").fill("12")
     save.click()
+    expect(sheet.locator("h1")).to_contain_text("초안 #")
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    sheet.get_by_text("발행 · 투입", exact=True).click()
     expect(status).to_contain_text("‘TEST-1’ 번호의 사양서가 이미 있습니다.")
     expect(status.locator("a")).to_have_attribute("href", "#specs/1")
-    expect(number).to_have_text("test-1")
+    expect(number).to_have_text("TEST-1")
     expect(field(sheet, "panels")).to_have_text("12")
     number.fill("test-2")
     save.click()
+    expect(status).to_have_text("저장했습니다.")
+    sheet.get_by_text("발행 · 투입", exact=True).click()
     expect(sheet.locator("h1")).to_have_text("사양서 TEST-2")
     expect(sheet.locator(".specHead .number")).to_have_text("TEST-2")
     expect(number).to_have_count(0)
@@ -812,7 +821,7 @@ def test_late_save(sheet, web, db, saving, answer):
     pick(sheet, "제어 보드")
     if saving == "있던 사양서":
         sheet.locator(".save").click()
-        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
         # 다른 사람이 먼저 고쳤으면 거절된다.
         if answer == "거절":
             db.execute("UPDATE spec_sheet SET version=version+1")
@@ -846,9 +855,9 @@ def test_late_save(sheet, web, db, saving, answer):
         assert saved == [("12",)]
     else:
         assert saved in ([], [(None,)])
-    expect(row).to_contain_text("투입" if saved else "대기")
+    expect(row).to_contain_text("대기")
     sheet.evaluate(f"location.hash='#specs/{1 if saved else 'new'}'")
-    expect(sheet.locator("h1")).to_have_text(re.compile("사양서 W-" if saved else "^사양서$"))
+    expect(sheet.locator("h1")).to_have_text(re.compile("사양서 초안 #" if saved else "^사양서$"))
     expect(field(sheet, "panels")).to_have_text("12" if answer == "저장" else "")
 
 
@@ -860,7 +869,7 @@ def test_locked_after_save(sheet, db, saving):
     pick(sheet, "제어 보드")
     if saving == "있던 사양서":
         save.click()
-        expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
         field(sheet, "panels").fill("12")
     held = []
     sheet.route("**/products", lambda route: held.append(route), times=1)
@@ -870,7 +879,7 @@ def test_locked_after_save(sheet, db, saving):
     expect(save).to_be_disabled()
     expect(bring).to_be_disabled()
     held[0].continue_()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("사양서 초안 #")
     expect(bring).to_be_enabled()
     assert not sheet.evaluate(locked) and sheet.evaluate("location.hash") == "#specs/1"
     # 저장은 됐는데 다시 읽기만 실패한다.
@@ -887,33 +896,20 @@ def test_locked_after_save(sheet, db, saving):
     expect(save).to_be_disabled()
     sheet.unroute("**/products")
     sheet.reload()
-    expect(sheet.locator("h1")).to_contain_text("0002" if saving == "새 사양서" else "0001")
+    expect(sheet.locator("h1")).to_contain_text("초안 #2" if saving == "새 사양서" else "초안 #1")
     expect(field(sheet, "panels")).to_have_text("13")
 
 
-def test_view_after_failed_reread(sheet, db):
-    """[사양서 보기]로 저장했으면 이 화면을 다시 읽지 못해도 새 탭에는 저장한 것이 보인다. 저장하지 못했으면 새 탭을 닫는다."""
-    status = sheet.locator(".specTools [role=status]")
+def test_draft_cannot_open_paper(sheet, db):
     pick(sheet, "제어 보드")
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    expect(sheet.locator("h1")).to_contain_text("초안 #")
     field(sheet, "panels").fill("12")
-    sheet.route("**/products", lambda route: route.abort())
-    with sheet.expect_popup() as popup:
-        sheet.locator(".view").click()
-    expect(popup.value.locator("#papers .specHead")).to_contain_text("12")
-    expect(status).to_have_text("저장했습니다. 새로고침해 주세요.")
-    popup.value.close()
-    sheet.unroute("**/products")
-    sheet.reload()
-    field(sheet, "panels").fill("13")
-    db.execute("UPDATE spec_sheet SET version=version+1")
-    with sheet.expect_popup() as popup:
-        with sheet.expect_response("**/specs"):
-            sheet.locator(".view").click()
-    expect(status).to_contain_text("먼저 저장했습니다")
-    if not popup.value.is_closed():
-        popup.value.wait_for_event("close")
+    expect(sheet.locator(".view")).to_be_disabled()
+    sheet.get_by_text("발행 · 투입", exact=True).click()
+    expect(sheet.locator(".specTools [role=status]")).to_contain_text("먼저 저장")
+    expect(field(sheet, "panels")).to_have_text("12")
+    assert db.execute("SELECT number FROM spec_sheet").fetchone() == (None,)
 
 
 @pytest.mark.parametrize("page_of,button,address,changed", [
@@ -976,6 +972,7 @@ def test_list(sheet, db):
     """사양 탭은 등록한 사양서의 목록이다. 찾고, 상태로 거르고, 상세와 새 사양서로 오간다."""
     pick(sheet, "제어 보드", "전원 보드")
     sheet.locator(".save").click()
+    publish(sheet)
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
     sheet.get_by_role("link", name="← 사양서 목록").click()
@@ -984,7 +981,7 @@ def test_list(sheet, db):
     sheet.locator(".bring").click()
     pick(sheet, "센서 보드")
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("0002")
+    publish(sheet)
     process.scan(db, {"text": number[:-1] + "2", "process": "P1"}, record=app.record)
     sheet.locator("#specNav").click()
     expect(sheet.locator("h1")).to_have_text("사양서 목록 2")
@@ -1007,13 +1004,14 @@ def test_recall(sheet, web, db):
     pick(sheet, "센서 보드")
     field(sheet, "panels").fill("12")
     sheet.locator(".save").click()
+    publish(sheet)
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     process.scan(db, {"text": db.execute("SELECT number FROM spec_sheet").fetchone()[0], "process": "P1"}, record=app.record)
     sheet.reload()
     expect(sheet.locator(".specPlace")).to_contain_text("진행")
     late = sheet.context.browser.new_page()
     late.goto(f"{web}/#specs/1")
-    field(late, "panels").fill("99")
+    expect(late.locator(".save")).to_be_disabled()
     sheet.locator("[data-spec]").click()
     sheet.get_by_role("menuitem", name="회수").click()
     dialog = sheet.locator("#cancelDialog")
@@ -1031,9 +1029,7 @@ def test_recall(sheet, web, db):
     expect(sheet.locator("[data-spec],[data-key]")).to_have_count(0)
     expect(sheet.locator(".specOrders")).to_contain_text("대기 1")
     # 먼저 열어 둔 화면의 저장은 거절되고 적은 값은 남는다.
-    late.locator(".save").click()
-    expect(late.locator(".specTools [role=status]")).to_contain_text("이미 회수한 사양서입니다.")
-    expect(field(late, "panels")).to_have_text("99")
+    expect(late.locator(".save")).to_be_disabled()
     db.execute("DELETE FROM order_model WHERE order_id=2")
     db.execute("DELETE FROM sales_order WHERE id=2")
     sheet.goto("about:blank")
@@ -1061,7 +1057,7 @@ def test_permissions(sheet, db):
     """조회만 하는 사용자는 양식을 고치지 못하고 보기만 한다. 사양서 권한만 있어도 저장과 삭제가 된다."""
     pick(sheet, "제어 보드", "센서 보드")
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("W-")
+    expect(sheet.locator("h1")).to_contain_text("초안 #")
     status, save, bring = sheet.locator(".specTools [role=status]"), sheet.locator(".save"), sheet.locator(".bring")
     seen = lambda: db.execute("SELECT version,head->'cells'->>'panels',(SELECT count(*) FROM business_history) FROM spec_sheet").fetchone()  # noqa: E731
     rights = {"specifications"}
@@ -1085,10 +1081,10 @@ def test_permissions(sheet, db):
         expect(sheet.locator("#deleteDialog")).to_be_visible()
         expect(sheet.locator(".confirmDelete")).to_have_count(0)
         sheet.keyboard.press("Escape")
-        with sheet.expect_popup() as shown:
-            sheet.locator(".view").click()
-        expect(shown.value.locator(".specHead .number")).to_contain_text("W-")
-        shown.value.close()
+        expect(sheet.locator(".view")).to_be_disabled()
+        with sheet.expect_response("**/specs") as refused:
+            sheet.evaluate("""fetch('./specs',{method:'POST',body:JSON.stringify({sheet:1,version:1,action:'issue'})})""")
+        assert refused.value.status == 403
         before = seen()
 
         sheet.goto(editor + "#specs/1")
@@ -1157,45 +1153,29 @@ def test_copy_rows(sheet, db):
     field(sheet, "due", 1).fill("협의")
     field(sheet, "thickness").fill("1.55")
     field(sheet, "company").fill("고친 상호")
-    rows, text, said = pasted(sheet)
-    blank = [""] * 5
-    assert [[value for value, _ in row] for row in rows] == [
-        [day, "2027-02-10", "", "", "", "", "테스트 전자", "<b>김</b> 담당", "", "", "0012", "신규", "FR-4", "4", "1.6", "1oz", "1oz", "GREEN", "GREEN", "WHITE", "X", "금도금", "1",
-         "", "", "3*2", "50*40", "160*90.5", "1300", "217", *blank, "첫 줄, 둘째"],
-        [day, "협의", "", "", "", "", "테스트 전자", "<b>김</b> 담당", "", "", "전원 보드", "신규", "FR-4", "4", "1.6", "1oz", "1 oz", "GREEN", "GREEN", "WHITE", "WHITE", "무연납", "1",
-         "", "", "무", "", "30*20", "61", "61", *blank, ""],
-        [day, "2027-01-20", "", "", "", "", "다른 고객", "", "", "", "SEP-21", "신규", "", "2", "1", "", "1oz", "", "", "WHITE", "WHITE", "금도금", "1",
-         "", "", "1*1", "", "", "1000", "1000", *blank, ""]]
-    # 고객사와 층수, 두께가 다른 모델이 섞여 머리 칸이 아니라 모델의 값이다. 날짜와 글자로 둘 칸에만 서식이 있다.
-    assert [{i: style for i, (_, style) in enumerate(row) if style} for row in rows] == [
-        {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}, {0: r"yy\/m\/d"}, {0: r"yy\/m\/d", 1: r"yy\/m\/d", 10: r"\@"}]
-    assert text.replace("\r", "").split("\n") == ["\t".join(value for value, _ in row) for row in rows]
-    assert said == "3줄을 복사했습니다. 비어 있는 칸: 작지번호, 담당자, 재질, PSR, PCS 크기, KIT 크기"
-    # 사양이 같은 모델만 남으면 머리 칸에서 고친 값이고, 저장하면 작지번호가 들어간다.
+    # 내역 복사는 발행된 모델로만 한다.
+    expect(sheet.locator(".copyRows")).to_be_disabled()
     sheet.once("dialog", lambda dialog: dialog.accept())
     sheet.locator('[data-line="2"] .drop').click()
     field(sheet, "thickness").fill("1.55")
-    rows, text, _ = pasted(sheet)
-    assert [row[6][0] for row in rows] == [line.split("\t")[6] for line in text.splitlines()] == ["고친 상호"] * 2
+    expect(sheet.locator(".copyRows")).to_be_disabled()
+    # 고객사 이름도 발행 시점을 쓴다.
     # 다른 고객사에 저장한 이름은 쓰지 않고, 이 고객사에 저장한 담당자의 이름이 보낸 사람보다 먼저다.
     db.execute("INSERT INTO customer_contact(customer_id,name,address) VALUES (1,'김 과장','kim@example.test'), (2,'다른 담당','kim@example.test')")
     sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    publish(sheet)
     rows, _, said = pasted(sheet)
+    assert [row[6][0] for row in rows] == ["고친 상호"] * 2
     assert [(row[7][0], row[9][0], row[14][0]) for row in rows] == [("김 과장", db.execute("SELECT number FROM spec_sheet").fetchone()[0], "1.55")] * 2
     assert said == "2줄을 복사했습니다."
     # 발주에 이은 담당자가 있으면 그 이름이 먼저다.
     db.execute("INSERT INTO customer_contact(id,customer_id,name,address) OVERRIDING SYSTEM VALUE VALUES (50,1,'최 부장','')")
     db.execute("UPDATE sales_order SET contact_id=50 WHERE id=1")
     sheet.reload()
-    assert [row[7][0] for row in pasted(sheet)[0]] == ["최 부장"] * 2
-    # 고객사를 비우거나 한 줄이라도 제품명을 비우면 알린다. 복사는 된다.
-    field(sheet, "company").fill("")
-    field(sheet, "name", 1).fill("")
-    rows, text, said = pasted(sheet)
-    assert [(row[6][0], row[10][0]) for row in rows] == [("", "0012"), ("", "")]
-    assert [line.split("\t")[6:11:4] for line in text.replace("\r", "").split("\n")] == [["", "0012"], ["", ""]]
-    assert said == "2줄을 복사했습니다. 비어 있는 칸: 고객사, 제품명"
+    assert [row[7][0] for row in pasted(sheet)[0]] == ["김 과장"] * 2
+    # 발행 전에는 내역 복사도 할 수 없다.
+    sheet.goto(f"{sheet.base}/#specs/new")
+    expect(sheet.locator(".copyRows")).to_be_disabled()
 
 
 def test_copied_contact(sheet, db, monkeypatch):
@@ -1210,6 +1190,7 @@ def test_copied_contact(sheet, db, monkeypatch):
     with db.transaction():
         app.save_spec(db, {"head": {"cells": {"layers": "4"}, "manual": []}, "rows": [
             {"model": 1, "cells": {"name": "제어 보드"}, "seen": {"spec": spec, "quantity": quantity, "due_date": due}}]})
+        app.save_spec(db, dict(sheet=1, version=1, action="issue"))
     monkeypatch.setattr(identity, "DEFAULT_USER", identity.Actor(identity.DEFAULT_USER.actor_id, "사용자", set()))
     sheet.goto("about:blank")
     sheet.goto(f"{sheet.base}/#specs/1")
@@ -1279,9 +1260,9 @@ def test_print(sheet, db):
     expect(view).to_be_disabled()
     pick(sheet, "제어 보드", "<b>긴</b>")
     field(sheet, "special").fill("한 줄\n<i>둘째</i> 줄")
-    sheet.locator(".save").click()
-    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     field(sheet, "name", 0).fill("MAINBOARD-CONTROLLER-REV-C2_20261223_통신 모듈을 포함한 이름")
+    sheet.locator(".save").click()
+    publish(sheet)
     with sheet.expect_popup() as opened:
         view.click()
     paper = opened.value
@@ -1298,11 +1279,14 @@ def test_print(sheet, db):
         return len(re.findall(rb"/Type\s*/Page\b", data))
 
     assert pages() == 1
+    # 양식 길이 회귀는 메타데이터가 없는 종전 발행본의 다양한 크기로 검사한다.
+    db.execute("UPDATE spec_sheet SET publication=NULL")
     for count, expected in ((30, 1), (70, 2)):
         db.execute("""UPDATE spec_sheet SET head='{"cells":{},"manual":[]}',
                       rows=(SELECT jsonb_agg(jsonb_build_object('model',1,'cells',jsonb_build_object('name','보드 '||n))) FROM generate_series(1,%s) n)""", (count,))
         paper.reload()
         expect(paper.locator(".specModels tbody tr")).to_have_count(count)
+        expect(paper.locator("#papers")).to_be_visible()
         assert pages() == expected
     # 특이사항이 한 장보다 길어도 빠지는 줄 없이 다음 장으로 이어진다. 한글 글꼴이 없는 곳에서도 읽을 수 있게 영문으로 적는다.
     printed = []
@@ -1313,15 +1297,9 @@ def test_print(sheet, db):
         printed.append((pdf_text(paper.pdf(prefer_css_page_size=True)).count("NOTE50"), pages()))
     counts, sheets = zip(*printed)
     assert counts == (0, 60, 120) and sheets[0] == 1 and sheets == tuple(sorted(sheets)) and sheets[2] > 1
-    # 다른 화면에서 먼저 저장했으면 새 탭을 닫고 까닭을 알린다.
-    db.execute("UPDATE spec_sheet SET version=9")
-    field(sheet, "panels").fill("3")
-    with sheet.expect_popup() as opened:
-        view.click()
-    expect(sheet.locator(".specTools [role=status]")).to_contain_text("먼저 저장했습니다")
-    expect(field(sheet, "panels")).to_have_text("3")
-    if not opened.value.is_closed():
-        opened.value.wait_for_event("close")
+    # 발행 후에는 버전이 달라져도 원본 출력만 제공한다.
+    expect(sheet.locator(".save")).to_be_disabled()
+    paper.close()
 
 
 def test_qr(sheet, db):
@@ -1330,6 +1308,7 @@ def test_qr(sheet, db):
     pick(sheet, "제어 보드")
     expect(image).to_have_count(0)
     sheet.locator(".save").click()
+    publish(sheet)
     expect(sheet.locator("h1")).to_contain_text("사양서 W-")
     number = db.execute("SELECT number FROM spec_sheet").fetchone()[0]
     ready = "img => img.decode().then(() => true)"
@@ -1341,7 +1320,7 @@ def test_qr(sheet, db):
     assert paper.locator(".specPaper img").evaluate(ready)
     paper.evaluate(watch_print)
     data = paper.pdf(prefer_css_page_size=True)
-    paper.locator(".printBar button").click()
+    paper.locator(".printBar button").first.click()
     expect(paper).to_have_title("인쇄함")
     # QR을 받지 못했으면 인쇄하지 않고 알린다.
     paper.route("**/spec-qr/*", lambda route: route.abort())
@@ -1350,8 +1329,11 @@ def test_qr(sheet, db):
     paper.evaluate(watch_print)
     messages = []
     paper.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
-    paper.locator(".printBar button").click()
+    paper.locator(".printBar button").first.click()
+    expect(paper.locator(".printBar button").first).to_be_enabled()
+    paper.wait_for_function("()=>document.title!=='인쇄함'")
     expect(paper).not_to_have_title("인쇄함")
+    sheet.wait_for_timeout(200)
     assert "QR을 불러오지 못했습니다" in messages[0]
 
     # 읽는 프로그램이 없으면 여기서 건너뛴다. pip install pypdfium2 pillow zxing-cpp
@@ -1370,3 +1352,74 @@ def test_long_names_wrap(sheet, db):
     sheet.locator(".bring").click()
     expect(sheet.locator(".waitingModels")).to_contain_text("A1B2C3")
     assert sheet.locator("#finder .found").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+
+def test_draft_issue_reprint(sheet, db):
+    sheet.on("dialog", lambda dialog: dialog.accept())
+    pick(sheet, "제어 보드")
+    field(sheet, "special").fill("초안 검토")
+    sheet.locator(".save").click()
+    expect(sheet.locator("h1")).to_contain_text("초안 #")
+    expect(sheet.locator(".view")).to_be_disabled()
+    sheet.reload()
+    expect(field(sheet, "special")).to_have_text("초안 검토")
+    sheet.get_by_text("발행 · 투입", exact=True).click()
+    expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+    for _ in range(2):
+        with sheet.expect_popup() as opened:
+            sheet.locator(".view").click()
+        paper = opened.value
+        expect(paper.locator("#papers")).to_be_visible()
+        expect(paper.locator(".specHead")).to_contain_text("초안 검토")
+        assert paper.pdf(prefer_css_page_size=True).startswith(b"%PDF")
+        paper.close()
+
+
+def test_external_editor_keeps_newer_input(sheet, monkeypatch, db):
+    """서버 편집기는 현재 머리와 모델 값을 읽고 완료 직전까지 같은 화면일 때만 값을 적용한다."""
+    from backend.common.publication import Extension, Registry
+
+    def panel(document, value, button):
+        cells = document["head"]["cells"]
+        if button == "취소":
+            return None
+        if button == "금지":
+            return {"fields": {"model": 999}}
+        if button == "오류":
+            raise RuntimeError
+        return {"fields": {"panels": str(int(cells["panels"])+1)}, "value": {"layout": cells["special"]}}
+
+    layout = Extension(fields=("panels",), buttons=("취소", "금지", "오류", "검토"),
+                       editor=panel, validate=lambda document, own, issue: None)
+    config = Registry(modules={"layout": layout}, required={"issue": ("layout",)})
+    # 실제 시작 구성을 바꿔 다시 연다.
+    original = app.create_app
+    monkeypatch.setattr(app, "create_app", lambda *args, **kwargs: original(*args, **kwargs, documents={"spec": config}))
+    with serve("/", "담당", {"specifications"}) as address:
+        sheet.goto(address+"#specs/new")
+        sheet.locator(".bring").click()
+        pick(sheet, "제어 보드")
+        field(sheet, "panels").fill("12")
+        field(sheet, "special").fill("저장 전 배치")
+        region = sheet.locator(".specTools fieldset")
+        for action in ("취소", "금지", "오류"):
+            with sheet.expect_response("**/editor/layout"):
+                region.get_by_text(action, exact=True).click()
+            expect(field(sheet, "panels")).to_have_text("12")
+        pending = []
+        sheet.route("**/editor/layout", lambda route: pending.append(route), times=1)
+        region.get_by_text("검토", exact=True).click()
+        wait_for(sheet, pending)
+        field(sheet, "panels").fill("19")
+        with sheet.expect_response("**/editor/layout"):
+            pending[0].continue_()
+        expect(field(sheet, "panels")).to_have_text("19")
+        region.get_by_text("검토", exact=True).click()
+        expect(field(sheet, "panels")).to_have_text("20")
+        sheet.locator(".save").click()
+        expect(sheet.locator("h1")).to_contain_text("초안 #")
+        assert db.execute("SELECT extensions#>>'{layout,value,layout}' FROM spec_sheet").fetchone() == ("저장 전 배치",)
+        publish(sheet)
+        with sheet.expect_popup() as opened:
+            sheet.locator(".view").click()
+        expect(opened.value.locator("#papers")).to_be_visible()

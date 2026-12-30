@@ -53,7 +53,7 @@ def test_only_saved_drafts_migrate(db, migrate):
                          JOIN quote_item i ON i.id=p.item_id ORDER BY p.quote_id""").fetchall() == [
         (1, None, 100, "PCS", 120, 12000), (2, None, 100, "PCS", 120, 12000)]
     assert db.execute("SELECT sheet FROM quote WHERE id=3").fetchone() == (document,)
-    assert read(db, ["quote_revision"]) == {"quote_revision": before["quote_revision"]}
+    assert read(db, ["quote_revision"]) == {"quote_revision": [dict(row, publication=None) for row in before["quote_revision"]]}
     command.downgrade(CONFIG, "0037")
     assert read(db, before) == before
 

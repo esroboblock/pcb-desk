@@ -49,6 +49,7 @@ def desk(page, web, db):  # noqa: F811
     change(db, 3, "취소", "규격 변경")
     with db.transaction():
         assert app.save_spec(db, body(db, 4)) == 1
+        app.save_spec(db, dict(sheet=1, version=1, action="issue"))
     db.execute("INSERT INTO sales_order(customer_id) VALUES (1)")
     page.agree, page.asked, page.errors = True, [], []
 
@@ -71,6 +72,8 @@ def desk(page, web, db):  # noqa: F811
 
 
 def number_of(db, table="sales_order", rid=1):
+    if table=="estimate" and not db.execute("SELECT number FROM quote WHERE id=%s", (rid,)).fetchone()[0]:
+        return f"초안 #{rid}"
     return db.execute(f"SELECT number FROM {table} WHERE id=%s", (rid,)).fetchone()[0]
 
 

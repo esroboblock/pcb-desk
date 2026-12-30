@@ -33,7 +33,7 @@ def downgrade():
         DO $$ BEGIN
             IF EXISTS (SELECT FROM quote WHERE extensions <> '{}')
             OR EXISTS (SELECT FROM quote_revision WHERE publication IS NOT NULL)
-            OR EXISTS (SELECT FROM spec_sheet WHERE number IS NULL OR publication IS NOT NULL)
+            OR EXISTS (SELECT FROM spec_sheet WHERE number IS NULL OR publication IS NOT NULL OR extensions <> '{}')
             THEN RAISE EXCEPTION '발행 전환 후 작성한 자료가 있습니다. 백업을 복구하세요.'; END IF;
         END $$;
         -- 0041은 미발행 견적에도 번호가 필요하다. 명시적으로 내릴 때만 기존 카운터를 잇는다.
