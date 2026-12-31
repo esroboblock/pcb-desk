@@ -89,12 +89,11 @@ def prepare(db, kind, key, document, changes=None, *, issue=False):
                     raise Conflict(f"{name} 확장의 기존 데이터를 읽을 수 없습니다.") from error
             values[name] = dict(version=module.version, value=value)
     decoded = config.available(values, "issue" if issue else "save", changes or ())
-    # 기존 발행 검증은 값이 없는 모듈도 검사한다. 출력 데이터에는 이 기본값을 쓰지 않는다.
-    if issue:
-        for name in config.modules.keys() - values.keys():
-            decoded[name] = {}
-    for name, value in decoded.items():
-        module = config.modules[name]
+    # 독립 저장값이 없는 문서 검증도 실행한다. 기본값은 콜백에만 전달한다.
+    for name, module in config.modules.items():
+        if name in values and name not in decoded:
+            continue
+        value = decoded.get(name, {})
         if issue and name in config.required.get("issue", ()) and not module.validate:
             raise Conflict(f"{name} 발행 검증이 필요합니다.")
         if module.validate:

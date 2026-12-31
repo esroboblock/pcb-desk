@@ -480,6 +480,7 @@ function renderSheet(e){
     return null
   }
   function lock(on){
+    draft.lock(on)
     completing=form.inert=on
     host.querySelectorAll('#sheetProducts header button').forEach(button=>{button.disabled=on})
   }
@@ -553,6 +554,7 @@ function renderSheet(e){
   }
   async function store(){
     grid.commit()
+    draft.lock(true)
     form.inert=true
     sent=content()
     const submittedChanges={...changes}
@@ -604,6 +606,7 @@ function renderSheet(e){
       return true
     }catch{tell(status,'저장 결과를 확인하지 못했습니다. 최신 내용을 새 탭에서 확인해 주세요.')}
     finally{
+      draft.lock(false)
       form.inert=false
       sent=undefined
     }

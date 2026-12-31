@@ -1427,6 +1427,7 @@ def test_external_editor_keeps_newer_input(sheet, monkeypatch, db):
 
 def test_coordinates_only(sheet, db, monkeypatch):
     from backend.common.publication import Extension, Registry
+    from test_late_reply import hold, settle
 
     def edit(document, own, button):
         if button != "취소":
@@ -1446,7 +1447,7 @@ def test_coordinates_only(sheet, db, monkeypatch):
         def click(title):
             with sheet.expect_response("**/editor/drawing"):
                 tools.get_by_text(title, exact=True).click()
-            sheet.wait_for_timeout(60)
+            settle(sheet)
 
         save.click()
         expect(sheet.locator("h1")).to_contain_text("초안 #")
@@ -1461,7 +1462,7 @@ def test_coordinates_only(sheet, db, monkeypatch):
         wait_for(sheet, pending)
         click("취소")
         pending[0].continue_()
-        sheet.wait_for_timeout(100)
+        settle(sheet)
         expect(save).to_be_disabled()
         click("처음")
         expect(save).to_be_enabled()
@@ -1480,3 +1481,36 @@ def test_coordinates_only(sheet, db, monkeypatch):
         expect(save).to_be_disabled()
         assert db.execute("SELECT extensions FROM spec_sheet").fetchone()[0] == {
             "drawing": {"version": 1, "value": {"points": [2]}}, "other": {"version": 3, "value": 7}}
+
+        sheet.on("dialog", lambda dialog: dialog.accept())
+        issue = tools.get_by_text("발행 · 투입", exact=True)
+        move = tools.get_by_text("이동", exact=True)
+        click("처음")
+        for button in (save, issue):
+            # 편집 응답이 저장·발행 요청과 재조회 사이에 늦게 돌아온다.
+            edits = hold(sheet, "**/editor/drawing")
+            writes = hold(sheet, "**/specs")
+            move.click()
+            wait_for(sheet, edits)
+            button.click()
+            wait_for(sheet, writes)
+            expect(move).to_be_disabled(timeout=1000)
+            expect(save).to_be_disabled()
+            expect(issue).to_be_disabled()
+            with sheet.expect_response("**/editor/drawing"):
+                edits[0].continue_()
+            settle(sheet)
+            expect(save).to_be_disabled()
+            if button is save:
+                assert writes[0].request.post_data_json["extensions"] == {"drawing": {"points": [1]}}
+                writes[0].continue_()
+                expect(tools).to_contain_text("저장했습니다.")
+            else:
+                writes[0].fulfill(status=409, json={"message": "발행 재시도"})
+                expect(tools).to_contain_text("발행 재시도")
+                expect(move).to_be_enabled()
+                expect(issue).to_be_enabled()
+                expect(save).to_be_disabled()
+                issue.click()
+                expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+        assert db.execute("SELECT publication#>'{extensions,drawing,value,points}' FROM spec_sheet").fetchone() == ([1],)

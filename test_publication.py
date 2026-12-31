@@ -211,13 +211,37 @@ def test_first_extension_save_and_required_issue(db, models, monkeypatch):
     client = app.create_app(documents={"spec": config}).test_client()
     data = body(db, models[0])
     assert client.post("/specs", json=data).status_code == 201
-    assert not seen
+    assert seen == [{}]
     assert client.post("/specs", json=dict(sheet=1, version=1, action="issue")).status_code == 409
     config.required["save"] = ("extra",)
     draft = dict(data, sheet=1, version=1)
     assert client.post("/specs", json=draft).status_code == 409
     assert client.post("/specs", json=dict(draft, extensions={"extra": {}})).status_code == 204
     assert client.post("/specs", json=dict(sheet=1, version=2, action="issue")).status_code == 204
-    assert seen == [{}, {}]
+    assert seen == [{}, {}, {}]
     assert db.execute("SELECT publication->'extensions' FROM spec_sheet").fetchone() == (
         {"extra": {"version": 1, "value": {}}},)
+
+
+def test_validator_without_stored_data(db, models, monkeypatch):
+    import app
+    from backend.common.publication import Extension, Registry
+    from backend.common.documents import Conflict
+
+    def check(document, value, issue):
+        assert value == {}
+        if not issue and document["head"]["cells"].get("company") == "검증 거부":
+            raise Conflict("입력 검증 거절")
+
+    monkeypatch.setenv("DATABASE_URL", db.info.dsn)
+    config = Registry(modules={"review": Extension(validate=check)}, required={"pdf": ("review",)})
+    client = app.create_app(documents={"spec": config}).test_client()
+    data = body(db, models[0], extensions={})
+    data["head"]["cells"]["company"] = "검증 거부"
+    assert client.post("/specs", json=data).status_code == 409
+    data["head"]["cells"]["company"] = "통과"
+    assert client.post("/specs", json=data).status_code == 201
+    sid, = db.execute("SELECT id FROM spec_sheet").fetchone()
+    assert client.post("/specs", json=dict(action="issue", sheet=sid, version=1)).status_code == 204
+    assert client.get(f"/documents/spec/{sid}/1/pdf").status_code == 409
+    assert client.get(f"/documents/spec/{sid}/1/print").json["extensions"] == {}

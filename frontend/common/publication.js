@@ -9,13 +9,21 @@ function sameValue(a,b){
 export function extensionDraft(stored){
   const changes=Object.create(null)
   const versions=new Map()
+  // 쓰기 직전까지 시작한 편집 응답은 잠금이 풀린 후에도 적용하지 않는다.
+  const regions=[]
+  function lock(on){
+    draft.locked=on
+    if(on)draft.latest++
+    for(const region of regions)region.disabled=on
+  }
+  const draft={stored,changes,versions,saved,lock,regions,latest:0,locked:false}
   function saved(submitted){
     for(const [name,value] of Object.entries(submitted)){
       stored[name]={version:versions.get(name),value}
       if(changes[name]===value)delete changes[name]
     }
   }
-  return {stored,changes,versions,saved}
+  return draft
 }
 
 // 기본 칸과 확장값을 적용한 뒤 한 번만 화면을 갱신한다.
@@ -24,10 +32,11 @@ export async function editors(kind, target, draft, read, apply, refresh, status)
   const endpoint='./documents/'+kind
   const options=await fetch(endpoint+'/options').then(r=>r.json()).catch(()=>null)
   if(!target.isConnected||!options)return
-  let latest=0
   for(const module of options.editors){
     versions.set(module.name,module.version)
     const region=document.createElement('fieldset')
+    draft.regions.push(region)
+    region.disabled=draft.locked
     const label=document.createElement('legend')
     label.textContent=module.region||module.name
     region.append(label)
@@ -38,7 +47,8 @@ export async function editors(kind, target, draft, read, apply, refresh, status)
       button.textContent=title
       region.append(button)
       button.onclick=async()=>{
-        const ticket=++latest
+        if(draft.locked)return
+        const ticket=++draft.latest
         const input=()=>{
           const extensions={...stored}
           for(const entry of options.editors){
@@ -51,7 +61,7 @@ export async function editors(kind, target, draft, read, apply, refresh, status)
           const response=await fetch(endpoint+'/editor/'+encodeURIComponent(module.name),{
             method:'POST',headers:{'X-Quote-Identity':'unified-v1'},body})
           const result=await response.json()
-          if(!target.isConnected||latest!==ticket||input()!==body)return
+          if(!target.isConnected||draft.latest!==ticket||input()!==body)return
           if(!response.ok)throw Error(result.message)
           if(!Object.keys(result).length)return
           const next=result.fields||{}
@@ -64,7 +74,7 @@ export async function editors(kind, target, draft, read, apply, refresh, status)
           }
           refresh()
         }catch(error){
-          if(ticket===latest)status.textContent=error.message
+          if(ticket===draft.latest)status.textContent=error.message
         }
       }
     }
