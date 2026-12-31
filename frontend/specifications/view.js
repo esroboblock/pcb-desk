@@ -1,4 +1,4 @@
-import {editors,output} from '../common/publication.js'
+import {editors,extensionDraft,output} from '../common/publication.js'
 // 사양 탭. 등록한 사양서의 목록과, 수주 대기 모델을 골라 채우는 사양서 양식이다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
 import {createHolds} from './holds.js'
@@ -314,11 +314,11 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     document.title=['사양서',number,s.head.cells.company].filter(Boolean).join('_')
     host.innerHTML=`<style>@page{size:A4 portrait;margin:0}</style>
       <div class="printBar"><b>사양서 ${safe(number)}</b><small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
-        <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${paper(s)}</section></div>`
-    host.querySelector('.printBar button').onclick=async()=>{
+        <button type="button">인쇄</button></div><div id="papers"><section class="specPaper">${paper(s)}</section></div>`
+    host.querySelector('.printBar button').onclick=async current=>{
       // QR이 빠진 종이를 뽑지 않는다.
       try{await host.querySelector('.qr img').decode()}catch{return alert('QR을 불러오지 못했습니다. 새로고침한 뒤 인쇄해 주세요.')}
-      print()
+      if(current())print()
     }
     output('spec',s.id,1,host.querySelector('.printBar'),host.querySelector('#papers'))
   }
@@ -402,7 +402,8 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     const models=()=>recalled?[]:sheet.lines.map(line=>line.m)
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
-    const changes={}
+    const draft=extensionDraft(s?.extensions||source?.extensions||{})
+    const {changes}=draft
     const content=()=>JSON.stringify([changes,sheet.typed,filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
     let saved,sent
     const dirty=()=>content()!==saved
@@ -417,7 +418,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       if(paper.isConnected)drawNotes()
     }):null
     function update(){
-      save.disabled=!editable||!sheet.lines.length||!!s&&!dirty()
+      save.disabled=draft.locked||!editable||!sheet.lines.length||!!s&&!dirty()
       copy.disabled=!s?.number||!!recalled
       bring.classList.toggle('quiet',sheet.lines.length>0)
       status.textContent=recalled?'회수한 사양서라 고칠 수 없습니다. 모델은 수주 대기로 돌아갔고, 다시 만들 때는 새 사양서로 만듭니다.':s?.number?'발행본입니다. 정정하려면 연결된 초안을 만드세요.':!editable?'조회 전용입니다. 사양서를 변경할 권한이 없습니다.':!s?'저장하면 초안이 모델을 확보합니다. 발행하면 작지번호가 정해지고 모델이 투입됩니다.':dirty()?'저장되지 않은 변경사항이 있습니다. 저장하면 제외한 모델을 다른 초안에 넣을 수 있습니다.':''
@@ -466,6 +467,15 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:m=>s.publication?.document.models[m.id]?.contact??contactOf(m)})
       status.textContent=copyRows(rows)?`${sheet.lines.length}줄을 복사했습니다.${rows.missing.length?` 비어 있는 칸: ${rows.missing.join(', ')}`:''}`:'복사하지 못했습니다.'
     }
+    let issue,cancel
+    function lock(on){
+      draft.lock(on)
+      paper.inert=on
+      save.disabled=on||!sheet.lines.length||!!s&&!dirty()
+      bring.disabled=on||!!sheet.fixed
+      view.disabled=on||!s?.number
+      if(issue)issue.disabled=cancel.disabled=on
+    }
     // 저장하지 못했거나 다시 읽지 못했으면 알릴 글을 돌려준다.
     async function submit(){
       const data={head:{cells:sheet.cells,manual:[...sheet.manual]},
@@ -473,11 +483,6 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       const unknown='저장 결과를 확인하지 못했습니다. 사양서 목록을 새 탭에서 확인해 주세요.'
       // 답을 기다리는 사이 다른 화면으로 갔으면 그 화면을 옮기거나 다시 그리지 않는다. 자료는 화면을 옮길 때마다 새로 읽는다.
       const at=location.hash,left=()=>location.hash!==at||!paper.isConnected
-      const lock=on=>{
-        paper.inert=save.disabled=on
-        bring.disabled=on||!!sheet.fixed
-        view.disabled=on||!s?.number
-      }
       let result,message=unknown
       lock(true)
       sent=content()
@@ -499,7 +504,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
         return message
       }
       // 저장했으면 새 화면을 그릴 때까지 잠가 두어 그사이 적은 값을 잃지 않게 한다. 다시 읽지 못했으면 잠근 채로 알린다.
-      saved=content()
+      saved=sent
       hold.saved()
       const stale='저장했습니다. 새로고침해 주세요.'
       if(left())return stale
@@ -516,16 +521,18 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       view.after(revise)
       revise.onclick=()=>{location.hash='specs/'+s.id+'/copy'}
     }
-    if(editable)editors('spec',host.querySelector('.specTools'),s?.extensions||source?.extensions||{},changes,
+    if(editable)editors('spec',host.querySelector('.specTools'),draft,
       ()=>({head:{cells:sheet.cells,manual:[...sheet.manual]},rows:sheet.lines.map(({m,cells})=>({model:m.id,cells}))}),
       values=>{
         if(Object.keys(values).some(key=>!(key in headNames)))throw Error('수정할 수 없는 제조 조건입니다.')
-        Object.assign(sheet.cells,values)
-        for(const key of Object.keys(values))sheet.manual.add(key)
-        draw()
-      },status)
+        for(const [key,value] of Object.entries(values)){
+          if((sheet.cells[key]||'')===value)continue
+          sheet.cells[key]=value
+          sheet.manual.add(key)
+        }
+      },draw,status)
     if(s&&editable){
-      const cancel=document.createElement('button')
+      cancel=document.createElement('button')
       cancel.textContent='초안 취소'
       cancel.onclick=async()=>{
         if(!confirm('초안을 지우고 확보한 모델을 풀까요?'))return
@@ -535,17 +542,31 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
         location.hash='specs'
       }
       save.after(cancel)
-      const issue=document.createElement('button')
+      issue=document.createElement('button')
       issue.textContent='발행 · 투입'
       save.after(issue)
+      // 발행이 확정된 화면에서는 조회만 다시 시도한다.
+      async function showIssued(){
+        status.textContent='발행했습니다. 발행본을 불러오는 중입니다.'
+        try{
+          await load()
+        }catch{
+          if(!issue.isConnected)return
+          const retry=document.createElement('button')
+          retry.textContent='다시 조회'
+          retry.onclick=showIssued
+          status.replaceChildren('발행했습니다. 발행본을 불러오지 못했습니다. ',retry)
+        }
+      }
       issue.onclick=async()=>{
         if(dirty())return status.textContent='변경 내용을 먼저 저장해 주세요.'
         if(!confirm('발행하고 모델을 투입할까요?'))return
-        issue.disabled=true
+        lock(true)
         try{
           const result=await fetch('./specs',{method:'POST',body:JSON.stringify({action:'issue',sheet:s.id,version:s.version})})
           if(!result.ok){
             const answer=await result.json()
+            lock(false)
             status.textContent=answer.message||'발행할 수 없습니다.'
             if(answer.sheet){
               const link=document.createElement('a')
@@ -556,9 +577,12 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
             }
             return
           }
-          if(issue.isConnected)await load()
-        }catch(error){status.textContent=error.message}
-        finally{issue.disabled=false}
+        }catch(error){
+          status.textContent=error.message
+          lock(false)
+          return
+        }
+        if(issue.isConnected)await showIssued()
       }
     }
     save.onclick=async()=>{

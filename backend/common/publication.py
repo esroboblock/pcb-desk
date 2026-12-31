@@ -18,6 +18,7 @@ class Extension:
     fields: tuple = ()
     region: str = ""
     buttons: tuple = ()
+    validate_output: object = None
 
 
 @dataclass
@@ -30,8 +31,6 @@ class Registry:
 
     def decode(self, name, values):
         module = self.modules[name]
-        if name not in values:
-            return {}
         entry = deepcopy(values[name])
         if module.read:
             decoded = module.read(entry["version"], entry["value"])
@@ -39,17 +38,32 @@ class Registry:
                 raise ValueError("지원하지 않는 확장 형식입니다.")
             return decoded
         if entry["version"] != module.version:
-            raise ValueError
+            raise Conflict(f"{name} 확장의 저장 버전은 지원하지 않습니다.")
         return entry["value"]
 
-    def available(self, values, action):
+    def available(self, values, action, additional=()):
+        required = set(self.required.get(action, ())) | set(additional)
         decoded = {}
-        for name in sorted(self.modules.keys() | set(self.required.get(action, ()))):
+        for name in sorted(self.modules.keys() | required):
+            if name not in self.modules:
+                raise Conflict(f"{name} 확장이 등록되지 않았습니다.")
+            if name not in values:
+                if name in required:
+                    raise Conflict(f"{name} 확장 데이터가 저장되어 있지 않습니다.")
+                continue
             try:
-                decoded[name] = self.decode(name, values)
-            except Exception:
-                if name in self.required.get(action, ()):
-                    raise Conflict(f"{name} 확장이 없거나 저장 형식을 읽을 수 없습니다.")
+                value = self.decode(name, values)
+            except Exception as error:
+                if name in required:
+                    if isinstance(error, Conflict):
+                        raise
+                    raise Conflict(f"{name} 확장의 저장 형식을 읽을 수 없습니다.") from error
+                continue
+            if name in required and action in ("preview", "print", "pdf", "excel"):
+                validate = self.modules[name].validate_output
+                if validate:
+                    validate(deepcopy(value), action)
+            decoded[name] = value
         return decoded
 
 
@@ -61,18 +75,25 @@ def prepare(db, kind, key, document, changes=None, *, issue=False):
     config = registry(kind)
     table = {"estimate": "quote", "spec": "spec_sheet"}[kind]
     values, = db.execute(f"SELECT extensions FROM {table} WHERE id=%s FOR UPDATE", (key,)).fetchone()
-    decoded = config.available(values, "issue" if issue else "save")
     if changes is not None:
-        if not isinstance(changes, dict) or changes.keys() - decoded.keys():
+        if not isinstance(changes, dict) or changes.keys() - config.modules.keys():
             raise Invalid("허용되지 않은 확장입니다.")
         for name, value in changes.items():
             module = config.modules[name]
             if not module.validate:
                 raise Invalid("확장 입력 검증이 필요합니다.")
-            decoded[name] = value
+            if name in values:
+                try:
+                    config.decode(name, values)
+                except Exception as error:
+                    raise Conflict(f"{name} 확장의 기존 데이터를 읽을 수 없습니다.") from error
             values[name] = dict(version=module.version, value=value)
-    for name, value in decoded.items():
-        module = config.modules[name]
+    decoded = config.available(values, "issue" if issue else "save", changes or ())
+    # 독립 저장값이 없는 문서 검증도 실행한다. 기본값은 콜백에만 전달한다.
+    for name, module in config.modules.items():
+        if name in values and name not in decoded:
+            continue
+        value = decoded.get(name, {})
         if issue and name in config.required.get("issue", ()) and not module.validate:
             raise Conflict(f"{name} 발행 검증이 필요합니다.")
         if module.validate:

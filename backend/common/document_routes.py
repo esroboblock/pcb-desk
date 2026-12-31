@@ -37,7 +37,7 @@ def editor(kind, name):
         data = read_json()
         document = data["document"]
         values = data["extensions"]
-        own = config.decode(name, values)
+        own = config.decode(name, values) if name in values else {}
         handler = module.editor or module.calculate
         result = handler(deepcopy(document), own, data["button"])
         if result is None:
@@ -61,14 +61,13 @@ def output(kind, key, revision, action):
         with connect() as db:
             frozen = issued(db, kind, key, revision)
         values = frozen["extensions"]
-        decoded = config.available(values, action)
         if name != "basic":
             if name not in config.forms:
                 raise Conflict("선택한 출력 양식이 없습니다.")
             required, render = config.forms[name]
-            if set(required) - decoded.keys():
-                raise Conflict("이 양식에 필요한 확장 데이터를 복원할 수 없습니다.")
+            decoded = config.available(values, action, required)
             return render(frozen, decoded, action)
+        config.available(values, action)
         if action == "excel":
             return excel(frozen)
         return json_response(frozen)

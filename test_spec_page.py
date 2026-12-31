@@ -1423,3 +1423,105 @@ def test_external_editor_keeps_newer_input(sheet, monkeypatch, db):
         with sheet.expect_popup() as opened:
             sheet.locator(".view").click()
         expect(opened.value.locator("#papers")).to_be_visible()
+
+
+def test_coordinates_only(sheet, db, monkeypatch):
+    from backend.common.publication import Extension, Registry
+    from test_late_reply import hold, settle
+
+    def edit(document, own, button):
+        if button != "취소":
+            return {"value": {"points": [2 if button == "이동" else 1]}}
+
+    module = Extension(editor=edit, buttons=("처음", "이동", "취소"), validate=lambda *args: None)
+    original = app.create_app
+    config = Registry(modules={"drawing": module})
+    monkeypatch.setattr(app, "create_app", lambda *args, **kw: original(*args, **kw, documents={"spec": config}))
+    with serve("/", "담당", {"specifications"}) as address:
+        sheet.goto(address+"#specs/new")
+        sheet.locator(".bring").click()
+        pick(sheet, "제어 보드")
+        tools = sheet.locator(".specTools")
+        save = tools.locator(".save")
+
+        def click(title):
+            with sheet.expect_response("**/editor/drawing"):
+                tools.get_by_text(title, exact=True).click()
+            settle(sheet)
+
+        save.click()
+        expect(sheet.locator("h1")).to_contain_text("초안 #")
+        db.execute("""UPDATE spec_sheet SET extensions=extensions||'{"other":{"version":3,"value":7}}'::jsonb""")
+        sheet.reload()
+        expect(save).to_be_disabled()
+        click("취소")
+        expect(save).to_be_disabled()
+        pending = []
+        sheet.route("**/editor/drawing", lambda route: pending.append(route), times=1)
+        tools.get_by_text("이동", exact=True).click()
+        wait_for(sheet, pending)
+        click("취소")
+        pending[0].continue_()
+        settle(sheet)
+        expect(save).to_be_disabled()
+        click("처음")
+        expect(save).to_be_enabled()
+        click("이동")
+        assert db.execute("SELECT extensions#>'{drawing,value,points}' FROM spec_sheet").fetchone() == (None,)
+        sheet.route("**/specs", lambda route: route.fulfill(status=409, json={"message": "재시도 필요"}), times=1)
+        save.click()
+        expect(tools).to_contain_text("재시도 필요")
+        expect(save).to_be_enabled()
+        save.click()
+        expect(save).to_be_disabled()
+        expect(tools).to_contain_text("저장했습니다.")
+        sheet.reload()
+        expect(save).to_be_disabled()
+        click("이동")
+        expect(save).to_be_disabled()
+        assert db.execute("SELECT extensions FROM spec_sheet").fetchone()[0] == {
+            "drawing": {"version": 1, "value": {"points": [2]}}, "other": {"version": 3, "value": 7}}
+
+        sheet.on("dialog", lambda dialog: dialog.accept())
+        issue = tools.get_by_text("발행 · 투입", exact=True)
+        move = tools.get_by_text("이동", exact=True)
+        click("처음")
+        for button in (save, issue):
+            # 편집 응답이 저장·발행 요청과 재조회 사이에 늦게 돌아온다.
+            edits = hold(sheet, "**/editor/drawing")
+            writes = hold(sheet, "**/specs")
+            move.click()
+            wait_for(sheet, edits)
+            button.click()
+            wait_for(sheet, writes)
+            expect(move).to_be_disabled(timeout=1000)
+            expect(save).to_be_disabled()
+            expect(issue).to_be_disabled()
+            with sheet.expect_response("**/editor/drawing"):
+                edits[0].continue_()
+            settle(sheet)
+            expect(save).to_be_disabled()
+            if button is save:
+                assert writes[0].request.post_data_json["extensions"] == {"drawing": {"points": [1]}}
+                writes[0].continue_()
+                expect(tools).to_contain_text("저장했습니다.")
+            else:
+                writes[0].fulfill(status=409, json={"message": "발행 재시도"})
+                expect(tools).to_contain_text("발행 재시도")
+                expect(move).to_be_enabled()
+                expect(issue).to_be_enabled()
+                expect(save).to_be_disabled()
+                sent = []
+                sheet.on("request", lambda req: sent.append(req) if req.method=="POST" and req.url.endswith("/specs") else None)
+                sheet.route("**/products", lambda route: route.abort(), times=1)
+                with sheet.expect_response("**/specs") as issued:
+                    issue.click()
+                assert issued.value.status == 204
+                expect(tools).to_contain_text("발행했습니다.", timeout=2000)
+                assert sheet.evaluate("document.querySelector('.specPaper').inert")
+                for control in (issue, save, move, tools.get_by_text("초안 취소", exact=True)):
+                    expect(control).to_be_disabled()
+                tools.get_by_text("다시 조회", exact=True).click()
+                expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+                assert len(sent) == 1
+        assert db.execute("SELECT publication#>'{extensions,drawing,value,points}' FROM spec_sheet").fetchone() == ([1],)
