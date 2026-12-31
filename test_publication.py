@@ -141,3 +141,55 @@ def test_extension_editor_and_atomic_rollback(db, models, monkeypatch):
     assert user.post("/spec-recall", json=dict(sheet=1, version=2, moves=0, reason="정정")).status_code == 204
     assert user.post("/specs", json=body(db, models[0], source=1)).status_code == 201
     assert db.execute("SELECT source_id FROM spec_sheet WHERE number IS NULL").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("action", ["preview", "print", "pdf", "excel"])
+@pytest.mark.parametrize("scope", ["form", "action"])
+def test_output_needs_frozen_data(db, models, monkeypatch, action, scope):
+    import app
+    from backend.common.publication import Registry, Extension
+    from backend.common.documents import Conflict
+
+    monkeypatch.setenv("DATABASE_URL", db.info.dsn)
+    runs = []
+
+    def validate(value, operation):
+        if not value.get("points"):
+            raise Conflict("좌표가 비어 있습니다.")
+
+    def render(frozen, decoded, operation):
+        runs.append(operation)
+        return str(decoded["drawing"]["points"])
+
+    module = Extension(version=2, validate_output=validate)
+    config = Registry(modules={"drawing": module}, forms={"plan": (("drawing",) if scope == "form" else (), render)})
+    client = app.create_app(documents={"spec": config}).test_client()
+    url = "/documents/spec/1/1/" + action
+    assert client.post("/specs", json=body(db, models[0])).status_code == 201
+    assert client.post("/specs", json=dict(action="issue", sheet=1, version=1)).status_code == 204
+    if scope == "action":
+        config.required[action] = ("drawing",)
+    target = url + "?form=plan"
+    assert client.get(target).status_code == 409
+    assert client.get(url).status_code == (200 if scope == "form" else 409)
+    assert not runs
+    config.modules.clear()
+    assert client.get(target).status_code == 409
+    config.modules["drawing"] = module
+    from psycopg.types.json import Jsonb
+
+    def frozen(version, points):
+        entry = {"drawing": {"version": version, "value": {"points": points}}}
+        db.execute("UPDATE spec_sheet SET publication=jsonb_set(publication,'{extensions}',%s)", (Jsonb(entry),))
+
+    frozen(2, [])
+    assert "좌표" in client.get(target).json["message"]
+    frozen(1, [3])
+    assert client.get(target).status_code == 409
+    module.read = lambda v, val: {"points": val["points"] + [4]} if v == 1 else None
+    assert client.get(target).text == "[3, 4]"
+    assert db.execute("SELECT publication#>'{extensions,drawing,value,points}' FROM spec_sheet").fetchone() == ([3],)
+    module.read = None
+    frozen(2, [5])
+    assert client.get(target).text == "[5]"
+    assert runs == [action, action]

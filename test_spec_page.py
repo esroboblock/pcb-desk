@@ -1423,3 +1423,60 @@ def test_external_editor_keeps_newer_input(sheet, monkeypatch, db):
         with sheet.expect_popup() as opened:
             sheet.locator(".view").click()
         expect(opened.value.locator("#papers")).to_be_visible()
+
+
+def test_coordinates_only(sheet, db, monkeypatch):
+    from backend.common.publication import Extension, Registry
+
+    def edit(document, own, button):
+        if button != "취소":
+            return {"value": {"points": [2 if button == "이동" else 1]}}
+
+    module = Extension(editor=edit, buttons=("처음", "이동", "취소"), validate=lambda *args: None)
+    original = app.create_app
+    config = Registry(modules={"drawing": module})
+    monkeypatch.setattr(app, "create_app", lambda *args, **kw: original(*args, **kw, documents={"spec": config}))
+    with serve("/", "담당", {"specifications"}) as address:
+        sheet.goto(address+"#specs/new")
+        sheet.locator(".bring").click()
+        pick(sheet, "제어 보드")
+        tools = sheet.locator(".specTools")
+        save = tools.locator(".save")
+
+        def click(title):
+            with sheet.expect_response("**/editor/drawing"):
+                tools.get_by_text(title, exact=True).click()
+            sheet.wait_for_timeout(60)
+
+        save.click()
+        expect(sheet.locator("h1")).to_contain_text("초안 #")
+        db.execute("""UPDATE spec_sheet SET extensions=extensions||'{"other":{"version":3,"value":7}}'::jsonb""")
+        sheet.reload()
+        expect(save).to_be_disabled()
+        click("취소")
+        expect(save).to_be_disabled()
+        pending = []
+        sheet.route("**/editor/drawing", lambda route: pending.append(route), times=1)
+        tools.get_by_text("이동", exact=True).click()
+        wait_for(sheet, pending)
+        click("취소")
+        pending[0].continue_()
+        sheet.wait_for_timeout(100)
+        expect(save).to_be_disabled()
+        click("처음")
+        expect(save).to_be_enabled()
+        click("이동")
+        assert db.execute("SELECT extensions#>'{drawing,value,points}' FROM spec_sheet").fetchone() == (None,)
+        sheet.route("**/specs", lambda route: route.fulfill(status=409, json={"message": "재시도 필요"}), times=1)
+        save.click()
+        expect(tools).to_contain_text("재시도 필요")
+        expect(save).to_be_enabled()
+        save.click()
+        expect(save).to_be_disabled()
+        expect(tools).to_contain_text("저장했습니다.")
+        sheet.reload()
+        expect(save).to_be_disabled()
+        click("이동")
+        expect(save).to_be_disabled()
+        assert db.execute("SELECT extensions FROM spec_sheet").fetchone()[0] == {
+            "drawing": {"version": 1, "value": {"points": [2]}}, "other": {"version": 3, "value": 7}}
