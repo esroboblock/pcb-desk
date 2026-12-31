@@ -43,6 +43,11 @@ desk = create_app(documents={"spec": spec})
 - `required`는 동작별 필수 모듈이다. 이름은 save, issue, preview, print, pdf, excel이다.
   양식마다 별도로 필요한 모듈도 정할 수 있다. `render(frozen, decoded, action)`은 값이 고정된
   발행본과 해석된 확장 데이터로 미리보기·인쇄용 HTML 또는 다운로드 응답을 만든다.
+  동작과 양식의 필수 목록을 합쳐 발행 당시 데이터가 있는지 확인한다. 편집을 시작할 때 주는
+  빈 객체는 저장값으로 취급하지 않는다. 저장된 빈 값은 모듈의 `validate_output(value, action)`이
+  판단한다. 필수 값이 해당 출력에 적합하지 않으면 `Conflict`로 이유를 알린다.
+  PDF 저장은 pdf 동작으로 요청한다. 등록 양식이 HTML을 반환하면 그 내용을 인쇄 대화상자에서
+  PDF로 저장하고, `application/pdf`를 반환하면 해당 파일을 내려받는다.
   앱에서 신뢰하는 양식만 등록하고 출력 문자열의 업무 값은 HTML 이스케이프한다.
   기본 양식 키는 `basic`이다. 출력 창에서 양식을 바꾸고 브라우저의 인쇄 / PDF 저장 또는
   엑셀 저장을 쓴다. 기본 엑셀은 수식으로 해석되지 않도록 문자열 셀로 만든 SpreadsheetML이다.

@@ -1,10 +1,32 @@
-// 편집기의 결과는 요청 시점의 화면이 그대로일 때 한꺼번에 반영한다.
-export async function editors(kind, target, stored, changes, read, apply, status){
+// JSONB 객체의 키 순서가 달라도 같은 입력이면 저장할 변경이 없다.
+function sameValue(a,b){
+  if(a===b)return true
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false
+  return Object.keys(a).length===Object.keys(b).length&&
+    Object.keys(a).every(key=>Object.hasOwn(b,key)&&sameValue(a[key],b[key]))
+}
+
+export function extensionDraft(stored){
+  const changes=Object.create(null)
+  const versions=new Map()
+  function saved(submitted){
+    for(const [name,value] of Object.entries(submitted)){
+      stored[name]={version:versions.get(name),value}
+      if(changes[name]===value)delete changes[name]
+    }
+  }
+  return {stored,changes,versions,saved}
+}
+
+// 기본 칸과 확장값을 적용한 뒤 한 번만 화면을 갱신한다.
+export async function editors(kind, target, draft, read, apply, refresh, status){
+  const {stored,changes,versions}=draft
   const endpoint='./documents/'+kind
   const options=await fetch(endpoint+'/options').then(r=>r.json()).catch(()=>null)
   if(!target.isConnected||!options)return
   let latest=0
   for(const module of options.editors){
+    versions.set(module.name,module.version)
     const region=document.createElement('fieldset')
     const label=document.createElement('legend')
     label.textContent=module.region||module.name
@@ -35,8 +57,12 @@ export async function editors(kind, target, stored, changes, read, apply, status
           const next=result.fields||{}
           if(!Object.keys(next).every(key=>module.fields.includes(key)))throw Error('허용되지 않은 칸입니다.')
           apply(next)
-          if(Object.hasOwn(result,'value'))changes[module.name]=result.value
-          target.dispatchEvent(new Event('input',{bubbles:true}))
+          if(Object.hasOwn(result,'value')){
+            const old=stored[module.name]
+            if(old?.version===module.version&&sameValue(old.value,result.value))delete changes[module.name]
+            else changes[module.name]=result.value
+          }
+          refresh()
         }catch(error){
           if(ticket===latest)status.textContent=error.message
         }
@@ -47,59 +73,74 @@ export async function editors(kind, target, stored, changes, read, apply, status
 
 export async function output(kind,id,revision,bar,paper){
   const endpoint='./documents/'+kind
-  const button=bar.querySelector('button')
-  const original=button.onclick
-  button.disabled=true
-  const select=document.createElement('select')
-  select.ariaLabel='출력 양식'
+  const print=bar.querySelector('button')
+  const printBasic=print.onclick
+  const form=document.createElement('select')
+  form.ariaLabel='출력 양식'
   const message=document.createElement('small')
+  message.role='status'
   const basic=[...paper.childNodes]
-  const url=action=>endpoint+'/'+id+'/'+revision+'/'+action+'?form='+encodeURIComponent(select.value)
+  const url=action=>endpoint+'/'+id+'/'+revision+'/'+action+'?form='+encodeURIComponent(form.value)
   let sequence=0
-  async function show(){
-    const current=++sequence
-    button.disabled=true
-    paper.hidden=true
+  const pdf=document.createElement('button')
+  pdf.textContent='PDF 저장'
+  const excel=document.createElement('button')
+  excel.textContent='엑셀 저장'
+  const retry=document.createElement('button')
+  retry.textContent='미리보기'
+  const lock=busy=>{print.disabled=pdf.disabled=excel.disabled=busy}
+  function download(blob,filename){
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(blob)
+    link.download=filename
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+  }
+  async function request(action){
+    const ticket=++sequence
+    const current=()=>ticket===sequence&&bar.isConnected
+    const preview=action==='preview'
+    if(preview)paper.hidden=true
+    lock(true)
+    message.textContent=''
     try{
-      const response=await fetch(url('preview'))
-      if(current!==sequence)return
+      const response=await fetch(url(action))
+      if(!current())return
       if(!response.ok)throw Error((await response.json()).message)
-      if(select.value==='basic')paper.replaceChildren(...basic)
-      else paper.innerHTML=await response.text()
-      message.textContent=''
+      const file=action==='pdf'&&response.headers.get('Content-Type')?.split(';')[0].trim()==='application/pdf'
+      if(file||action==='excel'){
+        const blob=await response.blob()
+        if(!current())return
+        const name=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
+        download(blob,name||(file?'document.pdf':'document.xlsx'))
+        return
+      }
+      const html=form.value==='basic'?null:await response.text()
+      if(!current())return
+      if(html===null)paper.replaceChildren(...basic)
+      else paper.innerHTML=html
       paper.hidden=false
-      button.disabled=false
-    }catch(error){message.textContent=error.message}
+      if(preview)return
+      if(html===null)await printBasic(current)
+      else window.print()
+    }catch(error){
+      if(current())message.textContent=error.message
+    }finally{
+      if(current())lock(paper.hidden)
+    }
   }
   paper.hidden=true
+  lock(true)
   try{
     const config=await fetch(endpoint+'/options').then(r=>r.json())
-    for(const name of config.forms)select.add(new Option(name==='basic'?'기본 양식':name,name))
-    select.value=config.default
-    select.onchange=show
-    const retry=document.createElement('button')
-    retry.textContent='미리보기'
-    retry.onclick=show
-    bar.append(select,retry,message)
-    button.onclick=async()=>{
-      const response=await fetch(url('print'))
-      if(!response.ok)return alert((await response.json()).message)
-      if(select.value==='basic')return original()
-      paper.innerHTML=await response.text()
-      window.print()
-    }
-    const excel=document.createElement("button")
-    excel.textContent="엑셀 저장"
-    excel.onclick=async()=>{
-      const response=await fetch(url("excel"))
-      if(!response.ok)return alert((await response.json()).message)
-      const link=document.createElement("a")
-      link.href=URL.createObjectURL(await response.blob())
-      link.download=response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1]||"document.xlsx"
-      link.click()
-      setTimeout(()=>URL.revokeObjectURL(link.href),60000)
-    }
-    bar.append(excel)
-    await show()
+    for(const name of config.forms)form.add(new Option(name==='basic'?'기본 양식':name,name))
+    if(!config.forms.includes(config.default))throw Error('기본 출력 양식이 등록되지 않았습니다.')
+    form.value=config.default
+    form.onchange=retry.onclick=()=>request('preview')
+    print.onclick=()=>request('print')
+    pdf.onclick=()=>request('pdf')
+    excel.onclick=()=>request('excel')
+    bar.append(pdf,form,retry,excel,message)
+    await request('preview')
   }catch(error){bar.append(error.message)}
 }

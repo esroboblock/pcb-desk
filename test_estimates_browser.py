@@ -652,3 +652,33 @@ def test_external_mail_of_an_estimate(external, desk, db, web):  # noqa: F811
     desk.visit(f"sent/{mail_sync.register(db, **sent_letter(job))}")
     for place in (".dispatch", ".detail"):
         expect(desk.locator(f'{place} a[href="#quote/1"]')).to_have_text(f"견적요청 {number}")
+
+
+def test_estimate_extension_only(desk, db, monkeypatch):
+    from backend.common.publication import Extension, Registry
+    from browser_permissions import serve
+
+    def edit(document, own, button):
+        return {"value": {"points": [4, 8]}}
+
+    module = Extension(version=2, editor=edit, buttons=("위치",), validate=lambda *args: None)
+    config = Registry(modules={"drawing": module})
+    original = app.create_app
+    monkeypatch.setattr(app, "create_app", lambda *args, **kw: original(*args, **kw, documents={"estimate": config}))
+    with serve("/", "담당", identity.ALL_PERMISSIONS) as address:
+        save(db, [row(model="보드", **FULL)])
+        desk.goto(address+"#quote/1")
+        button = desk.locator("#sheetForm fieldset").get_by_text("위치", exact=True)
+        button.click()
+        expect(said(desk)).to_contain_text("저장되지 않은 변경")
+        assert db.execute("SELECT extensions FROM quote WHERE id=1").fetchone() == ({},)
+        desk.locator("#sheetForm [type=submit]").click()
+        expect(said(desk)).to_have_text("저장했습니다.")
+        with desk.expect_response("**/editor/drawing"):
+            button.click()
+        expect(said(desk)).to_have_text("")
+        desk.reload()
+        button.click()
+        expect(said(desk)).to_have_text("")
+        assert db.execute("SELECT extensions FROM quote WHERE id=1").fetchone() == (
+            {"drawing": {"version": 2, "value": {"points": [4, 8]}}},)

@@ -191,5 +191,33 @@ def test_output_needs_frozen_data(db, models, monkeypatch, action, scope):
     assert db.execute("SELECT publication#>'{extensions,drawing,value,points}' FROM spec_sheet").fetchone() == ([3],)
     module.read = None
     frozen(2, [5])
+    config.modules.clear()
+    assert client.get(target).status_code == 409
+    if scope == "form":
+        assert client.get(url).status_code == 200
+    config.modules["drawing"] = module
     assert client.get(target).text == "[5]"
     assert runs == [action, action]
+
+
+def test_first_extension_save_and_required_issue(db, models, monkeypatch):
+    import app
+    from backend.common.publication import Extension, Registry
+
+    monkeypatch.setenv("DATABASE_URL", db.info.dsn)
+    seen = []
+    config = Registry(modules={"extra": Extension(validate=lambda doc, own, issue: seen.append(own))},
+                      required={"issue": ("extra",)})
+    client = app.create_app(documents={"spec": config}).test_client()
+    data = body(db, models[0])
+    assert client.post("/specs", json=data).status_code == 201
+    assert not seen
+    assert client.post("/specs", json=dict(sheet=1, version=1, action="issue")).status_code == 409
+    config.required["save"] = ("extra",)
+    draft = dict(data, sheet=1, version=1)
+    assert client.post("/specs", json=draft).status_code == 409
+    assert client.post("/specs", json=dict(draft, extensions={"extra": {}})).status_code == 204
+    assert client.post("/specs", json=dict(sheet=1, version=2, action="issue")).status_code == 204
+    assert seen == [{}, {}]
+    assert db.execute("SELECT publication->'extensions' FROM spec_sheet").fetchone() == (
+        {"extra": {"version": 1, "value": {}}},)

@@ -3,6 +3,8 @@ import pytest
 
 import app
 import identity
+
+pytest.importorskip("playwright.sync_api")
 from backend.common.publication import Registry
 from browser_permissions import serve
 from test_estimate import row
@@ -65,11 +67,15 @@ def test_pdf_and_print(sheet, db, monkeypatch, kind):
         expect(paper.locator("article")).to_have_count(0)
         with sheet.expect_response("**/pdf?form=sample"):
             held[0].continue_()
-        sheet.wait_for_timeout(100)
+        sheet.wait_for_function("()=>!document.querySelector('.printBar button').disabled")
         assert len(sheet.evaluate("prints")) == 2
+        with sheet.expect_response(f"**/documents/{kind}/*/1/pdf?form=basic"):
+            pdf.click()
+        sheet.wait_for_function("()=>prints.length===3")
+        assert "preview" not in sheet.evaluate("prints.at(-1)")
         config.default = "file"
         form.select_option("file")
         with sheet.expect_download() as download:
             pdf.click()
         assert download.value.path().read_bytes() == b"%PDF-sample"
-        assert len(sheet.evaluate("prints")) == 2
+        assert len(sheet.evaluate("prints")) == 3

@@ -1,4 +1,4 @@
-import {editors,output} from '../common/publication.js'
+import {editors,extensionDraft,output} from '../common/publication.js'
 import {hashQuery} from '../common/navigation.js'
 import {quoteRequest} from '../common/api.js'
 // 견적서의 목록과 상세, 표를 적는 화면, 상태와 리비전, 인쇄. 표의 규칙은 sheet.js에 있다.
@@ -462,7 +462,8 @@ function renderSheet(e){
   }
   let version=e.version
   const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
-  const changes={}
+  const draft=extensionDraft(e.extensions)
+  const {changes}=draft
   const content=()=>JSON.stringify([head(),grid.rows(),changes])
   let saved=content(),sent,held=false,completing=false
   const dirty=()=>content()!==saved
@@ -521,12 +522,11 @@ function renderSheet(e){
   }
   // 팝업 차단에 걸리지 않도록 누른 즉시 새 탭을 열고 저장한 뒤 견적서를 보여 준다.
   form.querySelector('#openPrint').remove()
-  editors('estimate',form,e.extensions,changes,()=>({head:head(),rows:grid.rows()}),values=>{
+  editors('estimate',form,draft,()=>({head:head(),rows:grid.rows()}),values=>{
     const entries=Object.entries(values)
     if(entries.some(([key])=>!fields.includes(form.elements[key])||form.elements[key].type==='checkbox'))throw Error('수정할 수 없는 견적 조건입니다.')
     for(const [key,value] of entries)form.elements[key].value=value
-    update()
-  },status)
+  },update,status)
 
   // 적은 것을 저장한 뒤 이어서 완료한다. 저장하지 못했거나 그사이 더 바뀌었거나 떠났으면 완료하지 않는다.
   form.querySelector('[data-act=complete]').onclick=async()=>{
@@ -555,9 +555,10 @@ function renderSheet(e){
     grid.commit()
     form.inert=true
     sent=content()
+    const submittedChanges={...changes}
     const submitted=grid.rows()
     try{
-      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:submitted,return_rows:true,extensions:changes})})
+      const result=await quoteRequest('./estimate-sheet',{method:'POST',body:JSON.stringify({estimate:e.id,version,head:head(),rows:submitted,return_rows:true,extensions:submittedChanges})})
       if(result.status===409){
         const message=await reason(result,'다른 화면에서 이 견적서를 먼저 저장했습니다.')
         if(!form.isConnected||location.hash!==shownHash())return alert(message)
@@ -586,6 +587,7 @@ function renderSheet(e){
       }
       // 답을 기다리는 동안 찾기 창으로 넣은 줄은 보내지 않았으므로 저장한 것으로 보지 않는다.
       const added=content()!==sent
+      draft.saved(submittedChanges)
       grid.savedRows(submitted,rows)
       review(rows)
       if(reanalysis.length&&!added)host.querySelector('#reanalysis').scrollIntoView({block:'nearest'})
@@ -622,7 +624,7 @@ function renderPrint(id,revision){
   host.innerHTML=`<style>@page{size:A4 landscape;margin:0}</style>
     <div class="printBar"><b>${estimateNo(e)}${revisionName(shown.revision)}</b>${revision?'':stateBadge(e)}<small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
       ${!revision&&['견적 대기','작성 중'].includes(e.status)?'<span class="note">아직 완료하지 않은 견적서입니다. 고객에게 보내기 전에 완료해 주세요.</span>':''}
-      <button type="button">인쇄 / PDF 저장</button></div><div id="papers"></div>`
+      <button type="button">인쇄</button></div><div id="papers"></div>`
   host.querySelector('.printBar button').onclick=()=>window.print()
   sheetPages(host.querySelector('#papers'),{head,rows})
   output('estimate',e.id,shown.revision,host.querySelector('.printBar'),host.querySelector('#papers'))

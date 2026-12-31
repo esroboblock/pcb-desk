@@ -1,4 +1,4 @@
-import {editors,output} from '../common/publication.js'
+import {editors,extensionDraft,output} from '../common/publication.js'
 // 사양 탭. 등록한 사양서의 목록과, 수주 대기 모델을 골라 채우는 사양서 양식이다. 양식의 값은 모두 글자다.
 // 회사마다 다른 값은 여기에만 둔다. 비워 두면 양식의 칸에 사람이 적는다. 공정의 이름과 순서는 backend/processes/service.py에 있다.
 import {createHolds} from './holds.js'
@@ -314,11 +314,11 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     document.title=['사양서',number,s.head.cells.company].filter(Boolean).join('_')
     host.innerHTML=`<style>@page{size:A4 portrait;margin:0}</style>
       <div class="printBar"><b>사양서 ${safe(number)}</b><small>인쇄 창에서 대상을 ‘PDF로 저장’으로 고르면 PDF로 남습니다.</small>
-        <button type="button">인쇄 / PDF 저장</button></div><div id="papers"><section class="specPaper">${paper(s)}</section></div>`
-    host.querySelector('.printBar button').onclick=async()=>{
+        <button type="button">인쇄</button></div><div id="papers"><section class="specPaper">${paper(s)}</section></div>`
+    host.querySelector('.printBar button').onclick=async current=>{
       // QR이 빠진 종이를 뽑지 않는다.
       try{await host.querySelector('.qr img').decode()}catch{return alert('QR을 불러오지 못했습니다. 새로고침한 뒤 인쇄해 주세요.')}
-      print()
+      if(current())print()
     }
     output('spec',s.id,1,host.querySelector('.printBar'),host.querySelector('#papers'))
   }
@@ -402,7 +402,8 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     const models=()=>recalled?[]:sheet.lines.map(line=>line.m)
     // 빈칸은 저장하지 않으므로 빼고 비교한다.
     const filled=cells=>Object.fromEntries(Object.entries(cells).filter(([,text])=>text).sort(([a],[b])=>a<b?-1:1))
-    const changes={}
+    const draft=extensionDraft(s?.extensions||source?.extensions||{})
+    const {changes}=draft
     const content=()=>JSON.stringify([changes,sheet.typed,filled(sheet.cells),sheet.lines.map(({m,cells})=>[m?.id,filled(cells)])])
     let saved,sent
     const dirty=()=>content()!==saved
@@ -516,14 +517,16 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       view.after(revise)
       revise.onclick=()=>{location.hash='specs/'+s.id+'/copy'}
     }
-    if(editable)editors('spec',host.querySelector('.specTools'),s?.extensions||source?.extensions||{},changes,
+    if(editable)editors('spec',host.querySelector('.specTools'),draft,
       ()=>({head:{cells:sheet.cells,manual:[...sheet.manual]},rows:sheet.lines.map(({m,cells})=>({model:m.id,cells}))}),
       values=>{
         if(Object.keys(values).some(key=>!(key in headNames)))throw Error('수정할 수 없는 제조 조건입니다.')
-        Object.assign(sheet.cells,values)
-        for(const key of Object.keys(values))sheet.manual.add(key)
-        draw()
-      },status)
+        for(const [key,value] of Object.entries(values)){
+          if((sheet.cells[key]||'')===value)continue
+          sheet.cells[key]=value
+          sheet.manual.add(key)
+        }
+      },draw,status)
     if(s&&editable){
       const cancel=document.createElement('button')
       cancel.textContent='초안 취소'
