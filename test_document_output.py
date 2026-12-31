@@ -73,8 +73,12 @@ def test_pdf_and_print(sheet, db, monkeypatch, kind):
             pdf.click()
         sheet.wait_for_function("()=>prints.length===3")
         assert "preview" not in sheet.evaluate("prints.at(-1)")
+        # 미리보기만 제한된 화면에서 같은 양식의 PDF 다운로드는 허용한다.
+        config.required["preview"] = ("reviewer",)
         config.default = "file"
         form.select_option("file")
+        expect(sheet.locator(".printBar")).to_contain_text("reviewer")
+        expect(paper).to_be_hidden()
         with sheet.expect_download() as download:
             pdf.click()
         assert download.value.path().read_bytes() == b"%PDF-sample"

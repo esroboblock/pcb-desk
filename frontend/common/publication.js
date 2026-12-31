@@ -126,7 +126,7 @@ export async function output(kind,id,revision,bar,paper){
     }catch(error){
       if(current())message.textContent=error.message
     }finally{
-      if(current())lock(paper.hidden)
+      if(current())lock(false)
     }
   }
   paper.hidden=true
