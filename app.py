@@ -11,6 +11,7 @@ import mail_sync
 import virtual_mail
 from backend import create_application, desk
 from backend.common.request import current_actor, record, require_change, save
+from backend.customers import service as customers
 from backend.customers.routes import create_blueprint as customer_routes
 from backend.estimates import service as estimates
 from backend.estimates.routes import create_blueprint as estimate_routes
@@ -50,6 +51,7 @@ def insert_product(db, owner, name, specs, note, code=None, *, copy=False):
 
 
 def create_product(db, data, owner, code=None):
+    customers.open_customer(db, owner)
     return kits.create_product(db, data, owner, code, authorize=require_change, record=record)
 
 

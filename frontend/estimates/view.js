@@ -7,7 +7,7 @@ import {sheetColumns,numberKeys,sheetLimit,leastRows,toNumber,cellOf,isManual,bl
   sheetTable,sheetFrame,showHead,showTotal,sheetPages,sheetGrid} from './sheet.js'
 
 export function createEstimatesView({host,finder,memoDialog,cancelDialog,safe,can,customers,products,kits,hasWords,having,searchList,backLink,number,stateBadge,
-  openFinder,foundLimit,moreFound,mailPanel,bindMails,reason,refocus,redrawHere,openSaved,tell,load,refresh,
+  openFinder,foundLimit,moreFound,mailPanel,bindMails,partyPanel,bindParty,reason,refocus,redrawHere,openSaved,tell,load,refresh,
   ordersOf,orderLine,orderable,orderNo,estimatesOf,confirmQuoted,findModel,modelTexts,quantityText,
   getRows,getOrders,shownHash,unsaved,setUnsaved}){
 let data=[],mailLinks=new Map()
@@ -16,8 +16,7 @@ function replace(catalog){
   mailLinks=Map.groupBy(catalog.mails,l=>l.estimate_id)
   data=catalog.estimates.map(e=>{
     const request=e.mid?getRows().find(r=>r.qid===e.id):undefined
-    const customer=customers.get((request||e).customer_id)
-    return {...e,request,reviews:(catalog.price_reviews||[]).filter(r=>r.quote_id===e.id),customer_id:customer.id,customer:customer.name,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
+    return {...e,request,reviews:(catalog.price_reviews||[]).filter(r=>r.quote_id===e.id),customer:e.party.customer,lines:catalog.lines.filter(i=>i.estimate_id===e.id),
       revisions:catalog.revisions.filter(r=>r.estimate_id===e.id).map(r=>{
         const corrections=catalog.unsends.filter(u=>u.estimate_id===e.id&&u.revision===r.revision)
         const sends=catalog.sends.filter(s=>s.estimate_id===e.id&&s.revision===r.revision)
@@ -235,7 +234,7 @@ function estimateHead(e){
   const last=e.revisions[0]?.revision
   const phase=last?(e.status==='작성 중'?`R${last} 개정 중`:'R'+last):''
   const source=data.find(row=>row.id===e.copied_from)
-  return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(e.customer)}</h2>
+  return `${backLink('estimates')}<h2>${estimateNo(e)}　<span id="estimateState">${estimateControl(e)}</span>　${safe(e.customer)}</h2>${partyPanel(e.party,linkable(e))}
     <footer>${e.request?`<a href="#quote/${e.id}/analysis">분석 내역 · ${safe(e.request.title)} ↗</a>`:e.reanalysis?.length?`<a href="#quote/${e.id}/analysis">분석 내역 ↗</a>`:'<small>원본 메일 없이 작성한 견적서</small>'}
       ${source?`<a href="#quote/${source.id}">복사 원본　${estimateNo(source)} ↗</a>`:''}
       ${e.legacy_number?`<small>이전 번호　${safe(e.legacy_number)}</small>`:''}
@@ -404,6 +403,7 @@ function renderFixedSheet(e){
       ${['발행 완료','발송 완료'].includes(e.status)?'<button type="button" class="quiet" data-act="revise">개정 시작</button>':''}
       ${open?'<button type="button" class="quiet" data-act="copy">새 견적으로 복사</button>':''}</span></footer>
     ${relatedPanel(false,linkable(e))}${orderPanel(e)}${revisionTable(e)}</section>`
+  bindParty('quote',e.id,()=>e.version,e.party)
   showSheet(host,e.sheet)
   showPrice(e.sheet)
   reanalysisPanel(e,e.sheet.rows)
@@ -461,6 +461,7 @@ function renderSheet(e){
     else el.value=e.sheet.head[el.name]
   }
   let version=e.version
+  bindParty('quote',e.id,()=>version,e.party)
   const grid=sheetGrid(form.querySelector('.sheetScroll'),form.querySelector('.gridTools'),e.sheet.rows,()=>update(),memoDialog)
   const draft=extensionDraft(e.extensions)
   const {changes}=draft
@@ -685,7 +686,7 @@ function renderEstimates(id,revision){
     create.disabled=!can('estimates')
     create.onclick=startEstimate
     searchList(host.querySelector('#list'),{page:'estimates',name:'견적서',hint:'견적서 번호, 고객사, 견적요청 번호, 건명, 모델명',list:data,
-      texts:e=>[estimateNo(e),e.legacy_number,e.customer,e.request?.legacy_number,e.request?.title,subject(e),...modelsOf(e)],
+      texts:e=>[estimateNo(e),e.legacy_number,e.customer,customers.get(e.customer_id).name,e.request?.legacy_number,e.request?.title,subject(e),...modelsOf(e)],
       states:['견적 대기','작성 중','분석 중','발행 완료','발송 완료','취소'],stateOf:e=>e.status,
       none:'<section><center>아직 작성한 견적서가 없습니다.<p><a href="#quotes">견적요청에서 생성하기 →</a></p></center></section>',
       draw:found=>`<section><table><tr><th>견적서 번호</th><th>고객사</th><th>견적요청</th><th>건명</th><th>품목</th><th>합계</th><th>작성 일시</th><th>상태</th></tr>
@@ -715,6 +716,7 @@ function renderEstimates(id,revision){
       <footer><small role="status"></small><button type="submit">견적서 저장</button></footer>
     </form><div id="related">${mailPanel(linkable(e))}</div>${orderPanel(e)}</section>`
   bindMails(e,linkable(e))
+  bindParty('quote',e.id,()=>e.version,e.party)
   const form=host.querySelector('#pricing')
   const status=form.querySelector('[role=status]')
   const body=form.querySelector('tbody')

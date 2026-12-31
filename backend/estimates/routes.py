@@ -48,6 +48,13 @@ def create_blueprint():
             require_change("estimates")
         return service.link_mail(db, data, record=record)
 
+    def correct_party(db, data, *, record):
+        # 접수한 사람도 견적에 적힌 담당자를 바로잡는다. 둘 가운데 하나면 된다.
+        if "quotes" not in current_actor().permissions:
+            require_change("estimates")
+        return service.correct_party(db, data, record=record)
+
+    add("quote-party", correct_party, None, target="quote")
     add("estimate-mails", link_mail, None, target="estimate", header="Mail-Version")
     add("prices", service.save_prices)
     web.get("/estimate-rows/<id18:eid>/<id18:pid>")(product)

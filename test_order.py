@@ -860,8 +860,8 @@ def test_estimate_from_orders(db, ordered, web):
         {"cells": {"model": "나", "type": "신규", "array": "무", "kit_size": "50*40", "kit": "15", "note": "급함"},
          "product": 4, "order_model": 2, "manual": ["kit"]},
         {"cells": {"model": "다", "type": "신규", "pcs": "7"}, "product": 5, "order_model": 3}]
-    # 담당자는 받은 메일 가운데 먼저 이은 메일의 보낸 사람이다. 메일은 모두 잇는다.
-    assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "다른 사람")
+    # 담당자를 적지 않은 발주이므로 메일을 보낸 사람이 있어도 비어 있다. 메일은 모두 잇는다.
+    assert (document["head"]["company"], document["head"]["person"]) == ("테스트 전자", "")
     assert db.execute("SELECT quote_id,customer_id,number LIKE 'E-%%' FROM estimate").fetchone() == (None, 1, None)
     assert db.execute("SELECT mid,note FROM estimate_mail ORDER BY mid").fetchall() == [(2, ""), (3, "")]
     # 다시 불러오면 같은 사양과 수량이 된다.
@@ -1036,7 +1036,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             for key in ("quote_item", "price_id", "spec"):
                 row.pop(key, None)
         assert after[2][0][0].pop("stage") == "작성 중"
-        assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1
+        assert after[2][0][0].pop("analyzed") == [] and after[0][0][0].pop("version") == 1 and after[0][0][0].pop("active") is True
         assert [(mail.pop("recipient_names"), mail.pop("cc_names")) for mail, in after[1]] == [(None, None)] * 2
         if start == "0014_mail":
             # 새 열의 기본값 외에 기존 행의 모든 값이 그대로 남는다.
@@ -1046,6 +1046,7 @@ def test_join_mail_and_orders(empty_database, migrate, start):
             assert (after[4][0][0].pop("sheet_id"), after[4][0][0].pop("analysis"), after[3][0][0].pop("contact_id")) == (None, "", None)
             for field in ("quote_item_id", "price_id", "analysis_source"):
                 assert after[4][0][0].pop(field) is None
+            assert after[3][0][0].pop("party")["customer"] == "가 전자"
         assert after == before
         app.check_database()
         assert db.execute("SELECT count(*) FROM order_model").fetchone() == (1,)

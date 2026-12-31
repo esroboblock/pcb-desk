@@ -28,10 +28,11 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         return found[0]
     if db.execute("SELECT 1 FROM order_mail WHERE mid=%s", (mid,)).fetchone():
         raise Conflict("이미 수주에 이어진 메일이라 견적요청으로 등록할 수 없습니다. 새로고침해 확인해 주세요.")
+    customers.open_customer(db, customer_id)
     if person is not None:
         customers.choose_contact(db, customer_id, person)
-    qid = db.execute("INSERT INTO quote(mid,customer_id) VALUES(%s,%s) RETURNING id",
-                      (mid, customer_id)).fetchone()[0]
+    qid = db.execute("INSERT INTO quote(mid,customer_id,party) VALUES(%s,%s,%s) RETURNING id",
+                      (mid, customer_id, Jsonb(customers.party(db, customer_id)))).fetchone()[0]
     if record is not None:
         record(db, "quote", qid, "receive", related=mid)
     if contact:
@@ -39,7 +40,7 @@ def receive(db, mid, customer_id, *, contact=False, person=None, record=None):
         customers.save_contact(db, customer_id, name, address, record=record)
         person = customers.contact_at(db, customer_id, address)
     if person is not None:
-        db.execute("UPDATE quote SET contact_id=%s WHERE id=%s", (person, qid))
+        db.execute("UPDATE quote SET contact_id=%s,party=%s WHERE id=%s", (person, Jsonb(customers.party(db, customer_id, person)), qid))
     return qid
 
 
@@ -64,7 +65,7 @@ def register(db, data, *, record=None):
         # 저장하려던 주소가 담당자로 없으면 0이다. 누구를 고른 것과도, 고르지 않은 것과도 다르다.
         person = customers.contact_at(db, owner, address) or (0 if address.strip() else None)
     number, *saved, name = db.execute("""
-        SELECT q.number,q.customer_id,q.contact_id,c.name FROM quote q JOIN customer c ON c.id=q.customer_id WHERE q.id=%s
+        SELECT number,customer_id,contact_id,party->>'customer' FROM quote WHERE id=%s
     """, (qid,)).fetchone()
     if saved != [owner, person]:
         raise Conflict(f"이미 견적 {number or f"초안 #{qid}"}, 고객사 {name}의 요청으로 접수한 메일입니다. 고른 고객사나 담당자와 달라 저장하지 않았습니다. 새로고침해 확인해 주세요.")

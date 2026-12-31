@@ -111,7 +111,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     const dueOf=m=>m.due_date||'9999-12-32'
     const gather=()=>getOrders().flatMap(o=>o.models).filter(m=>m.status==='대기'&&(!m.draft_id||m.draft_id===own)||own&&m.sheet_id===own)
       .sort((a,b)=>dueOf(a).localeCompare(dueOf(b))||a.id-b.id)
-      .map(m=>({m,holder:used.has(m.id)?undefined:holders.get(m.id),names:[m.spec.name,m.order.customer,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
+      .map(m=>({m,holder:used.has(m.id)?undefined:holders.get(m.id),names:[m.spec.name,m.order.customer,customers.get(m.order.customer_id).name,m.order.number,m.spec.material,m.spec.finish,m.spec.psr_top,m.spec.psr_bottom],
         keys:Object.fromEntries(Object.keys(specFilters).map(key=>[key,specKey(m.spec,key)]))}))
     let entries=gather(),gone=0
     const passes=(entry,but)=>Object.entries(filters).every(([key,value])=>key===but||entry.keys[key]===value)
@@ -261,10 +261,10 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     })
   }
 
-  // 고객사의 담당자. 발주에 이은 담당자, 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름) 차례이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
+  // 발행 자료(publication)가 생기기 전에 발행한 사양서의 담당자. 발주에 적힌 담당자, 처음 이은 받은 메일의 보낸 사람(고객사에 저장했으면 그 이름) 차례이고, 없으면 모델을 불러온 견적서에 적은 담당자다.
   function contactOf(m){
     const sender=m.order.mails.map(l=>customers.senderName(m.order.customer_id,getRows().find(row=>row.id===l.mid))).find(Boolean)
-    return customers.contact(m.order.contact_id)?.name||sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
+    return m.order.party.person||sender||getEstimates().find(e=>e.id===m.estimate_id)?.revisions.find(r=>r.revision===m.revision)?.sheet?.head?.person||''
   }
 
   /* 화면과 인쇄가 함께 쓰는 양식. 위쪽은 32칸 격자이고 edit이면 칸을 바로 고친다. fixed면 모델과 수량은 고치지 않는다. */
@@ -463,8 +463,8 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
     // 저장하지 않아도 화면에 보이는 값으로 복사한다.
     copy.onclick=()=>{
       const mixed=new Set(sameSpecs.filter(key=>groupsOf(models(),key).size>1))
-      if(new Set(models().map(m=>m.order.customer_id)).size>1)mixed.add('company')
-      const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:m=>s.publication?.document.models[m.id]?.contact??contactOf(m)})
+      if(new Set(models().map(m=>m.order.customer)).size>1)mixed.add('company')
+      const rows=ledgerRows(sheet.lines,{number:sheet.number,head:sheet.cells,mixed,contact:m=>s.publication?s.publication.document.models[m.id]?.contact??'':contactOf(m)})
       status.textContent=copyRows(rows)?`${sheet.lines.length}줄을 복사했습니다.${rows.missing.length?` 비어 있는 칸: ${rows.missing.join(', ')}`:''}`:'복사하지 못했습니다.'
     }
     let issue,cancel

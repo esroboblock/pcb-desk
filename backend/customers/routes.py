@@ -17,4 +17,6 @@ def create_blueprint():
     rename = partial(save, partial(service.rename_customer, record=record), "customer-names", "customers",
                      duplicate="이미 있는 고객사입니다. 새로고침해 확인해 주세요.")
     web.add_url_rule("/customer-names", "customer-names", rename, methods=["POST"])
+    state = partial(save, partial(service.change_active, record=record), "customer-states", "customers")
+    web.add_url_rule("/customer-states", "customer-states", state, methods=["POST"])
     return web

@@ -10,9 +10,10 @@ import preview
 
 MAX_BYTES = 10 * 1024 * 1024
 # 메일(mid)에 이어진 업무. 하나라도 있으면 등록 완료다. 원본으로 접수만 한 견적은 아직 quote_mail에 없고, 그 뒤에는 두 곳에 다 있어 하나로 센다.
-WORKS = """(SELECT mid,'quote' AS kind,id,number,customer_id,true AS original FROM quote WHERE mid IS NOT NULL
-    UNION ALL SELECT l.mid,'quote',q.id,q.number,q.customer_id,false FROM quote_mail l JOIN quote q ON q.id=l.quote_id WHERE q.mid IS DISTINCT FROM l.mid
-    UNION ALL SELECT l.mid,'order',o.id,o.number,o.customer_id,false FROM order_mail l JOIN sales_order o ON o.id=l.order_id)"""
+# company는 업무에 적힌 고객사명이다.
+WORKS = """(SELECT mid,'quote' AS kind,id,number,customer_id,true AS original,party->>'customer' AS company FROM quote WHERE mid IS NOT NULL
+    UNION ALL SELECT l.mid,'quote',q.id,q.number,q.customer_id,false,q.party->>'customer' FROM quote_mail l JOIN quote q ON q.id=l.quote_id WHERE q.mid IS DISTINCT FROM l.mid
+    UNION ALL SELECT l.mid,'order',o.id,o.number,o.customer_id,false,o.party->>'customer' FROM order_mail l JOIN sales_order o ON o.id=l.order_id)"""
 
 
 def works_version(db):
@@ -114,12 +115,12 @@ class PostgresMailbox:
             fields = """,m.type,m.sender_company_id,s.name AS company,
                 EXISTS(SELECT 1 FROM order_mail o WHERE o.mid=m.id) AS ordered,
                 coalesce(l.customers,'[]') AS order_customers,
-                q.id AS qid,q.customer_id,q.contact_id,c.name AS customer,q.created,q.number,q.memo,q.cancel_reason,
+                q.id AS qid,q.customer_id,q.contact_id,q.party,q.party->>'customer' AS customer,q.version AS quote_version,q.created,q.number,q.memo,q.cancel_reason,
                 q.stage,q.legacy_number,CASE WHEN q.canceled THEN '취소' ELSE q.stage END AS status"""
             joins = """LEFT JOIN customer s ON s.id=m.sender_company_id
-                LEFT JOIN quote q ON q.mid=m.id LEFT JOIN customer c ON c.id=q.customer_id
-                LEFT JOIN (SELECT mid,jsonb_agg(DISTINCT jsonb_build_object('id',k.id,'name',k.name)) AS customers
-                           FROM order_mail JOIN sales_order o ON o.id=order_id JOIN customer k ON k.id=o.customer_id GROUP BY mid) l ON l.mid=m.id"""
+                LEFT JOIN quote q ON q.mid=m.id
+                LEFT JOIN (SELECT mid,jsonb_agg(DISTINCT jsonb_build_object('id',o.customer_id,'name',o.party->>'customer')) AS customers
+                           FROM order_mail JOIN sales_order o ON o.id=order_id GROUP BY mid) l ON l.mid=m.id"""
         with self.db.cursor(row_factory=dict_row) as cur:
             rows = cur.execute(f"""
                 SELECT m.id,m.sender,m.sender_address,m.title,m.recipients,m.source,b.sent,b.is_read,
@@ -132,12 +133,14 @@ class PostgresMailbox:
             """, (self.box,)).fetchall()
         if self.box == "staff" and works:
             linked = {row["id"]: row.setdefault("works", []) for row in rows}
-            for mid, kind, wid, number, original, customer, name in self.db.execute(f"""
-                SELECT mid,kind,w.id,number,original,k.id,k.name FROM {WORKS} w JOIN customer k ON k.id=customer_id
+            for mid, kind, wid, number, original, customer, name, now in self.db.execute(f"""
+                SELECT mid,kind,w.id,number,original,k.id,w.company,k.name FROM {WORKS} w JOIN customer k ON k.id=customer_id
                 ORDER BY kind DESC,number COLLATE "C",w.id
             """):
                 if mid in linked:  # 목록을 읽은 뒤에 온 메일이면 없다.
-                    linked[mid].append({"kind": kind, "id": wid, "number": number, "original": original, "customer": {"id": customer, "name": name}})
+                    linked[mid].append({"kind": kind, "id": wid, "number": number, "original": original,
+                                        # 그 뒤에 고객사의 이름을 고쳤으면 지금 이름(now)으로도 찾는다.
+                                        "customer": {"id": customer, "name": name, **({"now": now} if now != name else {})}})
         return rows
 
     def bodies(self):

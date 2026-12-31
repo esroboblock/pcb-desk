@@ -243,19 +243,14 @@ def issue(db, data, lock_models, move_models, record, actor, make_number):
     lock_models(db, claims)
     check_targets(db, sid, [dict(row, seen=claims[row["model"]]) for row in rows], {})
     # 타 업무의 기준정보가 바뀌어도 재출력에는 이때의 회사·담당자·주문 수량과 가격 근거를 쓴다.
+    # 회사와 담당자는 수주에 적힌 그대로다. 비어 있어도 메일의 보낸 사람이나 견적서의 담당자로 채우지 않는다.
     captured = db.execute("""SELECT jsonb_object_agg(m.id,jsonb_build_object(
-                             'evidence',c.evidence,'order',o.number,'customer',u.name,
-                             'contact',coalesce(nullif(p.name,''),sender.name,person.sender,qr.sheet#>>'{head,person}',''),
-                             'phone',coalesce(p.phone,sender.phone),'company_id',o.customer_id,'type',m.type,'product',m.product_id,
+                             'evidence',c.evidence,'order',o.number,'customer',o.party->>'customer',
+                             'contact',o.party->>'person','phone',o.party->>'phone','email',o.party->>'email',
+                             'company_id',o.customer_id,'type',m.type,'product',m.product_id,
                              'estimate',m.estimate_id,'revision',m.revision,'price',m.price_id))
                              FROM spec_claim c JOIN order_model m ON m.id=c.model_id
-                             JOIN sales_order o ON o.id=m.order_id JOIN customer u ON u.id=o.customer_id
-                             LEFT JOIN customer_contact p ON p.id=o.contact_id
-                             LEFT JOIN LATERAL (SELECT e.sender,e.sender_address FROM order_mail l JOIN mail e ON e.id=l.mid
-                                                WHERE l.order_id=o.id ORDER BY l.linked,l.mid LIMIT 1) person ON true
-                             LEFT JOIN LATERAL (SELECT name,phone FROM customer_contact WHERE customer_id=o.customer_id
-                                                AND lower(address)=lower(person.sender_address) AND address<>'' ORDER BY id LIMIT 1) sender ON true
-                             LEFT JOIN quote_revision qr ON qr.quote_id=m.estimate_id AND qr.revision=m.revision
+                             JOIN sales_order o ON o.id=m.order_id
                              WHERE c.sheet_id=%s""", (sid,)).fetchone()[0]
     document = dict(head=head, rows=rows, models=captured)
     extensions = publication.prepare(db, "spec", sid, document, issue=True)

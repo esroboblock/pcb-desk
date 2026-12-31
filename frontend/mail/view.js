@@ -304,7 +304,7 @@ export const letterHtml=(m,url,tab='',edit=false)=>`${peopleHtml(m,tab,edit)}
       ${m.files.length?filesHtml(m,url):''}`
 // 메일에서 찾는 곳. 고객사는 보낸 회사와 이어진 업무의 고객사를 모두 보고, 직원 화면에서는 태그 이름도 본다.
 // 직원 메일함의 목록은 서버가 같은 곳에서 찾는다. 찾는 곳을 바꾸면 backend/mail/search.py도 함께 바꾼다.
-export const mailTexts=m=>[m.sender,m.sender_address,m.company,...m.works?.map(w=>w.customer.name)||[],m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
+export const mailTexts=m=>[m.sender,m.sender_address,m.company,...m.works?.flatMap(w=>[w.customer.name,w.customer.now])||[],m.title,bodies.get(m.id),...m.recipients||[],...links?.tagNames(m.id)||[]]
 // 목록에는 본문이 없으므로 처음 찾을 때 읽어 둔다. 새로 읽었으면 true다.
 const bodies=new Map()
 export async function readBodies(list,url){

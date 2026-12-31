@@ -200,7 +200,7 @@ def test_in_a_customer(people, db, monkeypatch):
     people.locator("#customer").select_option("1")
     expect(people.locator(".contactPick select")).to_be_enabled()
     expect(people.locator(".addContact")).to_have_count(0)
-    db.execute("UPDATE sales_order SET contact_id=1 WHERE id=1")
+    db.execute("UPDATE sales_order SET contact_id=1,party=party||jsonb_build_object('person','<b>김</b>') WHERE id=1")
     permit(monkeypatch, "quotes")
     people.visit("orders/1")
     expect(people.locator(".detail")).to_contain_text("담당자　<b>김</b>")

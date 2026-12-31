@@ -30,4 +30,5 @@ def create_blueprint():
     add("order-mails", service.link_mail, target="order", header="Mail-Version")
     add("order-memo", service.save_memo, target="order")
     add("order-contacts", service.change_contact, target="order")
+    add("order-party", service.correct_party, target="order")
     return web

@@ -107,7 +107,7 @@ def test_words_and_registration(db, quote):
 
 
 def test_order_customers(db, quote):
-    """발주로만 등록한 메일을 수주의 고객사 이름으로 찾는다. 이름을 고치면 새 이름으로, 수주를 취소해도 찾고, 메일을 빼면 찾지 않는다."""
+    """발주로만 등록한 메일을 수주의 고객사 이름으로 찾는다. 이름을 고쳐도 수주에 적힌 이름이 보이고 두 이름 모두로 찾는다. 수주를 취소해도 찾고, 메일을 빼면 찾지 않는다."""
     a, b, c = (letter(db, title) for title in "ABC")
     with db.transaction():
         first, second, third = (app.create_order(db, new_order(model(name), customer=customer, mails=mails))
@@ -127,10 +127,10 @@ def test_order_customers(db, quote):
     assert search(db, {"direction": "received"}, addresses=[], now=NOW)["counts"] == {"미등록": 1, "등록 완료": 3}
     db.execute("UPDATE customer SET name='새 이름' WHERE id=2")
     change(db, db.execute("SELECT id FROM order_model WHERE order_id=%s", (first,)).fetchone()[0], "취소", "일정 변경")
-    assert (find(db, words="다른 고객"), find(db, words="새 이름")) == ("", "AB")
+    assert (find(db, words="다른 고객"), find(db, words="새 이름")) == ("AB", "AB")
     for order, mail in ((second, b), (first, a)):
         app.link_mail(db, {**current_link(db, order, mail), "action": "remove"})
-    assert (find(db, words="새 이름"), find(db, words="테스트 전자"), known()["B"]) == ("B", "견적 요청", ["새 이름"])
+    assert (find(db, words="새 이름"), find(db, words="테스트 전자"), known()["B"]) == ("B", "견적 요청", ["다른 고객"])
     # 가상 고객의 목록에는 싣지 않는다.
     db.execute("INSERT INTO mailbox_entry(mid,mailbox,sent) VALUES (%s,'guest@example.test',false)", (b,))
     row, = PostgresMailbox(db, "guest@example.test").messages()
