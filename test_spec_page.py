@@ -1511,6 +1511,17 @@ def test_coordinates_only(sheet, db, monkeypatch):
                 expect(move).to_be_enabled()
                 expect(issue).to_be_enabled()
                 expect(save).to_be_disabled()
-                issue.click()
+                sent = []
+                sheet.on("request", lambda req: sent.append(req) if req.method=="POST" and req.url.endswith("/specs") else None)
+                sheet.route("**/products", lambda route: route.abort(), times=1)
+                with sheet.expect_response("**/specs") as issued:
+                    issue.click()
+                assert issued.value.status == 204
+                expect(tools).to_contain_text("발행했습니다.", timeout=2000)
+                assert sheet.evaluate("document.querySelector('.specPaper').inert")
+                for control in (issue, save, move, tools.get_by_text("초안 취소", exact=True)):
+                    expect(control).to_be_disabled()
+                tools.get_by_text("다시 조회", exact=True).click()
                 expect(sheet.locator("h1")).to_contain_text("사양서 W-")
+                assert len(sent) == 1
         assert db.execute("SELECT publication#>'{extensions,drawing,value,points}' FROM spec_sheet").fetchone() == ([1],)

@@ -83,3 +83,23 @@ def test_pdf_and_print(sheet, db, monkeypatch, kind):
             pdf.click()
         assert download.value.path().read_bytes() == b"%PDF-sample"
         assert len(sheet.evaluate("prints")) == 3
+
+        # 기본 등록이 사라져도 사용자가 직접 선택한 양식만 요청한다.
+        config.required.clear()
+        config.default = "removed"
+        requests = []
+        sheet.on("request", lambda req: requests.append(req.url) if "/1/preview?" in req.url else None)
+        sheet.reload()
+        expect(sheet.locator(".printBar")).to_contain_text("기본 출력 양식이 등록되지 않았습니다.")
+        expect(form).to_be_visible(timeout=1000)
+        assert form.input_value() == "" and requests == []
+        expect(pdf).to_be_disabled()
+        form.select_option("sample")
+        expect(paper).to_contain_text("preview")
+        assert len(requests) == 1 and requests[0].endswith("?form=sample")
+        config.required["pdf"] = ("missing",)
+        pdf.click()
+        expect(sheet.locator(".printBar")).to_contain_text("missing")
+        form.select_option("basic")
+        expect(paper).to_be_visible()
+        expect(paper.locator("article")).to_have_count(0)

@@ -144,13 +144,24 @@ export async function output(kind,id,revision,bar,paper){
   try{
     const config=await fetch(endpoint+'/options').then(r=>r.json())
     for(const name of config.forms)form.add(new Option(name==='basic'?'기본 양식':name,name))
-    if(!config.forms.includes(config.default))throw Error('기본 출력 양식이 등록되지 않았습니다.')
-    form.value=config.default
-    form.onchange=retry.onclick=()=>request('preview')
+    form.onchange=retry.onclick=()=>{
+      retry.disabled=false
+      request('preview')
+    }
     print.onclick=()=>request('print')
     pdf.onclick=()=>request('pdf')
     excel.onclick=()=>request('excel')
     bar.append(pdf,form,retry,excel,message)
+    if(!config.forms.includes(config.default)){
+      const choose=new Option('양식을 선택해 주세요','')
+      choose.disabled=true
+      form.add(choose,0)
+      form.value=''
+      retry.disabled=true
+      message.textContent='기본 출력 양식이 등록되지 않았습니다. 출력 양식을 선택해 주세요.'
+      return
+    }
+    form.value=config.default
     await request('preview')
   }catch(error){bar.append(error.message)}
 }

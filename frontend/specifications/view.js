@@ -545,6 +545,19 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
       issue=document.createElement('button')
       issue.textContent='발행 · 투입'
       save.after(issue)
+      // 발행이 확정된 화면에서는 조회만 다시 시도한다.
+      async function showIssued(){
+        status.textContent='발행했습니다. 발행본을 불러오는 중입니다.'
+        try{
+          await load()
+        }catch{
+          if(!issue.isConnected)return
+          const retry=document.createElement('button')
+          retry.textContent='다시 조회'
+          retry.onclick=showIssued
+          status.replaceChildren('발행했습니다. 발행본을 불러오지 못했습니다. ',retry)
+        }
+      }
       issue.onclick=async()=>{
         if(dirty())return status.textContent='변경 내용을 먼저 저장해 주세요.'
         if(!confirm('발행하고 모델을 투입할까요?'))return
@@ -553,6 +566,7 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
           const result=await fetch('./specs',{method:'POST',body:JSON.stringify({action:'issue',sheet:s.id,version:s.version})})
           if(!result.ok){
             const answer=await result.json()
+            lock(false)
             status.textContent=answer.message||'발행할 수 없습니다.'
             if(answer.sheet){
               const link=document.createElement('a')
@@ -563,9 +577,12 @@ export function createSpecificationsView({host,finder,processes,customers,getOrd
             }
             return
           }
-          if(issue.isConnected)await load()
-        }catch(error){status.textContent=error.message}
-        finally{if(issue.isConnected)lock(false)}
+        }catch(error){
+          status.textContent=error.message
+          lock(false)
+          return
+        }
+        if(issue.isConnected)await showIssued()
       }
     }
     save.onclick=async()=>{
